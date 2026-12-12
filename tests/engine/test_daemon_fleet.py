@@ -235,3 +235,54 @@ def test_blocked_unbegun_leaves_woken_before_place(machine, monkeypatch):
     assert 'demo#1' not in found.woken
     assert not [c for c in fleet.calls if c[0] == 'place']
     assert not [line for line in logs if 'wait' in line]
+
+
+# ---- the lease machine in task rows
+
+def row_map(machine, found):
+    """The task rows by reference, as the daemon reads them from its own state."""
+    from vataga.engine import daemon
+    return {row.reference: row for row in daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts())}
+
+
+def test_task_rows_show_the_machine_of_the_current_lease(machine):
+    from vataga.engine import fleet
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found = machine.daemon()
+    found.tick()
+    fleet.store.grant(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
+    rows = row_map(machine, found)
+    assert rows[f'{REPOSITORY}#1'].machine == 'alpha'
+    assert rows[f'{REPOSITORY}#2'].machine == ''                     # unleased: an empty string
+
+
+def test_replacing_or_dropping_the_lease_changes_the_next_read(machine):
+    from vataga.engine import fleet
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    fleet.store.grant(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
+    assert row_map(machine, found)[f'{REPOSITORY}#1'].machine == 'alpha'
+    fleet.store.drop_lease(machine.state, f'{REPOSITORY}#1')
+    assert row_map(machine, found)[f'{REPOSITORY}#1'].machine == ''   # dropped: no machine
+    fleet.store.grant(machine.state, f'{REPOSITORY}#1', 'beta', (2, 'beta'))
+    assert row_map(machine, found)[f'{REPOSITORY}#1'].machine == 'beta'   # replaced: the new machine
+
+
+def test_tasks_and_queue_apis_expose_the_lease_machine(machine):
+    from vataga.engine import api, fleet
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found = machine.daemon()
+    found.tick()
+    fleet.store.grant(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
+    server = SimpleNamespace(daemon=found, loaded=found.loaded)
+    status, tasks = api.ROUTES[('GET', '/api/tasks')](server, {}, {}, b'')
+    assert status == 200
+    by = {row['ref']: row for row in tasks}
+    assert by[f'{REPOSITORY}#1']['machine'] == 'alpha'
+    assert by[f'{REPOSITORY}#2']['machine'] == ''
+    status, queue = api.ROUTES[('GET', '/api/queue')](server, {}, {}, b'')
+    assert status == 200
+    assert {row['ref']: row['machine'] for row in queue['tasks']} == {f'{REPOSITORY}#1': 'alpha', f'{REPOSITORY}#2': ''}

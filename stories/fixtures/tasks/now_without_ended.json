@@ -1,7 +1,7 @@
 {
   "route": "GET /api/tasks",
   "status": 200,
-  "schema": "b7be52b6d2a5d1c77d6601c9c5d5764aa627124f0f7cfba957594e213c1a6bb7",
+  "schema": "eb0d90a53632388c9a730608ddf0734ba953acb427619f9dabdca25ada40ae61",
   "body": [
     {
       "ref": "demo/app#13",
@@ -16,7 +16,8 @@
       "number": 13,
       "epic": null,
       "position": null,
-      "kind": "now"
+      "kind": "now",
+      "machine": "alpha"
     },
     {
       "ref": "demo/app#14",
@@ -31,7 +32,8 @@
       "number": 14,
       "epic": null,
       "position": null,
-      "kind": "done"
+      "kind": "done",
+      "machine": ""
     }
   ]
 }

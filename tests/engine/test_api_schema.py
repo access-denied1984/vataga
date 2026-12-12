@@ -157,6 +157,17 @@ def test_epic_rows_validate():
         assert problems("GET /api/tasks", 200, [found]) == []
 
 
+def test_task_rows_need_a_machine_string():
+    """The lease machine (fleet H9) is a required string of the task row: absent or not a string, the row fails."""
+    row = api.api_json.task(daemon.Row(reference="a/b#5", title="t", step="queued", state="queued", since="", last_output="", pr="none", number=5))
+    assert row["machine"] == ""                                      # unleased: an empty string
+    assert problems("GET /api/tasks", 200, [row]) == []
+    without = {key: value for key, value in row.items() if key != "machine"}
+    assert problems("GET /api/tasks", 200, [without]) != []          # machine absent
+    assert problems("GET /api/tasks", 200, [{**row, "machine": 5}]) != []       # not a string
+    assert problems("GET /api/tasks", 200, [{**row, "machine": None}]) != []
+
+
 def event_problems(event):
     return [error.message for error in validator("events", event["kind"]).iter_errors(event)]
 

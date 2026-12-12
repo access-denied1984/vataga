@@ -27,7 +27,7 @@ def task(row):
     return {"ref": row.reference, "title": row.title, "step": row.step, "state": row.state, "since": null(row.since),
             "last_output": null(row.last_output), "pr": null(row.pr),
             "workflow": row.workflow, "id": row.id, "number": row.number,
-            "epic": row.epic, "position": row.position, "kind": row.kind}
+            "epic": row.epic, "position": row.position, "kind": row.kind, "machine": row.machine}
 
 
 def question(asked):
