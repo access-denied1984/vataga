@@ -158,7 +158,7 @@ def update(where: Path, stand: str, slot: int, *, owner: Owner | None = None, st
         return True
 
 
-def launch(where: Path, stand: str, slot: int, kind: str, start: Callable[[str], None]) -> str | None:
+def launch(where: Path, stand: str, slot: int, kind: str, start: Callable[[str], None], *, handle: str | None = None) -> str | None:
     """Under the lock: when the claim's state allows `kind`, a new handle is written on it and `start(handle)` is called."""
     if kind not in LAUNCH_STATE:
         raise StandsError(f"unknown launch kind {kind!r}")
@@ -167,10 +167,10 @@ def launch(where: Path, stand: str, slot: int, kind: str, start: Callable[[str],
         row = _row(data, stand, slot)
         if row is None or row["state"] != LAUNCH_STATE[kind]:
             return None
-        handle = uuid.uuid4().hex
-        start(handle)
+        handle = handle or uuid.uuid4().hex
         row[kind] = handle
         _save(where, data)
+        start(handle)
         return handle
 
 

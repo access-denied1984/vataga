@@ -124,7 +124,7 @@ def test_launch_checks_state(tmp_path):
     assert stands.launch(tmp_path, "app", 9, "up", seen.append) is None
 
 
-def test_launch_start_failure_leaves_no_handle(tmp_path):
+def test_launch_start_failure_preserves_handle(tmp_path):
     take(tmp_path)
 
     def boom(handle):
@@ -132,7 +132,7 @@ def test_launch_start_failure_leaves_no_handle(tmp_path):
 
     with pytest.raises(OSError):
         stands.launch(tmp_path, "app", 1, "up", boom)
-    assert stands.read(tmp_path)[0].up is None
+    assert stands.read(tmp_path)[0].up is not None
 
 
 def _hammer(folder, name, count, errors):
