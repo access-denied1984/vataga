@@ -1604,6 +1604,7 @@ class Row:
     kind: str = "queued"        # now (begun) | queued | done (delivered this week)
     epic: dict | None = None    # the epic of the task (`placed`): {ref, title, done, all, read: True} | {ref, read: False} | None
     position: int | None = None # its place in the epic snapshot's order, from 1
+    machine: str = ""           # the machine the fleet lease holds this task on; "" when unleased
 
 
 def at_text(entries):
@@ -1665,9 +1666,11 @@ def work_ended(ref, entries, flow, known, stored):
 def task_rows(loaded, engines, state, facts):
     """A row for each task of `facts` (`{reference: store.Entry}`, the daemon's) and of the journals that is not closed and whose work has not ended
     (`work_ended`), in the owner's order. Nothing is read from the tracker or the code host: a reference with no stored read takes its title from the
-    stored lists (`stored_title`) and has no step; with no title there either it shows `not read yet`."""
+    stored lists (`stored_title`) and has no step; with no title there either it shows `not read yet`. The machine of the row is the one the
+    fleet lease holds the reference on (`fleet.store.leases`, one snapshot), "" when nothing is leased to it."""
     found, epics = {}, {}
     stored = store.load(state)
+    leases = fleet_.store.leases(state)
     for repository, engine in engines.items():
         epics.update(take.groups(engine.loaded, repository, stored.queues.get(repository)))
         wanted = []
@@ -1704,10 +1707,11 @@ def task_rows(loaded, engines, state, facts):
             else:
                 pull = entry.pr
                 title, step, pr = known.title, step_of(engine, ref, entries, known), pull.url if pull else "none"
+            lease = leases.get(ref.text())
             found[ref.text()] = (bool(entries), Row(
                 ref.text(), title, step, state_name, at_text(entries),
                 inbox.last_output(engine, entries), pr, ref.workflow, ref.id, api_json.number_of(loaded, ref),
-                "now" if entries else "queued"))
+                "now" if entries else "queued", machine=lease.machine if lease else ""))
     order = take.expanded(loaded.value("queue.order"), epics, lambda repository: engines[repository].loaded if repository in engines else None)
     place = rank(order, list(found))
     return [found[r][1] for r in sorted(found, key=lambda r: (not found[r][0], place[r]))]
