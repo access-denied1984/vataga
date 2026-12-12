@@ -154,3 +154,15 @@ def test_take_is_atomic_across_processes(tmp_path):
     assert [p.exitcode for p in procs] == [0, 0]
     assert list(errors) == []
     assert stands.read(tmp_path) == []
+
+
+def test_launch_rejects_reused_slot_owned_by_another_round(tmp_path):
+    first = ('owner/app', 'owner/app#12', 1)
+    second = ('owner/app', 'owner/app#13', 2)
+    stands.take(tmp_path, {'app': 1}, first, {}, 1)
+    stands.release(tmp_path, 'app', 1)
+    stands.take(tmp_path, {'app': 1}, second, {}, 2)
+    started = []
+    assert stands.launch(tmp_path, 'app', 1, 'up', started.append, owner=first) is None
+    assert not started
+    assert stands.read(tmp_path)[0].up is None
