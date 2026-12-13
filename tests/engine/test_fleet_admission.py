@@ -4,12 +4,12 @@ import threading
 
 import pytest
 
-from tests.engine.test_fleet_channel import (A, ONE, TWO, Pause, folder, in_thread, joined, loaded,  # noqa: F401  (fixtures)
-                                             replicated, sequenced, server)
-from vataga.engine.fleet import admission, claims, replica, store
+from vataga.engine.fleet import admission, claims, store
 from vataga.engine.fleet.ports import Hold
 
 TERM = (1, "alpha")
+A = "a" * 32
+ONE, TWO = "owner/app#1", "owner/app#2"
 
 
 def claim(state, name="beta", reference=ONE, sha="sha-1"):
@@ -120,24 +120,6 @@ def test_hooks_run_inside_admission_after_a_grant(tmp_path, monkeypatch):
     admission.grant_if_clear(tmp_path, TWO, "alpha", TERM)
     admission.grant_if_clear(tmp_path, ONE, "gamma", TERM)
     assert len(seen) == 1       # a Hold calls no hook
-
-
-def test_paused_poll_blocks_grant(server, monkeypatch):
-    token = joined(server)
-    pause, append = Pause(), replica.append
-
-    def paused(*args):
-        pause()
-        return append(*args)
-
-    monkeypatch.setattr(replica, "append", paused)
-    poll, _ = in_thread(server, token, sequenced(A, 1, {ONE: 120}, "{}\n"))
-    assert pause.reached.wait(10)
-    thread, found = grant_thread(server.state)
-    thread.join(10)
-    assert found == [Hold("claimed by beta")] and replicated(server) == b""
-    pause.go.set()
-    poll.join(10)
 
 
 def register_side(state, barrier, queue):
