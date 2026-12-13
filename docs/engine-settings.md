@@ -183,7 +183,7 @@ turns the screen into a viewer.
 Machine layer only; a list of patterns of keys that are shown but not written from the **public** listener (the Mini
 App behind the tunnel; the local listener is not affected). A pattern is dot-separated segments, `*` matching one
 whole segment; it matches a key when it matches the key's first segments, so `api` covers every `api.*`. Shipped:
-the listeners and credentials (`api`, `telegram`, `web`, `funnel`, `daemon`, `agents`, `skills`), what runs a
+the listeners and credentials (`api`, `telegram`, `web`, `funnel`, `daemon`, `agents`, `skills`), the boundary a role runs in (`isolation`), what runs a
 repository (`repositories.*.check`, `repositories.*.setup`, `repositories.*.live_check`, the same two of `repository_defaults`, `repositories.*.merge_without_owner`), `providers.*.credits|url|config_dir` and `roles.*.instruction`.
 
 The workflow schemes (`workflows.*` and `repositories.*.workflows.*`: nodes, edges, interrupts) are not in the list: the

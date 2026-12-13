@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 
 import pytest
 
@@ -148,6 +149,7 @@ def test_unshare_argv(tmp_path, monkeypatch):
         'mkdir "$root/tmp" "$root/dev" "$root/proc"',
         'mount -t tmpfs -o mode=1777 tmpfs "$root/tmp"',
         'mount --rbind /dev "$root/dev"',
+        'if [ -d "$root/dev/shm" ]; then mount -t tmpfs -o mode=1777 tmpfs "$root/dev/shm"; fi',
         'mount --rbind /proc "$root/proc"',
         'ro() { mounts=$(findmnt -Rnlo TARGET "$1"); printf \'%s\\n\' "$mounts" | while IFS= read -r m; do mount -o remount,ro,bind "$m"; done; }',
         'mkdir -p "$root"/etc', 'mount --rbind /etc "$root"/etc', 'ro "$root"/etc',
@@ -177,6 +179,15 @@ def test_masks_follow_links_and_drop_what_a_mask_covers(tmp_path):
         [str(tmp_path / "alias"), str(tmp_path / "vault")]
 
 
+def test_unshare_does_not_mask_what_the_fresh_shm_does_not_hold(tmp_path, monkeypatch):
+    real = os.path.realpath
+    hide = "/dev/shm/synthetic-key"
+    monkeypatch.setattr(isolation, "hidden", lambda loaded: [hide])
+    argv, _ = isolation.wrap(load(tmp_path, table(adapter="unshare", expose=["/usr"])), ["true"], {}, [])
+    assert hide not in argv[argv.index("-c") + 1]
+    assert real(hide) == hide
+
+
 @functools.cache
 def available(adapter):
     probe = {"bwrap": ["bwrap", "--ro-bind", "/", "/", "true"],
@@ -192,10 +203,11 @@ def boundary(request, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "shown" / "state"))
     for folder in ("shown/state", "also shown", "private", "work/sub"):
         (tmp_path / folder).mkdir(parents=True)
-    for name in ("shown/file", "shown/token", "also shown/token", "private/file", "work/token"):
+    (tmp_path / "shown" / "vault").mkdir()
+    for name in ("shown/file", "shown/token", "shown/vault/key", "also shown/token", "private/file", "work/token"):
         (tmp_path / name).write_text("synthetic\n")
     loaded = load(tmp_path, table(adapter=request.param, expose=[*SYSTEM, str(tmp_path / "shown"), str(tmp_path / "also shown")],
-                                  hide=[str(tmp_path / name) for name in ("also shown/token", "shown/token", "work/token")]))
+                                  hide=[str(tmp_path / name) for name in ("also shown/token", "shown/token", "shown/vault", "work/token")]))
 
     def run(script):
         argv, env = isolation.wrap(loaded, ["sh", "-c", script], isolation.kept_env(loaded, os.environ, {"VATAGA_RUN": "r"}),
@@ -226,6 +238,17 @@ cat {names} 2>/dev/null
 find '{tmp_path}' -name token -type f -size +0c
 echo end""")
     assert done.stdout == "end\n", done.stderr
+
+
+def test_real_hidden_folder_is_empty(boundary, tmp_path):
+    done = boundary(f"ls -A '{tmp_path / 'shown' / 'vault'}' && echo end")
+    assert done.stdout == "end\n", done.stderr
+
+
+def test_real_host_shared_memory_is_not_visible(boundary):
+    with tempfile.NamedTemporaryFile(dir="/dev/shm") as file:
+        done = boundary(f"test ! -e '{file.name}' && echo invisible")
+    assert done.stdout == "invisible\n", done.stderr
 
 
 def test_real_environment_folder_and_exit(boundary, tmp_path):

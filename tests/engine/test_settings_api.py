@@ -480,3 +480,11 @@ def test_the_other_readonly_patterns_still_hold(server, folder):
     (folder / "engine.toml").write_text(engine_text(folder) + '\n[repositories."o/r"]\npath = "/x"\n')
     assert put(server, folder, {'repositories."o/r".check': "make"}, listener="public")[0] == 403
     assert put(server, folder, {"roles.worker.instruction": "x"}, listener="public")[0] == 403
+
+
+@pytest.mark.parametrize("key, value", [("adapter", "none"), ("require", "shared"), ("hide", []), ("expose", ["/"]),
+                                        ("env", ["GH_TOKEN"]), ("protected_env", [])])
+def test_the_public_listener_does_not_change_the_boundary(server, folder, key, value):
+    before = engine_text(folder)
+    assert put(server, folder, {f"isolation.{key}": value}, listener="public")[0] == 403
+    assert engine_text(folder) == before

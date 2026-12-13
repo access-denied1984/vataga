@@ -72,7 +72,7 @@ def _masks(loaded, mounts):
         real = os.path.realpath(path)
         for mount in mounts:
             source = os.path.realpath(mount)
-            if _under(real, source):
+            if _under(real, source) and not (mount == "/dev" and _under(real, "/dev/shm")):     # `unshare`: a fresh one
                 found.add(os.path.normpath(os.path.join(mount, os.path.relpath(real, source))))
     # what a masked folder holds is gone with it
     return sorted(path for path in found if not any(other != path and _under(path, other) for other in found))
@@ -134,6 +134,8 @@ def _unshare(loaded, argv, env, writable):
              'mkdir "$root/tmp" "$root/dev" "$root/proc"',
              'mount -t tmpfs -o mode=1777 tmpfs "$root/tmp"',
              'mount --rbind /dev "$root/dev"',
+             # the host's shared memory holds files of host processes
+             'if [ -d "$root/dev/shm" ]; then mount -t tmpfs -o mode=1777 tmpfs "$root/dev/shm"; fi',
              'mount --rbind /proc "$root/proc"',
              _READ_ONLY]
     for path in read_only:
