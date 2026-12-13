@@ -83,11 +83,14 @@ class Journal:
     def read(self):
         """Every entry, oldest first; [] before the first append."""
         try:
-            data = self.path.read_bytes()
+            try:
+                text = self.path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:      # a write cut short may end inside a character: only the last line is decoded loosely
+                data = self.path.read_bytes()
+                whole = data.rfind(b"\n") + 1
+                text = data[:whole].decode("utf-8") + data[whole:].decode("utf-8", errors="replace")
         except FileNotFoundError:
             return []
-        whole = data.rfind(b"\n") + 1       # a write cut short may end inside a character: only the last line is decoded loosely
-        text = data[:whole].decode("utf-8") + data[whole:].decode("utf-8", errors="replace")
         lines = text.split("\n")
         entries = []
         for number, line in enumerate(lines):
