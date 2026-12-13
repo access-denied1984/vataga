@@ -3,6 +3,8 @@ import json
 import socket
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -10,7 +12,7 @@ import pytest
 
 from vataga import shipped
 from vataga.engine import api, settings
-from vataga.engine.fleet import channel, clock, keys, store
+from vataga.engine.fleet import channel, claims, clock, keys, replica, store
 
 
 def free_port():
@@ -247,3 +249,155 @@ def test_poll_revoked_after_authentication_records_nothing(server, monkeypatch, 
     assert not (server.state / "fleet" / "replica").exists()
     if rejoined:
         assert [c.id for c in store.pending(server.state, "beta")] == [fresh["command"].id]
+
+
+# A poll registers its claims before ingesting its journal lines, through the real listener.
+
+A, B = "a" * 32, "b" * 32
+ONE, TWO = "owner/app#1", "owner/app#2"
+
+
+def send(server, token, body):
+    request = urllib.request.Request(f"http://127.0.0.1:{server.hub_port}/api/hub/poll", json.dumps(body).encode(),
+                                     {"Authorization": f"Machine {token}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def sequenced(epoch, seq, offsets, line=None, offset=0):
+    body = {"machine": "beta", "runner_epoch": epoch, "poll_seq": seq, "begun_offsets": offsets}
+    if line is not None:
+        body["journal"] = [{"repository": "owner/app", "name": "1", "offset": offset, "lines": [line]}]
+    return body
+
+
+def replicated(server):
+    file = server.state / "fleet" / "replica" / "beta" / "journal" / "owner" / "app" / "1.jsonl"
+    return file.read_bytes() if file.exists() else b""
+
+
+class Pause:
+    """Stops the calling thread until the test lets it go."""
+
+    def __init__(self):
+        self.reached, self.go = threading.Event(), threading.Event()
+
+    def __call__(self):
+        self.reached.set()
+        assert self.go.wait(10)
+
+
+def in_thread(server, token, body):
+    found = []
+    thread = threading.Thread(target=lambda: found.append(send(server, token, body)), daemon=True)
+    thread.start()
+    return thread, found
+
+
+def test_claim_visible_while_ingest_paused(server, monkeypatch):
+    token = joined(server)
+    pause, append = Pause(), replica.append
+
+    def paused(*args):
+        pause()
+        return append(*args)
+
+    monkeypatch.setattr(replica, "append", paused)
+    thread, found = in_thread(server, token, sequenced(A, 1, {ONE: 120}, "{}\n"))
+    assert pause.reached.wait(10)
+    assert claims.holders(server.state, ONE) == {"beta": 120} and replicated(server) == b""
+    pause.go.set()
+    thread.join(10)
+    assert found[0][0] == 200 and found[0][1]["acks"]["journal"] == {ONE: 3}
+
+
+@pytest.mark.parametrize("change, field", [({"poll_seq": 0}, "poll_seq"), ({"runner_epoch": "x"}, "runner_epoch")])
+def test_invalid_claims_change_nothing(server, change, field):
+    token = joined(server)
+    assert send(server, token, sequenced(A, 1, {ONE: 1}, "{}\n"))[0] == 200
+    command = store.enqueue(server.state, "beta", "wake", {})
+    seen, kept = store.machines(server.state)["beta"], replicated(server)
+    body = {**sequenced(A, 2, {TWO: 1}, "{}\n", 3), "results": [{"id": command.id, "outcome": "ok"}], **change}
+    assert send(server, token, body) == (400, {"error": f"invalid claim fields: {field}"})
+    assert store.machines(server.state)["beta"] == seen and replicated(server) == kept
+    assert store.result_of(server.state, command.id) is None
+    assert claims.holders(server.state, ONE) == {"beta": 1} and claims.holders(server.state, TWO) == {}
+
+
+def test_replayed_poll_is_acknowledged_again(server):
+    token = joined(server)
+    body = sequenced(A, 1, {ONE: 1}, "{}\n")
+    first, again = send(server, token, body), send(server, token, body)
+    assert first[1]["acks"]["journal"] == again[1]["acks"]["journal"] == {ONE: 3} and replicated(server) == b"{}\n"
+
+
+def test_stale_poll_keeps_newer_claims(server):
+    token = joined(server)
+    assert send(server, token, sequenced(A, 5, {ONE: 5}))[0] == 200
+    status, body = send(server, token, sequenced(A, 4, {TWO: 4}, "{}\n"))
+    assert status == 200 and body["acks"]["journal"] == {} and replicated(server) == b""
+    assert claims.holders(server.state, ONE) == {"beta": 5} and claims.holders(server.state, TWO) == {}
+
+
+def test_legacy_poll_ingested_only_before_the_first_epoch(server):
+    token = joined(server)
+    batch = sequenced(A, 1, {}, "{}\n")["journal"]
+    status, body = send(server, token, {"machine": "beta", "begun": [TWO], "journal": batch})
+    assert status == 200 and body["acks"]["journal"] == {ONE: 3} and claims.holders(server.state, TWO) == {"beta": None}
+    assert send(server, token, sequenced(A, 1, {ONE: 1}))[0] == 200
+    later = sequenced(A, 2, {}, "{}\n", 3)["journal"]
+    status, body = send(server, token, {"machine": "beta", "journal": later})
+    assert status == 200 and body["acks"]["journal"] == {} and replicated(server) == b"{}\n"
+
+
+def test_old_epoch_poll_cannot_write_after_new_epoch(server, monkeypatch):
+    token = joined(server)
+    pause, register, record = Pause(), claims.register, channel.record
+    folder = server.state / "fleet" / "replica" / "beta"
+
+    def paused(state, machine, sha, report):
+        if report.epoch == B and folder.exists():
+            folder.rename(folder.with_name("beta.aside"))      # stands for the set-aside of a new epoch (plan F12)
+        return register(state, machine, sha, report)
+
+    def held(state, loaded, row, results):     # after the admission lock and before the ingest
+        if row.version == "a" and not pause.reached.is_set():
+            pause()
+        return record(state, loaded, row, results)
+
+    monkeypatch.setattr(claims, "register", paused)
+    monkeypatch.setattr(channel, "record", held)
+    first, found_a = in_thread(server, token, {**sequenced(A, 1, {ONE: 1}, '{"a":1}\n'), "version": "a"})
+    assert pause.reached.wait(10)
+    second, found_b = in_thread(server, token, {**sequenced(B, 1, {TWO: 1}, '{"b":1}\n'), "version": "b"})
+    second.join(0.5)
+    assert second.is_alive() and store.machines(server.state)["beta"].version == "a"     # B has not begun
+    pause.go.set()
+    first.join(10)
+    second.join(10)
+    assert found_a[0][1]["acks"]["journal"] == {ONE: 8} and found_b[0][1]["acks"]["journal"] == {ONE: 8}
+    assert replicated(server) == b'{"b":1}\n'
+    status, body = send(server, token, sequenced(A, 2, {ONE: 1}, '{"a":2}\n', 8))
+    assert status == 200 and body["acks"]["journal"] == {} and replicated(server) == b'{"b":1}\n'
+    assert claims.holders(server.state, TWO) == {"beta": 1} and claims.holders(server.state, ONE) == {}
+
+
+def test_revoked_during_pause(server, monkeypatch):
+    old = joined(server, token="old")
+    pause, register = Pause(), claims.register
+
+    def paused(*args):
+        pause()
+        return register(*args)
+
+    monkeypatch.setattr(claims, "register", paused)
+    thread, found = in_thread(server, old, sequenced(A, 1, {ONE: 1}, "{}\n"))
+    assert pause.reached.wait(10)
+    rejoin(server, "new")
+    pause.go.set()
+    thread.join(10)
+    assert found == [(401, {"error": "refused"})]
+    assert claims.holders(server.state, ONE) == {} and replicated(server) == b""
