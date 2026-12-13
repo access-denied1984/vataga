@@ -292,6 +292,7 @@ SPEC = Table({
         "expose": Leaf("list", machine=True, own=True, empty=True, description="Paths of the host visible read-only inside the boundary; `~` and `{uid}` are expanded."),
         "env": Leaf("list", machine=True, own=True, empty=True, description="The variables of the daemon's environment a role inside the boundary gets."),
         "protected_env": Leaf("list", machine=True, own=True, empty=True, description="fnmatch patterns of variable names that never get inside the boundary."),
+        "timeout": Leaf("int", minimum=1, machine=True, own=True, description="Seconds one command that tries the boundary, or reads a credential for that, may take."),
     }),
     "hub": Table({
         "url": Leaf("str", machine=True, empty=True, own=True),

@@ -743,6 +743,18 @@ def run_engine_lists(args):
     return 0
 
 
+def run_engine_isolation(args):
+    """`engine isolation probe`: try the boundary of `isolation.adapter` on this machine; one JSON object, exit 0 only when all passed."""
+    from .engine import isolation, settings
+    try:
+        found = isolation.probe(settings.load(None, args.config, shipped=shipped.DIR))
+    except (settings.SettingsError, OSError) as error:
+        print(f"engine: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(found))
+    return 0 if found["ok"] else 1
+
+
 def run_engine_command(args):
     """`engine role-probe`, `engine settings show`, `engine facts` and `engine step`: all read the engine's layered settings."""
     from .engine import probe, settings
@@ -757,6 +769,8 @@ def run_engine_command(args):
             return run_engine_daemon(args)
         if args.action == "install":
             return run_engine_install(args)
+        if args.action == "isolation":
+            return run_engine_isolation(args)
         if args.action == "open":
             return run_engine_open(args)
         if args.action == "endpoint":
@@ -870,6 +884,8 @@ def run(argv=None):
     eng_actions.add_parser("open", help="open the page in the default browser, signed in to the local daemon")
     eng_install = eng_actions.add_parser("install", help="write the user systemd unit vataga-engine.service (nothing is started)")
     eng_install.add_argument("--unit-dir", default=None, help="where to write it (default: ~/.config/systemd/user)")
+    eng_isolation = eng_actions.add_parser("isolation", help="the boundary a role runs in (`isolation.*`)")
+    eng_isolation.add_argument("isolation_action", choices=["probe"], help="probe: try it on this machine and print one JSON object")
     eng_actions.add_parser("queue", help="the queue: mode, parallel and the tasks in the owner's order")
     eng_actions.add_parser("tasks", help="each task: its step, since when, the last agent output, its PR")
     eng_actions.add_parser("inbox", help="what the engine asks of the owner: task, step, question, options, PR, last output")
