@@ -264,6 +264,10 @@ def admit_split(loaded, repository, source, parts, tracker):
                 nodes.setdefault(task.number, (task.state, False))
         return all(nodes.get(part) == ("open", False) for part in parts)
 
+    def explicitly_selected(entries):
+        selected = {entry.task.number for entry in entries if entry.kind == "task"}
+        return all(part in selected for part in parts)
+
     retries = loaded.value("api.edit_retries")
     for _ in range(retries):
         text, digest = machine_file.read(path)
@@ -274,7 +278,7 @@ def admit_split(loaded, repository, source, parts, tracker):
         elif initial_mode == ORDER:
             anchor = eligible(current)
             order = list(current.value("queue.order"))
-            existing = {card[0] for ref in order if (card := card_of(current, repository, ref))}
+            existing = {card[0] for ref in order if (card := card_of(current, repository, ref)) and not card[1]}
             missing = [text_of(current, repository, part) for part in parts if str(part) not in existing]
             if missing:
                 if current.value("hub.url"):
@@ -286,7 +290,7 @@ def admit_split(loaded, repository, source, parts, tracker):
                 if mode(proposed, repository) != ORDER or eligible(proposed) != anchor:
                     raise AdmissionError("the candidate order has no eligible anchor")
                 entries, _ = named(proposed, repository, tracker)
-                if not admitted(entries):
+                if not explicitly_selected(entries) or not admitted(entries):
                     raise AdmissionError("the candidate order does not admit every part")
                 try:
                     machine_file.transaction(path, digest, lambda _: candidate)
@@ -304,11 +308,12 @@ def admit_split(loaded, repository, source, parts, tracker):
         if initial_mode == ORDER:
             if bool(final.value("hub.url")) != bool(current.value("hub.url")) or eligible(final) != anchor:
                 raise AdmissionError("queue authority or anchor changed during split admission")
-            references = {card[0] for ref in final.value("queue.order") if (card := card_of(final, repository, ref))}
+            references = {card[0] for ref in final.value("queue.order")
+                          if (card := card_of(final, repository, ref)) and not card[1]}
             if any(str(part) not in references for part in parts):
                 raise AdmissionError("the effective order does not name every part")
             entries, _ = named(final, repository, tracker)
-            if not admitted(entries):
+            if not explicitly_selected(entries) or not admitted(entries):
                 raise AdmissionError("the effective order does not admit every part")
         return
     raise AdmissionError("the machine file changed during split admission")

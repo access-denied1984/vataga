@@ -492,3 +492,53 @@ def test_status_split_does_not_count_parts_only_under_source_epic(tmp_path):
     assert result.result == "partial"
     assert result.data["tasks"] == [100, 101]
     assert not tracker.closed
+
+
+def test_split_inserts_task_reference_before_colliding_epic_reference(tmp_path):
+    from vataga import shipped
+    from vataga.engine import settings, take
+
+    tracker = Tracker()
+    tracker.epic_of = lambda number: "50"
+    tracker.epic = lambda id: SimpleNamespace(id=str(id), state="open") if str(id) in ("50", "100") else None
+    tracker.epic_members = lambda id: [tracker.task(number) for number in (9, 100, 101)] if str(id) == "50" else []
+    ctx, _, machine = real_ctx(tmp_path, tracker, ["r#epic-50", "r#epic-100", "r#101"])
+    assert run.run_split(ctx, "split task").result == "ok"
+    current = settings.load("r", machine, shipped=shipped.DIR)
+    assert current.value("queue.order") == ["r#epic-50", "r#100", "r#epic-100", "r#101"]
+    entries, _ = take.named(current, "r", tracker)
+    assert [(entry.kind, entry.task.number if entry.kind == "task" else entry.epic.id) for entry in entries] == [
+        ("epic", "50"), ("task", 100), ("task", 101)]
+
+
+def test_split_rejects_epic_reference_replacing_part_on_final_read(tmp_path, monkeypatch):
+    from vataga.engine import machine_file
+
+    tracker = Tracker()
+    tracker.epic_of = lambda number: "50"
+    tracker.epic = lambda id: SimpleNamespace(id=str(id), state="open") if str(id) == "50" else None
+    tracker.epic_members = lambda id: [tracker.task(number) for number in (9, 100, 101)] if str(id) == "50" else []
+    ctx, engine, _ = real_ctx(tmp_path, tracker, ["r#epic-50"])
+    transaction = machine_file.transaction
+
+    def concurrent(path, digest, build, after=None):
+        result = transaction(path, digest, build, after)
+        engine.write_text('[queue]\ntake = "order"\norder = ["r#epic-50", "r#epic-100", "r#101"]\n')
+        return result
+
+    monkeypatch.setattr(machine_file, "transaction", concurrent)
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert result.data["tasks"] == [100, 101]
+    assert not tracker.closed
+
+
+def test_split_rejects_earlier_epic_shadowing_part_reference(tmp_path):
+    tracker = Tracker()
+    tracker.epic_of = lambda number: "50"
+    tracker.epic = lambda id: SimpleNamespace(id=str(id), state="open") if str(id) == "50" else None
+    tracker.epic_members = lambda id: [tracker.task(number) for number in (9, 100, 101)] if str(id) == "50" else []
+    ctx, _, _ = real_ctx(tmp_path, tracker, ["r#epic-100", "r#epic-50", "r#101"])
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert not tracker.closed
