@@ -594,6 +594,34 @@ def test_status_split_rejects_queue_authority_change(tmp_path, monkeypatch):
     assert not tracker.closed
 
 
+@pytest.mark.parametrize("mode", ["status", "order"])
+def test_split_rejects_change_between_hub_urls(tmp_path, monkeypatch, mode):
+    from vataga import shipped
+    from vataga.engine import machine_file, settings
+
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, [], mode)
+    engine.write_text('[hub]\nurl = "https://first.example"\n')
+    (tmp_path / "fleet.toml").write_text(
+        f'[queue]\ntake = "{mode}"\norder = ["r#9", "r#100", "r#101"]\n')
+    ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
+    read = machine_file.read
+    calls = 0
+
+    def changed(path):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            engine.write_text('[hub]\nurl = "https://second.example"\n')
+        return read(path)
+
+    monkeypatch.setattr(machine_file, "read", changed)
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert result.data["tasks"] == [100, 101]
+    assert not tracker.closed
+
+
 def test_order_split_rejects_anchor_closed_during_final_selection(tmp_path, monkeypatch):
     from vataga.engine import machine_file
 

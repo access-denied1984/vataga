@@ -303,7 +303,7 @@ def admit_split(loaded, repository, source, parts, tracker):
         final = snapshot(machine_file.read(path)[0])
         if mode(final, repository) != initial_mode:
             raise AdmissionError("queue mode changed during split admission")
-        if bool(final.value("hub.url")) != bool(current.value("hub.url")):
+        if final.value("hub.url") != current.value("hub.url"):
             raise AdmissionError("queue authority changed during split admission")
         if initial_mode == STATUS:
             if not admitted(tracker.queue()):
