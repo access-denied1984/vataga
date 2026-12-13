@@ -1670,7 +1670,7 @@ def task_rows(loaded, engines, state, facts):
     fleet lease holds the reference on (`fleet.store.leases`, one snapshot), "" when nothing is leased to it."""
     found, epics = {}, {}
     stored = store.load(state)
-    leases = fleet_.store.leases(state)
+    leases = fleet_.store.leases(state if state is not None else state_root())
     for repository, engine in engines.items():
         epics.update(take.groups(engine.loaded, repository, stored.queues.get(repository)))
         wanted = []
