@@ -193,6 +193,25 @@ From the public listener a `set` of a matching key answers `403`; so does a `res
 holds one on this machine, and an edit of a role instruction. Nothing is written in those cases. Edit the list in
 `engine.toml` from the local listener or by hand.
 
+## `isolation`: the boundary a role runs in
+
+`vataga/engine/isolation.py` builds the command of a role that runs isolated: inside it only the existing paths of
+`isolation.expose` (read-only) and the writable paths of the launch (with a private `/tmp`) exist, the paths of
+`isolation.hide` are masked, and the environment holds only what is kept. Nothing launches roles through it yet. The
+network is not restricted.
+
+| Key | Meaning | Whose |
+|---|---|---|
+| `isolation.adapter` | `none` (shipped), `bwrap` (needs bubblewrap) or `unshare` (util-linux and unprivileged user namespaces) | the machine's |
+| `isolation.require` | `shared` (shipped): a repository whose `repositories.<r>.machines` names more than one machine must be isolated; `all`: every repository | the fleet's |
+| `isolation.expose` | paths visible read-only; `~` and `{uid}` expanded, a missing path is skipped | the machine's |
+| `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion. Every file a `*_file` key of the machine names is masked too | the machine's |
+| `isolation.env` | names of the daemon's variables a role gets, besides the launch's own | the machine's |
+| `isolation.protected_env` | `fnmatch` patterns of names that never get inside, whatever their source | the machine's |
+
+The shipped values are in `defaults.toml`. A file that `/etc` only links to outside the exposed paths (a
+`/etc/resolv.conf` that points into `/run`) is not there inside: add its folder to `isolation.expose`.
+
 ## `setup`: a command run in the new worktree
 
 `repositories.<r>.setup` (machine layer; shipped `""`, also a key of `repository_defaults`) is a shell command the step

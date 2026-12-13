@@ -285,6 +285,14 @@ NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
 
 SPEC = Table({
     "machine": Table({"name": Leaf("str", empty=True, own=True, pattern=NAME_PATTERN)}),
+    "isolation": Table({
+        "adapter": Leaf("str", machine=True, own=True, enum=("none", "bwrap", "unshare"), description="The boundary a role runs in: `none`, or an adapter of the registry (vataga/engine/isolation.py)."),
+        "require": Leaf("str", enum=("shared", "all"), description="Which repositories must run inside a boundary: `shared` (more than one machine may run them) or `all`."),
+        "hide": Leaf("list", machine=True, own=True, empty=True, description="Paths masked inside the boundary; `~` and `{uid}` are expanded."),
+        "expose": Leaf("list", machine=True, own=True, empty=True, description="Paths of the host visible read-only inside the boundary; `~` and `{uid}` are expanded."),
+        "env": Leaf("list", machine=True, own=True, empty=True, description="The variables of the daemon's environment a role inside the boundary gets."),
+        "protected_env": Leaf("list", machine=True, own=True, empty=True, description="fnmatch patterns of variable names that never get inside the boundary."),
+    }),
     "hub": Table({
         "url": Leaf("str", machine=True, empty=True, own=True),
         "port": Leaf("int", minimum=0, maximum=65535, own=True),
