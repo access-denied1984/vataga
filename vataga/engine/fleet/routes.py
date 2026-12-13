@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from .. import api, settings
-from . import channel, clock, store
+from . import channel, claims, clock, store
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -64,7 +64,13 @@ def hashed(token):
 
 
 def poll(server, query, headers, body):
-    """`POST /api/hub/poll` (C5): record the runner's snapshot and results, answer with its commands; held while there are none."""
+    """`POST /api/hub/poll` (C5): record the runner's snapshot, claims and results, answer with its commands; held while
+    there are none. One poll of a machine is handled at a time, so an older one cannot write after a newer one."""
+    with claims.poll_lock(server.state, headers[":machine"]):
+        return handle_poll(server, headers, body)
+
+
+def handle_poll(server, headers, body):
     given = asked(body)
     name = headers[":machine"]
     if given is None or given.get("machine", name) != name:
@@ -77,10 +83,21 @@ def poll(server, query, headers, body):
         return 400, {"error": "slots_free and slots_total are integers"}
     if sent is not None and held is not None and tuple(sent) > held[0]:
         return 409, {"term": list(held[0]), "hub_url": held[1]}
-    now = moment(server)
-    row = channel.heartbeat(server.state, name, headers[":machine_sha256"], given, now)
-    if row is None:
+    try:
+        report = claims.parse(given)
+    except claims.InvalidClaims as error:
+        return 400, {"error": f"invalid claim fields: {error}"}
+    now, sha = moment(server), headers[":machine_sha256"]
+    with claims.admission(server.state):
+        row = channel.heartbeat(server.state, name, sha, given, now)
+        if row is None:
+            return 401, {"error": "refused"}
+        registered = claims.register(server.state, name, sha, report)
+    if registered == "revoked":
         return 401, {"error": "refused"}
+    # A batch that is not ingested gets no acknowledgement, so the runner sends it again.
+    if registered == "stale" or isinstance(report, claims.Legacy) and claims.current_epoch(server.state, name) is not None:
+        given = {**given, "journal": None}
     channel.record(server.state, server.loaded, row, given.get("results"))
     until = clock.elapsed() + server.loaded.value("hub.poll_wait") if given.get("wait") is True else None
     return 200, channel.answer(server.state, server.loaded, row, given, now, until)
