@@ -15,6 +15,63 @@
         }
       }
     },
+    "isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "none",
+            "bwrap",
+            "unshare"
+          ],
+          "description": "The boundary a role runs in: `none`, or an adapter of the registry (vataga/engine/isolation.py)."
+        },
+        "require": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "shared",
+            "all"
+          ],
+          "description": "Which repositories must run inside a boundary: `shared` (more than one machine may run them) or `all`."
+        },
+        "hide": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Paths masked inside the boundary; `~` and `{uid}` are expanded."
+        },
+        "expose": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Paths of the host visible read-only inside the boundary; `~` and `{uid}` are expanded."
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The variables of the daemon's environment a role inside the boundary gets."
+        },
+        "protected_env": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "fnmatch patterns of variable names that never get inside the boundary."
+        }
+      }
+    },
     "hub": {
       "type": "object",
       "additionalProperties": false,
