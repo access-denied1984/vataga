@@ -202,3 +202,85 @@ def report(loaded, engines, trees):
         known = set(loaded.names("repositories"))
         unresolved += [{"ref": ref, "reason": UNKNOWN} for ref in loaded.value("queue.order") if ref.rpartition("#")[0] not in known]
     return {"take": take, "not_in_order": left, "unresolved": unresolved}
+
+
+class AdmissionError(Exception):
+    """The split cannot be proven to be in the effective queue."""
+
+
+def admit_split(loaded, repository, source, parts, tracker):
+    """Admit split parts under the current settings and verify them before the source closes."""
+    from . import machine_file, settings
+
+    path = loaded.files[settings.MACHINE]
+
+    def snapshot(text):
+        if loaded.machine_file is None:
+            raise AdmissionError("the original machine filename is unavailable")
+        return settings.load(repository, loaded.machine_file, text, shipped=loaded.shipped)
+
+    def eligible(current):
+        entries, _ = named(current, repository, tracker)
+        cards = {str(entry.task.number) if entry.kind == "task" else str(entry.epic.id): entry.kind
+                 for entry in entries}
+        parent = None
+        for reference in current.value("queue.order"):
+            card = card_of(current, repository, reference)
+            if card is None or card[0] not in cards:
+                continue
+            if card[0] == str(source) and cards[card[0]] == "task":
+                return reference
+            if cards[card[0]] == "epic":
+                if parent is None:
+                    parent = tracker.epic_of(source) or ""
+                if str(parent) == card[0] and any(t.number == source for t in tracker.epic_members(parent)):
+                    return reference
+        raise AdmissionError("no open queue anchor contains the source")
+
+    retries = loaded.value("api.edit_retries")
+    for _ in range(retries):
+        text, digest = machine_file.read(path)
+        current = snapshot(text)
+        initial_mode = mode(current, repository)
+        if initial_mode == STATUS:
+            anchor = None
+        elif initial_mode == ORDER:
+            anchor = eligible(current)
+            order = list(current.value("queue.order"))
+            existing = {card[0] for ref in order if (card := card_of(current, repository, ref))}
+            missing = [text_of(current, repository, part) for part in parts if str(part) not in existing]
+            if missing:
+                if current.value("hub.url"):
+                    raise AdmissionError("the hub owns queue.order")
+                index = order.index(anchor) + 1
+                order[index:index] = missing
+                candidate = machine_file.edit(text, {"order": order})
+                proposed = snapshot(candidate)
+                if mode(proposed, repository) != ORDER or eligible(proposed) != anchor:
+                    raise AdmissionError("the candidate order has no eligible anchor")
+                entries, _ = named(proposed, repository, tracker)
+                if not set(parts) <= {e.task.number for e in entries if e.kind == "task"}:
+                    raise AdmissionError("the candidate order does not admit every part")
+                try:
+                    machine_file.transaction(path, digest, lambda _: candidate)
+                except machine_file.Stale:
+                    continue
+        else:
+            raise AdmissionError("unknown queue mode")
+
+        final = snapshot(machine_file.read(path)[0])
+        if mode(final, repository) != initial_mode:
+            raise AdmissionError("queue mode changed during split admission")
+        if initial_mode == STATUS:
+            for part in parts:
+                task = tracker.task(part)
+                if task.state != "open" or task.status != tracker.statuses["queue"]:
+                    raise AdmissionError("the queue status does not admit every part")
+        if initial_mode == ORDER:
+            if bool(final.value("hub.url")) != bool(current.value("hub.url")) or eligible(final) != anchor:
+                raise AdmissionError("queue authority or anchor changed during split admission")
+            entries, _ = named(final, repository, tracker)
+            if not set(parts) <= {e.task.number for e in entries if e.kind == "task"}:
+                raise AdmissionError("the effective order does not admit every part")
+        return
+    raise AdmissionError("the machine file changed during split admission")

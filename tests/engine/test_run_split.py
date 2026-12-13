@@ -51,13 +51,22 @@ class Tracker:
         return True
 
     def task(self, number):
-        return SimpleNamespace(number=number, status=self.status.get(number), state="closed" if number in self.closed else "open")
+        return SimpleNamespace(number=number, status=self.status.get(number), state="closed" if number in self.closed else "open",
+                               title=f"task {number}", labels=(), updated="", open_blockers=len(self.blockers(number)),
+                               blockers_total=len(self.blockers(number)))
 
 
 def ctx_for(tracker, tasks, close_reason="completed"):
     entries = [{"result": "split", "data": {"tasks": tasks}}]
-    loaded = SimpleNamespace(repository_value=lambda repository, name: {"close_reason": close_reason}[name])
-    return SimpleNamespace(tracker=tracker, entries=entries, task=SimpleNamespace(number=9), loaded=loaded, engine=SimpleNamespace(repository="r"))
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from vataga import shipped
+    from vataga.engine import settings
+    directory = TemporaryDirectory()
+    machine = Path(directory.name) / "machine.toml"
+    (machine.parent / "engine.toml").write_text(f'[repositories.r]\nclose_reason = "{close_reason}"\n')
+    loaded = settings.load("r", machine, shipped=shipped.DIR)
+    return SimpleNamespace(tracker=tracker, entries=entries, task=SimpleNamespace(number=9), loaded=loaded, engine=SimpleNamespace(repository="r"), directory=directory)
 
 
 def tasks(*needs):
@@ -176,3 +185,206 @@ def test_a_part_keeps_its_result_as_the_first_body_line():
 def test_task_local_still_splits_from_the_workers_list():
     entries = [{"result": "split", "data": {"tasks": ["a", {"title": "b", "body": "B", "needs": [0]}]}}]
     assert run.split_tasks(entries) == [{"title": "a", "body": "", "needs": []}, {"title": "b", "body": "B", "needs": [0]}]
+
+
+def real_ctx(tmp_path, tracker, order, mode="order"):
+    from vataga import shipped
+    from vataga.engine import settings
+    machine = tmp_path / "machine.toml"
+    machine.write_text("")
+    engine = tmp_path / "engine.toml"
+    engine.write_text(f'[queue]\ntake = "{mode}"\norder = {order!r}\n')
+    ctx = ctx_for(tracker, tasks(None, [0]))
+    ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
+    return ctx, engine, machine
+
+
+def test_order_split_admits_parts_before_closing(tmp_path):
+    from vataga.engine import settings, take
+    from vataga import shipped
+    tracker = Tracker(blocking=[40])
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["other#100", "r#9", "r#101", "r#20"])
+    assert run.run_split(ctx, "split task").result == "ok"
+    current = settings.load("r", machine, shipped=shipped.DIR)
+    assert current.value("queue.order") == ["other#100", "r#9", "r#100", "r#101", "r#20"]
+    entries, _ = take.named(current, "r", tracker)
+    assert [entry.task.number for entry in entries] == [100, 101, 20]
+    assert tracker.blockers(101) == [100]
+    assert tracker.blockers(40) == [100, 101]
+
+
+def test_order_split_without_anchor_stays_open(tmp_path):
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#20"])
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial" and result.data["tasks"] == [100, 101]
+    assert not tracker.closed
+    assert "r#100" not in engine.read_text()
+
+
+def test_split_uses_current_mode_not_context_snapshot(tmp_path):
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"], "status")
+    engine.write_text('[queue]\ntake = "order"\norder = ["r#9"]\n')
+    assert run.run_split(ctx, "split task").result == "ok"
+    assert 'r#100' in engine.read_text()
+
+
+def test_order_retry_after_failed_close_does_not_duplicate_parts(tmp_path):
+    tracker = Tracker(fail=("close", 9))
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"])
+    assert run.run_split(ctx, "split task").result == "partial"
+    assert run.run_split(ctx, "split task").result == "ok"
+    from vataga import shipped
+    from vataga.engine import settings
+    assert settings.load("r", machine, shipped=shipped.DIR).value("queue.order") == ["r#9", "r#100", "r#101"]
+
+
+def test_split_status_mode_keeps_machine_file_unchanged(tmp_path):
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"], "order")
+    engine.write_text('[queue]\ntake = "status"\norder = ["r#9"]\n')
+    before = engine.read_bytes()
+    assert run.run_split(ctx, "split task").result == "ok"
+    assert engine.read_bytes() == before
+
+
+def test_split_retries_fresh_order_when_machine_file_changes(tmp_path, monkeypatch):
+    from vataga.engine import machine_file
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"])
+    transaction = machine_file.transaction
+    def concurrent(path, digest, build, after=None):
+        monkeypatch.setattr(machine_file, "transaction", transaction)
+        engine.write_text('[queue]\ntake = "order"\norder = ["r#20", "r#9"]\n')
+        return transaction(path, digest, build, after)
+    monkeypatch.setattr(machine_file, "transaction", concurrent)
+    assert run.run_split(ctx, "split task").result == "ok"
+    from vataga import shipped
+    from vataga.engine import settings
+    assert settings.load("r", machine, shipped=shipped.DIR).value("queue.order") == ["r#20", "r#9", "r#100", "r#101"]
+
+
+def test_split_does_not_close_if_anchor_disappears_after_write(tmp_path, monkeypatch):
+    from vataga.engine import machine_file
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"])
+    transaction = machine_file.transaction
+    def concurrent(path, digest, build, after=None):
+        result = transaction(path, digest, build, after)
+        engine.write_text('[queue]\ntake = "order"\norder = ["r#100", "r#101"]\n')
+        return result
+    monkeypatch.setattr(machine_file, "transaction", concurrent)
+    assert run.run_split(ctx, "split task").result == "partial"
+    assert not tracker.closed
+
+
+def test_split_respects_project_override_from_config_repo(tmp_path):
+    from vataga import shipped
+    from vataga.engine import settings
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"], "status")
+    repo = tmp_path / "config"
+    (repo / "engine").mkdir(parents=True)
+    (repo / "engine" / "r.toml").write_text('[repositories.r]\nqueue_take = "order"\n')
+    machine.write_text(f'config_repo = "{repo}"\n')
+    ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
+    assert run.run_split(ctx, "split task").result == "ok"
+    assert 'r#100' in engine.read_text()
+
+
+def test_split_uses_direct_open_parent_as_anchor(tmp_path):
+    from vataga import shipped
+    from vataga.engine import settings, take
+    tracker = Tracker()
+    tracker.epic_of = lambda number: "50"
+    tracker.epic = lambda id: SimpleNamespace(id="50", state="open", title="epic", updated="") if str(id) == "50" else None
+    tracker.epic_members = lambda id: [tracker.task(9)]
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#epic-50"])
+    ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
+    assert run.run_split(ctx, "split task").result == "ok"
+    current = settings.load("r", machine, shipped=shipped.DIR)
+    assert current.value("queue.order") == ["r#epic-50", "r#100", "r#101"]
+    entries, unresolved = take.named(current, "r", tracker)
+    assert [entry.kind for entry in entries] == ["epic", "task", "task"]
+    assert not unresolved
+    from vataga.engine import queue_tree
+    tree = queue_tree.build(entries, {"50": tracker.epic_members("50")}, None, 0)
+    for number in queue_tree.blockers_due(tree):
+        tree = queue_tree.with_blockers(tree, number, tracker.blockers(number))
+    assert queue_tree.ordered(tree)[0] == [100, 101]
+    assert queue_tree.free(tree, 100) and not queue_tree.free(tree, 101)
+
+
+def test_split_rejects_parent_that_does_not_directly_contain_source(tmp_path):
+    from vataga import shipped
+    from vataga.engine import settings
+    tracker = Tracker()
+    tracker.epic_of = lambda number: "50"
+    tracker.epic = lambda id: SimpleNamespace(id="50", state="open")
+    tracker.epic_members = lambda id: [tracker.task(8)]
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#epic-50"])
+    ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
+    assert run.run_split(ctx, "split task").result == "partial"
+    assert not tracker.closed
+
+
+def test_runner_refuses_order_write(tmp_path):
+    from vataga import shipped
+    from vataga.engine import settings
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, [], "status")
+    engine.write_text('[hub]\nurl = "https://hub.example"\n')
+    (tmp_path / "fleet.toml").write_text('[queue]\ntake = "order"\norder = ["r#9"]\n')
+    ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
+    before = engine.read_bytes()
+    assert run.run_split(ctx, "split task").result == "partial"
+    assert not tracker.closed and engine.read_bytes() == before
+
+
+def test_admitted_parts_are_in_the_queue_tree_and_hold_dependents(tmp_path):
+    from vataga import shipped
+    from vataga.engine import queue_tree, settings, take
+    tracker = Tracker(blocking=[40])
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9", "r#40"])
+    assert run.run_split(ctx, "split task").result == "ok"
+    loaded = settings.load("r", machine, shipped=shipped.DIR)
+    entries, _ = take.named(loaded, "r", tracker)
+    tree = queue_tree.build(entries, {}, None, 0)
+    for number in queue_tree.blockers_due(tree):
+        tree = queue_tree.with_blockers(tree, number, tracker.blockers(number))
+    assert queue_tree.ordered(tree)[0] == [100, 101, 40]
+    assert queue_tree.free(tree, 100)
+    assert not queue_tree.free(tree, 101)
+    assert not queue_tree.free(tree, 40)
+
+
+def test_split_accepts_an_epic_named_by_its_plain_reference(tmp_path):
+    tracker = Tracker()
+    task = tracker.task
+    tracker.task = lambda number: None if number == 50 else task(number)
+    tracker.epic_of = lambda number: "50"
+    tracker.epic = lambda id: SimpleNamespace(id="50", state="open") if str(id) == "50" else None
+    tracker.epic_members = lambda id: [task(9)]
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#50"])
+    assert run.run_split(ctx, "split task").result == "ok"
+    assert 'r#100' in engine.read_text()
+
+
+def test_status_split_keeps_source_open_if_a_part_leaves_the_queue(tmp_path, monkeypatch):
+    from vataga.engine import machine_file
+    tracker = Tracker()
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"], "status")
+    read = machine_file.read
+    calls = 0
+
+    def changed(path):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            tracker.status[101] = "Backlog"
+        return read(path)
+
+    monkeypatch.setattr(machine_file, "read", changed)
+    assert run.run_split(ctx, "split task").result == "partial"
+    assert not tracker.closed
