@@ -115,11 +115,12 @@ def test_hooks_run_inside_admission_after_a_grant(tmp_path, monkeypatch):
 
     monkeypatch.setattr(admission, "on_grant", [hook])
     lease = admission.grant_if_clear(tmp_path, ONE, "alpha", TERM)
-    assert seen == [(tmp_path, lease, True, False)]
+    assert admission.grant_if_clear(tmp_path, ONE, "alpha", TERM) == lease      # a repeated grant to the holder
+    assert seen == [(tmp_path, lease, True, False), (tmp_path, lease, True, False)]
     claim(tmp_path, reference=TWO)
     admission.grant_if_clear(tmp_path, TWO, "alpha", TERM)
     admission.grant_if_clear(tmp_path, ONE, "gamma", TERM)
-    assert len(seen) == 1       # a Hold calls no hook
+    assert len(seen) == 2       # a Hold calls no hook
 
 
 def register_side(state, barrier, queue):

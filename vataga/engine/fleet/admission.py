@@ -6,6 +6,7 @@ from . import claims, store
 from .ports import Hold
 
 # Called with `(state, lease)` inside admission after each grant, a repeated grant to the holder included.
+# `store.grant` wrote the row before the hooks run: a hook that raises reaches the caller with the lease still granted.
 on_grant: list[Callable[[Path, store.Lease], None]] = []
 
 
