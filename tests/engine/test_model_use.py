@@ -77,3 +77,36 @@ def test_started_fact_reads_the_state_root(tmp_path):
     cel.check(expr, choice_facts.ChoiceScope(loaded))
     assert cel.evaluate(expr, env) is True
     assert choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, NOW), "worker", NOW).call("started", ("alpha", 24)) == 0
+
+
+def test_running_survives_a_corrupt_line(tmp_path):
+    path = put(tmp_path, "one", "1", [start("local:q")])
+    with path.open("a") as file:
+        file.write('not json\n{"action": "note"}\n')
+    assert model_use.running(tmp_path, "local") == 1
+
+
+def test_running_keeps_a_start_whose_result_is_torn(tmp_path):
+    path = put(tmp_path, "one", "1", [start("local:q")])
+    with path.open("a") as file:
+        file.write('{"step": "worker", "result": "ok"}')
+    assert model_use.running(tmp_path, "local") == 1
+    with path.open("a") as file:
+        file.write("\n")
+    assert model_use.running(tmp_path, "local") == 0
+
+
+def test_started_counts_past_a_corrupt_line(tmp_path):
+    path = put(tmp_path, "one", "1", [start("local:q")])
+    with path.open("a") as file:
+        file.write('not json\n{"action": "note"}\n')
+    os.utime(path, (NOW.timestamp(),) * 2)
+    assert model_use.started(tmp_path, "local", 24, NOW) == 1
+
+
+def test_entries_keeps_every_complete_object_line(tmp_path):
+    journal = Journal("one", "1", tmp_path)
+    assert model_use.entries(journal) == []
+    journal.path.parent.mkdir(parents=True)
+    journal.path.write_bytes(b'{"a": 1}\n\n[1]\n7\n\xff\xfe\n{"b": "\xd0\n{"c": 3}\n{"d": "\xd0')
+    assert model_use.entries(journal) == [{"a": 1}, {"c": 3}]

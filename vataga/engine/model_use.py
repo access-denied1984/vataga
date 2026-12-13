@@ -3,6 +3,7 @@
 An agent start is `{"started": step, "runs": "agent", "model": "<provider>:<name>", "at": ...}`; its result is a later
 `{"step": step, ...}` of the same journal.
 """
+import json
 from datetime import datetime, timedelta
 
 from . import entries as entries_module
@@ -24,18 +25,27 @@ def started(root, provider, hours, now_):
                 continue
         except FileNotFoundError:
             continue
-        for entry in _read(journal):
+        for entry in entries(journal):
             if "started" in entry and _of(entry, provider) and datetime.fromisoformat(entry["at"]) >= since:
                 count += 1
     return count
 
 
-def _read(journal):
-    """The entries of a journal; one unreadable journal counts as empty, it must not fail a choice."""
+def entries(journal: Journal) -> list[dict]:
+    """Every complete line of a journal that is a JSON object; a bad or unfinished line must not hide the others from a count."""
     try:
-        return journal.read()
-    except ValueError:
+        data = journal.path.read_bytes()
+    except FileNotFoundError:
         return []
+    found = []
+    for line in data.split(b"\n")[:-1]:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            found.append(entry)
+    return found
 
 
 def running(root, provider):
@@ -43,7 +53,7 @@ def running(root, provider):
     count = 0
     for repository, name in Journal.all(root):
         open_ = {}
-        for entry in _read(Journal(repository, name, root)):
+        for entry in entries(Journal(repository, name, root)):
             token = entries_module.token_of(entry)
             if "started" in entry:
                 if entry.get("runs") == "agent":
