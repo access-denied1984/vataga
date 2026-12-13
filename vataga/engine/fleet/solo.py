@@ -6,7 +6,7 @@ class Solo:
     def __init__(self, loaded, state, machine_file):
         pass
 
-    def place(self, daemon, reference, begun): return Here()
+    def place(self, daemon, reference, begun, local_slots): return Here()
     def send(self, daemon, reference, placement): raise AssertionError('solo cannot send tasks')
     def here(self, reference): return True
     def discovers(self, repository): return True
