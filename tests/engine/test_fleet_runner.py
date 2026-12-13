@@ -516,3 +516,45 @@ def test_exchange_sends_journal_and_persists_ack(world, hub, monkeypatch):
     assert json.loads((world.machine.state / 'fleet/offsets.json').read_text()) == {f'{REPOSITORY}#0': journal.path.stat().st_size}
     fleet.exchange()
     assert hub.polls[-1][1]['journal'] == []
+
+
+def test_poll_reports_complete_offsets_for_local_begun_journals(world, hub):
+    daemon = world.daemon()
+    open_data = '{"workflow":"task"}\n{"step":"worker","text":"привет"}\n'.encode()
+    path = Journal(REPOSITORY, 1, world.machine.state).path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(open_data + b'{"partial":"\xd0')
+    terminal = Journal(REPOSITORY, 2, world.machine.state)
+    for entry in ({"step": "merge", "result": "ok"}, {"ended": "done"}, {"step": "cleanup", "result": "ok"}):
+        terminal.append(entry)
+    Journal(REPOSITORY, 0, world.machine.state).append({"step": "worker"})
+    Journal(REPOSITORY, "invalid", world.machine.state).append({"step": "worker"})
+    daemon.fleet.publish(daemon)
+    daemon.fleet.exchange()
+    assert hub.polls[-1][1]["begun_offsets"] == {f"{REPOSITORY}#1": len(open_data)}
+
+
+def test_poll_sequence_persists_across_restart_and_failed_send(world, hub):
+    daemon = world.daemon()
+    daemon.fleet.publish(daemon)
+    hub.status = 500
+    with pytest.raises(Exception):
+        daemon.fleet.exchange()
+    hub.status = 200
+    daemon.fleet.exchange()
+    restarted = world.daemon()
+    restarted.fleet.publish(restarted)
+    restarted.fleet.exchange()
+    assert [body["poll_seq"] for _, body in hub.polls] == [1, 2, 3]
+
+
+def test_leased_journal_with_torn_utf8_tail_is_reported(world, hub):
+    daemon = world.daemon()
+    reference = lease(world, daemon)
+    path = Journal(REPOSITORY, 1, world.machine.state).path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"step":"worker"}\n{"text":"\xd0')
+    daemon.fleet.publish(daemon)
+    daemon.fleet.exchange()
+    assert hub.polls[-1][1]["begun_offsets"] == {reference: 18}
+    assert hub.polls[-1][1]["begun"] == [reference]
