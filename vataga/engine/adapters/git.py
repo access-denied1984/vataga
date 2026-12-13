@@ -13,9 +13,12 @@ from pathlib import Path
 
 from ...adapters.github.git_tools import git as run_git, slug
 from .. import targets
-from ..ports import LockTimeout, MergePlan, PushRefused, RemoteMoved
+from ..ports import LockTimeout, MergePlan, PushRefused, PushUnknown, RemoteMoved
 
 IDENTITY = ("-c", "user.name=vataga", "-c", "user.email=vataga@localhost")   # only when git has none
+# what `git push` writes to stderr when the server took nothing; a failure with none of these may have written
+REJECTIONS = ("! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(stale info)", "(fetch first)",
+              "protected branch", "GH006", "hook declined")
 
 
 def connect(settings, repository, host=None):
@@ -42,6 +45,14 @@ def status_outside(folder, keep):
             entries.pop(0)
         paths.append(entry[3:])
     return [path for path in paths if path != keep.rstrip("/") and not path.startswith(keep.rstrip("/") + "/")]
+
+
+def rejection(name, error):
+    """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise."""
+    text = (error.stderr or "").strip()
+    if not any(line in text for line in REJECTIONS):
+        raise PushUnknown(f"{name}: the push failed, the remote may or may not hold it: {text[-200:]}") from error
+    return text
 
 
 class GitAdapter:
@@ -258,7 +269,7 @@ class GitAdapter:
         try:     # no force of any kind: git itself refuses a push that is not a fast-forward
             run_git(folder, "push", self.remote, f"HEAD:refs/heads/{branch}")
         except subprocess.CalledProcessError as error:
-            raise RemoteMoved(f"{branch}: the push was refused: {(error.stderr or '').strip()[-200:]}") from error
+            raise RemoteMoved(f"{branch}: the push was refused: {rejection(branch, error)[-200:]}") from error
         return True
 
     # ---- delivery into a target branch: every write to a target runs under the integration lock
@@ -415,7 +426,7 @@ class GitAdapter:
         try:
             run_git(self.repo, "push", f"--force-with-lease=refs/heads/{name}:{expected or ''}", self.remote, f"{source}:refs/heads/{name}")
         except subprocess.CalledProcessError as error:
-            text = (error.stderr or "").strip()
+            text = rejection(name, error)
             if "protected branch" in text or "GH006" in text or "hook declined" in text:
                 raise PushRefused(f"{name}: the remote refuses direct pushes: {text[-200:]}") from error
             raise RemoteMoved(f"{name}: the push was refused: {text[-200:]}") from error

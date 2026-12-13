@@ -17,7 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ContextManager, Literal
 
-from . import store
+from .. import refs
+from ..journal import Journal
+from . import begun, replica, store
 
 NAME = "claims.json"
 VERSION = 1
@@ -48,6 +50,17 @@ class Recorded:
     begun: tuple[tuple[str, int], ...]
     legacy: frozenset[str]
     token_sha256: str
+
+
+@dataclass(frozen=True)
+class ClaimSnapshot:
+    """A machine's claims as `channel.claims` reads them (C5): `proven` and `unverified` split the references of `begun`."""
+    epoch: str | None
+    seq: int
+    begun: tuple[tuple[str, int], ...]
+    proven: frozenset[str]
+    unverified: frozenset[str]
+    legacy: frozenset[str]
 
 
 class InvalidClaims(ValueError):
@@ -260,3 +273,25 @@ def release(state, reference: str, key: str) -> None:
         if changed:
             data["retired_records"] = [row for row in data["retired_records"] if row["begun"] or row["legacy"]]
             save(state, data)
+
+
+# proof against the replica
+
+def begun_state(daemon, state, machine: str, reference: str,
+                offset: int) -> Literal["begun", "terminal", "incomplete", "invalid"]:
+    """What the replica of `machine` shows of the claim that `reference` had begun at `offset`."""
+    repository = reference.rpartition("#")[0]
+    engine = daemon.engine(repository) if repository in daemon.served() else None
+    if engine is None:
+        return "invalid"
+    try:
+        ref = refs.parse(engine.loaded, reference)
+    except ValueError:
+        return "invalid"
+    try:
+        data = Journal(repository, ref.name(), replica.root_of(state, machine)).path.read_bytes()
+        if offset <= 0 or data[offset - 1:offset] != b"\n":
+            return "incomplete"
+        return "terminal" if begun.begun_end(engine, ref, data) is None else "begun"
+    except (ValueError, OSError, UnicodeError, TypeError):     # TypeError: an entry's value of a wrong type
+        return "incomplete"

@@ -11,7 +11,7 @@ import pytest
 from tests.engine.test_daemon import Held, Machine
 from vataga.engine import daemon as daemon_
 from vataga.engine.agent import RUNNING
-from vataga.engine.fleet import clock, keys, runner as runner_
+from vataga.engine.fleet import begun, clock, keys, runner as runner_
 from vataga.engine.fleet.ports import Here, Hold
 from vataga.engine.journal import Journal
 
@@ -533,6 +533,14 @@ def test_poll_reports_complete_offsets_for_local_begun_journals(world, hub):
     daemon.fleet.publish(daemon)
     daemon.fleet.exchange()
     assert hub.polls[-1][1]["begun_offsets"] == {f"{REPOSITORY}#1": len(open_data)}
+
+
+def test_runner_offsets_are_the_local_begun_ones(world):
+    daemon = world.daemon()
+    journal = Journal(REPOSITORY, 1, world.machine.state)
+    journal.append({"step": "worker"})
+    expected = {f"{REPOSITORY}#1": journal.path.stat().st_size}
+    assert begun.local_begun(daemon, world.machine.state) == daemon.fleet.begun_offsets(daemon) == expected
 
 
 def test_poll_sequence_persists_across_restart_and_failed_send(world, hub):
