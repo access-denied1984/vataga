@@ -6,9 +6,11 @@ The poll thread only talks to the hub and hands each answer over through a queue
 import json
 import os
 import queue
+import re
 import threading
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,6 +23,7 @@ from .ports import Here, Hold
 STATE_FILE = "runner.json"
 REVOKED = "this hub refused the machine"
 UNKNOWN = "unknown command"
+EPOCH = re.compile("[0-9a-f]{32}")
 
 
 class Revoked(Exception):
@@ -105,6 +108,12 @@ class Runner:
         self.keys_sha = saved.get("keys_sha")
         self.poll_seq = saved.get("poll_seq", 0)
         self.state_lock = threading.RLock()
+        epoch = saved.get("runner_epoch")   # names this runner state: `poll_seq` counts within it
+        if isinstance(epoch, str) and EPOCH.fullmatch(epoch):
+            self.epoch = epoch
+        else:
+            self.epoch = uuid.uuid4().hex
+            self.save()
         self.sent = None                    # elapsed() when the last successful poll was sent; None: no poll yet since the start
         self.revoked = False
         self.noticed = False
@@ -162,7 +171,8 @@ class Runner:
             root = store.folder(self.state)
             root.mkdir(parents=True, exist_ok=True)
             store.write(root, STATE_FILE, {"leases": sorted(self.leases), "term": list(self.term) if self.term else None,
-                                           "keys_sha": self.keys_sha, "poll_seq": self.poll_seq})
+                                           "keys_sha": self.keys_sha, "poll_seq": self.poll_seq,
+                                           "runner_epoch": self.epoch})
 
     def lease(self, reference):
         if reference not in self.leases:
@@ -399,6 +409,7 @@ class Runner:
                 finally:
                     os.close(fd)
             body["poll_seq"] = self.poll_seq
+            body["runner_epoch"] = self.epoch
         began = clock.elapsed()
         request = urllib.request.Request(loaded.value("hub.url").rstrip("/") + "/api/hub/poll", data=json.dumps(body).encode("utf-8"),
                                          method="POST", headers={"Authorization": f"Machine {token}", "Content-Type": "application/json"})
