@@ -657,6 +657,30 @@ def test_corrupt_epoch_is_replaced_and_the_rest_kept(world, corrupt):
                                    "term": [3, "alpha"], "keys_sha": "abc"}
 
 
+def test_new_epoch_drops_the_stale_replica_state(world):
+    folder = world.machine.state / "fleet"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "runner.json").write_text(json.dumps({"runner_epoch": "g" * 32}))   # invalid: replaced by a new epoch
+    (folder / "offsets.json").write_text(json.dumps({f"{REPOSITORY}#1": 16}))
+    (folder / "replica-cursor.json").write_text(json.dumps(f"{REPOSITORY}#1"))
+    fleet = world.daemon().fleet
+    assert re.fullmatch(r"[0-9a-f]{32}", fleet.epoch) and fleet.epoch != "g" * 32
+    assert not (folder / "offsets.json").exists() and not (folder / "replica-cursor.json").exists()
+
+
+def test_kept_epoch_keeps_the_replica_state(world):
+    folder = world.machine.state / "fleet"
+    folder.mkdir(parents=True, exist_ok=True)
+    epoch = "c" * 32
+    (folder / "runner.json").write_text(json.dumps({"runner_epoch": epoch}))
+    (folder / "offsets.json").write_text(json.dumps({f"{REPOSITORY}#1": 16}))
+    (folder / "replica-cursor.json").write_text(json.dumps(f"{REPOSITORY}#1"))
+    fleet = world.daemon().fleet
+    assert fleet.epoch == epoch
+    assert json.loads((folder / "offsets.json").read_text()) == {f"{REPOSITORY}#1": 16}
+    assert json.loads((folder / "replica-cursor.json").read_text()) == f"{REPOSITORY}#1"
+
+
 def test_poll_body_carries_the_epoch(world, hub):
     daemon = world.daemon()
     daemon.fleet.publish(daemon)

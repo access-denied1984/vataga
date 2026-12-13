@@ -385,6 +385,20 @@ def test_old_epoch_poll_cannot_write_after_new_epoch(server, monkeypatch):
     assert claims.holders(server.state, TWO) == {"beta": 1} and claims.holders(server.state, ONE) == {}
 
 
+def test_new_epoch_moves_the_replica_aside(server):
+    token = joined(server)
+    assert send(server, token, sequenced(A, 1, {ONE: 1}, '{"a":1}\n'))[0] == 200
+    assert replicated(server) == b'{"a":1}\n'
+    status, body = send(server, token, sequenced(B, 1, {TWO: 1}, '{"b":1}\n'))
+    assert status == 200 and body["acks"]["journal"] == {ONE: 8}
+    assert replicated(server) == b'{"b":1}\n'          # the fresh replica starts at 0
+    moved = list((server.state / "fleet" / "replica-aside").iterdir())
+    assert len(moved) == 1 and moved[0].name.startswith("beta-") and moved[0].name.endswith("-new-epoch")
+    assert (moved[0] / "journal" / "owner" / "app" / "1.jsonl").read_bytes() == b'{"a":1}\n'
+    assert send(server, token, sequenced(B, 2, {ONE: 1}, '{"c":1}\n', 8))[0] == 200
+    assert replicated(server) == b'{"b":1}\n{"c":1}\n'   # the new replica continues as ordinary
+
+
 def test_revoked_during_pause(server, monkeypatch):
     old = joined(server, token="old")
     pause, register = Pause(), claims.register

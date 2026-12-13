@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from .. import api, settings
-from . import channel, claims, clock, store
+from . import channel, claims, clock, replica, store
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -95,6 +95,8 @@ def handle_poll(server, headers, body):
         registered = claims.register(server.state, name, sha, report)
     if registered == "revoked":
         return 401, {"error": "refused"}
+    if registered == "new epoch":
+        replica.set_aside(server.state, name, "new-epoch")   # F12: the runner's state was lost; its next batch starts a fresh replica at 0
     # A batch that is not ingested gets no acknowledgement, so the runner sends it again.
     if registered == "stale" or isinstance(report, claims.Legacy) and claims.current_epoch(server.state, name) is not None:
         given = {**given, "journal": None}

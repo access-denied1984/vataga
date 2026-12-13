@@ -1,10 +1,13 @@
 """Transfer complete journal lines using byte offsets and fair rotation."""
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ..journal import Journal
 from . import store
+
+ASIDE = 'replica-aside'      # <state>/fleet/replica-aside: folders and files moved aside (T6); never read back
 
 
 def root_of(state, machine):
@@ -15,6 +18,38 @@ def roots(state):
     base = Path(state) / 'fleet' / 'replica'
     machines = sorted(path for path in base.iterdir() if path.is_dir()) if base.is_dir() else []
     return [('', Path(state)), *((path.name, path) for path in machines)]
+
+
+def _aside_name(machine, reason, suffix):
+    """`<machine>-<UTC stamp>-<reason>`: a fresh, file-name-safe name (the reason is lowercased, other characters become dashes)."""
+    safe = re.sub(r'[^a-z0-9]+', '-', str(reason).lower()).strip('-') or 'aside'
+    return f"{machine}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}-{safe}{suffix}"
+
+
+def _move_aside(folder, machine, source, reason):
+    """Move `source` (a replica folder or one replica file) under `<folder>/replica-aside/` under a fresh name;
+    None when `source` is gone. The caller holds the store lock; a name is never reused, so nothing is overwritten."""
+    if not source.exists():
+        return None
+    base = folder / ASIDE
+    base.mkdir(parents=True, exist_ok=True)
+    name = _aside_name(machine, reason, source.suffix)
+    target = base / name
+    step = 1
+    while target.exists():
+        target = base / f'{name}-{step}'
+        step += 1
+    source.rename(target)
+    return target
+
+
+def set_aside(state, machine, reason: str) -> Path | None:
+    """Move `replica/<machine>` to `<state>/fleet/replica-aside/<machine>-<UTC stamp>-<reason>` (T6): a runner whose
+    state was lost starts a fresh replica. None when the machine name is invalid or there is nothing to move."""
+    if not isinstance(machine, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,31}', machine):
+        return None
+    with store.locked(state) as folder:
+        return _move_aside(folder, machine, folder / 'replica' / machine, reason)
 
 
 def pending(state, acked: dict, limit: int) -> list[dict]:
@@ -36,7 +71,9 @@ def pending(state, acked: dict, limit: int) -> list[dict]:
             path = Journal(repository, name, state).path
             try:
                 with path.open('rb') as file:
-                    file.seek(offset)
+                    file.seek(0, os.SEEK_END)
+                    reset = offset > file.tell()   # the journal shrank below its acknowledged offset: resend from 0 (T6)
+                    file.seek(0 if reset else offset)
                     lines = []
                     while line := file.readline():
                         if not line.endswith(b'\n'):
@@ -51,7 +88,10 @@ def pending(state, acked: dict, limit: int) -> list[dict]:
             except FileNotFoundError:
                 continue
             if lines:
-                batch.append({'repository': repository, 'name': name, 'offset': offset, 'lines': lines})
+                item = {'repository': repository, 'name': name, 'offset': 0 if reset else offset, 'lines': lines}
+                if reset:
+                    item['reset'] = True
+                batch.append(item)
                 last = reference
             if full or used >= limit:
                 break
@@ -61,11 +101,12 @@ def pending(state, acked: dict, limit: int) -> list[dict]:
 
 
 def append(state, machine: str, batch: list[dict]) -> dict[str, int]:
-    """Append only at the replica's current size; report that size even on mismatch."""
+    """Append only at the replica's current size; report that size even on mismatch. An item with `"reset": true`
+    moves its replica file aside first and appends from 0 (T6)."""
     if not isinstance(machine, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,31}', machine):
         return {}
     acks = {}
-    with store.locked(state):
+    with store.locked(state) as folder:
         for item in batch if isinstance(batch, list) else []:
             if not isinstance(item, dict):
                 continue
@@ -76,7 +117,10 @@ def append(state, machine: str, batch: list[dict]) -> dict[str, int]:
                 not isinstance(offset, int) or isinstance(offset, bool) or offset < 0 or
                 not isinstance(lines, list) or any(not isinstance(line, str) or not line.endswith('\n') or '\n' in line[:-1] for line in lines)):
                 continue
+            reset = item.get('reset') is True
             path = Journal(repository, name, root_of(state, machine)).path
+            if reset:
+                _move_aside(folder, machine, path, f'reset-{repository}-{name}')
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open('a+b') as file:
                 size = file.tell()
