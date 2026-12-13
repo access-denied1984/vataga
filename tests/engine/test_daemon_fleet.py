@@ -11,9 +11,11 @@ class FakeFleet:
     def __init__(self, placement=None, remote=False, discovery=True, notify=True, root=None):
         self.placement, self.remote, self.discovery, self.notify, self.root = placement, remote, discovery, notify, root
         self.sent, self.calls, self.away = [], [], set()
+        self.slots = []
 
-    def place(self, daemon, reference, begun):
+    def place(self, daemon, reference, begun, local_slots):
         self.calls.append(('place', reference, begun))
+        self.slots.append((reference, local_slots))
         return self.placement
 
     def send(self, daemon, reference, placement): self.sent.append((reference, placement))
@@ -29,6 +31,19 @@ class FakeFleet:
 def test_solo_is_default(machine):
     from vataga.engine.fleet.solo import Solo
     assert isinstance(machine.daemon().fleet, Solo)
+
+
+def test_place_is_told_the_local_slots_left_in_the_pass(machine):
+    from vataga.engine.fleet.ports import Here
+    fleet = FakeFleet(Here())
+    found = machine.daemon(fleet=fleet)
+    assert found.value('queue.parallel') == 1
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found.poll()
+    found.dispatch()
+    assert fleet.slots == [('demo#1', 1), ('demo#2', 0)]
+    assert machine.calls == [1] and 'demo#2' in found.woken
 
 
 def test_elsewhere_sends_and_takes_no_slot(machine):

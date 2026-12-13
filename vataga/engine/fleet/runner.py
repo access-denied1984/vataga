@@ -136,7 +136,7 @@ class Runner:
     def root_of(self, reference): return None
     def send(self, daemon, reference, placement): raise AssertionError("a runner does not send tasks")
 
-    def place(self, daemon, reference, begun):
+    def place(self, daemon, reference, begun, local_slots):
         if reference not in self.leases:
             return Hold("no lease")
         if reference in self.releasing:
