@@ -149,7 +149,8 @@ def workflow_of(engine, ref):
 
 def flow_of(engine, ref, entries, journal=None):
     """The `Flow` that decides the round of `entries`: an injected one as `workflow_of`; a scheme flow on the scheme the round's pin holds,
-    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one notice."""
+    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one notice
+    (none in a `ReadOnly` replica journal: the notice is its machine's to write)."""
     flow = workflow_of(engine, ref)
     if not isinstance(flow, SchemeFlow) or engine.workflow is not None:
         return flow
