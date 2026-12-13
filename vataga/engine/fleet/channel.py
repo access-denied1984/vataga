@@ -2,6 +2,7 @@
 import threading
 
 from .. import settings
+from . import claims as claim_store
 from . import clock, keys, replica, store
 
 NOTIFY: dict[str, threading.Event] = {}     # a machine's poll waits on its event; `store.enqueue` sets it
@@ -45,6 +46,17 @@ def heartbeat(state, name: str, token_sha256: str, body: dict, now) -> store.Mac
     if isinstance(listed, list):
         store.renew(state, name, [one for one in listed if isinstance(one, str)], at)
     return row
+
+
+def claims(daemon, state, machine: str) -> claim_store.ClaimSnapshot | None:
+    """The recorded claims of `machine`, each begun one proven against its replica or not; None without a record."""
+    found = claim_store.recorded(state, machine)
+    if found is None:
+        return None
+    proven = frozenset(reference for reference, offset in found.begun
+                       if claim_store.begun_state(daemon, state, machine, reference, offset) == "begun")
+    return claim_store.ClaimSnapshot(found.epoch, found.seq, found.begun, proven,
+                                     frozenset(reference for reference, _ in found.begun) - proven, found.legacy)
 
 
 def record(state, loaded, machine, results):
