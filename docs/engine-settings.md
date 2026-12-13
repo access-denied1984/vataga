@@ -208,9 +208,21 @@ network is not restricted.
 | `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion. Every file a `*_file` key of the machine names is masked too | the machine's |
 | `isolation.env` | names of the daemon's variables a role gets, besides the launch's own | the machine's |
 | `isolation.protected_env` | `fnmatch` patterns of names that never get inside, whatever their source | the machine's |
+| `isolation.timeout` | `30` (shipped): seconds one command that tries the boundary, or reads a credential for that, may take | the machine's |
 
 The shipped values are in `defaults.toml`. A file that `/etc` only links to outside the exposed paths (a
 `/etc/resolv.conf` that points into `/run`) is not there inside: add its folder to `isolation.expose`.
+
+The boundary is used only when no protected credential is reachable inside it. The protected values are what the
+machine's `*_file` keys' files hold, the token of `gh auth token` and the password of `git credential fill` for each
+served code host, read outside; a value shorter than 8 characters is ignored. The check refuses, naming the reason,
+when the adapter is `none`, missing or failing; when `git` or `gh` inside answers with a credential (tried once per
+daemon start); when a kept variable holds a value; or when a file of the exposed home paths, the worktree or a run's
+state folder holds one, or cannot be read. Hidden paths are not read. The first scan reads every such file; later ones
+read only the changed files (`<state>/isolation/scan.json`, which holds paths and no value).
+
+`vataga engine isolation probe` tries the boundary on this machine and prints one JSON object (`adapter`, `ok`,
+`reason`, `checks`); it exits 0 only when every check passes.
 
 ## `setup`: a command run in the new worktree
 

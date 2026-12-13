@@ -24,6 +24,7 @@ STATE_FILE = "runner.json"
 REVOKED = "this hub refused the machine"
 UNKNOWN = "unknown command"
 EPOCH = re.compile("[0-9a-f]{32}")
+NO_LEASE = {"id": "", "seq": 0, "term": [0, ""]}       # a lease the hub did not describe
 
 
 class Revoked(Exception):
@@ -50,7 +51,14 @@ def handle_start(daemon, args):
     sent = args.get("term")
     if runner.term is not None and isinstance(sent, list) and len(sent) == 2 and tuple(sent) < runner.term:
         return "refused", {"reason": "the term of the command is older than the hub's"}
-    runner.lease(ref.text())
+    lease = args.get("lease")
+    if lease is not None and not (isinstance(lease, dict) and isinstance(lease.get("id"), str) and type(lease.get("seq")) is int):
+        return "refused", {"reason": "the lease of the command is malformed"}
+    term = list(sent if isinstance(sent, list) and len(sent) == 2 else runner.term or NO_LEASE["term"])
+    if lease is not None:
+        runner.lease(ref.text(), {"id": lease["id"], "seq": lease["seq"], "term": term})
+    elif runner.lease_of(ref.text()) is None:       # a `start` without a lease keeps the one already stored
+        runner.lease(ref.text(), {**NO_LEASE, "term": term})
     daemon.add(ref, "leased")
     daemon.wake(ref.text(), "leased")
     return "ok", {}
@@ -103,7 +111,10 @@ class Runner:
         self.loaded, self.state, self.machine_file = loaded, Path(state), Path(machine_file)
         self.name = settings.machine_name(loaded)
         saved = store.read(store.folder(self.state), STATE_FILE, {})
-        self.leases = set(saved.get("leases") or [])
+        held = saved.get("leases") or {}
+        if isinstance(held, list):                  # an older file kept the references alone
+            held = {reference: dict(NO_LEASE) for reference in held}
+        self.leases = held                          # reference -> {"id", "seq", "term"}
         self.term = tuple(saved["term"]) if saved.get("term") else None
         self.keys_sha = saved.get("keys_sha")
         self.poll_seq = saved.get("poll_seq", 0)
@@ -173,19 +184,24 @@ class Runner:
         with self.state_lock:
             root = store.folder(self.state)
             root.mkdir(parents=True, exist_ok=True)
-            store.write(root, STATE_FILE, {"leases": sorted(self.leases), "term": list(self.term) if self.term else None,
+            store.write(root, STATE_FILE, {"leases": dict(self.leases), "term": list(self.term) if self.term else None,
                                            "keys_sha": self.keys_sha, "poll_seq": self.poll_seq,
                                            "runner_epoch": self.epoch})
 
-    def lease(self, reference):
-        if reference not in self.leases:
-            self.leases.add(reference)
+    def lease(self, reference, row=None):
+        row = dict(row or self.leases.get(reference) or NO_LEASE)
+        if self.leases.get(reference) != row:
+            self.leases[reference] = row
             self.save()
+
+    def lease_of(self, reference):
+        row = self.leases.get(reference)
+        return None if row is None else dict(row)
 
     def forget(self, reference):
         self.releasing.discard(reference)
         if reference in self.leases:
-            self.leases.discard(reference)
+            del self.leases[reference]
             self.save()
 
     # the daemon's side

@@ -71,6 +71,7 @@ from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
 from .rounds import begun, last_ended
 from . import fleet as fleet_
+from .fleet import roots as fleet_roots
 from .fleet.ports import Elsewhere, Hold
 from .fleet.solo import Solo
 from . import works_on
@@ -1604,7 +1605,7 @@ class Row:
     kind: str = "queued"        # now (begun) | queued | done (delivered this week)
     epic: dict | None = None    # the epic of the task (`placed`): {ref, title, done, all, read: True} | {ref, read: False} | None
     position: int | None = None # its place in the epic snapshot's order, from 1
-    machine: str = ""           # the machine the fleet lease holds this task on; "" when unleased
+    machine: str = ""           # the machine the fleet lease holds this task on, else the one whose journal is read; "" when neither
 
 
 def at_text(entries):
@@ -1612,7 +1613,7 @@ def at_text(entries):
     return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M") if stamp else ""
 
 
-def step_of(engine, ref, entries, facts=None):
+def step_of(engine, ref, entries, facts=None, journal=None):
     """What the task's workflow is at, from the facts and the journal (the same replay a step does)."""
     if not entries:
         return "queued"
@@ -1620,7 +1621,7 @@ def step_of(engine, ref, entries, facts=None):
     if inbox.held(asked):
         return f"asks: {asked['asked']}"
     facts = facts or run.read(engine, ref, entries)
-    flow = run.flow_of(engine, ref, entries)
+    flow = run.flow_of(engine, ref, entries, journal)
     if isinstance(flow, run.Outcome):
         return f"waits: {flow.decision.step}"
     decision = flow.decisions(facts, entries)[0]
@@ -1666,11 +1667,16 @@ def work_ended(ref, entries, flow, known, stored):
 def task_rows(loaded, engines, state, facts):
     """A row for each task of `facts` (`{reference: store.Entry}`, the daemon's) and of the journals that is not closed and whose work has not ended
     (`work_ended`), in the owner's order. Nothing is read from the tracker or the code host: a reference with no stored read takes its title from the
-    stored lists (`stored_title`) and has no step; with no title there either it shows `not read yet`. The machine of the row is the one the
-    fleet lease holds the reference on (`fleet.store.leases`, one snapshot), "" when nothing is leased to it."""
+    stored lists (`stored_title`) and has no step; with no title there either it shows `not read yet`. A task is read from one journal of those
+    every machine holds (`fleet.roots.selected`). The machine of the row is the one the fleet lease holds the reference on
+    (`fleet.store.leases`, one snapshot), else the one of that journal; "" for this machine."""
     found, epics = {}, {}
     stored = store.load(state)
     leases = fleet_.store.leases(state if state is not None else state_root())
+    journals = {}       # reference -> its journals, one per machine that holds one
+    for one in fleet_roots.physical(state):
+        journals.setdefault(one.reference, []).append(one)
+    local_name = settings.machine_name(loaded)
     for repository, engine in engines.items():
         epics.update(take.groups(engine.loaded, repository, stored.queues.get(repository)))
         wanted = []
@@ -1681,7 +1687,7 @@ def task_rows(loaded, engines, state, facts):
                 continue
             if ref.repository == repository:
                 wanted.append(ref)
-        for name in (n for r, n in Journal.all(state) if r == repository):
+        for name in (held[0].name for held in journals.values() if held[0].repository == repository):
             try:
                 ref = refs.of_name(loaded, repository, name)
             except ValueError:      # a journal of no workflow of the settings
@@ -1691,7 +1697,11 @@ def task_rows(loaded, engines, state, facts):
         by_order = take.mode(engine.loaded, repository) == take.ORDER
         taken = take.taken_ids(engine.loaded, repository, stored.queues.get(repository)) if by_order else set()
         for ref in wanted:
-            entries = Journal(repository, ref.name(), engine.state).listed()
+            lease = leases.get(ref.text())
+            source = fleet_roots.selected(state, ref.text(), journals.get(ref.text(), []), lease, local_name)
+            journal = fleet_roots.journal_of(source) if source is not None else Journal(repository, ref.name(), engine.state)
+            machine = source.machine if source is not None else ""
+            entries = journal.listed()
             if by_order and not entries and ref.id not in taken and take.from_queue(engine.loaded, repository, ref.workflow):
                 continue            # not picked: it is no task of the queue (a card in the queue status shows as "not in the order")
             entry = facts.get(ref.text())
@@ -1699,19 +1709,20 @@ def task_rows(loaded, engines, state, facts):
             if known is not None and known.closed or work_ended(ref, entries, run.workflow_of(engine, ref), known, stored):
                 continue
             asked = inbox.open_ask(entries)
-            state_name = ("running" if agent_running(engine, entries) else "asks the owner" if inbox.held(asked)
+            # the handles of a replica are of another machine: a step its journal left unfinished counts as running
+            running = bool(handles_of(entries)) if machine else agent_running(engine, entries)
+            state_name = ("running" if running else "asks the owner" if inbox.held(asked)
                           else "waiting" if entries else "queued")
             if known is None:
                 listed = stored_title(ref, stored)
                 title, step, pr = listed or ref.name(), "" if listed else store.NOT_READ, "none"
             else:
                 pull = entry.pr
-                title, step, pr = known.title, step_of(engine, ref, entries, known), pull.url if pull else "none"
-            lease = leases.get(ref.text())
+                title, step, pr = known.title, step_of(engine, ref, entries, known, journal), pull.url if pull else "none"
             found[ref.text()] = (bool(entries), Row(
                 ref.text(), title, step, state_name, at_text(entries),
                 inbox.last_output(engine, entries), pr, ref.workflow, ref.id, api_json.number_of(loaded, ref),
-                "now" if entries else "queued", machine=lease.machine if lease else ""))
+                "now" if entries else "queued", machine=lease.machine if lease else machine))
     order = take.expanded(loaded.value("queue.order"), epics, lambda repository: engines[repository].loaded if repository in engines else None)
     place = rank(order, list(found))
     return [found[r][1] for r in sorted(found, key=lambda r: (not found[r][0], place[r]))]

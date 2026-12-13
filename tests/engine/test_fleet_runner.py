@@ -246,7 +246,7 @@ def test_start_adds_and_wakes(world, hub):
     assert f"{REPOSITORY}#1" in daemon.known and f"{REPOSITORY}#1" in daemon.fleet.leases
     assert sent["wait"] is False
     again = world.daemon()          # the lease survives a restart and comes back without a second start
-    assert again.fleet.leases == {f"{REPOSITORY}#1"}
+    assert set(again.fleet.leases) == {f"{REPOSITORY}#1"}
     again.fleet.start(again)
     assert f"{REPOSITORY}#1" in again.known
 
@@ -273,9 +273,77 @@ def test_start_dispatches_leased_first_step_after_cutoff_clears(world, ticking, 
     assert any(entry.get("started") == "worker" for entry in Journal(REPOSITORY, 1, world.machine.state).read())
 
 
+OLD = {"id": "", "seq": 0, "term": [0, ""]}
+HELD = {"id": "a" * 32, "seq": 7, "term": [3, "alpha"]}
+
+
+def send(daemon, **args):
+    daemon.fleet.results.clear()
+    args = {"reference": f"{REPOSITORY}#1", "term": [3, "alpha"], **args}
+    daemon.fleet.answers.put(("answer", {"commands": [command("start", **args)]}))
+    daemon.tick()
+    return daemon.fleet.results[0]["outcome"]
+
+
+def test_start_keeps_the_lease_id_sequence_and_term(world):
+    world.machine.tracker.add(1)
+    daemon = world.daemon()
+    assert daemon.fleet.lease_of(f"{REPOSITORY}#1") is None
+    assert send(daemon, lease={"id": HELD["id"], "seq": 7}) == "ok"
+    assert daemon.fleet.lease_of(f"{REPOSITORY}#1") == HELD
+    assert saved_runner(world)["leases"] == {f"{REPOSITORY}#1": HELD}
+    assert world.daemon().fleet.lease_of(f"{REPOSITORY}#1") == HELD
+
+
+def test_a_later_start_replaces_the_lease_and_one_without_a_lease_keeps_it(world):
+    world.machine.tracker.add(1)
+    daemon = world.daemon()
+    send(daemon, lease={"id": HELD["id"], "seq": 7})
+    send(daemon, lease={"id": "b" * 32, "seq": 9}, term=[4, "alpha"])
+    newer = {"id": "b" * 32, "seq": 9, "term": [4, "alpha"]}
+    assert saved_runner(world)["leases"] == {f"{REPOSITORY}#1": newer}
+    assert send(daemon, term=[4, "alpha"]) == "ok"
+    assert daemon.fleet.lease_of(f"{REPOSITORY}#1") == newer
+
+
+def test_start_without_a_lease_stores_an_empty_one(world):
+    world.machine.tracker.add(1)
+    daemon = world.daemon()
+    assert send(daemon) == "ok"
+    assert daemon.fleet.lease_of(f"{REPOSITORY}#1") == {"id": "", "seq": 0, "term": [3, "alpha"]}
+
+
+@pytest.mark.parametrize("bad", ["x", {}, {"id": "a"}, {"id": 1, "seq": 1}, {"id": "a", "seq": "1"}, {"id": "a", "seq": True}])
+def test_start_with_a_malformed_lease_is_refused(world, bad):
+    daemon = world.daemon()
+    assert send(daemon, lease=bad) == "refused"
+    assert daemon.fleet.leases == {}
+
+
+def test_start_with_an_older_term_is_refused_and_the_stored_lease_kept(world):
+    world.machine.tracker.add(1)
+    daemon = world.daemon()
+    send(daemon, lease={"id": HELD["id"], "seq": 7})
+    daemon.fleet.term = (3, "alpha")
+    assert send(daemon, lease={"id": "b" * 32, "seq": 9}, term=[2, "alpha"]) == "refused"
+    assert daemon.fleet.lease_of(f"{REPOSITORY}#1") == HELD
+
+
+def test_an_old_list_of_leases_loads_and_forget_drops_the_row(world):
+    folder = world.machine.state / "fleet"
+    folder.mkdir(parents=True, exist_ok=True)
+    references = [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
+    (folder / "runner.json").write_text(json.dumps({"leases": references, "term": [3, "alpha"]}))
+    fleet = world.daemon().fleet
+    assert fleet.leases == {reference: OLD for reference in references}
+    fleet.forget(references[0])
+    assert fleet.lease_of(references[0]) is None
+    assert saved_runner(world)["leases"] == {references[1]: OLD}
+
+
 def test_start_refused_for_a_repository_not_served(world):
     daemon = world.daemon()
-    assert daemon.fleet.leases == set()
+    assert daemon.fleet.leases == {}
     daemon.fleet.answers.put(("answer", {"commands": [command("start", reference="other#1", term=[3, "alpha"])]}))
     daemon.tick()
     assert daemon.fleet.results[0]["outcome"] == "refused" and "other#1" not in daemon.fleet.leases
@@ -653,7 +721,7 @@ def test_corrupt_epoch_is_replaced_and_the_rest_kept(world, corrupt):
                                                     "term": [3, "alpha"], "keys_sha": "abc"}))
     fleet = world.daemon().fleet
     assert re.fullmatch(r"[0-9a-f]{32}", fleet.epoch) and fleet.epoch != corrupt
-    assert saved_runner(world) == {"runner_epoch": fleet.epoch, "poll_seq": 5, "leases": [f"{REPOSITORY}#1"],
+    assert saved_runner(world) == {"runner_epoch": fleet.epoch, "poll_seq": 5, "leases": {f"{REPOSITORY}#1": OLD},
                                    "term": [3, "alpha"], "keys_sha": "abc"}
 
 
