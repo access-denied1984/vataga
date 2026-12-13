@@ -183,7 +183,7 @@ turns the screen into a viewer.
 Machine layer only; a list of patterns of keys that are shown but not written from the **public** listener (the Mini
 App behind the tunnel; the local listener is not affected). A pattern is dot-separated segments, `*` matching one
 whole segment; it matches a key when it matches the key's first segments, so `api` covers every `api.*`. Shipped:
-the listeners and credentials (`api`, `telegram`, `web`, `funnel`, `daemon`, `agents`, `skills`), what runs a
+the listeners and credentials (`api`, `telegram`, `web`, `funnel`, `daemon`, `agents`, `skills`), the boundary a role runs in (`isolation`), what runs a
 repository (`repositories.*.check`, `repositories.*.setup`, `repositories.*.live_check`, the same two of `repository_defaults`, `repositories.*.merge_without_owner`), `providers.*.credits|url|config_dir` and `roles.*.instruction`.
 
 The workflow schemes (`workflows.*` and `repositories.*.workflows.*`: nodes, edges, interrupts) are not in the list: the
@@ -192,6 +192,25 @@ phone edits them, and every write is validated per repository before the file is
 From the public listener a `set` of a matching key answers `403`; so does a `reset` of it, a `reset` of a table that
 holds one on this machine, and an edit of a role instruction. Nothing is written in those cases. Edit the list in
 `engine.toml` from the local listener or by hand.
+
+## `isolation`: the boundary a role runs in
+
+`vataga/engine/isolation.py` builds the command of a role that runs isolated: inside it only the existing paths of
+`isolation.expose` (read-only) and the writable paths of the launch (with a private `/tmp`) exist, the paths of
+`isolation.hide` are masked, and the environment holds only what is kept. Nothing launches roles through it yet. The
+network is not restricted.
+
+| Key | Meaning | Whose |
+|---|---|---|
+| `isolation.adapter` | `none` (shipped), `bwrap` (needs bubblewrap) or `unshare` (util-linux and unprivileged user namespaces) | the machine's |
+| `isolation.require` | `shared` (shipped): a repository whose `repositories.<r>.machines` names more than one machine must be isolated; `all`: every repository | the fleet's |
+| `isolation.expose` | paths visible read-only; `~` and `{uid}` expanded, a missing path is skipped | the machine's |
+| `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion. Every file a `*_file` key of the machine names is masked too | the machine's |
+| `isolation.env` | names of the daemon's variables a role gets, besides the launch's own | the machine's |
+| `isolation.protected_env` | `fnmatch` patterns of names that never get inside, whatever their source | the machine's |
+
+The shipped values are in `defaults.toml`. A file that `/etc` only links to outside the exposed paths (a
+`/etc/resolv.conf` that points into `/run`) is not there inside: add its folder to `isolation.expose`.
 
 ## `setup`: a command run in the new worktree
 
