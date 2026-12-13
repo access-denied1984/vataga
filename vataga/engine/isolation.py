@@ -334,8 +334,9 @@ def _scan(loaded, paths, values) -> list[str]:
                 if holds:
                     found.add(path)
         complete = True
-    finally:        # what was read is kept when the scan is refused; a whole scan forgets what is gone
-        others = {path: entry for path, entry in known.items() if not (complete and any(_under(path, root) for root in roots))}
+    finally:        # what was read is kept when the scan is refused; a whole scan forgets what is gone, under any root
+        others = {path: entry for path, entry in known.items()
+                  if not complete or (os.path.lexists(path) and not any(_under(path, root) for root in roots))}
         processes.write_json(cache, {"salt": salt, "digest": _fingerprint(needles, salt), "files": {**others, **seen}})
     return sorted(found)
 
@@ -371,13 +372,16 @@ def _self_test(loaded, adapter):
 
 
 def _home_paths(loaded):
-    """The parts of the home folder that are exposed."""
-    home = os.path.realpath(os.path.expanduser("~"))
-    for path in map(os.path.realpath, exposed(loaded)):
-        if _under(path, home):
-            yield path
-        elif _under(home, path):
-            yield home
+    """The parts of the home folder that are exposed. A link counts by where it is and by where it leads: the boundary
+    mounts what it leads to."""
+    home = os.path.normpath(os.path.expanduser("~"))
+    real_home = os.path.realpath(home)
+    for path in exposed(loaded):
+        real = os.path.realpath(path)
+        if _under(path, home) or _under(real, real_home):
+            yield real
+        elif _under(home, path) or _under(real_home, real):
+            yield real_home
 
 
 def check(loaded, worktree: str | None = None) -> str | None:
@@ -405,6 +409,8 @@ def check(loaded, worktree: str | None = None) -> str | None:
         found = _scan(loaded, paths, values)
     except IsolationUnavailable as error:
         return str(error)
+    except OSError as error:        # a command that cannot be run, a cache that cannot be written
+        return f"isolation check failed: {error.filename}: {error.strerror}"
     return f"credential value in {found[0]}" if found else None
 
 

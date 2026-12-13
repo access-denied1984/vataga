@@ -256,3 +256,46 @@ def test_probe_command(world, capsys):
     (world / "engine.toml").write_text("")
     assert cli.main(["--config", str(config), "engine", "isolation", "probe"]) == 1
     assert json.loads(capsys.readouterr().out) == {"adapter": "none", "ok": False, "reason": "isolation.adapter is none", "checks": {}}
+
+
+def test_check_scans_an_exposed_home_folder_that_is_a_link(world, adapter):
+    (world / "data").mkdir()
+    (world / "data" / "token").write_text(GH)
+    (world / "home" / "linked").symlink_to(world / "data")          # leads out of the home
+    loaded = load(world, adapter, expose=[*SYSTEM, str(world / "tools"), "~/linked", "~/state"])
+    assert isolation.check(loaded) == f"credential value in {world / 'data' / 'token'}"
+
+
+def test_check_returns_a_reason_when_a_command_cannot_be_run(world, adapter, monkeypatch):
+    real = isolation.credential_values
+
+    def broken(loaded):
+        program(world / "tools", "gh", "")
+        (world / "tools" / "gh").write_text("not a program")        # exec format error
+        return real(loaded)
+
+    monkeypatch.setattr(isolation, "credential_values", broken)
+    reason = isolation.check(load(world, adapter))
+    assert "gh" in reason and "Exec format error" in reason
+
+
+def test_check_returns_a_reason_when_the_cache_cannot_be_written(world, adapter, monkeypatch):
+    def full(path, value):
+        raise OSError(28, "No space left on device", str(path))
+
+    monkeypatch.setattr(processes, "write_json", full)
+    reason = isolation.check(load(world, adapter))
+    assert "scan.json" in reason and "No space left on device" in reason
+
+
+def test_scan_forgets_the_files_of_a_removed_folder(world):
+    gone, work = world / "gone", world / "work"
+    gone.mkdir()
+    (gone / "a").write_text("clean")
+    (work / "b").write_text("clean")
+    loaded = load(world)
+    isolation.scan(loaded, [str(gone)])
+    shutil.rmtree(gone)
+    isolation.scan(loaded, [str(work)])
+    cache = json.loads((world / "home" / "state" / "vataga" / "isolation" / "scan.json").read_text())
+    assert list(cache["files"]) == [str(work / "b")]
