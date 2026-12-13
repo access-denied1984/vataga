@@ -143,7 +143,7 @@ def test_legacy_never_clears_sequenced_begun(tmp_path):
 def test_legacy_only_record(tmp_path):
     join(tmp_path)
     assert register(tmp_path, legacy(ONE)) == "new"
-    assert claims.recorded(tmp_path, "beta") == claims.Recorded(None, None, (), frozenset({ONE}), "sha-1")
+    assert claims.recorded(tmp_path, "beta") == claims.Recorded(None, 0, (), frozenset({ONE}), "sha-1")
     assert register(tmp_path, report()) == "new"
 
 
@@ -207,6 +207,53 @@ def test_bad_file_raises(tmp_path, content):
     with pytest.raises(claims.ClaimStoreError):
         claims.holders(tmp_path, ONE)
     assert stored(tmp_path) == content
+
+
+@pytest.mark.parametrize("field, value", [("seq", None), ("retired", None), ("retired", [1]), ("at", None)])
+def test_record_of_another_shape_raises(tmp_path, field, value):
+    join(tmp_path)
+    register(tmp_path, report())
+    data = json.loads(stored(tmp_path))
+    data["machines"]["beta"][field] = value
+    (tmp_path / "fleet" / "claims.json").write_text(json.dumps(data))
+    with pytest.raises(claims.ClaimStoreError):
+        register(tmp_path, report(seq=2))
+
+
+def test_written_file_has_the_c2_shape(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "now_text", lambda: "2030-01-02T03:04:05+00:00")
+    join(tmp_path)
+    register(tmp_path, report(A, 3))
+    register(tmp_path, report(B, 1))
+    join(tmp_path, sha="sha-2")
+    register(tmp_path, report(C, 2, {TWO: 4}), sha="sha-2")
+    assert json.loads(stored(tmp_path)) == {
+        "version": 1,
+        "machines": {"beta": {"token_sha256": "sha-2", "epoch": C, "retired": [A, B], "seq": 2, "begun": {TWO: 4},
+                              "legacy": [], "at": "2030-01-02T03:04:05+00:00"}},
+        "retired_records": [{"machine": "beta", "token_sha256": "sha-1", "begun": {ONE: 5}, "legacy": []}],
+    }
+
+
+def test_retired_keeps_the_last_16_epochs(tmp_path):
+    join(tmp_path)
+    epochs = [f"{number:032x}" for number in range(19)]
+    for epoch in epochs:
+        register(tmp_path, report(epoch))
+    assert json.loads(stored(tmp_path))["machines"]["beta"]["retired"] == epochs[2:18]
+    assert register(tmp_path, report(epochs[2], 9)) == "stale"
+
+
+def test_legacy_report_after_rejoin_keeps_the_epoch_history(tmp_path):
+    join(tmp_path)
+    register(tmp_path, report(A, 1))
+    register(tmp_path, report(B, 8))
+    join(tmp_path, sha="sha-2")
+    assert register(tmp_path, legacy(TWO), sha="sha-2") == "new"
+    assert register(tmp_path, report(A, 9), sha="sha-2") == "stale"
+    assert register(tmp_path, report(B, 1), sha="sha-2") == "new"
+    assert register(tmp_path, report(C, 1), sha="sha-2") == "new epoch"
+    assert register(tmp_path, report(B, 9), sha="sha-2") == "stale"
 
 
 def test_unreadable_file_raises(tmp_path):
@@ -299,4 +346,4 @@ def test_poll_lock_is_per_machine(tmp_path):
 def test_first_empty_legacy_report_is_recorded(tmp_path):
     join(tmp_path)
     assert register(tmp_path, legacy()) == "new"
-    assert claims.recorded(tmp_path, "beta") == claims.Recorded(None, None, (), frozenset(), "sha-1")
+    assert claims.recorded(tmp_path, "beta") == claims.Recorded(None, 0, (), frozenset(), "sha-1")

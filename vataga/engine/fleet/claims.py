@@ -4,8 +4,8 @@
 atomically while `admission` is held; readers take no lock. A file that cannot be read, or has another version or
 shape, raises `ClaimStoreError`: it is never read as empty.
 
-Its `epochs` list every runner epoch a machine name has reported, in order; all but the last are retired. A record
-made under a token the machine no longer has moves to `retired_records` and keeps holding what it held.
+A record keeps its runner epoch and, in `retired`, the last `RETIRED` epochs before it. A record made under a token
+the machine no longer has moves to `retired_records` and keeps holding what it held; its epochs pass to the new record.
 
 Lock order: the poll lock of one machine, then `admission`, then `store.locked`.
 """
@@ -21,6 +21,7 @@ from . import store
 
 NAME = "claims.json"
 VERSION = 1
+RETIRED = 16                    # retired epochs kept per machine
 SEQUENCED = ("runner_epoch", "poll_seq", "begun_offsets")
 EPOCH = re.compile(r"[0-9a-f]{32}")
 REFERENCE = re.compile(r"\S*#\S*")
@@ -43,7 +44,7 @@ class Legacy:
 @dataclass(frozen=True)
 class Recorded:
     epoch: str | None
-    seq: int | None
+    seq: int                    # 0 until a sequenced report
     begun: tuple[tuple[str, int], ...]
     legacy: frozenset[str]
     token_sha256: str
@@ -120,31 +121,37 @@ def poll_lock(state, machine: str) -> ContextManager[None]:
 
 # the file
 
-def checked_record(row):
-    """The record when it has the shape `load` promises; raises otherwise."""
-    epoch, seq = row["epoch"], row["seq"]
-    good = (type(row["token_sha256"]) is str and (epoch is None or type(epoch) is str) and (seq is None or type(seq) is int)
-            and isinstance(row["begun"], dict) and all(type(at) is int for at in row["begun"].values())
-            and isinstance(row["legacy"], list) and all(type(ref) is str for ref in row["legacy"]))
-    if not good:
+def strings(value):
+    return isinstance(value, list) and all(type(item) is str for item in value)
+
+
+def check_claims(row):
+    """Raise unless `row` has the token and the claims every record has."""
+    if not (type(row["token_sha256"]) is str and isinstance(row["begun"], dict)
+            and all(type(at) is int for at in row["begun"].values()) and strings(row["legacy"])):
         raise ValueError("a record of another shape")
-    return row
+
+
+def check_machine(row):
+    check_claims(row)
+    if not ((row["epoch"] is None or type(row["epoch"]) is str) and type(row["seq"]) is int and strings(row["retired"])
+            and type(row["at"]) is str):
+        raise ValueError("a machine record of another shape")
 
 
 def load(state):
     try:
         data = store.read(store.folder(state), NAME, None)
         if data is None:
-            return {"version": VERSION, "machines": {}, "retired_records": [], "epochs": {}}
+            return {"version": VERSION, "machines": {}, "retired_records": []}
         if data["version"] != VERSION:
             raise ValueError("another version")
         for row in data["machines"].values():
-            checked_record(row)
+            check_machine(row)
         for row in data["retired_records"]:
-            if type(checked_record(row)["name"]) is not str:
-                raise ValueError("a retired record without a name")
-        if not all(isinstance(found, list) for found in data["epochs"].values()):
-            raise ValueError("epochs of another shape")
+            check_claims(row)
+            if type(row["machine"]) is not str:
+                raise ValueError("a retired record without a machine")
         return data
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         raise ClaimStoreError(f"{NAME} cannot be read: {type(error).__name__}") from error
@@ -167,35 +174,44 @@ def register(state, machine: str, token_sha256: str,
             return "revoked"
         data = load(state)
         record = data["machines"].get(machine)
-        rejoined = record is not None and record["token_sha256"] != token_sha256
-        if rejoined:
-            data["retired_records"].append({**data["machines"].pop(machine), "name": machine})
-        fresh = rejoined or record is None
+        fresh = record is None or record["token_sha256"] != token_sha256
         if fresh:
-            record = {"token_sha256": token_sha256, "epoch": None, "seq": None, "begun": {}, "legacy": []}
-        answer, changed = accept(data["epochs"].get(machine, []), record, report)
+            record = new_record(data, machine, token_sha256, record)
+        answer, changed = accept(record, report)
         if changed or fresh:
+            record["at"] = store.now_text()
             data["machines"][machine] = record
-            if isinstance(report, Report) and report.epoch not in data["epochs"].get(machine, []):
-                data["epochs"].setdefault(machine, []).append(report.epoch)
             save(state, data)
         return answer
 
 
-def accept(epochs, record, report):
+def new_record(data, machine, token_sha256, old):
+    """A record under `token_sha256` with no claims. An `old` one, made under another token, moves to
+    `retired_records`; the new record takes over its epochs, so a retired epoch stays retired."""
+    if old is not None:
+        data["retired_records"].append({"machine": machine, **{key: old[key] for key in ("token_sha256", "begun", "legacy")}})
+    epoch, retired = (None, []) if old is None else (old["epoch"], old["retired"])
+    return {"token_sha256": token_sha256, "epoch": epoch, "retired": retired, "seq": 0, "begun": {}, "legacy": []}
+
+
+def accept(record, report):
     """Apply `report` to `record`: the answer, and whether the record changed."""
     if isinstance(report, Legacy):
         legacy = sorted(report.begun)
         changed = record["legacy"] != legacy
         record["legacy"] = legacy
         return "new", changed
-    if report.epoch in epochs[:-1]:
+    if report.epoch in record["retired"]:
         return "stale", False
-    if report.epoch == record["epoch"]:
-        if report.seq <= record["seq"]:
-            return ("replay" if report.seq == record["seq"] else "stale"), False
+    previous = record["epoch"]
+    if report.epoch == previous and report.seq <= record["seq"]:
+        return ("replay" if report.seq == record["seq"] else "stale"), False
+    answer = "new"
+    if previous is not None and report.epoch != previous:
+        record["retired"] = [*record["retired"], previous][-RETIRED:]
+        answer = "new epoch"
     record.update(epoch=report.epoch, seq=report.seq, begun=dict(report.begun), legacy=[])
-    return ("new epoch" if epochs and report.epoch != epochs[-1] else "new"), True
+    return answer, True
 
 
 def recorded(state, machine: str) -> Recorded | None:
@@ -214,7 +230,7 @@ def keyed(data):
     """Every record with its holder key."""
     yield from data["machines"].items()
     for row in data["retired_records"]:
-        yield row["name"] + REVOKED, row
+        yield row["machine"] + REVOKED, row
 
 
 def holders(state, reference: str) -> dict[str, int | None]:
