@@ -199,3 +199,51 @@ def test_poll_appends_journal_and_acknowledges(server):
     status, body = hub(server, '/api/hub/poll', {'machine': 'beta', 'journal': batch}, token)
     assert status == 200 and body['acks']['journal'] == {'owner/app#0': 17}
     assert (server.state / 'fleet/replica/beta/journal/owner/app/0.jsonl').read_bytes() == b'{"asked":"help"}\n'
+
+
+def rejoin(server, token):
+    store.remove_machine(server.state, "beta")
+    return joined(server, token=token)
+
+
+def test_stale_heartbeat_cannot_restore_a_revoked_token(server):
+    joined(server, token="old")
+    stale = store.machines(server.state)["beta"]
+    rejoin(server, "new")
+    fresh = store.machines(server.state)["beta"]
+    lease = store.grant(server.state, "owner/app#1", "beta", (1, "alpha"))
+    now = datetime.now(timezone.utc) + timedelta(seconds=5)
+    body = {"version": "old", "leases": ["owner/app#1"]}
+    assert channel.heartbeat(server.state, "beta", stale.token_sha256, body, now) is None
+    assert store.machines(server.state)["beta"] == fresh
+    assert store.leases(server.state)["owner/app#1"] == lease and "beta" not in channel.SEEN
+    assert hub(server, "/api/hub/poll", {"machine": "beta", **body}, "old") == (401, {"error": "refused"})
+    assert store.machines(server.state)["beta"] == fresh
+
+
+@pytest.mark.parametrize("rejoined", [True, False])
+def test_poll_revoked_after_authentication_records_nothing(server, monkeypatch, rejoined):
+    old = joined(server, token="old")
+    command = store.enqueue(server.state, "beta", "wake", {})
+    found_by_token = store.by_token
+    fresh = {}
+
+    def revoke_meanwhile(state, token):
+        found = found_by_token(state, token)
+        if rejoined:
+            rejoin(server, "new")
+            fresh["command"] = store.enqueue(state, "beta", "wake", {})
+        else:
+            store.remove_machine(state, "beta")
+        fresh["rows"] = store.machines(state)
+        return found
+
+    monkeypatch.setattr(store, "by_token", revoke_meanwhile)
+    batch = [{"repository": "owner/app", "name": "0", "offset": 0, "lines": ["{}\n"]}]
+    results = [{"id": key, "outcome": "ok", "detail": {}} for key in (command.id,)]
+    assert hub(server, "/api/hub/poll", {"machine": "beta", "results": results, "journal": batch}, old) == (401, {"error": "refused"})
+    assert store.machines(server.state) == fresh["rows"]
+    assert store.result_of(server.state, command.id) is None
+    assert not (server.state / "fleet" / "replica").exists()
+    if rejoined:
+        assert [c.id for c in store.pending(server.state, "beta")] == [fresh["command"].id]
