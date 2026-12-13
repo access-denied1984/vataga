@@ -1,0 +1,3 @@
+To https://github.com/access-denied1984/harness-sandbox
+ ! [rejected]        HEAD -> sp-838/push-probe (stale info)
+error: failed to push some refs to 'https://github.com/access-denied1984/harness-sandbox'
