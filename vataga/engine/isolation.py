@@ -384,6 +384,15 @@ def _home_paths(loaded):
             yield real_home
 
 
+def _environments(loaded):
+    """The kept environment of each kind of launch: one without an agent and one for the agent of each provider, expanded
+    as the launch expands it. Kept apart, so that a name two of them set is read in both."""
+    from .agents import agent_env      # the adapters import this module
+    capture = {"PYTHONPATH": os.environ["PYTHONPATH"]} if "PYTHONPATH" in os.environ else {}
+    for launch in [{}, *(agent_env(loaded, f"{provider}:") for provider in loaded.names("providers"))]:
+        yield kept_env(loaded, os.environ, {**launch, **capture})
+
+
 def check(loaded, worktree: str | None = None) -> str | None:
     """None when the boundary may be used for a launch in `worktree`, else the reason."""
     from .adapters import command_check      # it imports what imports this module
@@ -398,16 +407,14 @@ def check(loaded, worktree: str | None = None) -> str | None:
             return next(iter(done.stderr.strip().splitlines()), f"{adapter} exited {done.returncode}")
         _self_test(loaded, adapter)
         values = credential_values(loaded)
-        launch = {name: value for agent in loaded.names("agents") for name, value in loaded.table(f"agents.{agent}.env").items()}
-        if "PYTHONPATH" in os.environ:
-            launch["PYTHONPATH"] = os.environ["PYTHONPATH"]
-        for name, content in kept_env(loaded, os.environ, launch).items():
-            if any(value in content for value in values):
-                return f"credential value in variable {name}"
+        for env in _environments(loaded):
+            for name, content in env.items():
+                if any(value in content for value in values):
+                    return f"credential value in variable {name}"
         # every run's home is under one of the two state folders
         paths = [*_home_paths(loaded), str(processes.STATE), str(command_check.STATE), *([worktree] if worktree else [])]
         found = _scan(loaded, paths, values)
-    except IsolationUnavailable as error:
+    except (IsolationUnavailable, settings.SettingsError) as error:      # the latter: an agent's variable that refers to nothing
         return str(error)
     except OSError as error:        # a command that cannot be run, a cache that cannot be written
         return f"isolation check failed: {error.filename}: {error.strerror}"
@@ -486,7 +493,7 @@ def probe(loaded) -> dict:
     if adapter != "none" and shutil.which(adapter):
         try:
             checks, failure = _probe_inside(loaded)
-        except IsolationUnavailable as error:
+        except (IsolationUnavailable, OSError) as error:
             failure = str(error)
         if checks:
             checks["check"] = reason is None

@@ -166,11 +166,13 @@ def test_check_says_the_first_line_of_a_failing_adapter(world):
 
 @pytest.fixture(params=sorted(isolation.ADAPTERS))
 def adapter(request, world):
-    """An adapter that works on this machine."""
-    reason = isolation.check(load(world, request.param))
-    if reason:
-        pytest.skip(reason)
-    isolation._SELF_TESTED.clear()
+    """An adapter that works on this machine. Only one that cannot run `true` is skipped: what `check` says about one that
+    can is what the tests are about."""
+    if not shutil.which(request.param):
+        pytest.skip(f"{request.param} not found")
+    done = isolation._run_inside(load(world, request.param), ["true"], {})
+    if done.returncode:
+        pytest.skip(done.stderr.strip() or f"{request.param} exited {done.returncode}")
     return request.param
 
 
@@ -207,6 +209,38 @@ def test_check_refuses_a_variable_of_the_agent(world, adapter):
     assert isolation.check(load(world, adapter, text=text)) == "credential value in variable PLAIN"
 
 
+@pytest.mark.parametrize("reference", ["{env:GH_PAT}", "{file:~/pat}"])
+def test_check_reads_what_a_variable_of_the_agent_refers_to(world, adapter, monkeypatch, reference):
+    monkeypatch.setenv("GH_PAT", GH)
+    (world / "home" / "pat").write_text(GH + "\n")
+    text = REPOSITORY + f'[agents.claude.env]\nPLAIN = "{reference}"\n'
+    assert isolation.check(load(world, adapter, text=text)) == "credential value in variable PLAIN"
+
+
+def test_check_reads_each_agent_that_sets_a_name(world, adapter):
+    text = REPOSITORY + f'[agents.claude.env]\nPLAIN = "{GH}"\n[agents.codex.env]\nPLAIN = "clean"\n'
+    assert isolation.check(load(world, adapter, text=text)) == "credential value in variable PLAIN"
+
+
+def test_check_reads_the_variable_an_agent_replaces_for_itself_only(world, adapter, monkeypatch):
+    monkeypatch.setenv("LANG", f"x-{GH}")           # the launches of the other agents still get this one
+    text = REPOSITORY + '[agents.claude.env]\nLANG = "clean"\n'
+    assert isolation.check(load(world, adapter, text=text)) == "credential value in variable LANG"
+
+
+def test_check_refuses_a_reference_that_cannot_be_resolved(world, adapter, monkeypatch):
+    monkeypatch.delenv("GH_PAT", raising=False)
+    text = REPOSITORY + '[agents.claude.env]\nPLAIN = "{env:GH_PAT}"\n'
+    reason = isolation.check(load(world, adapter, text=text))
+    assert "agents.claude.env.PLAIN" in reason and "GH_PAT is not set" in reason
+
+
+def test_check_ignores_an_agent_that_runs_no_provider(world, adapter, monkeypatch):
+    monkeypatch.delenv("GH_PAT", raising=False)
+    text = REPOSITORY + '[agents.hermes.env]\nPLAIN = "{env:GH_PAT}"\n'
+    assert isolation.check(load(world, adapter, text=text)) is None
+
+
 @pytest.mark.parametrize("place", ["home/shown/file", "work/file", "runs/agents/h/out.jsonl", "runs/checks/h/out.txt"])
 def test_check_refuses_a_file(world, adapter, place):
     path = world / place
@@ -222,6 +256,8 @@ def test_check_scans_only_the_exposed_home(world, adapter):
 
 
 def test_check_refuses_an_unreadable_exposed_file(world, adapter):
+    if os.getuid() == 0:
+        pytest.skip("root reads everything")
     closed = world / "home" / "shown" / "closed"
     closed.write_text("x")
     closed.chmod(0)
@@ -249,6 +285,13 @@ def test_probe_fails_when_the_marker_is_not_masked(world, adapter, monkeypatch):
     monkeypatch.setattr(isolation, "_masks", lambda loaded, mounts: [])
     found = isolation.probe(load(world, adapter))
     assert not found["ok"] and not found["checks"]["hidden"] and not found["checks"]["grandchild"]
+
+
+def test_probe_says_why_an_adapter_cannot_be_run(world):
+    program(world / "tools", "bwrap", "")
+    (world / "tools" / "bwrap").write_text("not a program")        # exec format error
+    found = isolation.probe(load(world, "bwrap"))
+    assert not found["ok"] and found["checks"] == {} and "Exec format error" in found["reason"]
 
 
 def test_probe_command(world, capsys):
