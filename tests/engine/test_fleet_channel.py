@@ -12,7 +12,8 @@ import pytest
 
 from vataga import shipped
 from vataga.engine import api, settings
-from vataga.engine.fleet import channel, claims, clock, keys, replica, store
+from vataga.engine.fleet import admission, channel, claims, clock, keys, replica, store
+from vataga.engine.fleet.ports import Hold
 
 
 def free_port():
@@ -312,6 +313,27 @@ def test_claim_visible_while_ingest_paused(server, monkeypatch):
     pause.go.set()
     thread.join(10)
     assert found[0][0] == 200 and found[0][1]["acks"]["journal"] == {ONE: 3}
+
+
+def test_paused_poll_blocks_grant(server, monkeypatch):
+    token = joined(server)
+    pause, append = Pause(), replica.append
+
+    def paused(*args):
+        pause()
+        return append(*args)
+
+    monkeypatch.setattr(replica, "append", paused)
+    poll, _ = in_thread(server, token, sequenced(A, 1, {ONE: 120}, "{}\n"))
+    assert pause.reached.wait(10)
+    found = []
+    grant = threading.Thread(target=lambda: found.append(admission.grant_if_clear(server.state, ONE, "alpha", (1, "alpha"))),
+                             daemon=True)
+    grant.start()
+    grant.join(10)
+    assert found == [Hold("claimed by beta")] and replicated(server) == b""
+    pause.go.set()
+    poll.join(10)
 
 
 @pytest.mark.parametrize("change, field", [({"poll_seq": 0}, "poll_seq"), ({"runner_epoch": "x"}, "runner_epoch")])

@@ -49,6 +49,8 @@ class Lease:
     since: str
     renewed: str
     releasing: str | None = None
+    id: str = ""                    # "" and seq 0: a row written before leases carried them
+    seq: int = 0
 
 
 @dataclass(frozen=True)
@@ -198,8 +200,10 @@ def grant(state, reference, machine, term) -> Lease:
             if held["machine"] != machine:
                 raise LeaseTaken(reference, held["machine"])
             return lease_of(held)
+        seq = read(root, "lease-seq.json", {"next": 1})["next"]
+        write(root, "lease-seq.json", {"next": seq + 1})       # first: a crash leaves a gap, never a number used twice
         at = now_text()
-        lease = Lease(reference, machine, tuple(term), at, at)
+        lease = Lease(reference, machine, tuple(term), at, at, id=uuid.uuid4().hex, seq=seq)
         rows[reference] = lease_row(lease)
         write(root, "leases.json", rows)
         return lease
@@ -225,12 +229,19 @@ def set_lease(state, lease: Lease) -> None:
         write(root, "leases.json", rows)
 
 
-def drop_lease(state, reference) -> Lease | None:
+def generation(lease: Lease | None) -> tuple[int, str, int]:
+    """Which grant this is: the hub's term and the lease's number; `(0, "", 0)` for no lease."""
+    return (0, "", 0) if lease is None else (*lease.term, lease.seq)
+
+
+def drop_lease(state, reference, holder: str | None = None) -> Lease | None:
+    """Drop the lease; with `holder`, only when that machine holds it."""
     with locked(state) as root:
         rows = read(root, "leases.json", {})
-        row = rows.pop(reference, None)
-        if row is None:
+        row = rows.get(reference)
+        if row is None or holder is not None and row["machine"] != holder:
             return None
+        del rows[reference]
         write(root, "leases.json", rows)
         return lease_of(row)
 
