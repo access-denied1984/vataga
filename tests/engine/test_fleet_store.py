@@ -1,6 +1,7 @@
 """The hub store (C4): `vataga/engine/fleet/store.py`."""
 import base64
 import hashlib
+import json
 import multiprocessing
 import os
 from datetime import datetime, timedelta, timezone
@@ -190,3 +191,59 @@ def test_revoke_drops_pending_commands(tmp_path):
     store.save_machine(tmp_path, machine("beta", "b"))
     assert store.pending(tmp_path, "beta") == []
     assert [c.id for c in store.pending(tmp_path, "gamma")] == [kept.id]
+
+
+def test_grant_assigns_increasing_seq(tmp_path):
+    first = store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
+    second = store.grant(tmp_path, "owner/app#2", "alpha", (1, "alpha"))
+    assert (first.seq, second.seq) == (1, 2)
+    assert len(first.id) == 32 and first.id != second.id
+    assert store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha")) == first      # no new number
+    assert store.leases(tmp_path) == {"owner/app#1": first, "owner/app#2": second}
+    assert json.loads((tmp_path / "fleet" / "lease-seq.json").read_text()) == {"next": 3}
+    store.drop_lease(tmp_path, "owner/app#2")
+    context = multiprocessing.get_context("spawn")          # a restart keeps counting
+    worker = context.Process(target=store.grant, args=(tmp_path, "owner/app#2", "alpha", (1, "alpha")))
+    worker.start()
+    worker.join(timeout=30)
+    assert worker.exitcode == 0
+    assert store.leases(tmp_path)["owner/app#2"].seq == 3
+
+
+def test_seq_is_written_before_the_lease(tmp_path, monkeypatch):
+    write = store.write
+
+    def crash(root, name, data):
+        if name == "leases.json":
+            raise OSError("disk")
+        write(root, name, data)
+
+    monkeypatch.setattr(store, "write", crash)
+    with pytest.raises(OSError):
+        store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
+    monkeypatch.undo()
+    assert store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha")).seq == 2
+
+
+def test_old_lease_row_loads_with_defaults(tmp_path):
+    row = {"reference": "owner/app#1", "machine": "alpha", "term": [1, "alpha"], "since": "t0", "renewed": "t1",
+           "releasing": None}
+    (tmp_path / "fleet").mkdir()
+    (tmp_path / "fleet" / "leases.json").write_text(json.dumps({"owner/app#1": row}))
+    lease = store.leases(tmp_path)["owner/app#1"]
+    assert (lease.id, lease.seq) == ("", 0)
+    assert store.generation(lease) == (1, "alpha", 0)
+
+
+def test_generation(tmp_path):
+    assert store.generation(None) == (0, "", 0)
+    assert store.generation(store.grant(tmp_path, "owner/app#1", "alpha", (4, "beta"))) == (4, "beta", 1)
+
+
+def test_drop_lease_checks_holder(tmp_path):
+    lease = store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
+    assert store.drop_lease(tmp_path, "owner/app#1", "beta") is None
+    assert store.leases(tmp_path) == {"owner/app#1": lease}
+    assert store.drop_lease(tmp_path, "owner/app#1", holder="alpha") == lease
+    assert store.leases(tmp_path) == {}
+    assert store.drop_lease(tmp_path, "owner/app#1", "alpha") is None
