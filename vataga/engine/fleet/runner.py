@@ -4,6 +4,7 @@ The poll thread only talks to the hub and hands each answer over through a queue
 (the term, the hub's keys, the commands and their results) happens in `tick`, in the daemon's thread, before `dispatch`.
 """
 import json
+import os
 import queue
 import threading
 import urllib.error
@@ -102,6 +103,8 @@ class Runner:
         self.leases = set(saved.get("leases") or [])
         self.term = tuple(saved["term"]) if saved.get("term") else None
         self.keys_sha = saved.get("keys_sha")
+        self.poll_seq = saved.get("poll_seq", 0)
+        self.state_lock = threading.RLock()
         self.sent = None                    # elapsed() when the last successful poll was sent; None: no poll yet since the start
         self.revoked = False
         self.noticed = False
@@ -155,10 +158,11 @@ class Runner:
     # what lives across restarts
 
     def save(self):
-        root = store.folder(self.state)
-        root.mkdir(parents=True, exist_ok=True)
-        store.write(root, STATE_FILE, {"leases": sorted(self.leases), "term": list(self.term) if self.term else None,
-                                       "keys_sha": self.keys_sha})
+        with self.state_lock:
+            root = store.folder(self.state)
+            root.mkdir(parents=True, exist_ok=True)
+            store.write(root, STATE_FILE, {"leases": sorted(self.leases), "term": list(self.term) if self.term else None,
+                                           "keys_sha": self.keys_sha, "poll_seq": self.poll_seq})
 
     def lease(self, reference):
         if reference not in self.leases:
@@ -274,14 +278,51 @@ class Runner:
 
     # the snapshot the poll reports
 
+    def begun_offsets(self, daemon):
+        from .. import daemon as daemon_module, rounds, run
+        offsets = {}
+        served = set(daemon.served())
+        for repository, name in Journal.all(self.state):
+            if repository not in served:
+                continue
+            engine = daemon.engine(repository)
+            if engine is None:
+                continue
+            try:
+                ref = refs.of_name(engine.loaded, repository, name)
+                data = Journal(repository, name, self.state).path.read_bytes()
+                end = data.rfind(b"\n") + 1
+                entries = [json.loads(line) for line in data[:end].splitlines() if line.strip()]
+                if not entries or refs.idle(engine.loaded, repository, ref, entries) is not None or not run.runs_something(engine, ref):
+                    continue
+                flow = run.workflow_of(engine, ref)
+                on_end = flow.on_end()
+                kind = daemon_module.journal_class(entries, on_end, flow.tags)
+                if kind == "ended":
+                    cleaned = max(i for i, entry in enumerate(entries)
+                                  if entry.get("step") == on_end and entry.get("result") in ("ok", run.KEPT))
+                    entries = entries[cleaned + 1:]
+                if rounds.begun(entries, on_end):
+                    offsets[ref.text()] = end
+            except (ValueError, OSError, UnicodeError):
+                continue
+        return offsets
+
     def publish(self, daemon):
         loaded = daemon.loaded
         begun = []
         for reference in sorted(self.leases):
             known, engine = daemon.known.get(reference), None
             engine = daemon.engine(known.repository) if known is not None else None
-            if engine is not None and Journal(known.repository, known.ref.name(), engine.state).read():
-                begun.append(reference)
+            if engine is not None:
+                journal = Journal(known.repository, known.ref.name(), engine.state)
+                try:
+                    entries = journal.read()
+                except UnicodeDecodeError:
+                    data = journal.path.read_bytes()
+                    entries = [json.loads(line) for line in data[:data.rfind(b"\n") + 1].splitlines() if line.strip()]
+                if entries:
+                    begun.append(reference)
         providers = {name: {"kind": loaded.value(f"providers.{name}.kind"), "models": list(loaded.value(f"providers.{name}.models") or []),
                             "account": loaded.value(f"providers.{name}.account") or name}
                      for name in loaded.names("providers")}
@@ -295,6 +336,7 @@ class Runner:
         found = {"version": api.version(), "commit": daemon.started_at or "", "api_url": loaded.value("web.api_url") or "",
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
                  "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun,
+                 "begun_offsets": self.begun_offsets(daemon),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)},
                  "running": {}}
         with self.lock:
@@ -346,6 +388,17 @@ class Runner:
             body = {**self.snapshot, "machine": self.name, "sent_at": datetime.now(timezone.utc).isoformat(),
                     "commits_ahead": {}, "readings": [], "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
                     "wait": False}
+        with self.state_lock:
+            self.poll_seq += 1
+            self.save()
+            # Persist the replacement and, on first use, the fleet directory before sending.
+            for directory in (store.folder(self.state), self.state):
+                fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            body["poll_seq"] = self.poll_seq
         began = clock.elapsed()
         request = urllib.request.Request(loaded.value("hub.url").rstrip("/") + "/api/hub/poll", data=json.dumps(body).encode("utf-8"),
                                          method="POST", headers={"Authorization": f"Machine {token}", "Content-Type": "application/json"})
