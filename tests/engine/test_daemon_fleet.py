@@ -40,7 +40,8 @@ def test_place_is_told_the_local_slots_left_in_the_pass(machine):
     assert found.value('queue.parallel') == 1
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found.tick()
+    found.poll()
+    found.dispatch()
     assert fleet.slots == [('demo#1', 1), ('demo#2', 0)]
     assert machine.calls == [1] and 'demo#2' in found.woken
 
