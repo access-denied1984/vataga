@@ -142,7 +142,7 @@ def test_runner_discovers_and_notifies_nothing(world):
     assert isinstance(fleet, runner_.Runner)
     assert not fleet.discovers(REPOSITORY) and not fleet.notifies()
     assert fleet.here(f"{REPOSITORY}#1") and fleet.root_of(f"{REPOSITORY}#1") is None
-    assert fleet.place(daemon, f"{REPOSITORY}#1", False) == Hold("no lease")
+    assert fleet.place(daemon, f"{REPOSITORY}#1", False, 1) == Hold("no lease")
 
 
 def test_heartbeat_capabilities(world, hub):
@@ -161,13 +161,13 @@ def test_cut_off_from_clock_after_sleep(world, ticking):
     daemon = world.daemon()
     reference = lease(world, daemon)
     fleet = daemon.fleet
-    assert fleet.place(daemon, reference, True) == Hold("hub unreachable")      # no poll yet: cut off
+    assert fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")      # no poll yet: cut off
     fleet.sent = ticking.at
-    assert fleet.place(daemon, reference, True) == Here()
+    assert fleet.place(daemon, reference, True, 1) == Here()
     ticking.at += daemon.value("hub.lease_ttl")
-    assert fleet.place(daemon, reference, True) == Here()
+    assert fleet.place(daemon, reference, True, 1) == Here()
     ticking.at += 1                                                             # one sleep, far past the ttl, at once
-    assert fleet.place(daemon, reference, True) == Hold("hub unreachable")
+    assert fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
 
 
 def test_wall_clock_jump_changes_nothing(world, ticking, monkeypatch):
@@ -176,7 +176,7 @@ def test_wall_clock_jump_changes_nothing(world, ticking, monkeypatch):
     daemon.fleet.sent = ticking.at
     monkeypatch.setattr(time, "time", lambda: 10 ** 10)
     world.machine.time += 10 ** 7
-    assert daemon.fleet.place(daemon, reference, True) == Here()
+    assert daemon.fleet.place(daemon, reference, True, 1) == Here()
 
 
 def test_shared_finishes_step_then_holds(world, ticking):
@@ -202,7 +202,7 @@ def test_exclusive_goes_on_cut_off(tmp_path, monkeypatch, hub, ticking):
     found = World(tmp_path, hub, BASE.replace('["alpha", "beta"]', '["beta"]'))
     daemon = found.daemon()
     reference = lease(found, daemon)
-    assert daemon.fleet.place(daemon, reference, True) == Here()
+    assert daemon.fleet.place(daemon, reference, True, 1) == Here()
     daemon.tick()
     found.pool.release()
     assert found.machine.calls == [1]
@@ -379,10 +379,10 @@ def test_poll_answer_does_not_clear_cutoff_before_tick(world, ticking):
     fleet = daemon.fleet
     fleet.publish(daemon)
     answer = fleet.exchange()
-    assert fleet.place(daemon, reference, True) == Hold("hub unreachable")
+    assert fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
     fleet.answers.put(("answer", answer))
     daemon.tick()
-    assert fleet.place(daemon, reference, True) == Here()
+    assert fleet.place(daemon, reference, True, 1) == Here()
 
 
 def test_delayed_poll_answer_uses_send_time(world, ticking, monkeypatch):
@@ -400,7 +400,7 @@ def test_delayed_poll_answer_uses_send_time(world, ticking, monkeypatch):
     monkeypatch.setattr(runner_.urllib.request, "urlopen", delayed)
     fleet.answers.put(("answer", fleet.exchange()))
     daemon.tick()
-    assert fleet.place(daemon, reference, True) == Hold("hub unreachable")
+    assert fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
 
 
 def test_cutoff_uses_repository_fleet_layer(world):
@@ -410,7 +410,7 @@ def test_cutoff_uses_repository_fleet_layer(world):
     (world.machine.root / "fleet.toml").write_text(BASE.replace(f'repositories."{REPOSITORY}".machines = ["alpha", "beta"]\n', ''))
     daemon = world.daemon()
     reference = lease(world, daemon)
-    assert daemon.fleet.place(daemon, reference, True) == Hold("hub unreachable")
+    assert daemon.fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
 
 
 def test_release_waits_when_leased_task_is_not_known(world):
@@ -452,11 +452,11 @@ def test_large_hub_wait_keeps_shared_lease_alive(world, hub, ticking, monkeypatc
     hub.delay = 30  # The hub's independent poll wait exceeds both timeout and lease TTL.
     fleet.start(daemon)
     until(daemon, lambda: fleet.sent is not None, seconds=3)
-    assert fleet.place(daemon, reference, True) == Here()
+    assert fleet.place(daemon, reference, True, 1) == Here()
     first = fleet.sent
     ticking.at += 6
     until(daemon, lambda: fleet.sent != first, seconds=3)
-    assert fleet.place(daemon, reference, True) == Here()
+    assert fleet.place(daemon, reference, True, 1) == Here()
     assert hub.times[1] - hub.times[0] >= 0.5
 
 
