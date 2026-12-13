@@ -384,12 +384,29 @@ def _home_paths(loaded):
             yield real_home
 
 
-def _environments(loaded):
-    """The kept environment of each kind of launch: one without an agent and one for the agent of each provider, expanded
-    as the launch expands it. Kept apart, so that a name two of them set is read in both."""
-    from .agents import agent_env      # the adapters import this module
+def _environments(loaded, worktree):
+    """The kept environment of each kind of launch: one without an agent and one for the agent of each provider. An agent's
+    variables are formatted with the words of a role launch in `worktree` (`role`, `effort` and `prompt` empty), and
+    `{env:}` and `{file:}` are resolved as a chat launch resolves them, which a role launch does not. Kept apart, so that
+    a name two of them set is read in both."""
+    from .agents import adapter_name, env_value, words_of      # the adapters import this module
     capture = {"PYTHONPATH": os.environ["PYTHONPATH"]} if "PYTHONPATH" in os.environ else {}
-    for launch in [{}, *(agent_env(loaded, f"{provider}:") for provider in loaded.names("providers"))]:
+    folder = os.path.realpath(worktree) if worktree else ""
+    launches = [{}]
+    for provider in loaded.names("providers"):
+        model = f"{provider}:"
+        adapter = adapter_name(loaded, provider)
+        words = words_of(loaded, model, folder=folder, role="", effort="", prompt="")
+        launch = {}
+        for key, value in loaded.table(f"agents.{adapter}.env").items():
+            try:
+                launch[key] = env_value(adapter, key, value, words)
+            except settings.SettingsError:
+                raise
+            except Exception:       # an unknown word or stray braces; the error could hold the value
+                raise IsolationUnavailable(f"agents.{adapter}.env.{key}: cannot be formatted") from None
+        launches.append({key: value for key, value in launch.items() if value})
+    for launch in launches:
         yield kept_env(loaded, os.environ, {**launch, **capture})
 
 
@@ -407,7 +424,7 @@ def check(loaded, worktree: str | None = None) -> str | None:
             return next(iter(done.stderr.strip().splitlines()), f"{adapter} exited {done.returncode}")
         _self_test(loaded, adapter)
         values = credential_values(loaded)
-        for env in _environments(loaded):
+        for env in _environments(loaded, worktree):
             for name, content in env.items():
                 if any(value in content for value in values):
                     return f"credential value in variable {name}"

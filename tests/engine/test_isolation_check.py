@@ -235,6 +235,37 @@ def test_check_refuses_a_reference_that_cannot_be_resolved(world, adapter, monke
     assert "agents.claude.env.PLAIN" in reason and "GH_PAT is not set" in reason
 
 
+@pytest.mark.parametrize("value", ["{folder}/target", "{role}", "{effort}", "{prompt}"])
+def test_check_takes_a_variable_with_a_word_of_a_role_launch(world, adapter, value):
+    text = REPOSITORY + f'[agents.claude.env]\nPLAIN = "{value}"\n'
+    assert isolation.check(load(world, adapter, text=text), str(world / "work")) is None
+
+
+@pytest.mark.parametrize("value", [f"{{folder}}/{GH}", f"{{role}}{GH}{{effort}}{{prompt}}"])
+def test_check_finds_a_credential_in_a_variable_with_launch_words(world, adapter, value):
+    text = REPOSITORY + f'[agents.claude.env]\nPLAIN = "{value}"\n'
+    assert isolation.check(load(world, adapter, text=text)) == "credential value in variable PLAIN"
+
+
+def test_check_formats_the_folder_as_the_worktree(world, adapter):
+    worktree = world / GH                  # the value is in the variable only when `{folder}` is the worktree
+    worktree.mkdir()
+    text = REPOSITORY + '[agents.claude.env]\nPLAIN = "{folder}/target"\n'
+    assert isolation.check(load(world, adapter, text=text), str(worktree)) == "credential value in variable PLAIN"
+
+
+@pytest.mark.parametrize("value", ["{unknown}", "open{", "close}", "{}", "{0}", "{role.name}", "{role[name]}"])
+def test_check_gives_a_reason_for_a_variable_that_cannot_be_formatted(world, adapter, value):
+    text = REPOSITORY + f'[agents.claude.env]\nPLAIN = "{GH}{value}"\n'
+    assert isolation.check(load(world, adapter, text=text)) == "agents.claude.env.PLAIN: cannot be formatted"
+
+
+def test_the_probe_reports_a_variable_that_cannot_be_formatted(world, adapter):
+    text = REPOSITORY + '[agents.claude.env]\nPLAIN = "{unknown}"\n'
+    found = isolation.probe(load(world, adapter, text=text))
+    assert found["ok"] is False and found["reason"] == "agents.claude.env.PLAIN: cannot be formatted"
+
+
 def test_check_ignores_an_agent_that_runs_no_provider(world, adapter, monkeypatch):
     monkeypatch.delenv("GH_PAT", raising=False)
     text = REPOSITORY + '[agents.hermes.env]\nPLAIN = "{env:GH_PAT}"\n'
