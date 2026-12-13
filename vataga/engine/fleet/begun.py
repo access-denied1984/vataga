@@ -7,7 +7,8 @@ from ..journal import Journal
 
 def begun_end(engine, ref, data: bytes) -> int | None:
     """The end of the complete lines of `data` when they show a begun round that did not end, else None.
-    ValueError when a complete line is no entry."""
+    None too when the reference is not stepped (`refs.idle`) or its workflow runs nothing. ValueError when a complete
+    line is no entry."""
     from .. import daemon as daemon_module, rounds, run
     end = data.rfind(b"\n") + 1
     entries = [json.loads(line) for line in data[:end].splitlines() if line.strip()]

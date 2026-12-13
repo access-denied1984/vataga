@@ -293,5 +293,5 @@ def begun_state(daemon, state, machine: str, reference: str,
         if offset <= 0 or data[offset - 1:offset] != b"\n":
             return "incomplete"
         return "terminal" if begun.begun_end(engine, ref, data) is None else "begun"
-    except (ValueError, OSError, UnicodeError):
+    except (ValueError, OSError, UnicodeError, TypeError):     # TypeError: an entry's value of a wrong type
         return "incomplete"
