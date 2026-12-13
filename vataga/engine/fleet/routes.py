@@ -2,7 +2,7 @@
 
 A handler is `handler(server, query, headers, body) -> (status, json-able)`, as in `api.ROUTES`. On the runner listener
 `api.route` has already checked `Authorization: Machine <token>` (join needs none) and put the machine's name in
-`headers[":machine"]`. Importing this module registers the owner's routes in `api.ROUTES` and `api.NAMED_ROUTES`.
+`headers[":machine"]` and its token's hash in `headers[":machine_sha256"]`. Importing this module registers the owner's routes in `api.ROUTES` and `api.NAMED_ROUTES`.
 """
 import hashlib
 import json
@@ -66,8 +66,8 @@ def hashed(token):
 def poll(server, query, headers, body):
     """`POST /api/hub/poll` (C5): record the runner's snapshot and results, answer with its commands; held while there are none."""
     given = asked(body)
-    machine = store.machines(server.state).get(headers[":machine"])
-    if given is None or machine is None or given.get("machine", machine.name) != machine.name:
+    name = headers[":machine"]
+    if given is None or given.get("machine", name) != name:
         return 400, {"error": "expected a poll body of the machine that sends it"}
     held = term_of(server.state)
     sent = given.get("term")
@@ -78,8 +78,10 @@ def poll(server, query, headers, body):
     if sent is not None and held is not None and tuple(sent) > held[0]:
         return 409, {"term": list(held[0]), "hub_url": held[1]}
     now = moment(server)
-    channel.record(server.state, server.loaded, machine, given.get("results"))
-    row = channel.heartbeat(server.state, machine, given, now)
+    row = channel.heartbeat(server.state, name, headers[":machine_sha256"], given, now)
+    if row is None:
+        return 401, {"error": "refused"}
+    channel.record(server.state, server.loaded, row, given.get("results"))
     until = clock.elapsed() + server.loaded.value("hub.poll_wait") if given.get("wait") is True else None
     return 200, channel.answer(server.state, server.loaded, row, given, now, until)
 
