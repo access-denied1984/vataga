@@ -110,3 +110,15 @@ def test_entries_keeps_every_complete_object_line(tmp_path):
     journal.path.parent.mkdir(parents=True)
     journal.path.write_bytes(b'{"a": 1}\n\n[1]\n7\n\xff\xfe\n{"b": "\xd0\n{"c": 3}\n{"d": "\xd0')
     assert model_use.entries(journal) == [{"a": 1}, {"c": 3}]
+
+
+def test_started_does_not_read_a_journal_older_than_the_window(tmp_path, monkeypatch):
+    old = put(tmp_path, "one", "1", [start("local:q", 40)])
+    fresh = put(tmp_path, "one", "2", [start("local:q")])
+    os.utime(old, ((NOW - timedelta(hours=40)).timestamp(),) * 2)
+    os.utime(fresh, (NOW.timestamp(),) * 2)
+    read = []
+    real = model_use.entries
+    monkeypatch.setattr(model_use, "entries", lambda journal: read.append(journal.path) or real(journal))
+    assert model_use.started(tmp_path, "local", 24, NOW) == 1
+    assert read == [fresh]
