@@ -69,6 +69,11 @@
             "minLength": 1
           },
           "description": "fnmatch patterns of variable names that never get inside the boundary."
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds one command that tries the boundary, or reads a credential for that, may take."
         }
       }
     },
