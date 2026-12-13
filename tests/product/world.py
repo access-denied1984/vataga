@@ -39,9 +39,11 @@ class Tracker(Numbered):
         return Task(number, f"task {number}", self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", "body")
 
     def queue_candidates(self):
+        parts = [self.task(n) for n in self.w.states if n >= 100
+                 and self.w.states[n] == "open" and self.w.labels.get(n) == "queue"]
         if self.w.queued is not None:
-            return [self.task(n) for n in self.w.queued if self.w.states[n] == "open"]
-        return [self.task(9)] if self.w.states[9] == "open" else []
+            return [self.task(n) for n in self.w.queued if self.w.states[n] == "open"] + parts
+        return ([self.task(9)] if self.w.states[9] == "open" else []) + parts
 
     def blockers(self, number):
         if self.w.unreadable:
@@ -53,7 +55,11 @@ class Tracker(Numbered):
     def mentions(self, me, since): return []
     statuses = {"queue": "queue"}
 
-    def set_status(self, number, event): return True
+    def set_status(self, number, event):
+        self.w.states.setdefault(number, "open")
+        self.w.blockers.setdefault(number, [])
+        self.w.labels[number] = self.statuses.get(event, event)
+        return True
     def add_blocker(self, number, blocker):
         self.w.blockers.setdefault(number, []).append(blocker)
         self.w.states.setdefault(number, "open")

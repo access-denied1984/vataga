@@ -853,7 +853,8 @@ class _Values(dict):
 
 
 class Settings:
-    def __init__(self, values, files, repo, segments=None, history=None, shipped=None):
+    def __init__(self, values, files, repo, segments=None, history=None, shipped=None, *, machine_file=None):
+        self.machine_file = machine_file
         self.shipped = shipped      # the shipped data directory this was loaded from
         self.values = _Values(values)      # {path: (value, layer)}
         self.history = history if history is not None else {path: [(layer, value)] for path, (value, layer) in values.items()}
@@ -1476,7 +1477,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
                 raise SettingsError(f"{file}: {path} is this machine's own key; the hub may not send it", path, key)
             values[path] = (value, layer)
             history.setdefault(path, []).append((layer, value))
-    found = Settings(values, files, repo, segments, history, shipped)
+    found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file)
     found.check()
     return found
 

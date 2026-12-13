@@ -80,6 +80,8 @@ sees only the site directories of the Python that ran the install. `vataga docto
   started; the queue lists them as "not in the order". The sources that are not the queue (pull requests, mentions) are not
   affected.
 
+When a task is split, all parts enter the queue status and inherit the required blocker relationships before the source closes. In `order` mode the engine also inserts missing part references immediately after the first eligible source or its open direct parent epic in `queue.order`, keeping existing entries in place. It verifies the effective order before closing the source; if admission cannot be verified, the source stays open and the split is retried. A runner cannot write an order owned by the hub. In `status` mode splitting does not edit the machine order.
+
 A run already under way finishes whatever the setting becomes; a change applies to the next pick. `GET /api/queue` has `take`
 (the value per repository), `not_in_order` (`ref`, `title`) and `unresolved` (`ref`, `reason`: `closed`, `unknown`,
 `no open task`); `vataga engine queue` prints the same.

@@ -54,7 +54,7 @@ from . import entries as entries_module
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
-from . import pin, vocabulary, surfaces
+from . import pin, vocabulary, surfaces, take
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
 from .decisions import Ask, End, Step, Wait
@@ -316,6 +316,9 @@ def run_split(ctx, node):
                 lambda part=part: ctx.tracker.task(part).status == ctx.tracker.statuses[PART_QUEUED])
     if failed:
         return Done("partial", {"tasks": parts, "failed": failed}, note=f"{len(failed)} writes of the split were not made")
+    attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker), lambda: True)
+    if failed:
+        return Done("partial", {"tasks": parts, "failed": failed}, note="the split parts were not admitted")
     said = "split into " + ", ".join(f"#{part}" for part in parts)       # for the note and the journal entry: the tracker is sent only the word of the setting
     reason = ctx.loaded.repository_value(ctx.engine.repository, "close_reason")
     attempt("the split task closed", lambda: ctx.tracker.close(ctx.task.number, reason), lambda: ctx.tracker.task(ctx.task.number).state == "closed")
