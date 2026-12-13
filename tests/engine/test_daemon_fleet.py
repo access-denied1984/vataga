@@ -347,3 +347,83 @@ def test_default_daemon_listener_serves_lease_machines(machine, tmp_path, monkey
         assert {row['ref']: row['machine'] for row in rows} == {f'{REPOSITORY}#1': 'default-host', f'{REPOSITORY}#2': ''}
     finally:
         server.stop()
+
+
+# ---- task rows over the journals of every machine
+
+EARLY, LATE = '2026-01-01T10:00:00+00:00', '2026-01-02T10:00:00+00:00'
+
+
+def put(machine, where, number, *entries):
+    """The journal of task `number` on machine `where` ("" this one), its entries with their own times."""
+    import json
+    from vataga.engine.fleet import replica
+    root = replica.root_of(machine.state, where) if where else machine.state
+    path = Journal(REPOSITORY, str(number), root).path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(''.join(json.dumps(entry) + '\n' for entry in entries), encoding='utf-8')
+    return path
+
+
+def stepped(at):
+    return {'step': 'worker', 'result': 'done', 'source': 'engine', 'at': at}
+
+
+def local_time(at):
+    from vataga.engine import daemon
+    return daemon.at_text([{'at': at}])
+
+
+def times(rows):
+    """`{reference: (machine, time of the last entry)}` of the rows."""
+    return {reference: (row.machine, row.since) for reference, row in rows.items()}
+
+
+def test_a_remote_only_task_has_a_row(machine):
+    from vataga.engine import fleet
+    path = put(machine, 'beta', 1, stepped(EARLY))
+    fleet.store.save_machine(machine.state, fleet.store.Machine('beta', 'synthetic', EARLY, None))     # never seen: offline
+    found = machine.daemon()
+    assert times(row_map(machine, found)) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
+    assert not Journal(REPOSITORY, '1', machine.state).path.exists() and path.exists()
+
+
+def test_a_moved_task_shows_once_from_the_lease_root(machine):
+    from vataga.engine import fleet
+    put(machine, 'alpha', 1, stepped(LATE))
+    put(machine, 'beta', 1, stepped(EARLY))
+    fleet.store.grant(machine.state, f'{REPOSITORY}#1', 'beta', (1, 'beta'))
+    assert times(row_map(machine, machine.daemon())) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
+
+
+def test_an_older_remote_run_does_not_override_the_local_one(machine):
+    put(machine, '', 1, stepped(EARLY))
+    put(machine, 'beta', 1, stepped(LATE))
+    assert times(row_map(machine, machine.daemon())) == {f'{REPOSITORY}#1': ('', local_time(EARLY))}
+
+
+def test_a_remote_started_step_is_running_without_asking_the_local_agent(machine, monkeypatch):
+    put(machine, 'beta', 1, {'started': 'worker', 'handle': 'far', 'source': 'engine', 'at': EARLY})
+    found = machine.daemon()
+    monkeypatch.setattr(machine.agent, 'poll', lambda handle: pytest.fail('a remote handle polled here'))
+    [row] = row_map(machine, found).values()
+    assert row.state == 'running'
+
+
+def test_rows_write_no_replica_file(machine, monkeypatch):
+    """A round pinned to a scheme this engine cannot serve leaves a notice in a local journal; a replica gets none and no local one appears."""
+    from dataclasses import replace
+    from vataga.engine import daemon, pin
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    facts = found.facts()
+    local = Journal(REPOSITORY, '1', machine.state).path
+    local.unlink()
+    path = put(machine, 'beta', 1, stepped(EARLY))
+    monkeypatch.setattr(pin, 'pin_of', lambda entries: object())
+    monkeypatch.setattr(pin, 'refusal', lambda found: 'too new')
+    before = {str(p): p.stat().st_mtime_ns for p in (machine.state / 'fleet' / 'replica').rglob('*')}
+    daemon.task_rows(found.loaded, found.engines(), machine.state, facts)
+    assert {str(p): p.stat().st_mtime_ns for p in (machine.state / 'fleet' / 'replica').rglob('*')} == before
+    assert not local.exists() and path.exists()
