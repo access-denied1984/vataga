@@ -207,6 +207,27 @@ def real_ctx(tmp_path, tracker, order, mode="order"):
     return ctx, engine, machine
 
 
+def assert_split_queue_after_close(machine, tracker):
+    from vataga import shipped
+    from vataga.engine import queue_tree, settings, take
+
+    current = settings.load("r", machine, shipped=shipped.DIR)
+    if take.mode(current, "r") == take.ORDER:
+        entries, _ = take.named(current, "r", tracker)
+    else:
+        entries = tracker.queue()
+    assert {entry.task.number for entry in entries} == {40, 100, 101}
+    assert tracker.closed == {9: "completed"}
+    tree = queue_tree.build(entries, {}, None, 0)
+    for number in queue_tree.blockers_due(tree):
+        tree = queue_tree.with_blockers(tree, number, tracker.blockers(number))
+    assert queue_tree.ordered(tree)[0] == [100, 101, 40]
+    assert queue_tree.free(tree, 100)
+    assert not queue_tree.free(tree, 101)
+    assert not queue_tree.free(tree, 40)
+    assert tracker.blockers(40) == [100, 101]
+
+
 def test_status_split_keeps_source_open_when_queue_listing_omits_part(tmp_path):
     tracker = Tracker()
     ctx, _, _ = real_ctx(tmp_path, tracker, [], "status")
@@ -261,11 +282,13 @@ def test_order_split_without_anchor_stays_open(tmp_path):
 
 
 def test_split_uses_current_mode_not_context_snapshot(tmp_path):
-    tracker = Tracker()
-    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"], "status")
-    engine.write_text('[queue]\ntake = "order"\norder = ["r#9"]\n')
+    tracker = Tracker(blocking=[40])
+    tracker.status[40] = "Queue"
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9", "r#40"], "status")
+    engine.write_text('[queue]\ntake = "order"\norder = ["r#9", "r#40"]\n')
     assert run.run_split(ctx, "split task").result == "ok"
     assert 'r#100' in engine.read_text()
+    assert_split_queue_after_close(machine, tracker)
 
 
 def test_order_retry_after_failed_close_does_not_duplicate_parts(tmp_path):
@@ -279,12 +302,14 @@ def test_order_retry_after_failed_close_does_not_duplicate_parts(tmp_path):
 
 
 def test_split_status_mode_keeps_machine_file_unchanged(tmp_path):
-    tracker = Tracker()
+    tracker = Tracker(blocking=[40])
+    tracker.status[40] = "Queue"
     ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"], "order")
     engine.write_text('[queue]\ntake = "status"\norder = ["r#9"]\n')
     before = engine.read_bytes()
     assert run.run_split(ctx, "split task").result == "ok"
     assert engine.read_bytes() == before
+    assert_split_queue_after_close(machine, tracker)
 
 
 def test_split_retries_fresh_order_when_machine_file_changes(tmp_path, monkeypatch):
@@ -343,8 +368,9 @@ def test_split_keeps_source_open_if_part_references_disappear_under_parent(tmp_p
 def test_split_respects_project_override_from_config_repo(tmp_path):
     from vataga import shipped
     from vataga.engine import settings
-    tracker = Tracker()
-    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9"], "status")
+    tracker = Tracker(blocking=[40])
+    tracker.status[40] = "Queue"
+    ctx, engine, machine = real_ctx(tmp_path, tracker, ["r#9", "r#40"], "status")
     repo = tmp_path / "config"
     (repo / "engine").mkdir(parents=True)
     (repo / "engine" / "r.toml").write_text('[repositories.r]\nqueue_take = "order"\n')
@@ -352,6 +378,7 @@ def test_split_respects_project_override_from_config_repo(tmp_path):
     ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
     assert run.run_split(ctx, "split task").result == "ok"
     assert 'r#100' in engine.read_text()
+    assert_split_queue_after_close(machine, tracker)
 
 
 def test_split_uses_direct_open_parent_as_anchor(tmp_path):
