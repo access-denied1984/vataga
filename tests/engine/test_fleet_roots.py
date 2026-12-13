@@ -96,3 +96,12 @@ def test_a_replica_journal_is_read_only(tmp_path):
     with pytest.raises(ReplicaWrite):
         remote.append({'step': 'worker'})
     assert os.stat(path).st_mtime_ns == before
+
+
+def test_a_last_line_cut_inside_a_character_is_not_a_complete_entry(tmp_path):
+    path = write(tmp_path, 'alpha', EARLY)
+    with path.open('ab') as file:
+        file.write('{"text": "п'.encode()[:-1])
+    write(tmp_path, 'beta', LATE)
+    assert pick(tmp_path) == 'beta'
+    assert [entry['at'] for entry in Journal('owner/app', '1', replica.root_of(tmp_path, 'alpha')).read()] == [EARLY]
