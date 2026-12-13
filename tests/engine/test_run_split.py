@@ -426,3 +426,46 @@ def test_status_split_keeps_source_open_if_a_part_leaves_the_queue(tmp_path, mon
     monkeypatch.setattr(machine_file, "read", changed)
     assert run.run_split(ctx, "split task").result == "partial"
     assert not tracker.closed
+
+
+def test_split_accepts_plain_parent_also_exposed_as_task(tmp_path):
+    from vataga import shipped
+    from vataga.engine import queue_tree, settings, take
+
+    tracker = Tracker()
+    task = tracker.task
+
+    def task_with_parent(number):
+        row = task(number)
+        if number == 50:
+            row.subtasks = 1
+        return row
+
+    tracker.task = task_with_parent
+    tracker.epic_of = lambda number: "50"
+    tracker.epic_members = lambda id: [tracker.task(9)]
+    ctx, _, machine = real_ctx(tmp_path, tracker, ["r#50"])
+    assert run.run_split(ctx, "split task").result == "ok"
+    loaded = settings.load("r", machine, shipped=shipped.DIR)
+    assert loaded.value("queue.order") == ["r#50", "r#100", "r#101"]
+    entries, _ = take.named(loaded, "r", tracker)
+    tree = queue_tree.build(entries[1:], {}, None, 0)
+    for number in queue_tree.blockers_due(tree):
+        tree = queue_tree.with_blockers(tree, number, tracker.blockers(number))
+    assert queue_tree.ordered(tree)[0] == [100, 101]
+    assert not queue_tree.free(tree, 101)
+
+
+def test_status_split_does_not_count_parts_only_under_source_epic(tmp_path):
+    from vataga.engine.ports import QueueEntry
+
+    tracker = Tracker()
+    queue = tracker.queue
+    tracker.queue = lambda: [QueueEntry("epic", epic=SimpleNamespace(id="9", state="open"))] + [
+        entry for entry in queue() if entry.task.number != 101]
+    tracker.epic_members = lambda id: [tracker.task(100), tracker.task(101)]
+    ctx, _, _ = real_ctx(tmp_path, tracker, [], "status")
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert result.data["tasks"] == [100, 101]
+    assert not tracker.closed

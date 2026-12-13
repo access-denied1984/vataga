@@ -221,21 +221,25 @@ def admit_split(loaded, repository, source, parts, tracker):
 
     def eligible(current):
         entries, _ = named(current, repository, tracker)
-        cards = {str(entry.task.number) if entry.kind == "task" else str(entry.epic.id): entry.kind
+        cards = {str(entry.task.number) if entry.kind == "task" else str(entry.epic.id): entry
                  for entry in entries}
         parent = None
         for reference in current.value("queue.order"):
             card = card_of(current, repository, reference)
             if card is None or card[0] not in cards:
                 continue
-            if card[0] == str(source) and cards[card[0]] == "task":
+            entry = cards[card[0]]
+            if card[0] == str(source) and entry.kind == "task":
                 return reference
-            if cards[card[0]] == "epic":
+            if entry.kind == "epic" or is_epic(entry.task):
                 if parent is None:
                     parent = tracker.epic_of(source) or ""
                 if str(parent) == card[0] and any(t.number == source for t in tracker.epic_members(parent)):
                     return reference
         raise AdmissionError("no open queue anchor contains the source")
+
+    def is_epic(task):
+        return bool(tracker.epic_tasks(str(task.number))) if task.subtasks is None else task.subtasks > 0
 
     def admitted(entries):
         # Match the daemon's task/epic classification and queue tree node precedence.
@@ -243,7 +247,9 @@ def admit_split(loaded, repository, source, parts, tracker):
         for entry in entries:
             if entry.kind == "task":
                 task = entry.task
-                epic = bool(tracker.epic_tasks(str(task.number))) if task.subtasks is None else task.subtasks > 0
+                if task.number == source:
+                    continue
+                epic = is_epic(task)
                 if not epic:
                     nodes[task.number] = (task.state, False)
                     continue
@@ -251,6 +257,8 @@ def admit_split(loaded, repository, source, parts, tracker):
                 state = task.state
             else:
                 id, state = entry.epic.id, entry.epic.state
+            if str(id) == str(source):
+                continue
             nodes[queue_tree.key(id)] = (state, True)
             for task in tracker.epic_members(id):
                 nodes.setdefault(task.number, (task.state, False))
