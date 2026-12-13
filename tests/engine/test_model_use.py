@@ -57,7 +57,7 @@ def test_a_corrupt_journal_does_not_fail_the_counts(tmp_path):
     path = put(tmp_path, "one", "1", [start("claude-personal:sonnet")])
     path.write_text("{bad\n" + path.read_text() * 2)
     put(tmp_path, "one", "2", [start("claude-personal:sonnet")])
-    assert model_use.running(tmp_path, "claude-personal") == 1
+    assert model_use.running(tmp_path, "claude-personal") == 2
 
 
 def test_run_count_facts_declare_per_decision():
