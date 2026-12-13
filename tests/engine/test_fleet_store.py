@@ -159,3 +159,34 @@ def test_concurrent_grants_one_wins(tmp_path):
     winners = [name for name, won in answers if won]
     assert len(winners) == 1
     assert store.leases(tmp_path)["owner/app#1"].machine == winners[0]
+
+
+def test_touch_machine_changes_only_the_row_of_the_same_token(tmp_path):
+    row = machine("beta", "a")
+    assert store.touch_machine(tmp_path, "beta", row.token_sha256, {"version": "2"}) is None      # no row
+    assert store.machines(tmp_path) == {}
+    store.save_machine(tmp_path, row)
+    assert store.touch_machine(tmp_path, "beta", machine("beta", "b").token_sha256, {"version": "2"}) is None
+    assert store.machines(tmp_path) == {"beta": row}
+    touched = store.touch_machine(tmp_path, "beta", row.token_sha256, {"version": "2", "slots_free": 1})
+    assert (touched.version, touched.slots_free, touched.joined_at) == ("2", 1, row.joined_at)
+    assert store.machines(tmp_path) == {"beta": touched}
+
+
+@pytest.mark.parametrize("key", ["name", "token_sha256", "joined_at", "hub", "unknown"])
+def test_touch_machine_refuses_identity_fields(tmp_path, key):
+    row = machine()
+    store.save_machine(tmp_path, row)
+    with pytest.raises(ValueError):
+        store.touch_machine(tmp_path, "beta", row.token_sha256, {key: "x"})
+    assert store.machines(tmp_path) == {"beta": row}
+
+
+def test_revoke_drops_pending_commands(tmp_path):
+    store.save_machine(tmp_path, machine("beta", "a"))
+    store.enqueue(tmp_path, "beta", "wake", {})
+    kept = store.enqueue(tmp_path, "gamma", "wake", {})
+    assert store.remove_machine(tmp_path, "beta") is True
+    store.save_machine(tmp_path, machine("beta", "b"))
+    assert store.pending(tmp_path, "beta") == []
+    assert [c.id for c in store.pending(tmp_path, "gamma")] == [kept.id]
