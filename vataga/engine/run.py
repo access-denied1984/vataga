@@ -47,7 +47,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agents, checks, epics, guard, inputs, languages, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, tools
+from . import agents, checks, epics, guard, inputs, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, tools
 from . import pr_body as pr_body_text
 from .agent import FINISHED, RESULT_FILE, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -182,6 +182,7 @@ class Ctx:
         self.works = works_on_of(engine, ref)
         self.task, self.subject, self.branch, self.model = facts.task, facts.subject, self.works.branch(engine, facts), None
         self.rules, self.commits = (), ()
+        self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None without tools)
         self.tools = []     # the tools the role being started needs (`role_ready` sets them): handed to `Agent.start`
         self.args = {}      # the arguments of the node being run (the scheme runner sets them)
         self.do = ""        # the action of the node being run or recovered: its name, unless a scheme's node names another by `do`
@@ -1509,7 +1510,8 @@ def role_ready(ctx, step):
     if ctx.tools:
         state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
         now = ctx.engine.now()
-        pick = ctx.engine.choose(role, ctx.loaded, now, lacks=tools.lacking(ctx.loaded, ctx.tools, now, state))
+        ctx.lacks = tools.lacking(ctx.loaded, ctx.tools, now, state)
+        pick = ctx.engine.choose(role, ctx.loaded, now, lacks=ctx.lacks)
     else:
         pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now())
     if isinstance(pick, providers.Wait):
@@ -1608,23 +1610,29 @@ def role_run(ctx, step):
         return Done("failed", {"reason": str(error)})
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(step)      # what its result counts for,
              if fact != "head" and not PER[fact].at_end and PER[fact].applies(ctx.facts)}             # however long it runs
-    entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
-                        **({"rules": list(ctx.rules)} if ctx.rules else {}),
-                        "head": ctx.facts.head, "branch": ctx.branch, "source": "engine",
-                        **untouched_start(ctx, role, folder),
-                        **marks(ctx, step),
-                        **({"snapshot": snapshot} if snapshot else {}),
-                        **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
-                        **({"per": bound} if bound else {})}        # known before the agent exists
-    if protect_stand_role(ctx, role):
-        hide = stand_actions.mask(ctx, role)
-        identifiers = [identifier for thread, comments in snapshot.items() for identifier in (thread, *comments)]
-        identity = {key: value for key, value in entry.items() if key != 'source'}
-        if hide(identity) != identity or any(hide(identifier) != identifier for identifier in identifiers):
-            return Pending(hide('Sensitive configuration collision'))
-        entry = stand_actions.mask_record(hide, entry)
-    ctx.journal.append(entry)
-    model_rules.commit_holds(ctx.engine.state if ctx.engine.state is not None else state_root(), role, ctx.commits, ctx.engine.now())
+    root = ctx.engine.state if ctx.engine.state is not None else state_root()
+    with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
+        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}))
+        if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
+            return Pending("model choice changed while preparing; chosen again")
+        ctx.rules, ctx.commits = pick.rules, pick.commits
+        entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
+                            **({"rules": list(ctx.rules)} if ctx.rules else {}),
+                            "head": ctx.facts.head, "branch": ctx.branch, "source": "engine",
+                            **untouched_start(ctx, role, folder),
+                            **marks(ctx, step),
+                            **({"snapshot": snapshot} if snapshot else {}),
+                            **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
+                            **({"per": bound} if bound else {})}        # known before the agent exists
+        if protect_stand_role(ctx, role):
+            hide = stand_actions.mask(ctx, role)
+            identifiers = [identifier for thread, comments in snapshot.items() for identifier in (thread, *comments)]
+            identity = {key: value for key, value in entry.items() if key != 'source'}
+            if hide(identity) != identity or any(hide(identifier) != identifier for identifier in identifiers):
+                return Pending(hide('Sensitive configuration collision'))
+            entry = stand_actions.mask_record(hide, entry)
+        ctx.journal.append(entry)
+        model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
     try:
         ctx.agent.start(role, ctx.model, folder, prompt,
                         ctx.loaded.value(f"roles.{role}.effort", "medium"), handle=handle, **({"env": env} if env else {}),
