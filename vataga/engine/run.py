@@ -60,7 +60,7 @@ from .scheme_flow import SchemeFlow
 from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
-from .journal import Journal, state_root
+from .journal import Journal, ReadOnly, state_root
 from .ports import LockTimeout, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
@@ -149,7 +149,8 @@ def workflow_of(engine, ref):
 
 def flow_of(engine, ref, entries, journal=None):
     """The `Flow` that decides the round of `entries`: an injected one as `workflow_of`; a scheme flow on the scheme the round's pin holds,
-    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one notice."""
+    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one notice
+    (none in a `ReadOnly` replica journal: the notice is its machine's to write)."""
     flow = workflow_of(engine, ref)
     if not isinstance(flow, SchemeFlow) or engine.workflow is not None:
         return flow
@@ -158,7 +159,8 @@ def flow_of(engine, ref, entries, journal=None):
         return flow
     if (why := pin.refusal(found)) is not None:
         journal = journal or Journal(engine.repository, ref.name(), engine.state)
-        note_once(journal, "pin refused", None)
+        if not isinstance(journal, ReadOnly):       # a replica is another machine's: the notice is that machine's to write
+            note_once(journal, "pin refused", None)
         return Outcome(Wait("pin refused"), None, why)
     return SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
 
