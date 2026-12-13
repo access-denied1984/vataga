@@ -286,3 +286,49 @@ def test_tasks_and_queue_apis_expose_the_lease_machine(machine):
     status, queue = api.ROUTES[('GET', '/api/queue')](server, {}, {}, b'')
     assert status == 200
     assert {row['ref']: row['machine'] for row in queue['tasks']} == {f'{REPOSITORY}#1': 'alpha', f'{REPOSITORY}#2': ''}
+
+
+def test_task_rows_resolve_default_and_explicit_lease_roots(machine, tmp_path, monkeypatch):
+    from vataga.engine import daemon, fleet
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
+    default = tmp_path / 'xdg' / 'vataga'
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found = machine.daemon()
+    found.tick()
+    fleet.store.grant(default, f'{REPOSITORY}#1', 'default-host', (1, 'default-host'))
+    fleet.store.grant(machine.state, f'{REPOSITORY}#1', 'isolated-host', (1, 'isolated-host'))
+    for state, expected in ((None, 'default-host'), (machine.state, 'isolated-host')):
+        rows = {row.reference: row.machine for row in daemon.task_rows(found.loaded, found.engines(), state, found.facts())}
+        assert rows == {f'{REPOSITORY}#1': expected, f'{REPOSITORY}#2': ''}
+
+
+@pytest.mark.parametrize('path', ['/api/tasks', '/api/queue'])
+def test_default_daemon_listener_serves_lease_machines(machine, tmp_path, monkeypatch, path):
+    import json
+    import urllib.error
+    import urllib.request
+    from vataga.engine import api, daemon, fleet
+    from tests.engine.test_daemon import Inline
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found = daemon.Daemon(machine.machine, state=None, connect=machine.connect, step=machine.step,
+                          pool=Inline(), clock=lambda: machine.time, now=lambda: machine.clock_now, log=lambda text: None)
+    found.tick()
+    fleet.store.grant(tmp_path / 'xdg' / 'vataga', f'{REPOSITORY}#1', 'default-host', (1, 'default-host'))
+    server = api.Server(found, found.loaded, ports=(0, 0))
+    server.start()
+    try:
+        request = urllib.request.Request(f'http://127.0.0.1:{server.local_port}{path}',
+                                         headers={'Authorization': f'Bearer {server.token}'})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                status, body = response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            status, body = error.code, json.load(error)
+        assert status == 200, body
+        rows = body if path == '/api/tasks' else body['tasks']
+        assert {row['ref']: row['machine'] for row in rows} == {f'{REPOSITORY}#1': 'default-host', f'{REPOSITORY}#2': ''}
+    finally:
+        server.stop()
