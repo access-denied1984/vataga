@@ -399,12 +399,13 @@ def task_tmpdir(folder):
 class ProcessAgent:
     def __init__(self, command, session_of, usage_of=lambda lines: None, state=None, models=None, env=None, write_args="", read_args="",
                  writes_code=lambda role: False, context=lambda provider: {}, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE,
-                 clock=time.time, stop_grace=STOP_GRACE, tool_args=None):
+                 clock=time.time, stop_grace=STOP_GRACE, tool_args=None, loaded=None):
         """`command`: the command line as settings data. `session_of(lines)`: the session id of the agent's output lines, or
         None. `usage_of(lines)`: the token usage of those lines (the five counts), or None. `models`: the settings' model name -> the CLI's name. `env`: variables (templates) added to the environment.
         `writes_code(role)` picks `write_args` or `read_args`; `context(provider)`: the words the provider's settings add.
-        `tool_args(tools)`: the unreplaced argument words of those tools for `{tool_args}` of `command` (None: tools are not supported)."""
-        self.tool_args = tool_args
+        `tool_args(tools)`: the unreplaced argument words of those tools for `{tool_args}` of `command` (None: tools are not supported).
+        `loaded`: the settings an isolated start reads its boundary from."""
+        self.tool_args, self.loaded = tool_args, loaded
         self.command, self.session_of, self.usage_of = command, session_of, usage_of
         self.models, self.env = models or {}, env or {}
         self.write_args, self.read_args = write_args, read_args
@@ -413,7 +414,7 @@ class ProcessAgent:
         self.launch_wait, self.launch_grace, self.clock, self.stop_grace = launch_wait, launch_grace, clock, stop_grace
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=()):
+    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False):
         provider, _, name = model.partition(":")
         folder = str(Path(folder).resolve())
         words = {"provider": provider, "model": self.models.get(name, name), "folder": folder, "prompt": prompt,
@@ -439,21 +440,41 @@ class ProcessAgent:
         write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
         if env:
             info["capture"] = True        # recorded with the pid
-            process = self.start_captured(home, folder, argv, {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}}, env, info)
+            process = self.start_captured(home, folder, argv, {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}}, env, info,
+                                          isolate)
         else:
+            own = {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
+                   TOKEN_ENV: info["run_token"]}
+            command, environment = self.inside(argv, own, folder, home) if isolate else (argv, {**os.environ, **own})
             with (home / "out.jsonl").open("wb") as out, (home / "err.txt").open("wb") as err:
-                process = subprocess.Popen(["sh", "-c", command_for(self.launch_wait), "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,
-                                           stdout=out, stderr=err, start_new_session=True,
-                                           env={**os.environ, **task_tmpdir(folder), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
-                                                TOKEN_ENV: info["run_token"]})
+                process = subprocess.Popen(["sh", "-c", command_for(self.launch_wait), "sh", *command], cwd=folder, stdin=subprocess.DEVNULL,
+                                           stdout=out, stderr=err, start_new_session=True, env=environment)
         record_started(home, info, process, "agent.json")
         self.children[handle] = process
         return handle
 
-    def start_captured(self, home, folder, argv, added, values, info):
+    def inside(self, argv, own, folder, home):
+        """`(argv, env)` of the run inside the boundary: it writes its worktree and its own folder."""
+        from . import isolation            # it imports this module
+        return isolation.launch(self.loaded, argv, own, [folder, home])
+
+    def start_captured(self, home, folder, argv, added, values, info, isolate=False):
         """The run of an agent with live-check `values`, under the output capture: the values reach it over a pipe it inherits, the
-        agent's environment only; the capture is the leader of the run and writes its `exit`."""
-        payload = json.dumps({"values": values, "pythonpath": os.environ.get("PYTHONPATH")}).encode()
+        agent's environment only; the capture is the leader of the run and writes its `exit`. With `isolate` the capture runs inside the
+        boundary with the agent, and a value under a protected name does not get in."""
+        pythonpath = os.environ.get("PYTHONPATH")
+        if isolate:
+            from . import isolation
+            values = isolation.kept_env(self.loaded, {}, values)
+            own = {**added, **({"PYTHONPATH": pythonpath} if pythonpath is not None else {}), "AGENT_DIR": str(home),
+                   TOKEN_ENV: info["run_token"]}
+            # the engine's source and venv need not be exposed: the capture (standard library only) goes as text to the base
+            # interpreter; `-I`, so no file of the worktree is imported in its place
+            source = Path(__file__).with_name("capture.py").read_text()
+            run = [os.path.realpath(sys.executable), "-I", "-c", source]
+        else:
+            run = [sys.executable, "-m", "vataga.engine.capture"]
+        payload = json.dumps({"values": values, "pythonpath": pythonpath}).encode()
         if len(payload) > VALUES_MAX:
             raise AgentError("the live check values are too large")
         for name in ("out.jsonl", "err.txt"):
@@ -462,11 +483,14 @@ class ProcessAgent:
         try:
             root = str(Path(__file__).resolve().parents[2])       # the capture is found whatever the folder the agent works in
             path = os.pathsep.join(filter(None, [root, os.environ.get("PYTHONPATH")]))
-            command = [sys.executable, "-m", "vataga.engine.capture", "--dir", str(home), "--values-fd", str(read), "--", *argv]
+            command = [*run, "--dir", str(home), "--values-fd", str(read), "--", *argv]
+            if isolate:
+                command, environment = self.inside(command, own, folder, home)
+            else:
+                environment = {**os.environ, **added, "PYTHONPATH": path, "AGENT_DIR": str(home), TOKEN_ENV: info["run_token"]}
             process = subprocess.Popen(["sh", "-c", capture_command_for(self.launch_wait), "sh", *command], cwd=folder,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       start_new_session=True, pass_fds=[read],
-                                       env={**os.environ, **added, "PYTHONPATH": path, "AGENT_DIR": str(home), TOKEN_ENV: info["run_token"]})
+                                       start_new_session=True, pass_fds=[read], env=environment)
             os.write(write, payload)
         finally:
             os.close(read)
@@ -596,7 +620,7 @@ def from_settings(loaded, name, session_of, usage_of=lambda lines: None, state=N
                         env=loaded.table(f"{base}.env"), write_args=loaded.value(f"{base}.write_args", ""),
                         read_args=loaded.value(f"{base}.read_args", ""),
                         writes_code=lambda role: bool(loaded.value(f"roles.{role}.writes_code", False)),
-                        context=provider_words, launch_wait=loaded.value("daemon.launch_wait", LAUNCH_WAIT),
+                        context=provider_words, loaded=loaded, launch_wait=loaded.value("daemon.launch_wait", LAUNCH_WAIT),
                         launch_grace=loaded.value("daemon.launch_grace", LAUNCH_GRACE),
                         stop_grace=loaded.value("daemon.stop_grace", STOP_GRACE),
                         tool_args=lambda wanted: tools.args(loaded, name, wanted))

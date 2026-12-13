@@ -47,7 +47,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agents, checks, epics, guard, inputs, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, tools
+from . import agents, checks, epics, guard, inputs, isolation, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, tools
 from . import pr_body as pr_body_text
 from .agent import FINISHED, RESULT_FILE, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -865,12 +865,28 @@ def command_runner(engine):
     if engine.command is None:
         from .adapters.command_check import CommandCheck
         engine.command = CommandCheck(launch_wait=engine.loaded.value("daemon.launch_wait", 30),
-                                      launch_grace=engine.loaded.value("daemon.launch_grace", 5))
+                                      launch_grace=engine.loaded.value("daemon.launch_grace", 5), loaded=engine.loaded)
     return engine.command
 
 
 def command_check(ctx):
     return command_runner(ctx.engine)
+
+
+def isolated(ctx):
+    """The keyword of a start: `isolate` when the repository's runs must be inside the boundary."""
+    return {"isolate": True} if isolation.required(ctx.loaded, ctx.engine.repository) else {}
+
+
+def isolation_mark(ctx):
+    """What a `started` entry says of the boundary its run is in."""
+    return {"isolation": ctx.loaded.value("isolation.adapter") if isolated(ctx) else "none"}
+
+
+def boundary_wait(ctx, folder):
+    """The wait of a step whose run must be inside the boundary while it may not be used in `folder`, else None."""
+    reason = isolation.check(ctx.loaded, folder) if isolated(ctx) else None
+    return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
 
 
 def host_checks(ctx, step):
@@ -896,10 +912,12 @@ def host_checks(ctx, step):
         return Done("changed", {"reason": f"the worktree is at {commit}, the head to check is {head}", "commit": commit}, head=head)
     if (why := unbound(ctx, folder, commit)) is not None:
         return Done("changed", {"reason": why, "commit": commit}, head=head)
+    if stop := boundary_wait(ctx, folder):
+        return stop
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": head, "commit": commit,
-                        "branch": ctx.branch, "source": "engine", **marks_token(ctx)})   # known before the process exists
-    command_check(ctx).start(handle, folder, command)
+                        "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks_token(ctx)})   # known before the process exists
+    command_check(ctx).start(handle, folder, command, **isolated(ctx))
     return Pending(f"command {handle}", started=True)
 
 
@@ -1503,6 +1521,8 @@ def surfaces_of_round(ctx):
 
 def role_ready(ctx, step):
     role = ctx.flow.role_of_node(step)
+    if isolated(ctx) and (stop := boundary_wait(ctx, workspace(ctx))):      # before a model is chosen
+        return stop
     try:
         selected = [surface.name for surface in chosen_surfaces(ctx, stands_of_round(ctx, role))]
     except LiveCheckError as error:
@@ -1619,7 +1639,7 @@ def role_run(ctx, step):
         ctx.rules, ctx.commits = pick.rules, pick.commits
         entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
                             **({"rules": list(ctx.rules)} if ctx.rules else {}),
-                            "head": ctx.facts.head, "branch": ctx.branch, "source": "engine",
+                            "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
                             **untouched_start(ctx, role, folder),
                             **marks(ctx, step),
                             **({"snapshot": snapshot} if snapshot else {}),
@@ -1637,7 +1657,7 @@ def role_run(ctx, step):
     try:
         ctx.agent.start(role, ctx.model, folder, prompt,
                         ctx.loaded.value(f"roles.{role}.effort", "medium"), handle=handle, **({"env": env} if env else {}),
-                        **({"tools": ctx.tools} if ctx.tools else {}))
+                        **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx))
     except AgentError as error:
         return Done("failed", {"reason": str(error)})
     return Pending(f"agent {handle} on {ctx.model}", started=True)
@@ -1742,10 +1762,12 @@ def setup_run(ctx, step):
     command = repository_value(ctx, "setup")
     folder = workspace(ctx)
     keep_result_out_of_git(folder)
+    if stop := boundary_wait(ctx, folder):
+        return stop
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": ctx.facts.head, "branch": ctx.branch,
-                        "digest": setup_digest(command), "source": "engine", **marks(ctx, step)})
-    command_check(ctx).start(handle, folder, command)
+                        "digest": setup_digest(command), "source": "engine", **isolation_mark(ctx), **marks(ctx, step)})
+    command_check(ctx).start(handle, folder, command, **isolated(ctx))
     return Pending(f"command {handle}", started=True)
 
 

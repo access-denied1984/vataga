@@ -190,6 +190,13 @@ def wrap(loaded, argv: list[str], env: dict[str, str], writable: list[str]) -> t
     return ADAPTERS[adapter](loaded, argv, env, writable), env
 
 
+def launch(loaded, argv, own, writable, daemon=None):
+    """`(argv, env)` of a launch inside the boundary: `own` are the launch's variables; of the daemon's (`daemon`, this
+    process's by default) only the ones `isolation.env` names get in."""
+    env = kept_env(loaded, os.environ if daemon is None else daemon, own)
+    return wrap(loaded, argv, env, [str(path) for path in writable])
+
+
 def _timeout(loaded):
     return loaded.value("isolation.timeout")
 
