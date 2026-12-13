@@ -2,13 +2,33 @@
 launch are visible, the hidden paths are masked inside them, and the environment holds only what is kept.
 
 `wrap` turns a command into the command of the adapter `isolation.adapter` names; the registry `ADAPTERS` holds them.
+`check` says whether that boundary may be used: only when no protected credential is reachable inside it. The values are
+read outside, held in memory only and never printed, logged or stored; what is returned names a command, a variable or a path.
 """
+import copy
 import fnmatch
+import hashlib
+import json
 import os
+import secrets
 import shlex
+import shutil
+import socket
+import stat
+import subprocess
+import tempfile
+from urllib.parse import urlsplit
 
-from . import settings
+from . import processes, settings
 from .journal import state_root
+
+CHUNK = 1 << 20             # bytes of a file the scan holds at a time
+SHORTEST = 8                # characters: a shorter value is no credential, and it would be found everywhere
+_SELF_TESTED = set()        # `(adapter, code hosts)` whose credential self test passed in this process
+
+
+class IsolationUnavailable(Exception):
+    """The boundary may not be used; the message is the reason."""
 
 
 def _expanded(loaded, key):
@@ -23,7 +43,12 @@ def exposed(loaded) -> list[str]:
 
 def hidden(loaded) -> list[str]:
     """`isolation.hide` and every file a machine's `*_file` key names: what such a file holds is a secret."""
-    found = _expanded(loaded, "isolation.hide")
+    return sorted(_expanded(loaded, "isolation.hide") | _secret_files(loaded))
+
+
+def _secret_files(loaded):
+    """The existing files the machine's `*_file` keys name."""
+    found = set()
     for key, (value, _) in loaded.values.items():
         parts = loaded.segments.get(key) or tuple(key.split("."))
         leaf = settings.leaf_of(parts)
@@ -31,7 +56,7 @@ def hidden(loaded) -> list[str]:
             path = settings.path_of(loaded, key, loaded.machine_file)
             if path.exists():
                 found.add(os.path.normpath(path))
-    return sorted(found)
+    return found
 
 
 def kept_env(loaded, env, launch: dict[str, str]) -> dict[str, str]:
@@ -163,3 +188,301 @@ def wrap(loaded, argv: list[str], env: dict[str, str], writable: list[str]) -> t
         return list(argv), dict(env)
     env = kept_env(loaded, {}, env)
     return ADAPTERS[adapter](loaded, argv, env, writable), env
+
+
+def _timeout(loaded):
+    return loaded.value("isolation.timeout")
+
+
+def _code_hosts(loaded):
+    """`(protocol, host)` of each code host of the served repositories."""
+    found = set()
+    for name in loaded.names("repositories"):
+        if not settings.handed_over(loaded, name):
+            continue
+        url = urlsplit(loaded.value(f"repositories.{name}.host_url", ""))
+        if url.netloc:
+            found.add((url.scheme, url.netloc.rpartition("@")[2]))
+        if (loaded.repository_value(name, "code_host") or "github") == "github":
+            found.add(("https", "github.com"))
+    return sorted(found)
+
+
+def _fill(protocol, host):
+    return f"protocol={protocol}\nhost={host}\n\n"
+
+
+def _password(output):
+    return next((line[len("password="):] for line in output.splitlines() if line.startswith("password=")), None)
+
+
+def _outside(loaded, argv, text=""):
+    """The output of `argv` run outside the boundary when it exits 0; else None."""
+    try:
+        done = subprocess.run(argv, input=text, capture_output=True, encoding="utf-8", errors="surrogateescape", cwd="/",
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=_timeout(loaded))
+    except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired:       # its message could hold what was printed
+        raise IsolationUnavailable(f"{' '.join(argv)} timed out") from None
+    return done.stdout if done.returncode == 0 else None
+
+
+def credential_values(loaded) -> list[str]:
+    """The protected credential values (C13), read outside the boundary: what the `*_file` keys' files hold, the token of
+    the `gh` login and the password `git` has for each served code host. Never logged."""
+    found = []
+    for path in sorted(_secret_files(loaded)):
+        if os.path.isdir(path):
+            continue
+        try:
+            with open(path, "rb") as file:
+                found.append(file.read().decode("utf-8", "surrogateescape"))
+        except OSError:
+            raise IsolationUnavailable(f"cannot read {path}") from None
+    found.append(_outside(loaded, ["gh", "auth", "token"]))
+    for protocol, host in _code_hosts(loaded):
+        found.append(_password(_outside(loaded, ["git", "credential", "fill"], _fill(protocol, host)) or ""))
+    return sorted({value.strip() for value in found if value and len(value.strip()) >= SHORTEST})
+
+
+def _holds(path, needles) -> bool:
+    """Whether the bytes of the file hold one of `needles`; read in chunks that overlap by the longest of them."""
+    keep, tail = max(map(len, needles)) - 1, b""
+    with open(path, "rb") as file:
+        while block := file.read(CHUNK):
+            data = tail + block
+            if any(needle in data for needle in needles):
+                return True
+            tail = data[-keep:]
+    return False
+
+
+def _cannot_scan(path):
+    return IsolationUnavailable(f"cannot scan {path}")
+
+
+def _files(root, skipped):
+    """`(path, stat)` of every regular file at or under the real path `root`. Links are not followed: inside the boundary
+    one shows only what another mounted path holds."""
+    def lstat(path):
+        try:
+            return os.lstat(path)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise _cannot_scan(path) from None
+
+    def refuse(error):
+        if not isinstance(error, FileNotFoundError):
+            raise _cannot_scan(error.filename)
+
+    def walked():
+        info = lstat(root)
+        if info and stat.S_ISDIR(info.st_mode):
+            for folder, folders, names in os.walk(root, onerror=refuse):
+                folders[:] = [name for name in folders if not skipped(os.path.join(folder, name))]
+                yield from (os.path.join(folder, name) for name in names)
+        elif info:
+            yield root
+
+    if skipped(root):
+        return
+    for path in walked():
+        info = None if skipped(path) else lstat(path)
+        if info and stat.S_ISREG(info.st_mode):
+            yield path, info
+
+
+def _fingerprint(needles, salt):
+    """What tells one set of values from another without holding them; slow to guess from."""
+    return hashlib.scrypt(b"\0".join(needles), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1).hex()
+
+
+def _scan(loaded, paths, values) -> list[str]:
+    needles = [value.encode("utf-8", "surrogateescape") for value in values]
+    if not needles:
+        return []
+    store = state_root() / "isolation"
+    store.mkdir(parents=True, exist_ok=True)
+    cache = store / "scan.json"
+    try:
+        kept = json.loads(cache.read_text())
+        known = kept["files"] if _fingerprint(needles, kept["salt"]) == kept["digest"] else {}
+        salt = kept["salt"]
+    except (OSError, ValueError, KeyError, TypeError):
+        known, salt = {}, secrets.token_hex(16)
+    # hidden paths are masked inside; the folder of the boundary holds only its own files
+    masked = [os.path.realpath(path) for path in [*hidden(loaded), store]]
+    roots = sorted({os.path.realpath(path) for path in paths})
+    seen, found, complete = {}, set(), False
+    try:
+        for root in roots:
+            for path, info in _files(root, lambda path: any(_under(path, mask) for mask in masked)):
+                stamp = [info.st_size, info.st_mtime_ns, info.st_ctime_ns]      # ctime: a copy may keep size and mtime
+                entry = known.get(path)
+                if entry and entry[:-1] == stamp:
+                    holds = entry[-1]
+                else:
+                    try:
+                        holds = _holds(path, needles)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        raise _cannot_scan(path) from None
+                seen[path] = [*stamp, holds]
+                if holds:
+                    found.add(path)
+        complete = True
+    finally:        # what was read is kept when the scan is refused; a whole scan forgets what is gone
+        others = {path: entry for path, entry in known.items() if not (complete and any(_under(path, root) for root in roots))}
+        processes.write_json(cache, {"salt": salt, "digest": _fingerprint(needles, salt), "files": {**others, **seen}})
+    return sorted(found)
+
+
+def scan(loaded, paths: list[str]) -> list[str]:
+    """The paths (never the values) of the files under `paths` that hold a credential value, whatever their size; hidden
+    paths are skipped. Raises `IsolationUnavailable` for a file or folder that cannot be read."""
+    return _scan(loaded, paths, credential_values(loaded))
+
+
+def _run_inside(loaded, argv, env, writable=(), text="", outer=None):
+    """`argv` run inside the boundary; `outer`: variables of the adapter's own process, which must not get inside."""
+    command, env = wrap(loaded, argv, env, list(writable))
+    try:
+        return subprocess.run(command, env={**env, **(outer or {})}, input=text, capture_output=True, encoding="utf-8",
+                              errors="replace", cwd="/", timeout=_timeout(loaded))
+    except subprocess.TimeoutExpired:
+        raise IsolationUnavailable(f"{argv[0]} timed out inside the boundary") from None
+
+
+def _self_test(loaded, adapter):
+    """Inside the boundary neither `git` nor `gh` may have a credential. Once per process and adapter, when it passes."""
+    hosts = _code_hosts(loaded)
+    if (adapter, tuple(hosts)) in _SELF_TESTED:
+        return
+    env = kept_env(loaded, os.environ, {"GIT_TERMINAL_PROMPT": "0"})
+    for protocol, host in hosts:
+        if _password(_run_inside(loaded, ["git", "credential", "fill"], env, text=_fill(protocol, host)).stdout) is not None:
+            raise IsolationUnavailable(f"credential reachable inside the boundary: git credential fill for {host}")
+    if _run_inside(loaded, ["gh", "auth", "token"], env).returncode == 0:
+        raise IsolationUnavailable("credential reachable inside the boundary: gh auth token")
+    _SELF_TESTED.add((adapter, tuple(hosts)))
+
+
+def _home_paths(loaded):
+    """The parts of the home folder that are exposed."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    for path in map(os.path.realpath, exposed(loaded)):
+        if _under(path, home):
+            yield path
+        elif _under(home, path):
+            yield home
+
+
+def check(loaded, worktree: str | None = None) -> str | None:
+    """None when the boundary may be used for a launch in `worktree`, else the reason."""
+    from .adapters import command_check      # it imports what imports this module
+    adapter = loaded.value("isolation.adapter")
+    if adapter == "none":
+        return "isolation.adapter is none"
+    if not shutil.which(adapter):
+        return f"{adapter} not found"
+    try:
+        done = _run_inside(loaded, ["true"], kept_env(loaded, os.environ, {}))
+        if done.returncode:
+            return next(iter(done.stderr.strip().splitlines()), f"{adapter} exited {done.returncode}")
+        _self_test(loaded, adapter)
+        values = credential_values(loaded)
+        launch = {name: value for agent in loaded.names("agents") for name, value in loaded.table(f"agents.{agent}.env").items()}
+        if "PYTHONPATH" in os.environ:
+            launch["PYTHONPATH"] = os.environ["PYTHONPATH"]
+        for name, content in kept_env(loaded, os.environ, launch).items():
+            if any(value in content for value in values):
+                return f"credential value in variable {name}"
+        # every run's home is under one of the two state folders
+        paths = [*_home_paths(loaded), str(processes.STATE), str(command_check.STATE), *([worktree] if worktree else [])]
+        found = _scan(loaded, paths, values)
+    except IsolationUnavailable as error:
+        return str(error)
+    return f"credential value in {found[0]}" if found else None
+
+
+# What the probe runs inside the boundary; it prints `{check: passed}`.
+_PROBE = r"""
+import json, os, socket, subprocess, sys
+marker, port, daemon, written, mark, protected = sys.argv[1:]
+
+def closed(path):
+    try:
+        with open(path, "rb") as file:
+            file.read()
+    except OSError:
+        return True
+    return False
+
+def connects():
+    try:
+        socket.create_connection(("127.0.0.1", int(port)), 5).close()
+    except OSError:
+        return False
+    return True
+
+found = {"hidden": closed(marker)}
+folder = os.path.dirname(marker)
+for command in (["umount", folder], ["unshare", "--user", "--map-root-user", "--mount", "umount", folder]):
+    subprocess.run(command, capture_output=True)
+found["umount"] = closed(marker)
+found["processes"] = sum(name.isdigit() for name in os.listdir("/proc")) <= 8
+found["daemon_environ"] = closed("/proc/" + daemon + "/environ")
+found["environment"] = mark not in os.environ
+found["protected_variable"] = protected not in os.environ
+found["loopback"] = connects()
+with open(written, "w") as file:
+    file.write("written")
+found["writable"] = True
+again = '''sh -c '! cat "$1" && ! cat "/proc/$2/environ"' sh "$1" "$2"'''
+found["grandchild"] = subprocess.run(["sh", "-c", again, "sh", marker, daemon], capture_output=True).returncode == 0
+print(json.dumps(found))
+"""
+
+
+def _probe_inside(loaded) -> tuple[dict, str | None]:
+    """`(checks, why there are none)`: the boundary tried with a hidden marker of its own, seen from a process inside."""
+    store = state_root() / "isolation"
+    store.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="probe-", dir=store) as folder, socket.create_server(("127.0.0.1", 0)) as server:
+        folder = os.path.realpath(folder)
+        os.mkdir(os.path.join(folder, "hidden"))
+        marker, written = os.path.join(folder, "hidden", "marker"), os.path.join(folder, "written")
+        with open(marker, "w") as file:
+            file.write("marker")
+        probing = copy.copy(loaded)
+        probing.values = type(loaded.values)(loaded.values)
+        probing.values["isolation.hide"] = ([*loaded.value("isolation.hide", []), os.path.dirname(marker)], "probe")
+        pattern = next(iter(loaded.value("isolation.protected_env", [])), "*_TOKEN")
+        protected, mark = pattern.replace("*", "VATAGA_PROBE").replace("?", "X"), "VATAGA_PROBE_MARK"
+        python = shutil.which("python3", path="/usr/bin:/bin") or "python3"
+        argv = [python, "-I", "-c", _PROBE, marker, str(server.getsockname()[1]), str(os.getpid()), written, mark, protected]
+        done = _run_inside(probing, argv, kept_env(loaded, os.environ, {protected: "1"}), [folder], outer={mark: "1", protected: "1"})
+        try:
+            checks = json.loads(done.stdout)
+        except ValueError:
+            return {}, next(iter(reversed(done.stderr.strip().splitlines())), f"the probe exited {done.returncode}")
+        checks["writable"] = checks["writable"] and os.path.isfile(written)
+    return checks, None
+
+
+def probe(loaded) -> dict:
+    """`engine isolation probe`: the boundary tried on this machine, then `check`. `ok` only when every check passed."""
+    adapter = loaded.value("isolation.adapter")
+    reason, checks = check(loaded), {}
+    if adapter != "none" and shutil.which(adapter):
+        try:
+            checks, failure = _probe_inside(loaded)
+        except IsolationUnavailable as error:
+            failure = str(error)
+        if checks:
+            checks["check"] = reason is None
+        reason = reason or failure or (", ".join(f"{name} failed" for name, passed in checks.items() if not passed) or None)
+    return {"adapter": adapter, "ok": bool(checks) and all(checks.values()), "reason": reason, "checks": checks}

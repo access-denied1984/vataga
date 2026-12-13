@@ -3903,6 +3903,7 @@ hide = ["~/.config/gh", "~/.ssh", "~/.git-credentials", "~/.netrc", "~/.config/g
 expose = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt", "/snap", "~/.local", "~/.config", "~/.cache", "~/.claude", "~/.claude.json", "~/.codex", "~/.hermes", "~/.npm", "~/.nvm", "~/.cargo", "~/.rustup", "~/.pyenv", "~/.gitconfig"]   # visible read-only inside; nothing else of the host is
 env = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]   # variables that get inside, besides the launch's own
 protected_env = ["GH_*", "GITHUB_*", "GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_CONFIG_*", "*_TOKEN"]   # variable names that never do
+timeout = 30                        # seconds for one command that tries the boundary or reads a credential for that
 
 [hub]
 url = ""
