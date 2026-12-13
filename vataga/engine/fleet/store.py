@@ -16,11 +16,12 @@ import os
 import secrets
 import tempfile
 import uuid
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FOLDER = "fleet"
+IDENTITY = frozenset({"name", "token_sha256", "joined_at", "hub"})       # what a touch of a machine row never changes
 
 
 @dataclass(frozen=True)
@@ -142,11 +143,32 @@ def save_machine(state, machine: Machine) -> None:
         write(root, "machines.json", rows)
 
 
+def touch_machine(state, name: str, token_sha256: str, changes: dict) -> Machine | None:
+    """Apply `changes` to the row read under the lock; None, writing nothing, when it is gone or holds another token."""
+    refused = set(changes) - ({item.name for item in fields(Machine)} - IDENTITY)
+    if refused:
+        raise ValueError(f"a touch cannot change {', '.join(sorted(refused))}")
+    with locked(state) as root:
+        rows = read(root, "machines.json", {})
+        row = rows.get(name)
+        if row is None or row["token_sha256"] != token_sha256:
+            return None
+        machine = replace(make(Machine, row), **changes)
+        rows[name] = asdict(machine)
+        write(root, "machines.json", rows)
+        return machine
+
+
 def remove_machine(state, name: str) -> bool:
+    """Revoke a machine and drop its pending commands: a later machine of this name never receives them."""
     with locked(state) as root:
         rows = read(root, "machines.json", {})
         if name not in rows:
             return False
+        commands = read(root, "commands.json", [])
+        left = [row for row in commands if row["machine"] != name]
+        if len(left) != len(commands):
+            write(root, "commands.json", left)       # first: a crash between the writes leaves the row to revoke again
         del rows[name]
         write(root, "machines.json", rows)
         return True

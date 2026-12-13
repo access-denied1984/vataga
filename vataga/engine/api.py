@@ -931,7 +931,7 @@ def hub_route(server, method, path, headers, body):
         found = store.by_token(server.state, value[len("Machine "):].strip()) if value.startswith("Machine ") else None
         if found is None:
             return reply(401, {"error": "refused"})
-        headers = {**headers, ":machine": found.name}
+        headers = {**headers, ":machine": found.name, ":machine_sha256": found.token_sha256}
     return reply(*handler(server, {}, headers, body))
 
 

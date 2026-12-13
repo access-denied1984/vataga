@@ -1,6 +1,5 @@
 """The hub's side of the poll channel (C5): heartbeat, the answer to a poll, and who is online (C9)."""
 import threading
-from dataclasses import replace
 
 from .. import settings
 from . import clock, keys, replica, store
@@ -29,19 +28,22 @@ def online(machine, loaded):
     return clock.elapsed() - SEEN.get(machine.name, BOOT) <= window
 
 
-def heartbeat(state, machine, body, now) -> store.Machine:
-    """Record a poll: the snapshot the runner reported, the time, and the renewal of the leases it lists."""
+def heartbeat(state, name: str, token_sha256: str, body: dict, now) -> store.Machine | None:
+    """Record a poll: the snapshot the runner reported, the time, and the renewal of the leases it lists.
+    None, recording nothing, when the machine of this token is revoked."""
     at = now.isoformat()
-    row = replace(machine, last_seen=at, poll_sent_at=body.get("sent_at") or None,
-                  version=str(body.get("version") or ""), commit=str(body.get("commit") or ""),
-                  api_url=str(body.get("api_url") or ""), listen_url=str(body.get("listen_url") or ""),
-                  slots_free=int(body.get("slots_free") or 0), slots_total=int(body.get("slots_total") or 0),
-                  capabilities=body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {})
-    store.save_machine(state, row)
-    SEEN[machine.name] = clock.elapsed()
+    row = store.touch_machine(state, name, token_sha256, {
+        "last_seen": at, "poll_sent_at": body.get("sent_at") or None,
+        "version": str(body.get("version") or ""), "commit": str(body.get("commit") or ""),
+        "api_url": str(body.get("api_url") or ""), "listen_url": str(body.get("listen_url") or ""),
+        "slots_free": int(body.get("slots_free") or 0), "slots_total": int(body.get("slots_total") or 0),
+        "capabilities": body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {}})
+    if row is None:
+        return None
+    SEEN[name] = clock.elapsed()
     listed = body.get("leases")
     if isinstance(listed, list):
-        store.renew(state, machine.name, [one for one in listed if isinstance(one, str)], at)
+        store.renew(state, name, [one for one in listed if isinstance(one, str)], at)
     return row
 
 
