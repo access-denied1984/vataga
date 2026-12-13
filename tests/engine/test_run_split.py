@@ -569,3 +569,61 @@ def test_split_rejects_earlier_epic_shadowing_part_reference(tmp_path):
     result = run.run_split(ctx, "split task")
     assert result.result == "partial"
     assert not tracker.closed
+
+
+def test_status_split_rejects_queue_authority_change(tmp_path, monkeypatch):
+    from vataga.engine import machine_file
+
+    tracker = Tracker()
+    ctx, engine, _ = real_ctx(tmp_path, tracker, [], "status")
+    (tmp_path / "fleet.toml").write_text('[queue]\ntake = "status"\norder = []\n')
+    read = machine_file.read
+    calls = 0
+
+    def changed(path):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            engine.write_text('[hub]\nurl = "https://hub.example"\n')
+        return read(path)
+
+    monkeypatch.setattr(machine_file, "read", changed)
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert result.data["tasks"] == [100, 101]
+    assert not tracker.closed
+
+
+def test_order_split_rejects_anchor_closed_during_final_selection(tmp_path, monkeypatch):
+    from vataga.engine import machine_file
+
+    tracker = Tracker()
+    ctx, _, _ = real_ctx(tmp_path, tracker, ["r#9", "r#100", "r#101"])
+    read = machine_file.read
+    task = tracker.task
+    final = False
+    source_row = task(9)
+
+    def snapshot(path):
+        nonlocal final
+        text = read(path)
+        if final is False and tracker.status.get(101) == "Queue":
+            snapshot.calls += 1
+            final = snapshot.calls == 2
+        return text
+
+    snapshot.calls = 0
+
+    def changing_task(number):
+        if number == 9:
+            return source_row
+        if final and number == 100:
+            source_row.state = "closed"
+        return task(number)
+
+    monkeypatch.setattr(machine_file, "read", snapshot)
+    tracker.task = changing_task
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert result.data["tasks"] == [100, 101]
+    assert not tracker.closed

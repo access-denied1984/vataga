@@ -219,10 +219,11 @@ def admit_split(loaded, repository, source, parts, tracker):
             raise AdmissionError("the original machine filename is unavailable")
         return settings.load(repository, loaded.machine_file, text, shipped=loaded.shipped)
 
-    def eligible(current):
-        entries, _ = named(current, repository, tracker)
+    def eligible(current, entries=None):
+        if entries is None:
+            entries, _ = named(current, repository, tracker)
         cards = {str(entry.task.number) if entry.kind == "task" else str(entry.epic.id): entry
-                 for entry in entries}
+                 for entry in entries if (entry.task if entry.kind == "task" else entry.epic).state == "open"}
         parent = None
         for reference in current.value("queue.order"):
             card = card_of(current, repository, reference)
@@ -302,17 +303,19 @@ def admit_split(loaded, repository, source, parts, tracker):
         final = snapshot(machine_file.read(path)[0])
         if mode(final, repository) != initial_mode:
             raise AdmissionError("queue mode changed during split admission")
+        if bool(final.value("hub.url")) != bool(current.value("hub.url")):
+            raise AdmissionError("queue authority changed during split admission")
         if initial_mode == STATUS:
             if not admitted(tracker.queue()):
                 raise AdmissionError("the queue status does not admit every part")
         if initial_mode == ORDER:
-            if bool(final.value("hub.url")) != bool(current.value("hub.url")) or eligible(final) != anchor:
-                raise AdmissionError("queue authority or anchor changed during split admission")
             references = {card[0] for ref in final.value("queue.order")
                           if (card := card_of(final, repository, ref)) and not card[1]}
             if any(str(part) not in references for part in parts):
                 raise AdmissionError("the effective order does not name every part")
             entries, _ = named(final, repository, tracker)
+            if eligible(final, entries) != anchor:
+                raise AdmissionError("queue anchor changed during split admission")
             if not explicitly_selected(entries) or not admitted(entries):
                 raise AdmissionError("the effective order does not admit every part")
         return
