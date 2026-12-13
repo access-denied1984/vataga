@@ -1196,7 +1196,7 @@ class Daemon:
             if not entries[reference] and self.blocked(known):
                 del self.woken[reference]   # held back by its blockers: no slot; the poll wakes it when they change
                 continue
-            placement = self.fleet.place(self, reference, bool(entries[reference]))
+            placement = self.fleet.place(self, reference, bool(entries[reference]), slots)
             if isinstance(placement, Hold):
                 if self.fleet_waits.get(reference) != placement.reason:
                     self.log(f"{reference}: wait {placement.reason}")
