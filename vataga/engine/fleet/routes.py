@@ -65,7 +65,7 @@ def hashed(token):
 
 def poll(server, query, headers, body):
     """`POST /api/hub/poll` (C5): record the runner's snapshot, claims and results, answer with its commands; held while
-    there are none. One poll of a machine is handled at a time, so an older one cannot write after a newer one."""
+    there are none. One poll of a machine is handled at a time, so an older one cannot ingest its journal after a newer one."""
     with claims.poll_lock(server.state, headers[":machine"]):
         return handle_poll(server, headers, body)
 

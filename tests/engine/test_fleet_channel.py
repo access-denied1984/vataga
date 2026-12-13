@@ -355,18 +355,21 @@ def test_legacy_poll_ingested_only_before_the_first_epoch(server):
 
 def test_old_epoch_poll_cannot_write_after_new_epoch(server, monkeypatch):
     token = joined(server)
-    pause, register = Pause(), claims.register
+    pause, register, record = Pause(), claims.register, channel.record
     folder = server.state / "fleet" / "replica" / "beta"
 
     def paused(state, machine, sha, report):
         if report.epoch == B and folder.exists():
             folder.rename(folder.with_name("beta.aside"))      # stands for the set-aside of a new epoch (plan F12)
-        answer = register(state, machine, sha, report)
-        if report.epoch == A and not pause.reached.is_set():
+        return register(state, machine, sha, report)
+
+    def held(state, loaded, row, results):     # after the admission lock and before the ingest
+        if row.version == "a" and not pause.reached.is_set():
             pause()
-        return answer
+        return record(state, loaded, row, results)
 
     monkeypatch.setattr(claims, "register", paused)
+    monkeypatch.setattr(channel, "record", held)
     first, found_a = in_thread(server, token, {**sequenced(A, 1, {ONE: 1}, '{"a":1}\n'), "version": "a"})
     assert pause.reached.wait(10)
     second, found_b = in_thread(server, token, {**sequenced(B, 1, {TWO: 1}, '{"b":1}\n'), "version": "b"})
