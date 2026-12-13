@@ -304,6 +304,9 @@ def admit_split(loaded, repository, source, parts, tracker):
         if initial_mode == ORDER:
             if bool(final.value("hub.url")) != bool(current.value("hub.url")) or eligible(final) != anchor:
                 raise AdmissionError("queue authority or anchor changed during split admission")
+            references = {card[0] for ref in final.value("queue.order") if (card := card_of(final, repository, ref))}
+            if any(str(part) not in references for part in parts):
+                raise AdmissionError("the effective order does not name every part")
             entries, _ = named(final, repository, tracker)
             if not admitted(entries):
                 raise AdmissionError("the effective order does not admit every part")

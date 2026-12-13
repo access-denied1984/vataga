@@ -317,6 +317,29 @@ def test_split_does_not_close_if_anchor_disappears_after_write(tmp_path, monkeyp
     assert not tracker.closed
 
 
+@pytest.mark.parametrize("remaining", [[], ["r#100"], ["r#101"]])
+def test_split_keeps_source_open_if_part_references_disappear_under_parent(tmp_path, monkeypatch, remaining):
+    from vataga.engine import machine_file
+
+    tracker = Tracker()
+    tracker.epic_of = lambda number: "50"
+    tracker.epic = lambda id: SimpleNamespace(id="50", state="open") if str(id) == "50" else None
+    tracker.epic_members = lambda id: [tracker.task(number) for number in (9, 100, 101)]
+    ctx, engine, _ = real_ctx(tmp_path, tracker, ["r#epic-50"])
+    transaction = machine_file.transaction
+
+    def concurrent(path, digest, build, after=None):
+        result = transaction(path, digest, build, after)
+        engine.write_text(f'[queue]\ntake = "order"\norder = {["r#epic-50", *remaining]!r}\n')
+        return result
+
+    monkeypatch.setattr(machine_file, "transaction", concurrent)
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert result.data["tasks"] == [100, 101]
+    assert not tracker.closed
+
+
 def test_split_respects_project_override_from_config_repo(tmp_path):
     from vataga import shipped
     from vataga.engine import settings
