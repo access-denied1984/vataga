@@ -1,0 +1,7 @@
+To https://github.com/access-denied1984/harness-sandbox
+ ! [rejected]        HEAD -> sp-838/push-probe (non-fast-forward)
+error: failed to push some refs to 'https://github.com/access-denied1984/harness-sandbox'
+hint: Updates were rejected because a pushed branch tip is behind its remote
+hint: counterpart. If you want to integrate the remote changes, use 'git pull'
+hint: before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.

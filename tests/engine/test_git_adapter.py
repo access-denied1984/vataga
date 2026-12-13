@@ -1,5 +1,6 @@
 """The engine's git adapter on temporary repositories (a bare `origin` and a clone); nothing leaves the temp directory."""
 from vataga import shipped
+import socket
 import subprocess
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 
 from tests.engine.numbered import Numbered
 from vataga.engine import ports
+from vataga.engine.adapters import git as git_adapter
 from vataga.engine.adapters.git import GitAdapter
 
 TASK = ports.Task(number=161, title="Engine git adapter", state="open", status="ready")
@@ -114,6 +116,100 @@ def test_push_refused_when_remote_head_changed(world, tmp_path):
     with pytest.raises(ports.RemoteMoved):
         git.push(folder, None)
     assert run(origin, "rev-parse", git.branch(TASK)) == moved
+
+
+# stderr of `git push` recorded from GitHub (the sandbox repository, git 2.47.3)
+RECORDED = Path(__file__).parent / "fixtures" / "git_push"
+
+
+def pushes(git, folder):
+    """Each way the adapter pushes a new commit of the task branch: the plain push and the lease push."""
+    first = run(folder, "rev-parse", "HEAD")
+    git.push(folder, None)
+    commit(folder, "more.txt")
+    head = run(folder, "rev-parse", "HEAD")
+    return [lambda: git.push(folder, first), lambda: git.push_branch(git.branch(TASK), head, first),
+            lambda: git.push_merge(git.branch(TASK), first, head)]
+
+
+def push_fails_with(monkeypatch, stderr):
+    real = git_adapter.run_git
+
+    def fake(cwd, *args):
+        if args[0] == "push":
+            raise subprocess.CalledProcessError(1, ["git", *args], "", stderr)
+        return real(cwd, *args)
+    monkeypatch.setattr(git_adapter, "run_git", fake)
+
+
+@pytest.mark.parametrize("name", ["fetch_first", "non_fast_forward", "stale_info"])
+def test_a_recorded_rejection_is_a_push_that_wrote_nothing(world, monkeypatch, name):
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    commit(folder, "mine.txt")
+    calls = pushes(git, folder)
+    push_fails_with(monkeypatch, (RECORDED / f"{name}.txt").read_text())
+    for call in calls:
+        with pytest.raises(ports.RemoteMoved) as caught:
+            call()
+        assert caught.value.write == "none"
+
+
+@pytest.mark.parametrize("line", ["! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(stale info)", "(fetch first)",
+                                  "protected branch", "GH006", "hook declined"])
+def test_each_rejection_line_is_a_push_that_wrote_nothing(world, monkeypatch, line):
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    commit(folder, "mine.txt")
+    calls = pushes(git, folder)
+    push_fails_with(monkeypatch, f"error: {line}\n")
+    for call in calls:
+        with pytest.raises((ports.RemoteMoved, ports.PushRefused)) as caught:
+            call()
+        assert caught.value.write == "none"
+
+
+def test_a_hook_that_declines_refuses_the_lease_push(world):
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    commit(folder, "mine.txt")
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(ports.PushRefused) as caught:
+        git.push_branch(git.branch(TASK), run(folder, "rev-parse", "HEAD"), None)
+    assert caught.value.write == "none"
+
+
+def test_a_lost_connection_during_the_push_leaves_the_write_unknown(world):
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    commit(folder, "mine.txt")
+    calls = pushes(git, folder)
+    with socket.socket() as closed:          # bound, never listening: the connection is refused
+        closed.bind(("127.0.0.1", 0))
+        run(repo, "remote", "set-url", "--push", "origin", f"http://127.0.0.1:{closed.getsockname()[1]}/x.git")
+        for call in calls:                   # the reads still reach the remote, the push does not
+            with pytest.raises(ports.PushUnknown) as caught:
+                call()
+            assert caught.value.write == "unknown"
+
+
+def test_the_checks_before_a_push_raise_without_pushing(world, monkeypatch):
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    commit(folder, "mine.txt")
+    git.push(folder, None)
+    first = run(folder, "rev-parse", "HEAD")
+    commit(folder, "more.txt")
+    head = run(folder, "rev-parse", "HEAD")
+    push_fails_with(monkeypatch, "")          # a push here would raise PushUnknown
+    name = git.branch(TASK)
+    for call in (lambda: git.push(folder, None), lambda: git.push_branch(name, head, None),
+                 lambda: git.push_branch(name, run(repo, "rev-parse", "master"), first)):     # not a descendant
+        with pytest.raises(ports.RemoteMoved) as caught:
+            call()
+        assert caught.value.write == "none"
 
 
 def test_cleanup_removes_worktree_and_branch(world):
