@@ -56,7 +56,7 @@ def test_a_role_node_records_role_and_the_model_of_its_role(tmp_path):
     engine.choose = lambda role, loaded, now: chosen.append(role) or providers.Pick(f"claude:{role}-model")
     until(engine, lambda e: e.get("step") == "build")
     started, results = of(engine, "build")
-    assert chosen == ["worker"]
+    assert chosen == ["worker"] * 2          # chosen, then confirmed with the start
     assert [(a["role"], a["effort"], a["model"]) for a in agent.started] == [("worker", "high", "claude:worker-model")]
     assert [e["role"] for e in started] == ["worker", "worker"] and not any("via" in e for e in started + results)
     assert [(e["role"], e["result"], e["model"]) for e in results] == [("worker", "done", "claude:worker-model")]
@@ -212,7 +212,7 @@ def test_a_role_node_runs_the_role_its_setting_names(tmp_path):
     engine.choose = lambda role, loaded, now: chosen.append(role) or providers.Pick(f"claude:{role}-model")
     until(engine, lambda e: e.get("step") == "worker")
     started, results = of(engine, "worker")
-    assert chosen == ["orchestrator"]
+    assert chosen == ["orchestrator"] * 2
     assert [e["role"] for e in started + results] == ["orchestrator"] * len(started + results)
     assert [(e["result"], e["source"]) for e in results] == [("done", "orchestrator")]
 

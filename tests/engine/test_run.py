@@ -1429,7 +1429,7 @@ def test_started_entry_has_no_rules_key_without_a_match(tmp_path):
 
 
 def test_a_started_agent_keeps_its_model_when_rules_change(tmp_path):
-    calls, models = [], iter(["claude:sonnet", "codex:terra", "codex:terra"])
+    calls, models = [], iter(["claude:sonnet"] * 2 + ["codex:terra"] * 4)     # a start chooses, then confirms under the lock
 
     def spy(role, loaded, now):
         calls.append(role)
@@ -1437,9 +1437,9 @@ def test_a_started_agent_keeps_its_model_when_rules_change(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT, running=2, choose=spy)
     drive(engine, 3)
     engine_step(engine)                                  # the worker starts
-    assert calls == ["worker"]
+    assert calls == ["worker"] * 2
     engine_step(engine)                                  # still running: no new choice
-    assert calls == ["worker"] and [m["model"] for m in agent.started] == ["claude:sonnet"]
+    assert calls == ["worker"] * 2 and [m["model"] for m in agent.started] == ["claude:sonnet"]
     for _ in range(6):
         engine_step(engine)
     assert agent.started[1]["model"] == "codex:terra"
