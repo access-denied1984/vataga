@@ -4,6 +4,7 @@ The poll thread only talks to the hub and hands each answer over through a queue
 (the term, the hub's keys, the commands and their results) happens in `tick`, in the daemon's thread, before `dispatch`.
 """
 import json
+import os
 import queue
 import threading
 import urllib.error
@@ -295,7 +296,13 @@ class Runner:
                 if not entries or refs.idle(engine.loaded, repository, ref, entries) is not None or not run.runs_something(engine, ref):
                     continue
                 flow = run.workflow_of(engine, ref)
-                if rounds.begun(entries, flow.on_end()) and daemon_module.journal_class(entries, flow.on_end(), flow.tags) != "ended":
+                on_end = flow.on_end()
+                kind = daemon_module.journal_class(entries, on_end, flow.tags)
+                if kind == "ended":
+                    cleaned = max(i for i, entry in enumerate(entries)
+                                  if entry.get("step") == on_end and entry.get("result") in ("ok", run.KEPT))
+                    entries = entries[cleaned + 1:]
+                if rounds.begun(entries, on_end):
                     offsets[ref.text()] = end
             except (ValueError, OSError, UnicodeError):
                 continue
@@ -384,6 +391,13 @@ class Runner:
         with self.state_lock:
             self.poll_seq += 1
             self.save()
+            # Persist the replacement and, on first use, the fleet directory before sending.
+            for directory in (store.folder(self.state), self.state):
+                fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
             body["poll_seq"] = self.poll_seq
         began = clock.elapsed()
         request = urllib.request.Request(loaded.value("hub.url").rstrip("/") + "/api/hub/poll", data=json.dumps(body).encode("utf-8"),

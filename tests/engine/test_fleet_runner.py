@@ -558,3 +558,59 @@ def test_leased_journal_with_torn_utf8_tail_is_reported(world, hub):
     daemon.fleet.exchange()
     assert hub.polls[-1][1]["begun_offsets"] == {reference: 18}
     assert hub.polls[-1][1]["begun"] == [reference]
+
+
+def test_poll_reports_new_round_after_terminal_cleanup(world, hub):
+    daemon = world.daemon()
+    journal = Journal(REPOSITORY, 1, world.machine.state)
+    for entry in ({"step": "merge", "result": "ok"}, {"ended": "done"},
+                  {"step": "cleanup", "result": "ok"}, {"started": "worker"}):
+        journal.append(entry)
+    daemon.fleet.publish(daemon)
+    daemon.fleet.exchange()
+    assert hub.polls[-1][1]["begun_offsets"] == {f"{REPOSITORY}#1": journal.path.stat().st_size}
+
+
+def test_poll_syncs_state_directories_before_sending(world, hub, monkeypatch):
+    import os
+    import stat
+
+    daemon = world.daemon()
+    daemon.fleet.publish(daemon)
+    synced = set()
+    real_fsync = os.fsync
+    real_urlopen = runner_.urllib.request.urlopen
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            synced.add(os.readlink(f"/proc/self/fd/{fd}"))
+        return real_fsync(fd)
+
+    def send(*args, **kwargs):
+        assert str(world.machine.state) in synced
+        assert str(world.machine.state / "fleet") in synced
+        return real_urlopen(*args, **kwargs)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(runner_.urllib.request, "urlopen", send)
+    daemon.fleet.exchange()
+    assert hub.polls[-1][1]["poll_seq"] == 1
+
+
+def test_poll_does_not_send_when_directory_sync_fails(world, hub, monkeypatch):
+    import os
+    import stat
+
+    daemon = world.daemon()
+    daemon.fleet.publish(daemon)
+    real_fsync = os.fsync
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError("directory sync failed")
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    with pytest.raises(OSError, match="directory sync failed"):
+        daemon.fleet.exchange()
+    assert not hub.polls
