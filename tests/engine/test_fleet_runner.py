@@ -1,6 +1,7 @@
 """The runner (H7): the poll thread against a fake hub speaking C5, the commands, the keys and the cut-off rule (C9)."""
 import hashlib
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -614,3 +615,42 @@ def test_poll_does_not_send_when_directory_sync_fails(world, hub, monkeypatch):
     with pytest.raises(OSError, match="directory sync failed"):
         daemon.fleet.exchange()
     assert not hub.polls
+
+
+def saved_runner(world):
+    return json.loads((world.machine.state / "fleet" / "runner.json").read_text())
+
+
+def test_fresh_state_saves_an_epoch_before_the_first_poll(world, hub):
+    daemon = world.daemon()
+    assert re.fullmatch(r"[0-9a-f]{32}", daemon.fleet.epoch)
+    assert saved_runner(world)["runner_epoch"] == daemon.fleet.epoch
+    assert not hub.polls
+
+
+def test_epoch_survives_restart_and_lease_changes(world):
+    first = world.daemon().fleet
+    first.lease(f"{REPOSITORY}#1")
+    assert saved_runner(world)["runner_epoch"] == first.epoch
+    first.forget(f"{REPOSITORY}#1")
+    assert saved_runner(world)["runner_epoch"] == first.epoch
+    assert world.daemon().fleet.epoch == first.epoch
+
+
+@pytest.mark.parametrize("corrupt", [None, "", 7, ["a" * 32], "a" * 31, "a" * 33, "A" * 32, "g" * 32, "a" * 32 + "\n"])
+def test_corrupt_epoch_is_replaced_and_the_rest_kept(world, corrupt):
+    folder = world.machine.state / "fleet"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "runner.json").write_text(json.dumps({"runner_epoch": corrupt, "poll_seq": 5, "leases": [f"{REPOSITORY}#1"],
+                                                    "term": [3, "alpha"], "keys_sha": "abc"}))
+    fleet = world.daemon().fleet
+    assert re.fullmatch(r"[0-9a-f]{32}", fleet.epoch) and fleet.epoch != corrupt
+    assert saved_runner(world) == {"runner_epoch": fleet.epoch, "poll_seq": 5, "leases": [f"{REPOSITORY}#1"],
+                                   "term": [3, "alpha"], "keys_sha": "abc"}
+
+
+def test_poll_body_carries_the_epoch(world, hub):
+    daemon = world.daemon()
+    daemon.fleet.publish(daemon)
+    daemon.fleet.exchange()
+    assert hub.polls[-1][1]["runner_epoch"] == daemon.fleet.epoch
