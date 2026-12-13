@@ -17,7 +17,7 @@ from pathlib import Path
 from .. import providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
-from . import clock, keys, replica, store
+from . import begun as begun_, clock, keys, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
@@ -289,34 +289,7 @@ class Runner:
     # the snapshot the poll reports
 
     def begun_offsets(self, daemon):
-        from .. import daemon as daemon_module, rounds, run
-        offsets = {}
-        served = set(daemon.served())
-        for repository, name in Journal.all(self.state):
-            if repository not in served:
-                continue
-            engine = daemon.engine(repository)
-            if engine is None:
-                continue
-            try:
-                ref = refs.of_name(engine.loaded, repository, name)
-                data = Journal(repository, name, self.state).path.read_bytes()
-                end = data.rfind(b"\n") + 1
-                entries = [json.loads(line) for line in data[:end].splitlines() if line.strip()]
-                if not entries or refs.idle(engine.loaded, repository, ref, entries) is not None or not run.runs_something(engine, ref):
-                    continue
-                flow = run.workflow_of(engine, ref)
-                on_end = flow.on_end()
-                kind = daemon_module.journal_class(entries, on_end, flow.tags)
-                if kind == "ended":
-                    cleaned = max(i for i, entry in enumerate(entries)
-                                  if entry.get("step") == on_end and entry.get("result") in ("ok", run.KEPT))
-                    entries = entries[cleaned + 1:]
-                if rounds.begun(entries, on_end):
-                    offsets[ref.text()] = end
-            except (ValueError, OSError, UnicodeError):
-                continue
-        return offsets
+        return begun_.local_begun(daemon, self.state)
 
     def publish(self, daemon):
         loaded = daemon.loaded
