@@ -53,7 +53,15 @@ class Tracker:
     def task(self, number):
         return SimpleNamespace(number=number, status=self.status.get(number), state="closed" if number in self.closed else "open",
                                title=f"task {number}", labels=(), updated="", open_blockers=len(self.blockers(number)),
-                               blockers_total=len(self.blockers(number)))
+                               blockers_total=len(self.blockers(number)), subtasks=0)
+
+    def queue(self):
+        from vataga.engine.ports import QueueEntry
+        return [QueueEntry("task", task=self.task(number)) for number in self.status
+                if self.status[number] == self.statuses["queue"] and number not in self.closed]
+
+    def epic_tasks(self, id):
+        return []
 
 
 def ctx_for(tracker, tasks, close_reason="completed"):
@@ -197,6 +205,36 @@ def real_ctx(tmp_path, tracker, order, mode="order"):
     ctx = ctx_for(tracker, tasks(None, [0]))
     ctx.loaded = settings.load("r", machine, shipped=shipped.DIR)
     return ctx, engine, machine
+
+
+def test_status_split_keeps_source_open_when_queue_listing_omits_part(tmp_path):
+    tracker = Tracker()
+    ctx, _, _ = real_ctx(tmp_path, tracker, [], "status")
+    queue = tracker.queue
+    tracker.queue = lambda: [entry for entry in queue() if entry.task.number != 101]
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert result.data["tasks"] == [100, 101]
+    assert not tracker.closed
+
+
+@pytest.mark.parametrize("subtasks", [1, None])
+def test_order_split_keeps_source_open_when_part_is_an_epic(tmp_path, subtasks):
+    tracker = Tracker()
+    ctx, _, _ = real_ctx(tmp_path, tracker, ["r#9", "r#100", "r#101"])
+    task = tracker.task
+
+    def with_subtasks(number):
+        row = task(number)
+        if number == 101:
+            row.subtasks = subtasks
+        return row
+
+    tracker.task = with_subtasks
+    tracker.epic_tasks = lambda id: [200] if id == "101" else []
+    result = run.run_split(ctx, "split task")
+    assert result.result == "partial"
+    assert not tracker.closed
 
 
 def test_order_split_admits_parts_before_closing(tmp_path):

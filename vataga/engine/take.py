@@ -237,6 +237,25 @@ def admit_split(loaded, repository, source, parts, tracker):
                     return reference
         raise AdmissionError("no open queue anchor contains the source")
 
+    def admitted(entries):
+        # Match the daemon's task/epic classification and queue tree node precedence.
+        nodes = {}
+        for entry in entries:
+            if entry.kind == "task":
+                task = entry.task
+                epic = bool(tracker.epic_tasks(str(task.number))) if task.subtasks is None else task.subtasks > 0
+                if not epic:
+                    nodes[task.number] = (task.state, False)
+                    continue
+                id = str(task.number)
+                state = task.state
+            else:
+                id, state = entry.epic.id, entry.epic.state
+            nodes[queue_tree.key(id)] = (state, True)
+            for task in tracker.epic_members(id):
+                nodes.setdefault(task.number, (task.state, False))
+        return all(nodes.get(part) == ("open", False) for part in parts)
+
     retries = loaded.value("api.edit_retries")
     for _ in range(retries):
         text, digest = machine_file.read(path)
@@ -259,7 +278,7 @@ def admit_split(loaded, repository, source, parts, tracker):
                 if mode(proposed, repository) != ORDER or eligible(proposed) != anchor:
                     raise AdmissionError("the candidate order has no eligible anchor")
                 entries, _ = named(proposed, repository, tracker)
-                if not set(parts) <= {e.task.number for e in entries if e.kind == "task"}:
+                if not admitted(entries):
                     raise AdmissionError("the candidate order does not admit every part")
                 try:
                     machine_file.transaction(path, digest, lambda _: candidate)
@@ -272,15 +291,13 @@ def admit_split(loaded, repository, source, parts, tracker):
         if mode(final, repository) != initial_mode:
             raise AdmissionError("queue mode changed during split admission")
         if initial_mode == STATUS:
-            for part in parts:
-                task = tracker.task(part)
-                if task.state != "open" or task.status != tracker.statuses["queue"]:
-                    raise AdmissionError("the queue status does not admit every part")
+            if not admitted(tracker.queue()):
+                raise AdmissionError("the queue status does not admit every part")
         if initial_mode == ORDER:
             if bool(final.value("hub.url")) != bool(current.value("hub.url")) or eligible(final) != anchor:
                 raise AdmissionError("queue authority or anchor changed during split admission")
             entries, _ = named(final, repository, tracker)
-            if not set(parts) <= {e.task.number for e in entries if e.kind == "task"}:
+            if not admitted(entries):
                 raise AdmissionError("the effective order does not admit every part")
         return
     raise AdmissionError("the machine file changed during split admission")
