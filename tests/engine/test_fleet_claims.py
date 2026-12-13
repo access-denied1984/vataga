@@ -5,7 +5,10 @@ import threading
 
 import pytest
 
-from vataga.engine.fleet import claims, store
+from tests.engine.test_fleet_runner import REPOSITORY, hub, world  # noqa: F401  (fixtures)
+from vataga.engine import refs
+from vataga.engine.fleet import begun, channel, claims, replica, store
+from vataga.engine.journal import Journal
 
 A, B, C = "a" * 32, "b" * 32, "c" * 32
 ONE, TWO = "owner/app#1", "owner/app#2"
@@ -347,3 +350,106 @@ def test_first_empty_legacy_report_is_recorded(tmp_path):
     join(tmp_path)
     assert register(tmp_path, legacy()) == "new"
     assert claims.recorded(tmp_path, "beta") == claims.Recorded(None, 0, (), frozenset(), "sha-1")
+
+
+# proven against the replica (C5, C6)
+
+REF = f"{REPOSITORY}#1"
+BEGUN = '{"workflow":"task"}\n{"step":"worker","text":"привет"}\n'.encode()
+ENDED = b'{"step":"merge","result":"ok"}\n{"ended":"done"}\n{"step":"cleanup","result":"ok"}\n'
+
+
+def replicate(state, data, reference=REF, machine="beta"):
+    repository, name = reference.rsplit("#", 1)
+    path = Journal(repository, name, replica.root_of(state, machine)).path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def engine_and_ref(daemon):
+    engine = daemon.engine(REPOSITORY)
+    return engine, refs.parse(engine.loaded, REF)
+
+
+def test_begun_end_is_the_end_of_the_complete_lines(world):
+    engine, ref = engine_and_ref(world.daemon())
+    assert begun.begun_end(engine, ref, BEGUN + b'{"partial":"\xd0') == len(BEGUN)
+
+
+@pytest.mark.parametrize("data", [b"", b'{"step":"worker"}', b'{"workflow":"task"}\n', BEGUN + ENDED])
+def test_begun_end_is_none_without_an_open_begun_round(world, data):
+    engine, ref = engine_and_ref(world.daemon())
+    assert begun.begun_end(engine, ref, data) is None
+
+
+def test_begun_end_refuses_a_line_that_is_no_entry(world):
+    engine, ref = engine_and_ref(world.daemon())
+    with pytest.raises(ValueError):
+        begun.begun_end(engine, ref, b"[1]\n")
+
+
+@pytest.mark.parametrize("data, offset, expected", [
+    (BEGUN, len(BEGUN), "begun"),
+    (BEGUN + b'{"partial', len(BEGUN), "begun"),
+    (BEGUN + b'{"step":"worker"}\n', len(BEGUN), "begun"),
+    (BEGUN + ENDED + b'{"started":"worker"}\n', len(BEGUN), "begun"),
+    (BEGUN + ENDED, len(BEGUN), "terminal"),
+    (b'{"workflow":"task"}\n', 20, "terminal"),
+    (BEGUN, len(BEGUN) + 1, "incomplete"),
+    (BEGUN, len(BEGUN) - 1, "incomplete"),
+    (BEGUN, 0, "incomplete"),
+    (BEGUN, -1, "incomplete"),
+    (b"not json\n", 9, "incomplete"),
+])
+def test_begun_state_over_the_replica(world, tmp_path, data, offset, expected):
+    replicate(tmp_path / "hub", data)
+    assert claims.begun_state(world.daemon(), tmp_path / "hub", "beta", REF, offset) == expected
+
+
+def test_begun_state_without_a_replica_is_incomplete(world, tmp_path):
+    replicate(tmp_path / "hub", BEGUN, machine="gamma")
+    assert claims.begun_state(world.daemon(), tmp_path / "hub", "beta", REF, len(BEGUN)) == "incomplete"
+
+
+@pytest.mark.parametrize("reference", ["other/app#1", f"{REPOSITORY}#0", f"{REPOSITORY}#nope-x", "no-number"])
+def test_begun_state_of_an_unknown_reference_is_invalid(world, tmp_path, reference):
+    assert claims.begun_state(world.daemon(), tmp_path / "hub", "beta", reference, 1) == "invalid"
+
+
+def test_begun_state_without_an_engine_is_invalid(world, tmp_path, monkeypatch):
+    daemon = world.daemon()
+    monkeypatch.setattr(daemon, "engine", lambda repository: None)
+    replicate(tmp_path / "hub", BEGUN)
+    assert claims.begun_state(daemon, tmp_path / "hub", "beta", REF, len(BEGUN)) == "invalid"
+
+
+def test_snapshot_of_no_record_is_none(world, tmp_path):
+    assert channel.claims(world.daemon(), tmp_path / "hub", "beta") is None
+
+
+def test_snapshot_of_an_empty_record_is_empty(world, tmp_path):
+    state = tmp_path / "hub"
+    join(state)
+    register(state, report(offsets={}))
+    assert channel.claims(world.daemon(), state, "beta") == claims.ClaimSnapshot(A, 1, (), frozenset(), frozenset(), frozenset())
+
+
+def test_snapshot_proves_only_what_the_replica_shows(world, tmp_path):
+    state = tmp_path / "hub"
+    short, ended, unknown = f"{REPOSITORY}#2", f"{REPOSITORY}#3", "other/app#1"
+    offsets = {REF: len(BEGUN), short: len(BEGUN) + 1, ended: len(BEGUN), unknown: 5}
+    replicate(state, BEGUN)
+    replicate(state, BEGUN, short)
+    replicate(state, BEGUN + ENDED, ended)
+    join(state)
+    register(state, report(offsets=offsets))
+    assert channel.claims(world.daemon(), state, "beta") == claims.ClaimSnapshot(
+        A, 1, tuple(sorted(offsets.items())), frozenset({REF}), frozenset({short, ended, unknown}), frozenset())
+
+
+def test_snapshot_carries_legacy_references(world, tmp_path):
+    state = tmp_path / "hub"
+    join(state)
+    register(state, legacy(TWO))
+    assert channel.claims(world.daemon(), state, "beta") == claims.ClaimSnapshot(
+        None, 0, (), frozenset(), frozenset(), frozenset({TWO}))
