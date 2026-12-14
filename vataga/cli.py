@@ -924,7 +924,7 @@ def run(argv=None):
     probe.add_argument("--role", required=True)
     probe.add_argument("--model", required=True, metavar="PROVIDER:MODEL")
     probe.add_argument("--folder", required=True)
-    probe.add_argument("--effort", default=None, help="reasoning effort (default: the role's setting, else medium)")
+    probe.add_argument("--effort", default=None, help="reasoning effort (default: the role's setting)")
     eng_facts = eng_actions.add_parser("facts", help="read the facts of a task and its PR from GitHub (read-only)")
     eng_facts.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_facts.add_argument("--branch", default=None, help="the task's branch: its PR, head and checks are read too")
