@@ -52,9 +52,14 @@ def _lines(path):
     return found
 
 
-def record_reading(state, provider, reading, at, interval=300, keep=120):
+def account_of(loaded, provider):
+    """The account whose limits `provider` draws on: `providers.<provider>.account`, else the provider's name."""
+    return loaded.value(f"providers.{provider}.account") or provider
+
+
+def record_reading(state, provider, reading, at, interval=300, keep=120, account=None):
     """Append the windows of a subscription's `reading` to `<state>/providers.jsonl`, at most once per `interval` seconds per provider;
-    lines older than `keep` days are cut."""
+    lines older than `keep` days are cut. The line names its `account` (None: the provider's name)."""
     path = Path(state) / READINGS
     path.parent.mkdir(parents=True, exist_ok=True)
     # Several readers record at once (one per provider of a choice): the read, the append and the replace are one step
@@ -66,7 +71,8 @@ def record_reading(state, provider, reading, at, interval=300, keep=120):
         if last is not None and timedelta(0) <= at - last < timedelta(seconds=interval):
             return
         five, week = reading
-        line = {"at": at.isoformat(), "provider": provider, "five_hour": five.used_pct, "week": week.used_pct,
+        line = {"at": at.isoformat(), "provider": provider, "account": account or provider,
+                "five_hour": five.used_pct, "week": week.used_pct,
                 "five_hour_resets": _iso(five.resets_at), "week_resets": _iso(week.resets_at)}
         if getattr(reading, "credits", None) is not None:
             line["credits"] = asdict(reading.credits)
@@ -88,12 +94,25 @@ def readings(state):
     return sorted(_recorded(state), key=lambda line: line.get("at", ""))
 
 
-def latest_readings(state):
-    """`{provider: its latest line of providers.jsonl}`."""
-    found = {}
+def _taken(line):
+    """When the reading of `line` was taken; a line without a readable time is older than every other."""
+    try:
+        found = datetime.fromisoformat(line["at"])
+    except (KeyError, TypeError, ValueError):
+        found = datetime.min
+    return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
+
+
+def latest_readings(state, loaded):
+    """`{provider: line}` for each provider of `loaded` whose account has a reading: the line of providers.jsonl with the newest `at`
+    among those of its account, whichever provider wrote it; of equal `at` the later line. A line without `account` is its provider's."""
+    newest = {}
     for line in _recorded(state):
-        found[line.get("provider")] = line
-    return found
+        account = line.get("account") or line.get("provider")
+        if account not in newest or _taken(line) >= _taken(newest[account]):
+            newest[account] = line
+    return {provider: newest[account] for provider in loaded.names("providers")
+            if (account := account_of(loaded, provider)) in newest}
 
 
 def _checks(state):
@@ -119,10 +138,10 @@ def _moment(text):
     return datetime.fromisoformat(text) if text is not None else None
 
 
-def cached_reading(state, provider, client, now_, reuse):
-    """The reading of `provider` from its latest line of `<state>/providers.jsonl` when it is younger than `reuse` seconds and none of
+def cached_reading(state, provider, client, now_, reuse, loaded):
+    """The reading of `provider` from the latest line of its account (`latest_readings`) when it is younger than `reuse` seconds and none of
     its windows has reset since; None otherwise (absent, older, unparsable, `reuse` 0: the reader runs)."""
-    line = latest_readings(state).get(provider)
+    line = latest_readings(state, loaded).get(provider)
     if not reuse or not line:
         return None
     try:
@@ -148,11 +167,11 @@ def _windows(line, client):
     return usage.Windows(five, week, credits=usage.Credits(**line["credits"]))
 
 
-def stored_readings(state, now_):
-    """`stored(provider, client, *args)`: the latest recorded reading of a subscription, or check of a local provider's current url,
+def stored_readings(state, now_, loaded):
+    """`stored(provider, client, *args)`: the latest recorded reading of a subscription's account, or check of a local provider's current url,
     however old, or None; no reader runs. A window that has reset since counts as empty, and with it the codex credits state of
     before (a reached spend control stays)."""
-    lines, checks = latest_readings(state), _checks(state)
+    lines, checks = latest_readings(state, loaded), _checks(state)
 
     def stored(provider, client, *args):
         try:
@@ -291,7 +310,7 @@ def _recorder(loaded, now_, state):
 
     def record(provider, reading, url=None):
         if url is None:
-            record_reading(state, provider, reading, now_, interval, keep)
+            record_reading(state, provider, reading, now_, interval, keep, account_of(loaded, provider))
         else:
             record_check(state, provider, url, reading, now_)
     return record
@@ -302,7 +321,7 @@ def _reuse(loaded, now_, state):
     if state is None:
         return None
     seconds = loaded.value("report.reading_reuse")
-    return lambda provider, client: cached_reading(state, provider, client, now_, seconds)
+    return lambda provider, client: cached_reading(state, provider, client, now_, seconds, loaded)
 
 
 def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None):
@@ -335,10 +354,10 @@ def provider_status(loaded, name, now_, readers=None, stored=None):
 
 def plan(role, loaded, now_, state=None, stored=None):
     """The `model_rules.Edited` list of `role`: its settings' models after the rules that match. No reader runs: a rule reads `stored`
-    or, with a `state`, `stored_readings(state, now_)`, else nothing is recorded."""
+    or, with a `state`, `stored_readings(state, now_, loaded)`, else nothing is recorded."""
     from . import choice_facts, model_rules
     if stored is None and state is not None:
-        stored = stored_readings(state, now_)
+        stored = stored_readings(state, now_, loaded)
     env = choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, now_, stored), role, now_, state)
     return model_rules.evaluate(loaded, role, loaded.value(f"roles.{role}.models", []), env, state)
 
@@ -397,7 +416,7 @@ def report(roles, loaded, out=print, readers=None, state=None):
     """Print each model of `roles` with its state and the choice; 0 when every role has a pick, else 1. The model rules of a role are
     evaluated once, over the readings recorded in `state` (none without one); they, and a line per note, are printed before the models."""
     code, now_ = 0, now()
-    stored = stored_readings(state, now_) if state else None
+    stored = stored_readings(state, now_, loaded) if state else None
     for role in roles:
         edited = plan(role, loaded, now_, state, stored)
         if edited.matched:

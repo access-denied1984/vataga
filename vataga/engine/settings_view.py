@@ -344,7 +344,7 @@ def view(machine_path, repository, listener, now_=None, section=None, state=None
                         "names": names_} for prefix, _, names_ in tables]}
     if section is not None:
         body["section"] = section
-    stored = providers.stored_readings(state, now_)
+    stored = providers.stored_readings(state, now_, loaded)
     if section in (None, "providers", "roles"):
         body["providers"] = _providers(loaded, [base, *merges.values()], now_, stored)
     if section in (None, "roles"):

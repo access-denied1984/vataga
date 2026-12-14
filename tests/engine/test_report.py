@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import api, providers, report, run, store
+from vataga import shipped
+from vataga.engine import api, providers, report, run, settings, store
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 
@@ -488,7 +489,7 @@ def test_api_report_on_an_empty_default_state(tmp_path, monkeypatch):
 
 def test_latest_readings_of_the_default_state(tmp_path, monkeypatch):
     default_state(tmp_path, monkeypatch, readings=[reading(2, 9, 12.0), reading(2, 11, 15.0)])
-    assert providers.latest_readings(None)["claude"]["week"] == 15.0
+    assert providers.latest_readings(None, settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR))["claude"]["week"] == 15.0
 
 
 # ---- every machine's journal is its own stream

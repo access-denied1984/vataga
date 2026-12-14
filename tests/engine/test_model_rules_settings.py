@@ -92,7 +92,7 @@ def env_of(loaded, tmp_path, weeks):
     state = tmp_path / "state"
     for provider, week in weeks.items():
         providers.record_reading(state, provider, Windows(Window(10, NOW + timedelta(hours=2)), Window(week, NOW + timedelta(hours=48))), NOW)
-    stored = providers.stored_readings(state, NOW)
+    stored = providers.stored_readings(state, NOW, loaded)
     return choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, NOW, stored), "worker", NOW)
 
 
