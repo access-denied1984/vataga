@@ -13,7 +13,8 @@ The guarantees:
   adapter posts nothing when a comment of mine holds it already. A comment of an issue holds the operation's id;
 - an event of the method's kind that the engine's account made on the issue after the last one read before the call is that
   call's: every other write of the issue waited for this one (T10). A person or an integration acting with the engine's own
-  account is outside the guarantee;
+  account is outside the guarantee. A limit: a timeline that lags may not yet hold an earlier write of the same kind when the
+  last event is read, and that event would then pass for the later call's;
 - a split creates each issue and then attaches it, so it is over only when every part is there and attached: its last write is
   the attaching of the last part.
 """

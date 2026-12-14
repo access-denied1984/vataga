@@ -88,7 +88,11 @@ class _Resolve:
 
     def last_event(self, number):
         read = getattr(self.tracker, "last_event", None)
-        return None if read is None else read(number)
+        if read is not None:
+            return read(number)
+        read = getattr(self.tracker, "events_after", None)     # a plugin need not give `last_event` itself
+        events = [] if read is None else read(number, None)
+        return events[-1]["id"] if events else None
 
 
 def _marked(text, id):

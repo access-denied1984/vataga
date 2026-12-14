@@ -60,7 +60,8 @@ def _issue(args, resolve):
 
 
 def _epic(args, resolve):
-    return (f"epic:{args['id']}",)
+    """An epic is an issue too (`set_epic_status` and `close_epic` are `set_status` and `close` of it): both scopes."""
+    return (f"epic:{args['id']}", f"issue:{args['id']}")
 
 
 def _pr(args, resolve):

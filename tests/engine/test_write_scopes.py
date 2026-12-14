@@ -6,7 +6,7 @@ import json
 import pytest
 
 from vataga.engine import ports
-from vataga.engine.writes import scopes
+from vataga.engine.writes import ledger, scopes
 
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
 GENERATION = (1, "alpha", 2)
@@ -56,8 +56,8 @@ MARK = "<mark>"     # stands for the marker of the operation's own id
 ROWS = [
     ("tracker", "set_status", {"number": 3, "event": "ready"}, ("issue:3",), {"number": 3, "before_event": "event-3"}, None),
     ("tracker", "close", {"number": 3, "reason": "completed"}, ("issue:3",), {"number": 3, "before_event": "event-3"}, None),
-    ("tracker", "set_epic_status", {"id": "5", "event": "ready"}, ("epic:5",), {"id": "5"}, None),
-    ("tracker", "close_epic", {"id": "5", "reason": "completed"}, ("epic:5",), {"id": "5"}, None),
+    ("tracker", "set_epic_status", {"id": "5", "event": "ready"}, ("epic:5", "issue:5"), {"id": "5"}, None),
+    ("tracker", "close_epic", {"id": "5", "reason": "completed"}, ("epic:5", "issue:5"), {"id": "5"}, None),
     ("tracker", "comment", {"number": 3, "text": "hello"}, ("issue:3",), {"number": 3, "marker": MARK}, "text"),
     ("tracker", "add_blocker", {"number": 3, "blocker": 4}, ("issue:3", "issue:4"), {"number": 3, "before_event": "event-3"}, None),
     ("tracker", "attach", {"parent": "5", "child": 4}, ("issue:5", "issue:4"), {"child": 4, "before_event": "event-4"}, None),
@@ -194,6 +194,19 @@ def merge(pr=9, resolve=None):
 def test_different_methods_that_must_overlap(first, second):
     a, b = first().scopes, second().scopes
     assert scopes.overlaps(a, b) and scopes.overlaps(b, a)
+
+
+@pytest.mark.parametrize("method, epic_method, args", [
+    ("close", "close_epic", {"reason": "completed"}),
+    ("set_status", "set_epic_status", {"event": "ready"}),
+])
+def test_an_open_issue_write_holds_the_epic_write_of_the_same_issue(tmp_path, method, epic_method, args):
+    """The event proof rests on this: both make the same event on the issue."""
+    first = op("tracker", method, {"number": 7, **args})
+    second = op("tracker", epic_method, {"id": "7", **args}, ordinal=1)
+    assert ledger.admit(tmp_path, first, "owner/app#1") == ledger.Granted(first.id)
+    held = ledger.admit(tmp_path, second, "owner/app#1")
+    assert isinstance(held, ledger.Held) and held.blocking == (first.id,)
 
 
 def test_overlaps():

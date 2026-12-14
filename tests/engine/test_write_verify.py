@@ -16,7 +16,7 @@ from tests.engine import test_daemon as machine_tests
 from vataga import cli
 from vataga.engine import settings, trackers
 from vataga.engine.adapters import forgejo, github
-from vataga.engine.writes import ledger, scopes, verify
+from vataga.engine.writes import gate, ledger, scopes, verify
 from vataga.adapters.github.issues_transport import Transport
 
 RECORDED = json.loads((Path(__file__).parent / "fixtures" / "github" / "write_verify.json").read_text())
@@ -377,9 +377,26 @@ def test_a_plugin_without_me_is_matched_by_the_code_hosts_account():
     assert check(engine, "tracker", "close", {"number": 3, "before_event": "1"}) == (True, True)
 
 
-def test_the_reads_are_optional_for_a_plugin():
-    assert trackers.OPTIONAL == ("find_comment", "events_after")
-    assert not set(trackers.OPTIONAL) & set(trackers.METHODS)
+def test_a_plugin_without_the_reads_loads(monkeypatch):
+    plugin = SimpleNamespace(**{method: lambda *args: None for method in trackers.METHODS})
+    entry = SimpleNamespace(name="plain", load=lambda: lambda settings, repository: plugin)
+    monkeypatch.setattr(trackers, "entry_points_of", lambda: [entry])
+    configured = SimpleNamespace(repository_value=lambda repository, name: "plain:x")
+    assert trackers.connect_tracker(configured, "a/b") is plugin
+    assert not any(hasattr(plugin, name) for name in trackers.OPTIONAL)
+
+
+@pytest.mark.parametrize("events, last", [([{"id": "4"}, {"id": "9"}], "9"), ([], None)])
+def test_the_last_event_of_a_plugin_is_built_on_events_after(events, last):
+    asked = []
+    plugin = SimpleNamespace(events_after=lambda number, after: asked.append((number, after)) or events)
+    engine = SimpleNamespace(tracker=plugin, host=None, git=None)
+    assert gate._Resolve(engine).last_event(3) == last
+    assert asked == [(3, None)]
+
+
+def test_a_tracker_with_no_event_read_has_no_last_event():
+    assert gate._Resolve(SimpleNamespace(tracker=Plain(), host=None, git=None)).last_event(3) is None
 
 
 # ---- recheck
