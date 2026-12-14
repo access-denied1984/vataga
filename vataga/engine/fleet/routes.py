@@ -95,6 +95,8 @@ def handle_poll(server, headers, body):
         registered = claims.register(server.state, name, sha, report)
     if registered == "revoked":
         return 401, {"error": "refused"}
+    # F12 (#822): a "new epoch" answer moves the machine's replica aside inside `claims.register`, under the same
+    # admission and before the record is saved, so a move that fails or a crash leaves the next poll to redo it.
     # A batch that is not ingested gets no acknowledgement, so the runner sends it again.
     if registered == "stale" or isinstance(report, claims.Legacy) and claims.current_epoch(server.state, name) is not None:
         given = {**given, "journal": None}

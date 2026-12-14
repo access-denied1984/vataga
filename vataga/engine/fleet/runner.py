@@ -124,6 +124,9 @@ class Runner:
             self.epoch = epoch
         else:
             self.epoch = uuid.uuid4().hex
+            # A new epoch: the replica's acks and cursor describe the old state and are stale (F12).
+            for name in ("offsets.json", "replica-cursor.json"):
+                (store.folder(self.state) / name).unlink(missing_ok=True)
             self.save()
         self.sent = None                    # elapsed() when the last successful poll was sent; None: no poll yet since the start
         self.revoked = False

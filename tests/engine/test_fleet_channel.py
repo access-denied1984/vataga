@@ -407,6 +407,44 @@ def test_old_epoch_poll_cannot_write_after_new_epoch(server, monkeypatch):
     assert claims.holders(server.state, TWO) == {"beta": 1} and claims.holders(server.state, ONE) == {}
 
 
+def test_new_epoch_moves_the_replica_aside(server):
+    token = joined(server)
+    assert send(server, token, sequenced(A, 1, {ONE: 1}, '{"a":1}\n'))[0] == 200
+    assert replicated(server) == b'{"a":1}\n'
+    status, body = send(server, token, sequenced(B, 1, {TWO: 1}, '{"b":1}\n'))
+    assert status == 200 and body["acks"]["journal"] == {ONE: 8}
+    assert replicated(server) == b'{"b":1}\n'          # the fresh replica starts at 0
+    moved = list((server.state / "fleet" / "replica-aside").iterdir())
+    assert len(moved) == 1 and moved[0].name.startswith("beta-") and moved[0].name.endswith("-new-epoch")
+    assert (moved[0] / "journal" / "owner" / "app" / "1.jsonl").read_bytes() == b'{"a":1}\n'
+    assert send(server, token, sequenced(B, 2, {ONE: 1}, '{"c":1}\n', 8))[0] == 200
+    assert replicated(server) == b'{"b":1}\n{"c":1}\n'   # the new replica continues as ordinary
+
+
+def test_new_epoch_move_is_redone_after_a_failure(server, monkeypatch):
+    """The move belongs to accepting the epoch: a failure leaves the record at the old epoch, so the next poll redoes it."""
+    token = joined(server)
+    assert send(server, token, sequenced(A, 1, {ONE: 1}, '{"a":1}\n'))[0] == 200
+    assert replicated(server) == b'{"a":1}\n'
+    calls, real = [], replica.set_aside
+
+    def failing(state, machine, reason):
+        calls.append((machine, reason))
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(replica, "set_aside", failing)
+    status, _ = send(server, token, sequenced(B, 1, {TWO: 1}, '{"b":1}\n'))
+    assert status == 500 and calls == [("beta", "new-epoch")]
+    assert claims.current_epoch(server.state, "beta") == A        # nothing was saved: the record still names the old epoch
+    assert replicated(server) == b'{"a":1}\n'                     # the old replica is in place and nothing was ingested
+    monkeypatch.setattr(replica, "set_aside", real)
+    status, body = send(server, token, sequenced(B, 2, {TWO: 1}, '{"b":1}\n'))
+    assert status == 200 and body["acks"]["journal"] == {ONE: 8}
+    assert replicated(server) == b'{"b":1}\n'                     # the retried poll moved the old replica aside, fresh at 0
+    moved = list((server.state / "fleet" / "replica-aside").iterdir())
+    assert len(moved) == 1 and (moved[0] / "journal" / "owner" / "app" / "1.jsonl").read_bytes() == b'{"a":1}\n'
+
+
 def test_revoked_during_pause(server, monkeypatch):
     old = joined(server, token="old")
     pause, register = Pause(), claims.register
