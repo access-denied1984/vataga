@@ -377,6 +377,6 @@ def test_a_session_whose_model_is_not_recorded_is_not_listed(tmp_path, monkeypat
     assert sessions_of(tmp_path, monkeypatch, {"step": "worker", "result": "done", "session": "s-1"}) == []
 
 
-def test_a_replica_s_sessions_are_not_listed(tmp_path, monkeypatch):
-    """`POST /api/chat` reads this machine's journal: an index of another machine's journal would name another entry."""
-    assert sessions_of(tmp_path, monkeypatch, *SESSIONS, machine="alpha") == []
+def test_a_replica_s_sessions_are_listed_with_their_machine(tmp_path, monkeypatch):
+    found = sessions_of(tmp_path, monkeypatch, *SESSIONS, machine="alpha")
+    assert [(one["machine"], one["entry"]) for one in found] == [("alpha", 1), ("alpha", 3)]
