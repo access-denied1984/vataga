@@ -2052,8 +2052,10 @@ def action(kind, run, *results, **more):
 _MERGE_BEHIND = ("behind", "changed")       # `epic_delivery` stops a delivering step with `changed`
 from . import stand_actions
 
+STAND_ACTIONS = ("stands up", "stands down")
 ACTIONS = {      # the actions a node's `do` names
     "stands up": action("command", stand_actions.up_run, "ok", "none", "no scenario", "no tool", "failed", recover=stand_actions.up_recover),
+    "stands down": action("command", stand_actions.down_run, "ok", "failed", recover=stand_actions.down_recover),
     "set status": action("tracker", run_set_status, "ok"),
     "close task": action("tracker", run_close, "ok"),
     "split task": action("tracker", run_split, "ok", approved_by="worker: split", consumes="tasks", gated=True,
@@ -2188,8 +2190,14 @@ def redacted(ctx, role, data):
     return settings_view.redact_all(data, values) if values else data
 
 
+def stand_action(ctx):
+    """Whether the node run now is a stand action whose records pass the stands' mask (`stand_actions.mask`)."""
+    return bool(ctx.do in STAND_ACTIONS and ctx.args["role"] in live_check_roles(ctx)
+                and surfaces.configured(ctx.loaded, ctx.engine.repository))
+
+
 def record(ctx, step, done):
-    stand_action = ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository)
+    masked = stand_action(ctx)
     head = done.head if done.head is not None else ctx.fresh_head()
     entry = {"step": step, "result": done.result, "head": head, "source": done.source}
     if done.commit is not None:
@@ -2206,14 +2214,14 @@ def record(ctx, step, done):
     if per := {**ctx.per(head), **bound}:        # what a role was started with, read from the journal: it survives a restart
         entry["per"] = per
     if done.data:
-        entry["data"] = done.data if stand_action else redacted(ctx, entry.get("role", step), done.data)
+        entry["data"] = done.data if masked else redacted(ctx, entry.get("role", step), done.data)
     if done.session:
         entry["session"] = done.session
     if done.usage:
         entry["usage"] = done.usage
     if done.model:
         entry["model"] = done.model
-    if stand_action:
+    if masked:
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     ctx.journal.append(entry)
     record_answer(ctx, entry, last)
@@ -2237,7 +2245,7 @@ def record_answer(ctx, entry, started):
 def settle(ctx, step, found):
     """The outcome of a step's `Done`, `Pending` or `Aborted`, journalled."""
     if isinstance(found, Done):
-        if ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository):
+        if stand_action(ctx):
             hide = stand_actions.mask(ctx, ctx.args["role"])
             try:
                 stand_actions.validate_words(ctx, step, hide)
@@ -2255,9 +2263,7 @@ def settle(ctx, step, found):
 
 def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
-    hide = (stand_actions.mask(ctx, ctx.args["role"])
-            if ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx)
-            and surfaces.configured(ctx.loaded, ctx.engine.repository) else lambda value: value)
+    hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
     entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine"})
     last = next((e for e in reversed(ctx.journal.read()) if e.get("waiting") == step), None)
     if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
@@ -2311,12 +2317,12 @@ def run_step(ctx, step):
             else:
                 question(ctx, ctx.answers, {}, **shown(ctx, ctx.answers))
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
-    stand_action = ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository)
+    masked = stand_action(ctx)
     role = ctx.flow.role_of_node(step) if kind is KINDS['role'] else None
     role_hide = stand_actions.mask(ctx, role) if role and protect_stand_role(ctx, role) else None
-    hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action else lambda value: value
+    hide = stand_actions.mask(ctx, ctx.args["role"]) if masked else lambda value: value
     try:
-        if stand_action:
+        if masked:
             stand_actions.validate_words(ctx, step, hide)
         entry = {"started": step, "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **marks(ctx, step)}
         if role_hide:
@@ -2329,7 +2335,7 @@ def run_step(ctx, step):
             ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:
-        if not stand_action:
+        if not masked:
             raise
         return Outcome(Wait(hide("configuration")), None, hide(str(error)))
     except guard.Forbidden as error:
@@ -2358,7 +2364,7 @@ def recover(ctx):
         except guard.Forbidden as error:
             return Recovery(refuse(ctx, node, error), pending, tuple(running))
         except LiveCheckError as error:
-            if ctx.do != "stands up":
+            if ctx.do not in STAND_ACTIONS:
                 raise
             hide = stand_actions.mask(ctx, ctx.args["role"])
             found = Pending(hide(str(error)))

@@ -629,6 +629,16 @@ it runs inside the isolation boundary where the repository's other commands do. 
 taken down, then ends `failed`. Secrets are `***` in outputs and tails; they are withheld whole when the values the run was given
 can no longer be verified.
 
+`stands down` moves every claim of the round to `stopping` and waits until each is released (result `ok`) or `dirty` (`failed`); for a
+role not in `live_check.roles` it does nothing. The `down`s are run by the daemon's reconcile, on every tick. It also takes down
+the claims of a round that is over or whose journal is gone, so a stop, a crash or a restart frees the slot too. For each claim it
+first stops whatever of `up` still runs, then starts `down` as recorded when the slot was taken, in the worktree, or in the
+repository's main checkout when the worktree is gone. `down` runs inside the isolation boundary where the repository's settings,
+its own layer included, require it; while they cannot be read or the boundary may not be used, it waits. A `down` that exits 0
+frees the slot and wakes the tasks waiting for the stand. A `down` that fails, outlives `timeout` or cannot be started leaves the
+claim `dirty`: the slot stays taken and the reconcile does not touch it again. While it cannot be confirmed that the processes of
+`up` or `down` stopped, the slot stays taken as well.
+
 ## Stopping a task: what the engine can see
 
 A Stop finds the processes of a run by a token, `VATAGA_RUN=<run_token>`, that every launch puts in its environment and
