@@ -22,6 +22,9 @@ budget = 1
 spent = 0
 [roles.worker]
 models = ["local:q", "cloud:c"]
+[model_tiers]
+q = "standard"
+c = "standard"
 [model_rules.one_local]
 when = "running('local') >= 1"
 action = "remove"

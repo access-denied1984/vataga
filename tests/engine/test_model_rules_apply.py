@@ -28,7 +28,8 @@ def readers(**by_client):
 
 
 def load(tmp_path, machine=""):
-    (tmp_path / "engine.toml").write_text(machine)
+    tiers = "" if "[hub]" in machine else '\n[model_tiers]\nm = "standard"\n'       # a runner takes no tiers of its own
+    (tmp_path / "engine.toml").write_text(machine + tiers)
     return settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
 
 

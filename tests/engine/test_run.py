@@ -369,7 +369,8 @@ def test_a_provider_that_must_wait_makes_the_step_a_wait_and_starts_nothing(tmp_
     before = len(journal(tmp_path).read())
     outcome = engine_step(engine)
     assert outcome.decision == Wait("worker") and "claude:sonnet: closed" in outcome.note
-    assert agent.started == [] and [e for e in journal(tmp_path).read()[before:] if "waiting" not in e] == []
+    assert agent.started == []
+    assert [e for e in journal(tmp_path).read()[before:] if "waiting" not in e and "notice" not in e] == []
 
 
 def test_waiting_journalled_once_per_note(tmp_path):

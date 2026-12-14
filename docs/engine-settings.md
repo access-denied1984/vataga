@@ -340,6 +340,31 @@ that sets only other keys of a role keeps the `effort` of the layers below. The 
 entry of a role in the journal records it as `effort`, beside `model`; `vataga engine role-probe` uses it unless `--effort`
 is given.
 
+## `tiers`, `model_tiers` and `roles.<r>.tier_min`: a role's lowest model tier
+
+- `tiers`: the tiers, the strongest first. Shipped `["strongest", "standard", "local"]`. Every model of a provider of kind
+  `local` is of the last one.
+- `model_tiers`: model name to tier, whichever provider or account runs the model. Shipped: `opus` and `sol` `strongest`,
+  `sonnet` and `terra` `standard`. Every model a role lists, or a `replace`, `prepend` or `append` rule may add, needs a tier
+  (unless its provider is `local`), else the load stops.
+- `roles.<r>.tier_min`: one of `tiers`. No model below it is picked, whatever a model rule or the fallback order says.
+  Shipped: `local` for `worker` and `fixer`, `standard` for every other role. A role of your own without it has no floor. A
+  role that no model of its list or its rules can bring to the floor stops the load.
+
+A role with no model open waits (at its own step or at `stands up` before it), and one notice goes to the inbox. The `waiting` entry of the journal says for what:
+
+- `"waiting_for": "pool"` with `tier_min` and `pools`: the models at or above the floor are closed (limits, budget, an
+  endpoint that does not answer, `models.banned`). The daemon tries again at every poll. A list that model rules left empty
+  waits this way too, with no `pools`: a condition that reads live state may clear by itself. So does a role that a
+  `replace`, `prepend` or `append` rule not matched now may bring to the floor: the notice names those rules.
+- `"waiting_for": "settings"` with `rules`: the list left after those model rules has only models below the floor, and no
+  other rule may add one at or above it. The poll
+  does not try again; a settings change does. Anything else that steps the task (a change of its facts, the safety pass, a
+  restart of the daemon) evaluates the rules again, under the same floor.
+
+The start entry of a role records the model's tier as `tier`. The workflow facts `tier_min('<node>')` (the floor of the
+node's role) and `model_tier('<node>')` (the tier of the latest run started at the node) are `""` when there is none.
+
 ## Result checks and `walk`: what the QA role walks
 
 `roles.<r>.check` names the result check of a role: a key of the registry `CHECKS` (`vataga/engine/checks.py`; shipped: `walk`, set on `qa`; the

@@ -23,6 +23,7 @@ class Live(Protocol):
     def setting_known(self, key: str) -> bool: ...
     def verdicts(self, role: str) -> tuple: ...             # the results a role may return (the scheme check)
     def writes_code(self, role: str) -> bool: ...           # whether the role writes the worktree (the scheme check)
+    def tier_min(self, role: str) -> str: ...               # live roles.<r>.tier_min, "" without one
 
 
 ROLE_SETTING = re.compile(r"\{setting:([^{}]+)\}")      # a role node's `role` may be `{setting:KEY}`: the role is the repository's value of KEY

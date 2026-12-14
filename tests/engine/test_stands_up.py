@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from vataga.engine import command_node, providers, run, stands, surfaces, tools, walk  # noqa: F401 - command_node binds `run.workspace` before it is patched
+from vataga.engine import command_node, inbox, providers, run, stands, surfaces, tools, walk  # noqa: F401 - command_node binds `run.workspace` before it is patched
 from vataga.accounts.usage import Window, Windows
 from vataga.engine.walk.scenarios import Scenario, Selection, Step
 from tests.engine.cases import facts
@@ -954,3 +954,61 @@ def test_without_uses_latest_failed_result_after_retry(context, monkeypatch, int
     assert result.data == {'surfaces': ['web'], 'check': {'scenarios': [{'name': 'recorded'}]},
                            'stands': [{'stand': 'app', 'slot': 1, 'outputs': {'url': 'saved'}}],
                            'unavailable': ['api']}
+
+
+@pytest.mark.parametrize('wait, entry, retry, said', [
+    (providers.Wait(None, ('one:sonnet: closed', 'two:sonnet: closed')),
+     {'waiting_for': 'pool', 'tier_min': 'standard', 'pools': ['one:sonnet'.partition(':')[0], 'two']}, True, 'one, two'),
+    (providers.Wait(None, ('box:q: below',), 'settings', ('cheap',)),
+     {'waiting_for': 'settings', 'rules': ['cheap']}, False, 'cheap'),
+])
+def test_no_model_at_stands_up_waits_as_a_role_does(context, monkeypatch, wait, entry, retry, said):
+    ctx = context()
+    monkeypatch.setattr(tools, 'pick', lambda *args: 'closed')
+    ctx.engine.choose = lambda *args, **kwargs: wait
+    found = action(ctx)
+    assert isinstance(found, run.Pending) and found.note.startswith('no model is open: ')
+    assert (found.wait, found.retry) == (entry, retry)
+    [notice] = [e['notice'] for e in ctx.journal.entries if 'notice' in e]
+    assert 'qa' in notice and said in notice
+
+
+@pytest.mark.parametrize('models_back', [False, True])
+def test_no_model_notice_stays_open_while_stands_up_is_retried(tmp_path, monkeypatch, models_back):
+    from tests.engine.test_scheme_run import PROBE, REF, journal, probe
+
+    nodes = '''
+[workflows."probe".nodes."bring up"]
+kind = "action"
+do = "stands up"
+args = { role = "qa" }
+passes = ["ok"]
+next = "reviewer"
+'''
+    text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1) + nodes
+    text += '\n[stands.app]\nup = ""\ndown = ""\n'
+    repository = 'live_check = { roles = ["qa"], surfaces = { web = { stand = "app" } } }\n'
+    world, agent, engine = probe(tmp_path, text, repository=repository)
+    monkeypatch.setattr(walk, 'select', lambda *args: Selection([Scenario("example", "body", [Step("Then", "ready")])]))
+    picks = ['closed']
+    monkeypatch.setattr(tools, 'pick', lambda *args: picks[0])
+    choose = engine.choose
+    monkeypatch.setattr(engine, 'choose', lambda role, *args, **kwargs:
+                        providers.Wait(None, ('claude:sonnet: closed',)) if role == 'qa' else choose(role, *args, **kwargs))
+
+    for _ in range(20):
+        outcome = run.step(engine, REF)
+        if any(e.get('waiting') == 'bring up' for e in journal(engine)):
+            break
+    else:
+        pytest.fail('stand action did not run')
+    for _ in range(2):
+        run.step(engine, REF)
+        notice = inbox.open_notice(journal(engine))
+        assert notice and 'qa waits for a pool' in notice['notice']
+    assert len([e for e in journal(engine) if e.get('started') == 'bring up']) == 1
+
+    if models_back:
+        picks[0] = 'ok'
+        assert run.step(engine, REF).result == 'ok'
+        assert inbox.open_notice(journal(engine)) is None
