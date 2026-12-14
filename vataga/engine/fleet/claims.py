@@ -191,6 +191,10 @@ def register(state, machine: str, token_sha256: str,
         if fresh:
             record = new_record(data, machine, token_sha256, record)
         answer, changed = accept(record, report)
+        if answer == "new epoch":
+            # F12 (#822): the runner's state was lost; its old replica is moved aside here, under the same admission
+            # and before the record is saved, so a move that fails or a crash leaves the next poll to redo it.
+            replica.set_aside(state, machine, "new-epoch")
         if changed or fresh:
             record["at"] = store.now_text()
             data["machines"][machine] = record
