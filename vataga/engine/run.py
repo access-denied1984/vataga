@@ -1054,9 +1054,16 @@ def host_push_merge(ctx, step, pull, target, head, fetch):
         return Done("closed", head=now.head)
     if now.head != head or now.base != target:
         return Done("changed", {"approved": head, "head": now.head, "base": now.base}, head=head)
-    ctx.journal.append({"started": step, "via": "push", "base": base, "new": new, "approved": head, "target": target, "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
+    attempt = uuid.uuid4().hex
+    ctx.journal.append({"started": step, "via": "push", "attempt": attempt, "base": base, "new": new, "approved": head, "target": target, "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
     try:
         ctx.git.push_merge(target, base, new)
+    except (gate.WriteHeld, gate.WriteRefused):
+        # The gate held or refused the push before it was made: nothing left the engine. The start is marked not sent — and stays
+        # unfinished, with no `step`, `started` or `aborted` key, so recovery still sees it — and the exception is re-raised: the step
+        # waits, and an earlier start of the same merge that may have been sent is still settled by itself.
+        ctx.journal.append({"not_sent": attempt, "source": "engine", **marks_token(ctx)})
+        raise
     except RemoteMoved as error:
         return Done("behind", {"target": target, "old": base, "reason": str(error)}, head=head)
     except PushRefused as error:
@@ -1198,8 +1205,11 @@ def post_review_recover(ctx, step, started):
 
 def merge_recover(ctx, step, started):
     """A `merge` found started: one that pushed (`via push`) is settled by the remote target (`new`: it landed, read the PR back; `base`: not pushed,
-    run again; else unchecked); one by the host's button by the PR: merged -> checked against the target read before it."""
-    info = next((e for e in reversed(started) if e.get("via") and "target" in e), None)
+    run again; else unchecked); one by the host's button by the PR: merged -> checked against the target read before it. A start the gate held or
+    refused before the push (`not_sent` names its attempt) was never sent: it is skipped, while an earlier start that may have been sent is still
+    settled by its own base and new; with none left the PR check runs, and the step runs again."""
+    not_sent = {entry["not_sent"] for entry in ctx.entries if "not_sent" in entry}
+    info = next((e for e in reversed(started) if e.get("via") and "target" in e and e.get("attempt") not in not_sent), None)
     pr = ctx.host.pr_for_branch(ctx.branch)
     if info and info["via"] == "push":
         if ctx.source()[1]:
