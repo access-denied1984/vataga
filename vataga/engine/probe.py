@@ -34,7 +34,7 @@ def run(role, model, folder, loaded, effort=None, state=None, timeout=900, out=p
     verdicts = ", ".join(loaded.value(f"roles.{role}.verdicts", ["done"]))
     handle = adapter.start(role, model, folder, PROMPT.format(brief=brief_text(role, loaded) + "\n" + practices,
                                                             languages=languages.prompt_line(loaded, None), verdicts=verdicts),
-                           effort or loaded.value(f"roles.{role}.effort", "medium"))
+                           effort or loaded.value(f"roles.{role}.effort"))
     out(f"agent {handle} started")
     deadline = time.monotonic() + timeout
     while adapter.poll(handle) != FINISHED:
