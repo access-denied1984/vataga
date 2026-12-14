@@ -147,7 +147,9 @@ next one. `queue.parallel` stays the total of the machine: a repository's cap bo
 take. A slot is held by each running agent and by each started step until it is collected, for the agent it may launch.
 
 `PUT /api/queue/repositories/<r> {mode?, schedule?, parallel?}` writes the keys to the machine's `engine.toml` and answers 200 with
-the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, 404 an unknown repository). `GET /api/queue`
+the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, or `repositories.<r>.engine` for a
+repository the engine does not serve; 404 an unknown repository). On a machine with `hub.url`, `mode` and `schedule` are not the
+machine's own keys: its `engine.toml` may not set them, so the request answers 400 for them; `parallel` is its own. `GET /api/queue`
 has the same rows in `repositories`; `vataga engine queue` prints them (without `in use` when no daemon answers).
 
 ## `stack_in_epic`

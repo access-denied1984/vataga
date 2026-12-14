@@ -29,6 +29,7 @@ from vataga.engine import api, chat, daemon, inbox, isolation, pin, queue_tree, 
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
+from vataga.engine.fleet import runner
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 from vataga.engine.ports import Facts, QueueEntry, Task
@@ -2910,6 +2911,9 @@ def test_fleet_heartbeat_free_slots_unchanged(two):
     two.tracker.add(1)
     found = two.daemon()
     found.tick()
+    heartbeat = runner.Runner(found.loaded, found.state, two.engine_file)
+    heartbeat.publish(found)
+    assert (heartbeat.snapshot["slots_free"], heartbeat.snapshot["slots_total"]) == (3, 4)      # no repository cap in it
     assert found.free_slots() == 3 and found.free_for(REPOSITORY) == 0 and found.free_for(OTHER) == 3
 
 

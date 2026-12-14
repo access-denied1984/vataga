@@ -142,3 +142,14 @@ def test_put_unknown_repository_404(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     found = two_machine(tmp_path)
     assert put(found.daemon(), "nope", {"mode": "pause"})[0] == 404
+
+
+def test_put_repository_not_handed_over_400_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    found = two_machine(tmp_path)
+    found.configure(other='[repositories.idle]\ntracker = "github:acme/idle"')
+    engine = found.daemon()
+    before = found.engine_file.read_text()
+    status, answer, server = put(engine, "idle", {"mode": "pause"})
+    assert status == 400 and "repositories.idle.engine" in answer["error"]
+    assert found.engine_file.read_text() == before and server.events.after(0) == []

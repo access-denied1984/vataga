@@ -599,6 +599,9 @@ def put_repository_queue(server, query, headers, body):
         if not (isinstance(windows, list) and all(isinstance(window, str) for window in windows)):
             return 400, {"error": 'schedule is a list of windows like "22:00-07:00"'}
         check_repository(server, repository)
+        server.daemon.reload()      # a handover written by hand since the last tick counts
+        if repository not in server.daemon.served():        # the queue has no row of it to answer with
+            return 400, {"error": f'repositories.{repository}.engine is not "new": the engine does not serve this repository'}
         machine = server.daemon.machine_file
         path = settings.engine_file(machine)
 
@@ -1082,9 +1085,8 @@ def hub_route(server, method, path, headers, body):
 
 
 NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction"),     # the routes with a name in the path:
-                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}"),
-                (re.compile(r"/api/queue/repositories/([^/]+)"), "/api/queue/repositories/{name}")]                            # (path, the key ROUTES holds it under);
-                                                                                                        # a second name is `headers[":repository"]`
+                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}"),                  # (path, the key ROUTES holds it under);
+                (re.compile(r"/api/queue/repositories/([^/]+)"), "/api/queue/repositories/{name}")]  # a second name is `headers[":repository"]`
 
 
 def dispatch(server, method, path, query, headers, body):
