@@ -519,6 +519,14 @@ action = "remove"
 models = ["codex:terra"]
 ```
 
+## `writes`: open write operations
+
+A write whose outcome is unknown (a crash or a lost answer during the call) holds the writes that overlap it until a read proves
+that it can change nothing any more (`vataga/engine/writes/verify.py`). The daemon reads for the operations open longer than
+`writes.recheck_after` seconds (fleet; at least 60, shipped 600), once per that interval. `vataga engine writes` lists the open
+ones; `vataga engine writes recheck [--id ID] [--evidence OBJ]` reads now (`OBJ`: the id of the review, comment, PR or issue the
+write made). What no read proves stays open: a read that finds nothing never closes an operation.
+
 ## Check by hand
 
 A second daemon on a temporary machine folder, free ports and `telegram.via = "none"` (no repositories) answers the

@@ -197,6 +197,11 @@ class ForgejoTracker:
     def epic_tasks(self, id):
         return [row["number"] for row in self._all() if self._parent(row) == int(id)]
 
+    def linked_parts(self, number):
+        """The children of `number` that `split` has linked: the parent line and the dependency edge, which is written last."""
+        deps = {row["number"] for row in self._list(f"/issues/{number}/dependencies")}
+        return sorted(child for child in self.epic_tasks(number) if child in deps)
+
     def epic_members(self, id):
         return [task_of(row, self.prefix) for row in self._all() if self._parent(row) == int(id)]
 
@@ -343,7 +348,8 @@ def pr_of(row):
     return Pr(row["number"], "merged" if merged else row["state"], head["sha"], base["ref"], head.get("ref") or "", row.get("html_url") or "",
               row.get("title") or "", (row.get("user") or {}).get("login") or "", bool(row.get("draft")),
               (head.get("repo") or {}).get("full_name") or "", row.get("updated_at") or "",
-              tuple(r["login"] for r in row.get("requested_reviewers") or ()), (row.get("merge_commit_sha") or "") if merged else "")
+              tuple(r["login"] for r in row.get("requested_reviewers") or ()), (row.get("merge_commit_sha") or "") if merged else "",
+              body=row.get("body") or "")
 
 
 def comment_of(row):

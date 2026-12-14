@@ -151,6 +151,17 @@
         }
       }
     },
+    "writes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recheck_after": {
+          "type": "integer",
+          "minimum": 60,
+          "description": "Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."
+        }
+      }
+    },
     "skills": {
       "type": "object",
       "additionalProperties": false,

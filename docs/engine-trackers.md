@@ -49,7 +49,9 @@ The returned object has these methods (`ports.Task`, `ports.Epic` and `ports.Que
 - `epic(id) -> Epic`: one epic read now (`id`, `title`, `state`, `status`, `url`, `body`, `updated`, `labels`); `TrackerError` when it cannot be read.
 - `epic_tasks(id) -> list[int]`: the numbers of the tasks an epic groups (GitHub: its sub-issues), open or closed; `[]` for an id that is no
   epic. The engine queues an epic as its open tasks in the order `blockers` gives; the plain tasks keep their slots and fill them in
-  dependency order.
+  dependency order. The recheck of an open `split` (`engine writes recheck`) takes a part as attached when it is listed here; a
+  tracker whose attaching takes a further write also has `linked_parts(number) -> list[int]`, read instead (optional; Forgejo: the
+  parent line and the dependency edge).
 - `epic_of(number) -> str | None`: the id of the epic the task is a sub-task of (GitHub: GraphQL `issue.parent`, as text), `None` for a
   task in no epic; `TrackerError` when the read fails (never `None` for "unknown").
 - `set_epic_status(id, event) -> bool` and `close_epic(id, reason) -> bool`: `set_status` and `close` for an epic. The shipped steps

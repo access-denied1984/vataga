@@ -57,6 +57,7 @@ from . import flow as flow_module
 from . import pin, vocabulary, surfaces, take
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
+from .writes import context, gate
 from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
@@ -274,14 +275,16 @@ def write_members(ctx, what):
                 continue
             if what == "done":
                 if found.status != "done":
-                    ctx.tracker.set_status(number, "done")
+                    with context.item(number):
+                        ctx.tracker.set_status(number, "done")
                     if ctx.tracker.task(number).status != "done":
                         raise RuntimeError("the status was not read back as done")
             else:
-                ctx.tracker.close(number, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
+                with context.item(number):
+                    ctx.tracker.close(number, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
                 if ctx.tracker.task(number).state != "closed":
                     raise RuntimeError("the task was not read back as closed")
-        except guard.Forbidden:
+        except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
             failed.append({"task": number, "reason": str(error)})
@@ -304,10 +307,11 @@ def run_split(ctx, node):
 
     def attempt(what, write, stands):
         try:
-            write()
+            with context.item(what):
+                write()
             if not stands():
                 raise RuntimeError(f"{what} was not read back")
-        except guard.Forbidden:
+        except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
             failed.append({"task": what, "reason": str(error)})
@@ -427,7 +431,7 @@ def run_add_tasks(ctx, node):
     if blocked_by == "source":
         try:
             closed = ctx.tracker.task(origin).state == "closed"
-        except guard.Forbidden:
+        except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception:      # unread: write the blocker and read it back below
             closed = False
@@ -441,24 +445,31 @@ def run_add_tasks(ctx, node):
         what = f"finding {index + 1}"
         try:
             found = ctx.tracker.find_marked(marker)
-            number = min(found) if found else ctx.tracker.create_task(title, f"{marker}\n\n{body}", labels)
+            if found:
+                number = min(found)
+            else:
+                with context.item(f"{index} create"):
+                    number = ctx.tracker.create_task(title, f"{marker}\n\n{body}", labels)
             tasks.append(number)
             what = f"#{number}"
             if parent is not None:
-                ctx.tracker.attach(parent, number)
+                with context.item(f"{index} attach"):
+                    ctx.tracker.attach(parent, number)
                 if str(ctx.tracker.epic_of(number)) != attached:
                     raise RuntimeError(f"the attachment to #{parent} was not read back")
             if blocker is not None and not blocker_written and str(blocker) not in map(str, ctx.tracker.blockers(number)):
-                ctx.tracker.add_blocker(number, blocker)
+                with context.item(f"{index} blocker"):
+                    ctx.tracker.add_blocker(number, blocker)
                 if str(blocker) not in map(str, ctx.tracker.blockers(number)):
                     raise RuntimeError(f"the blocker #{blocker} was not read back")
             current = ctx.tracker.task(number)
             moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "done")} - {None}
             if not (found and moved_on):
-                ctx.tracker.set_status(number, event)
+                with context.item(f"{index} status"):
+                    ctx.tracker.set_status(number, event)
                 if ctx.tracker.task(number).status != ctx.tracker.statuses[event]:
                     raise RuntimeError("the status was not read back")
-        except guard.Forbidden:
+        except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
             failed.append({"task": what, "reason": str(error)})
@@ -1074,9 +1085,16 @@ def host_push_merge(ctx, step, pull, target, head, fetch):
         return Done("closed", head=now.head)
     if now.head != head or now.base != target:
         return Done("changed", {"approved": head, "head": now.head, "base": now.base}, head=head)
-    ctx.journal.append({"started": step, "via": "push", "base": base, "new": new, "approved": head, "target": target, "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
+    attempt = uuid.uuid4().hex
+    ctx.journal.append({"started": step, "via": "push", "attempt": attempt, "base": base, "new": new, "approved": head, "target": target, "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
     try:
         ctx.git.push_merge(target, base, new)
+    except (gate.WriteHeld, gate.WriteRefused):
+        # The gate held or refused the push before it was made: nothing left the engine. The start is marked not sent — and stays
+        # unfinished, with no `step`, `started` or `aborted` key, so recovery still sees it — and the exception is re-raised: the step
+        # waits, and an earlier start of the same merge that may have been sent is still settled by itself.
+        ctx.journal.append({"not_sent": attempt, "source": "engine", **marks_token(ctx)})
+        raise
     except RemoteMoved as error:
         return Done("behind", {"target": target, "old": base, "reason": str(error)}, head=head)
     except PushRefused as error:
@@ -1161,7 +1179,8 @@ def host_reply(ctx, step):
             return refused
         marker = marker_of(ctx, step, index, thread_id)
         body = template.format(text=text, commit=commit) + "\n\n" + marker
-        comment = ctx.host.reply(ctx.facts.pr, thread_id, body, marker)
+        with context.item(thread_id):
+            comment = ctx.host.reply(ctx.facts.pr, thread_id, body, marker)
         ctx.journal.append({"replied": thread_id, "gen": index, "comment": comment, "head": ctx.facts.head, "source": "engine"})
     return Done("ok", {"gen": index, "handled": snapshot}, head=ctx.host.pr(ctx.facts.pr).head)
 
@@ -1217,8 +1236,11 @@ def post_review_recover(ctx, step, started):
 
 def merge_recover(ctx, step, started):
     """A `merge` found started: one that pushed (`via push`) is settled by the remote target (`new`: it landed, read the PR back; `base`: not pushed,
-    run again; else unchecked); one by the host's button by the PR: merged -> checked against the target read before it."""
-    info = next((e for e in reversed(started) if e.get("via") and "target" in e), None)
+    run again; else unchecked); one by the host's button by the PR: merged -> checked against the target read before it. A start the gate held or
+    refused before the push (`not_sent` names its attempt) was never sent: it is skipped, while an earlier start that may have been sent is still
+    settled by its own base and new; with none left the PR check runs, and the step runs again."""
+    not_sent = {entry["not_sent"] for entry in ctx.entries if "not_sent" in entry}
+    info = next((e for e in reversed(started) if e.get("via") and "target" in e and e.get("attempt") not in not_sent), None)
     pr = ctx.host.pr_for_branch(ctx.branch)
     if info and info["via"] == "push":
         if ctx.source()[1]:
@@ -1613,7 +1635,7 @@ def enter_remainder(ctx, role, data):
     number = ctx.task.number
     try:
         epic, read = ctx.tracker.epic_of(number), True
-    except guard.Forbidden:
+    except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
         raise
     except Exception:       # the record is entered anyway: `add tasks` reads the epic then
         epic, read = None, False
@@ -2312,52 +2334,84 @@ def step(engine, ref):
         entries = journal_target(engine, ref, journal, entries)
         facts = read(engine, ref, entries)
         ctx = Ctx(engine, ref, journal, entries, facts, workflow)
-        found = recover(ctx)
-        if found.settled is not None:       # counted after the record: the caller goes on with the other branches
-            after = journal.read()
-            if (stopped := stop_at_end(ctx, after, workflow.decisions(read(engine, ref, after), after))) is not None:
-                return stopped      # the recorded result led a branch to an end while another branch's agent runs
-            return replace(found.settled, tokens=len(workflow.active_tokens(facts, after)))
-        busy_tokens = {token for _node, token in found.running}      # a token with a running agent is one branch: it goes on when the agent ends
-        if "" in busy_tokens:       # no fork: nothing is decided, written or ended under the live agent
-            return Outcome(Wait(found.running[0][0]), None, found.pending.note)
-        if ctx.works.before and (refused := ctx.works.before(ctx)) is not None:
+        try:
+            return advance(ctx)
+        except gate.WriteHeld as error:
+            said = f"write held: {error.reason}"
+            return Outcome(Wait(said), None, said)      # the note: the daemon retries the step at the next poll, until the open write settles
+        except gate.WriteRefused as error:
+            said = f"write refused: {error.reason}"
+            if not any(e.get("note") == said for e in journal.read()):
+                journal.append({"note": said, "source": "engine"})
+            return Outcome(Wait(said))
+
+
+def write_step(node, token, entries):
+    """The name of this execution of `node` in the ids of its writes (T11): its visit is the number of results it has on `token`."""
+    visit = sum(1 for e in entries if e.get("step") == node and "result" in e and entries_module.token_of(e) == token)
+    return f"{node}:{token}:{visit}"
+
+
+def writing(ctx, step):
+    """The write context of `step` of the reference of `ctx`."""
+    reference = ctx.ref.text()
+    return context.using(reference, context.generation_of(reference), step)
+
+
+def advance(ctx):
+    """The step itself, under the reference's lock: recover what was started, else decide and do one thing."""
+    engine, ref, journal, entries, facts, workflow = ctx.engine, ctx.ref, ctx.journal, ctx.entries, ctx.facts, ctx.flow
+    found = recover(ctx)
+    if found.settled is not None:       # counted after the record: the caller goes on with the other branches
+        after = journal.read()
+        if (stopped := stop_at_end(ctx, after, workflow.decisions(read(engine, ref, after), after))) is not None:
+            return stopped      # the recorded result led a branch to an end while another branch's agent runs
+        return replace(found.settled, tokens=len(workflow.active_tokens(facts, after)))
+    busy_tokens = {token for _node, token in found.running}      # a token with a running agent is one branch: it goes on when the agent ends
+    if "" in busy_tokens:       # no fork: nothing is decided, written or ended under the live agent
+        return Outcome(Wait(found.running[0][0]), None, found.pending.note)
+    if ctx.works.before:
+        with writing(ctx, f"before::{uuid.uuid4().hex}"):        # no node, so no visit to count: every attempt names its write on its own, but one whose outcome is unknown holds the next
+            refused = ctx.works.before(ctx)
+        if refused is not None:
             return refused
-        decisions = workflow.decisions(facts, entries)
-        tokens = len(workflow.active_tokens(facts, entries))
-        launchable = [d for d in decisions if isinstance(d, Step) and d.token not in busy_tokens]
-        if engine.hold:
-            begun_before = unfinished(entries)
-            launchable = [d for d in launchable if (d.name, d.token) in begun_before]
-        for ask in decisions:       # a question of one branch is recorded while another branch launches
-            if isinstance(ask, Ask) and launchable:
-                ctx.token = ask.token
-                idle(ctx, ask, record_only=True)
-        ctx.token = ""
-        if launchable:
-            decision = launchable[0]
-            if (busy := take_branch(ctx)) is not None:
-                return replace(busy, tokens=tokens)
-            if kind_of(ctx, decision.name) == "role":
-                wait_for_chat(engine, ref)
-            ctx.via, ctx.token = decision.via, decision.token
-            return replace(run_step(ctx, decision.name), more=len(launchable) > 1, tokens=tokens)
-        for decision in decisions:
-            if isinstance(decision, End):
-                return stop_at_end(ctx, entries, decisions) or ended(ctx, decision)
-        outcomes = []
-        for decision in decisions:
-            if isinstance(decision, (Ask, Wait)):
-                ctx.token = decision.token
-                outcomes.append(idle(ctx, decision))
-        ctx.token = ""
-        if found.pending is not None:
-            return Outcome(Wait(found.running[0][0]), None, found.pending.note, tokens=tokens)
-        if outcomes:
-            return replace(outcomes[0], tokens=tokens)
-        if engine.hold and isinstance(decisions[0], Step):      # a wait with a note: tried again at a later poll
-            return Outcome(Wait(decisions[0].name), None, "nothing new starts now", tokens=tokens)
-        return Outcome(decisions[0], tokens=tokens)
+    decisions = workflow.decisions(facts, entries)
+    tokens = len(workflow.active_tokens(facts, entries))
+    launchable = [d for d in decisions if isinstance(d, Step) and d.token not in busy_tokens]
+    if engine.hold:
+        begun_before = unfinished(entries)
+        launchable = [d for d in launchable if (d.name, d.token) in begun_before]
+    for ask in decisions:       # a question of one branch is recorded while another branch launches
+        if isinstance(ask, Ask) and launchable:
+            ctx.token = ask.token
+            idle(ctx, ask, record_only=True)
+    ctx.token = ""
+    if launchable:
+        decision = launchable[0]
+        if (busy := take_branch(ctx)) is not None:
+            return replace(busy, tokens=tokens)
+        if kind_of(ctx, decision.name) == "role":
+            wait_for_chat(engine, ref)
+        ctx.via, ctx.token = decision.via, decision.token
+        with writing(ctx, write_step(decision.name, decision.token, entries)):
+            done = run_step(ctx, decision.name)
+        return replace(done, more=len(launchable) > 1, tokens=tokens)
+    for decision in decisions:
+        if isinstance(decision, End):
+            return stop_at_end(ctx, entries, decisions) or ended(ctx, decision)
+    outcomes = []
+    for decision in decisions:
+        if isinstance(decision, (Ask, Wait)):
+            ctx.token = decision.token
+            outcomes.append(idle(ctx, decision))
+    ctx.token = ""
+    if found.pending is not None:
+        return Outcome(Wait(found.running[0][0]), None, found.pending.note, tokens=tokens)
+    if outcomes:
+        return replace(outcomes[0], tokens=tokens)
+    if engine.hold and isinstance(decisions[0], Step):      # a wait with a note: tried again at a later poll
+        return Outcome(Wait(decisions[0].name), None, "nothing new starts now", tokens=tokens)
+    return Outcome(decisions[0], tokens=tokens)
 
 
 def stop_at_end(ctx, entries, decisions):
@@ -2425,7 +2479,8 @@ def ended(ctx, decision):
     if keepers:                 # another reference's round still works in this worktree: its cleanup, the last, removes it
         kept = record(ctx, on_end, Done(KEPT, {"kept_for": [r.text() for r in keepers]}))
         return Outcome(decision, kept.result, kept.note)
-    done = run_step(ctx, on_end)
+    with writing(ctx, write_step(on_end, ctx.token, entries)):
+        done = run_step(ctx, on_end)
     return Outcome(decision, done.result, done.note)
 
 
@@ -2458,4 +2513,5 @@ def connect(loaded, repository):
     settings.require_handed_over(loaded, repository)
     tracker, host = trackers.connect(loaded, repository)
     engine = Engine(loaded, repository, tracker, host, git.connect(loaded, repository, host), agents.connect(loaded))
+    gate.protect(engine, gate.LocalWriter(engine.state))       # every outside write; the forbidden-words guard is outside it
     return guard.protect(engine) if loaded.value(f"repositories.{repository}.public", False) else engine
