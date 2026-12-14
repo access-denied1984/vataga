@@ -35,12 +35,15 @@ has no open PR to stack on (`decide`), so the order of an epic is kept by the fa
 Which cards make the queue is `queue.take` (`take.py`): every card in the queue status, or only those `queue.order` names. A
 reference that has not begun starts only while the settings as they are pick it; a begun one goes on.
 
-The daemon runs the code of its own checkout (`daemon.code_repository`: the repository whose base it runs from; unset = off).
-It reads the checkout's commit at start, and at each poll the base head of that repository through the code host. When the
-head differs and `daemon.restart_on_update` is on, no new step starts; once the running steps have ended (agents are not
-waited for: they run on and are found again by their handles) the checkout is fast-forwarded to the base (`git fetch`, then
-`git merge --ff-only`; a dirty or diverged checkout is the inbox entry `daemon: cannot update` of the journal `<repository>#0`,
-and no restart) and the daemon exits with code 75, which the unit (`RestartForceExitStatus=75`) starts again.
+The daemon runs the code of its own checkout: `daemon.runtime_path`, a clone only it updates, else the one the package is in.
+`daemon.code_repository` names the repository that code is of (unset = never restarts). The daemon reads the checkout's commit
+at start, and at each poll the commit of `daemon.code_ref` (a branch or a tag; unset = that repository's base) on its remote
+(`git ls-remote`). When it differs and `daemon.restart_on_update` is on, no new step starts; once the running steps have ended
+and no agent or command of a run is alive, the checkout is brought to the ref (a branch is fast-forwarded, a tag is checked out
+detached) and the daemon exits with code 75, which the unit (`RestartForceExitStatus=75`) starts again. A daemon that finds
+another commit at its start dispatches nothing until then. A ref the remote does not have, or a checkout that cannot be
+updated (dirty, diverged, git failed), is the inbox entry `daemon: cannot update` of the journal `<repository>#0`: the daemon
+keeps its commit.
 
 A task whose step fails (is refused, or raises) `daemon.failures` times in a row gets one inbox entry (`<step>: gave up`,
 options retry and stop) and no more tries; before that, a failure is tried again at the next poll, not at once.
@@ -53,6 +56,7 @@ import shlex
 import subprocess
 import signal
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -65,7 +69,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import api, api_json, bridge, chat, events, funnel, inbox, notify, orphans, queue_tree, refs, run, settings, store, take, watch, webhooks
+from . import api, api_json, bridge, chat, events, funnel, inbox, notify, orphans, pin, queue_tree, refs, run, settings, store, take, watch, webhooks
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -208,19 +212,35 @@ def to_finish(engine, entries):
 # ---- the daemon's own code
 
 class CannotUpdate(Exception):
-    """The checkout cannot be fast-forwarded (dirty, diverged, or git failed); the message says why."""
+    """The checkout cannot be brought to the ref (no such ref, dirty, diverged, or git failed); the message says why."""
+
+
+class Unreachable(CannotUpdate):
+    """`git ls-remote` failed or ran too long, so the remote is lost: the next look may succeed."""
+
+
+class FetchFailed(CannotUpdate):
+    """The remote answered, but `git fetch` failed or ran too long: reported, and tried again at the next poll."""
 
 
 class Checkout:
     """The git checkout the daemon's code runs from."""
 
+    timeout = None          # seconds a command that reads the remote may take (`daemon.code_git_timeout`)
+
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder is not None else Path(__file__).resolve().parents[1]
 
     def git(self, *args):
-        found = subprocess.run(["git", "-C", str(self.folder), *args], capture_output=True, text=True)
+        remote = args[0] in ("ls-remote", "fetch")         # only these are cut off: a killed local command may leave the checkout half written
+        failure = {"ls-remote": Unreachable, "fetch": FetchFailed}.get(args[0], CannotUpdate)
+        try:
+            found = subprocess.run(["git", "-C", str(self.folder), *args], capture_output=True, text=True,
+                                   timeout=self.timeout if remote else None)
+        except subprocess.TimeoutExpired:
+            raise failure(f"git {args[0]} took longer than {self.timeout} s") from None
         if found.returncode:
-            raise CannotUpdate((found.stderr or found.stdout).strip() or f"git {args[0]} failed")
+            raise failure((found.stderr or found.stdout).strip() or f"git {args[0]} failed")
         return found.stdout.strip()
 
     def head(self):
@@ -231,12 +251,34 @@ class Checkout:
         except (CannotUpdate, OSError):
             return None
 
-    def update(self, remote, base):
-        """Fast-forward to `<remote>/<base>`; CannotUpdate on a dirty or diverged checkout."""
+    def find(self, remote, ref):
+        """`(full name, commit)` of the branch `ref` of `remote`, else of its tag `ref` (an annotated one: the commit it tags)."""
+        branch, tag = f"refs/heads/{ref}", f"refs/tags/{ref}"
+        lines = self.git("ls-remote", remote, branch, tag, f"{tag}^{{}}").splitlines()
+        found = {name: commit for commit, name in (line.split("\t") for line in lines)}
+        for full, listed in ((branch, branch), (tag, f"{tag}^{{}}"), (tag, tag)):
+            if listed in found:
+                return full, found[listed]
+        raise CannotUpdate(f"{remote} has no branch or tag {ref}")
+
+    def resolve(self, remote, ref):
+        """The commit of the branch head or the tag `ref` of `remote`."""
+        return self.find(remote, ref)[1]
+
+    def update(self, remote, ref):
+        """Check out the commit of `ref`: a branch is checked out and fast-forwarded, a tag detached; whatever was checked out
+        before is left, also in a checkout that is not the daemon's own. CannotUpdate on a dirty checkout, on a local branch that
+        holds commits the remote's lacks, or when git fails; HEAD then stays."""
         if self.git("status", "--porcelain", "--untracked-files=no"):
             raise CannotUpdate("the checkout has uncommitted changes")
-        self.git("fetch", remote, base)
-        self.git("merge", "--ff-only", "FETCH_HEAD")
+        full, commit = self.find(remote, ref)
+        self.git("fetch", remote, full)
+        if full.startswith("refs/tags/"):
+            self.git("checkout", "--detach", commit)
+        else:
+            if self.git("for-each-ref", "--format=%(refname)", full) and self.git("rev-list", "--max-count=1", f"{commit}..{full}"):
+                raise CannotUpdate(f"the local branch {ref} has diverged from {remote}")
+            self.git("checkout", "--no-track", "-B", ref, commit)      # one command: a refused one moves nothing
 
 
 def starting_point(engine, workflow, create):
@@ -339,10 +381,17 @@ class Daemon:
         self.next_recheck = 0.0         # when open write operations are next looked at (`writes.recheck_after`)
         self.seen = self.signature()
         self.kick = threading.Event()
-        self.checkout = checkout or Checkout()
+        runtime = runtime_path(self.loaded)
+        self.checkout = checkout or Checkout(runtime / "vataga" if runtime else None)
         self.started_at = self.checkout.head()      # the commit of the code this daemon runs
-        self.moved_to = None                        # the base head the code must be brought to: no new step starts
-        self.failed_for = None                      # the base head the update was refused for (the entry is written once)
+        self.moved_to = None                        # the commit of the code's ref to bring the checkout to: no new step starts
+        self.failed_for = None                      # the commit the update was refused for: tried again when the ref moves or at a restart
+        self.refused = None                         # the reason last reported as `NOT_UPDATED`
+        self.at_start = True                        # nothing was dispatched yet: with another commit to move to, nothing is
+        self.chats_held = False                     # the queued chat messages of the start wait for the update
+        self.unreached = False                      # the update could not read the remote: tried again after the next look
+        self.chat_gate = None                       # held from the update until the process exits: no chat message is sent
+        self.waits_for = ""                         # the runs the update waits for, as last logged
         self.exit_code = None
         self.keep_notifier = notifier is not None   # a notifier handed in stays
         self.notifier = notifier        # the Notify adapter of `telegram.via` (built at start, again after a change of `telegram.*`)
@@ -470,55 +519,151 @@ class Daemon:
     # the changes
 
     def code_base(self):
-        """`(repository, base, remote)` of the code the daemon runs from, or None when the restart is off."""
+        """`(repository, ref, remote)` of the code the daemon runs from (`ref`: `daemon.code_ref`, else the repository's base;
+        None: its default branch), or None when the restart is off."""
         repository = self.value("daemon.code_repository")
         if not repository or not self.value("daemon.restart_on_update"):
             return None
         if self.started_at is None:
             return None
-        base = self.loaded.value(f"repositories.{repository}.base")
-        return repository, base, self.loaded.repository_value(repository, "remote")
+        ref = self.value("daemon.code_ref") or self.loaded.value(f"repositories.{repository}.base")
+        return repository, ref, self.loaded.repository_value(repository, "remote")
 
     def look_at_code(self):
-        """Read the base head of `code_repository`; when it differs from the commit the code started at, stop dispatching."""
+        """Resolve the code's ref; when it differs from the commit the code started at, stop dispatching."""
         found = self.code_base()
         if found is None:
+            self.moved_to = None            # the restart is off: an update already due is dropped and dispatching goes on
             return
-        repository, base, remote = found
+        repository, ref, remote = found
         engine = self.engine(repository)
         if engine is None:
             return
         try:
-            base = base or engine.host.default_branch()
-            head = engine.host.branch_head(base)
+            ref = ref or engine.host.default_branch()
         except Exception as error:          # the host may fail in any way: the next poll looks again
             self.log(f"engine: {repository}: the code's base could not be read: {error}")
             return
-        if head and head != self.started_at and head != self.moved_to:
-            self.log(f"the code of {repository} moved to {head[:12]}: no new step starts; restarting when the running steps end")
-        self.moved_to = head if head and head != self.started_at else None
+        try:
+            self.checkout.timeout = self.value("daemon.code_git_timeout")
+            head = self.checkout.resolve(remote, ref)
+        except Unreachable as error:
+            self.log(f"engine: {repository}: the code's ref {ref} could not be read: {error}")
+            return
+        except CannotUpdate as error:
+            if self.moved_to is None:       # an update already due stays due: `update_code` reports what it cannot do
+                self.not_updated(engine, ref, None, error)
+            return
+        self.unreached = False
+        if head == self.started_at:
+            self.moved_to = None
+            self.close_refusal(engine, head)
+        elif head == self.failed_for:
+            self.moved_to = None
+        elif head != self.moved_to:
+            self.log(f"the code of {repository} moved to {head[:12]}: no new step starts; restarting when the running steps and runs end")
+            self.moved_to = head
+
+    def not_updated(self, engine, ref, head, error):
+        """The one inbox notice of an update that cannot be made, in journal 0 of the code's repository."""
+        reason = f"ref {ref}: {error}"
+        notices = Journal(engine.repository, 0, engine.state)
+        ask = inbox.open_ask(notices.read())
+        if reason == self.refused or ask and ask["asked"] == NOT_UPDATED:
+            return
+        self.refused = reason
+        self.log(f"engine: {NOT_UPDATED}: {reason}")
+        notices.append({"asked": NOT_UPDATED, "options": {}, "head": head, "reason": reason, "source": "daemon"})
+
+    def close_refusal(self, engine, head):
+        """An earlier refusal is over."""
+        self.refused = None
+        notices = Journal(engine.repository, 0, engine.state)
+        if (ask := inbox.open_ask(notices.read())) and ask["asked"] == NOT_UPDATED:
+            notices.append({"step": "daemon", "result": "updated", "head": head, "source": "daemon"})
+
+    def runs_alive(self):
+        """Whether an agent or a command of a started and unfinished step still runs, by the journals: a run of this daemon or of
+        an earlier one. A run of a repository that cannot be reached counts as alive: it cannot be looked at. A command past its
+        timeout is killed here: while the update is due, no step may be dispatched to do it."""
+        served, alive = set(self.served()), []
+        for repository, name in Journal.all(self.state):
+            if repository not in served:
+                continue
+            entries = Journal(repository, name, self.state).read()
+            for item in run.running_handles(entries):
+                step, handle = item["step"], item["handle"]
+                engine = self.engine(repository)
+                if engine is None:
+                    alive.append(f"{repository}#{name} {step} (the repository cannot be reached)")
+                    continue
+                command = run.runs_of(entries, step, handle) == "command"
+                port = run.command_runner(engine) if command else engine.agent
+                if port.poll(handle) != RUNNING:
+                    continue
+                alive.append(f"{repository}#{name} {step}")
+                if command:
+                    self.kill_overdue(engine, name, entries, step, handle)
+        waits = ", ".join(alive)
+        if waits and waits != self.waits_for:
+            self.log(f"the update waits for: {waits}")
+        self.waits_for = waits
+        return bool(alive)
+
+    def kill_overdue(self, engine, name, entries, step, handle):
+        """Kill the command run of `step` when it is older than its timeout: `daemon.setup_timeout`, or the `timeout` of the
+        command node in the round's pin (no pin: in the current scheme). Its result is recorded by the step's recover."""
+        try:
+            if step == run.SETUP:
+                timeout = engine.loaded.value("daemon.setup_timeout")
+            else:
+                if (pinned := pin.pin_of(entries)) is not None:
+                    scheme = pin.pinned_scheme(pinned.get("name", ""), pinned)
+                else:
+                    workflow = next((k.ref.workflow for k in self.known.values()
+                                     if k.repository == engine.repository and str(k.ref.name()) == str(name)), None)
+                    scheme = engine.loaded.scheme(engine.repository, workflow) if workflow else None
+                node = scheme.nodes.get(step) if scheme is not None else None
+                timeout = node.timeout if node is not None and node.kind == "command" else None
+            runner = run.command_runner(engine)
+            if timeout is not None and runner.age(handle) > timeout:
+                self.log(f"engine: {engine.repository}#{name}: {step} ran longer than {timeout} s: killed")
+                runner.kill(handle)
+        except Exception as error:      # a pin or a scheme that cannot be read must not stop the daemon
+            self.log(f"engine: {engine.repository}#{name}: the timeout of {step} is not known: {error}")
 
     def update_code(self):
-        """With no step running and the code moved: fast-forward the checkout and ask to exit with `RESTART_CODE`."""
-        repository, base, remote = self.code_base() or (None, None, None)
-        if repository is None or self.moved_to is None or self.busy:
+        """With no step and no run alive and the ref moved: update the checkout and ask to exit with `RESTART_CODE`."""
+        repository, ref, remote = self.code_base() or (None, None, None)
+        replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
+        if repository is None or self.moved_to is None or self.unreached or self.busy or replying or self.runs_alive():
             return
         engine = self.engine(repository)
-        try:
-            self.checkout.update(remote, base or engine.host.default_branch())
-        except CannotUpdate as error:
-            if self.failed_for != self.moved_to:
-                self.failed_for = self.moved_to
-                self.log(f"engine: {NOT_UPDATED}: {error}")
-                Journal(repository, 0, engine.state).append(
-                    {"asked": NOT_UPDATED, "options": {}, "head": self.moved_to, "reason": str(error), "source": "daemon"})
-            self.moved_to = None            # no restart: dispatching goes on until the base moves again
+        gate = chat.hold_sends(self.state)          # a reply the API or the hub's relay waits for is in flight
+        if gate is None:
             return
-        notices = Journal(repository, 0, engine.state)
-        if inbox.open_ask(notices.read()):          # an earlier refusal is over
-            notices.append({"step": "daemon", "result": "updated", "head": self.moved_to, "source": "daemon"})
-        self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
-        self.exit_code = RESTART_CODE
+        try:
+            ref = ref or engine.host.default_branch()
+            self.checkout.update(remote, ref)
+            self.close_refusal(engine, self.moved_to)
+            self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
+            self.chat_gate = gate
+            self.exit_code = RESTART_CODE
+        except Unreachable as error:
+            self.unreached = True
+            self.log(f"engine: {repository}: the update failed, trying again after the next poll: {error}")
+            return
+        except CannotUpdate as error:
+            if not isinstance(error, FetchFailed):
+                self.failed_for = self.moved_to     # not tried again until the ref moves or the daemon restarts
+            self.not_updated(engine, ref, self.moved_to, error)
+            self.moved_to = None            # no restart: dispatching goes on
+        finally:
+            if self.chat_gate is not gate:      # no restart: sends go on
+                gate.close()
+                self.harvest_chats()        # a flush that ended is not to keep its reference from a new one
+                self.chats_held = False     # those of the start are among them
+                self.flush_chats()          # what was queued while the gate was held
         self.kick.set()
 
     def pause_reads(self):
@@ -1168,6 +1313,13 @@ class Daemon:
 
     def dispatch(self):
         """Start the steps the queue lets start now; how many were started."""
+        if self.moved_to is None:
+            self.at_start = False
+            if self.chats_held:
+                self.chats_held = False
+                self.flush_chats()
+        elif self.at_start:
+            return 0                        # the code is not on its ref: no step starts on this commit
         slots = self.free_slots()
         allowed = self.may_start() and self.moved_to is None
         for reference in [r for r in self.woken if r in self.flying and self.known[r].tokens <= 1]:
@@ -1302,6 +1454,9 @@ class Daemon:
                     self.known[reference].quiet = False
                     self.failed(reference, error)
                 self.flush_chat(self.known[reference].ref)
+        self.harvest_chats()
+
+    def harvest_chats(self):
         for reference, future in list(self.chatting.items()):
             if future.done():
                 del self.chatting[reference]
@@ -1309,7 +1464,7 @@ class Daemon:
                     self.log(f"engine: {reference}: the chat flush failed: {future.exception()!r}")
 
     def flush_chat(self, ref):
-        """Send the owner's queued messages of a reference whose role is not running (after its step, and at start); in the pool."""
+        """Send the owner's queued messages of a reference whose role is not running (after its step, at start and after a failed update); in the pool."""
         reference, engine = ref.text(), self.engine(ref.repository)
         if not self.fleet.here(reference) or engine is None or reference in self.chatting:
             return
@@ -1324,7 +1479,8 @@ class Daemon:
         self.chatting[reference] = future
 
     def flush_chats(self):
-        """At start: the messages a stopped daemon left (queued, or sending without a reply) are sent now, or when their role ends."""
+        """At start and after an update that ends without a restart: the messages left unsent (queued, or sending without a reply)
+        are sent now, or when their role ends."""
         for repository, name in chat.outboxes(self.state):
             if repository not in self.served():
                 continue
@@ -1539,7 +1695,11 @@ class Daemon:
             self.log(f"engine: the API is not started: {error}")
             server = None
         self.reconcile_funnel()
-        self.flush_chats()
+        self.look_at_code()
+        if self.moved_to is None:
+            self.flush_chats()
+        else:
+            self.chats_held = True
         self.connect_notifier()
         self.fleet.start(self)
         while not stop.is_set() and self.exit_code is None:
@@ -1578,17 +1738,47 @@ def unit_text(machine_file, python=None, path=None, clone=None):
         "[Install]", "WantedBy=default.target", ""])
 
 
+def runtime_path(loaded):
+    """`daemon.runtime_path` as a path; None when unset."""
+    value = loaded.value("daemon.runtime_path")
+    return Path(value).expanduser().resolve() if value else None
+
+
+def clone_runtime(loaded):
+    """Create the clone of `daemon.runtime_path` at the code's ref, from the remote of the source this install runs from. A clone
+    already there is left alone: the daemon moves it, between its runs. CannotUpdate when it cannot be made."""
+    runtime = runtime_path(loaded)
+    if runtime is None or (runtime / ".git").exists():
+        return
+    source = Checkout(versions.source_of() or Path(__file__).resolve().parents[2])
+    repository = loaded.value("daemon.code_repository")
+    remote = loaded.repository_value(repository, "remote") if repository else loaded.value("repository_defaults.remote")
+    ref = loaded.value("daemon.code_ref") or (loaded.value(f"repositories.{repository}.base") if repository else None)
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=runtime.parent, prefix=f".{runtime.name}.") as scratch:
+        building = Path(scratch) / "clone"
+        source.git("clone", "--origin", remote, "--", source.git("remote", "get-url", remote), str(building))
+        if ref:
+            Checkout(building).update(remote, ref)
+        try:
+            building.rename(runtime)
+        except OSError as error:
+            raise CannotUpdate(f"the clone cannot be put at {runtime}: {error}") from None
+
+
 def unit_dir():
     base = os.environ.get("XDG_CONFIG_HOME")
     return (Path(base) if base else Path.home() / ".config") / "systemd" / "user"
 
 
 def install(machine_file, directory=None):
-    """Write the unit file; nothing is enabled or started. Returns the file."""
+    """Create the runtime clone (`daemon.runtime_path`) and write the unit file; nothing is enabled or started. Returns the file."""
     file = Path(directory) / UNIT if directory else unit_dir() / UNIT
     file.parent.mkdir(parents=True, exist_ok=True)
     machine_file = Path(machine_file).expanduser().resolve()
-    file.write_text(unit_text(machine_file, settings.load(None, machine_file, shipped=shipped.DIR).value("daemon.python")))
+    loaded = settings.load(None, machine_file, shipped=shipped.DIR)
+    clone_runtime(loaded)
+    file.write_text(unit_text(machine_file, loaded.value("daemon.python"), clone=runtime_path(loaded)))
     return file
 
 
@@ -1600,10 +1790,10 @@ def run_daemon(machine_file, log=print):
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: (stop.set(), found.kick.set()))
     with serving(found.state):
-        found.log(f"daemon started: mode {found.value('queue.mode')}, parallel {found.value('queue.parallel')}, "
+        found.log(f"daemon started: code {found.started_at or 'no git checkout (no restart on update)'}, "
+                  f"mode {found.value('queue.mode')}, parallel {found.value('queue.parallel')}, "
                   f"repositories {', '.join(found.served()) or 'none'}")
         orphans.spawn(machine_file, found.state)       # a watcher of its own: it stops the runs when no daemon is back in `daemon.orphan_grace`
-        found.log(f"daemon code at {found.started_at or 'no git checkout (no restart on update)'}")
         try:
             found.serve(stop)
         finally:

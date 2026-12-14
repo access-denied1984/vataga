@@ -630,9 +630,9 @@
     },
     "report": {
       "type": "object", "additionalProperties": false,
-      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck"],
+      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck", "commit"],
       "properties": {
-        "week": {"type": ["string", "null"]}, "from": {"type": "string"}, "to": {"type": "string"},
+        "week": {"type": ["string", "null"]}, "commit": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"},
         "merged": {
           "type": "array",
           "items": {

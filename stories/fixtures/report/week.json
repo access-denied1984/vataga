@@ -1,9 +1,10 @@
 {
   "route": "GET /api/report",
   "status": 200,
-  "schema": "ba63f920530942103bb38577dfb571865ccf8d7fe5746d70b080f5fca188caca",
+  "schema": "4e109c036e973fdc4d5f4a7fb0c2f5565a4cee06162d9d3425e1eda1498477c5",
   "body": {
     "week": "2026-W50",
+    "commit": "",
     "from": "2026-12-07",
     "to": "2026-12-14",
     "merged": [

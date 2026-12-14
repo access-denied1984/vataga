@@ -677,7 +677,11 @@ def run_engine_endpoint(args):
 def run_engine_install(args):
     """`engine install`: write the user systemd unit `vataga-engine.service`; nothing is enabled or started."""
     from .engine import daemon
-    file = daemon.install(args.config, args.unit_dir)
+    try:
+        file = daemon.install(args.config, args.unit_dir)
+    except daemon.CannotUpdate as error:
+        print(f"engine: the runtime clone is not made: {error}", file=sys.stderr)
+        return 1
     print(f"wrote {file}\nstart it with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.UNIT}")
     return 0
 

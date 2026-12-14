@@ -10,6 +10,9 @@ import itertools
 import os
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import Future
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -19,8 +22,11 @@ import pytest
 
 from tests.engine.numbered import Numbered, read_queue
 from tests.engine.pr_comments_trim import trimmed
+from tests.engine.test_command_node import table
 from vataga import cli
-from vataga.engine import daemon, inbox, queue_tree, run, settings, store, works_on
+from vataga.common import versions
+from vataga.engine import api, chat, daemon, inbox, isolation, pin, queue_tree, refs, run, settings, store, works_on
+from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
 from vataga.engine.journal import Journal
@@ -66,11 +72,17 @@ class Held:
 class FakeCheckout:
     """The checkout the daemon runs from: its commit, and an update that may be refused."""
 
-    def __init__(self, head="c1"):
+    def __init__(self, head="c1", heads=None):
         self.commit, self.refused, self.updates = head, None, []
+        self.heads = heads if heads is not None else {}
 
     def head(self):
         return self.commit
+
+    def resolve(self, remote, ref):
+        if ref not in self.heads:
+            raise daemon.CannotUpdate(f"{remote} has no branch or tag {ref}")
+        return self.heads[ref]
 
     def update(self, remote, base):
         self.updates.append((remote, base))
@@ -662,7 +674,7 @@ def moving(machine, text=CODE, **options):
     """A daemon whose code is at `c1` while the base of `code_repository` is at `c1`; the test moves it."""
     machine.set(text + "[queue]\nparallel = 1\n")
     machine.host.heads = {"main": "c1"}
-    machine.checkout = FakeCheckout("c1")
+    machine.checkout = FakeCheckout("c1", machine.host.heads)
     return machine.daemon(checkout=machine.checkout, **options)
 
 
@@ -679,7 +691,12 @@ def test_a_moved_base_stops_new_steps_waits_for_the_running_one_and_exits_75(mac
     assert found.exit_code is None and not machine.checkout.updates     # a step still runs: wait for it
     pool.release()
     found.tick()
-    assert machine.calls == [1] and 2 not in machine.calls               # nothing new started
+    assert found.exit_code is None                                      # the agent the step started still runs
+    machine.finish(1)
+    found.tick()
+    pool.release()
+    found.tick()
+    assert machine.calls == [1, 1] and 2 not in machine.calls           # nothing new started
     assert found.exit_code == daemon.RESTART_CODE == 75
     assert machine.checkout.updates == [("origin", "main")]              # fast-forwarded before the exit
 
@@ -2224,3 +2241,554 @@ def test_an_outcome_that_counted_no_tokens_keeps_the_last_count(machine):
     found.tick()
     found.settle(f"{REPOSITORY}#1", Outcome(Wait("busy"), None, "another step of this reference is running", tokens=0))
     assert found.known[f"{REPOSITORY}#1"].tokens == 2
+
+
+# ---- the daemon's own clone at `daemon.code_ref`: a real bare remote
+
+
+def git(where, *args):
+    return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Remote:
+    """A bare remote with the branches `main` and `release`, and the clone that pushes to it."""
+
+    def __init__(self, root):
+        self.bare, self.work, self.runtime = root / "origin.git", root / "work", root / "runtime"
+        git(root, "init", "--bare", "-b", "main", str(self.bare))
+        git(root, "clone", str(self.bare), str(self.work))
+        git(self.work, "checkout", "-b", "main")
+        (self.work / "vataga").mkdir()
+        (self.work / "vataga" / "__init__.py").write_text("")
+        git(self.work, "add", "vataga/__init__.py")
+        git(self.work, "commit", "-m", "one")
+        git(self.work, "push", "origin", "main", "main:release")
+        self.first = git(self.work, "rev-parse", "HEAD")
+
+    def push(self, *refs):
+        """A new commit of `work`, pushed to `refs`; its hash."""
+        git(self.work, "commit", "--allow-empty", "-m", "next")
+        git(self.work, "push", "origin", *(f"HEAD:{ref}" for ref in refs))
+        return git(self.work, "rev-parse", "HEAD")
+
+    def clone(self):
+        git(self.work.parent, "clone", "-b", "release", str(self.bare), str(self.runtime))
+
+    def head(self):
+        return git(self.runtime, "rev-parse", "HEAD")
+
+    def settings(self, ref="release"):
+        return (f'[daemon]\ncode_repository = "demo"\nruntime_path = "{self.runtime}"\ncode_ref = "{ref}"\n'
+                "[queue]\nparallel = 1\n")
+
+
+@pytest.fixture
+def remote(tmp_path):
+    return Remote(tmp_path)
+
+
+def on_ref(machine, remote, ref="release", **options):
+    machine.set(remote.settings(ref))
+    if not remote.runtime.exists():
+        remote.clone()
+    return machine.daemon(**options)
+
+
+def later(machine, found):
+    machine.time += 61
+    found.tick()
+
+
+def notices(machine):
+    return [e for e in Journal(REPOSITORY, 0, machine.state).read() if "asked" in e]
+
+
+def test_base_move_does_not_restart_with_code_ref(machine, remote):
+    found = on_ref(machine, remote)
+    found.tick()
+    remote.push("main")
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first and not notices(machine)
+
+
+def test_ref_move_restarts_after_running_steps(machine, remote):
+    pool = Held()
+    found = on_ref(machine, remote, pool=pool)
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found.tick()
+    moved = remote.push("release")
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first     # the step runs
+    pool.release()
+    found.tick()
+    assert found.exit_code is None and remote.head() == remote.first     # the agent it started runs
+    machine.finish(1)
+    found.tick()
+    pool.release()
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and 2 not in machine.calls
+
+
+@pytest.mark.parametrize("annotated", [False, True])
+def test_tag_ref_resolves(machine, remote, annotated):
+    tagged = remote.push("main")
+    git(remote.work, "tag", *(["-a", "-m", "v1"] if annotated else []), "v1")
+    git(remote.work, "push", "origin", "v1")
+    remote.clone()
+    checkout = daemon.Checkout(remote.runtime / "vataga")
+    assert checkout.resolve("origin", "v1") == tagged and checkout.resolve("origin", "release") == remote.first
+    checkout.update("origin", "v1")
+    assert remote.head() == tagged and git(remote.runtime, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    checkout.update("origin", "release")                                # back to a branch: on it
+    assert remote.head() == remote.first and git(remote.runtime, "rev-parse", "--abbrev-ref", "HEAD") == "release"
+
+
+def test_missing_ref_keeps_commit_with_one_notice(machine, remote):
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, "nowhere")
+    found.tick()
+    later(machine, found)
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first and machine.calls == [1]
+    assert [e["asked"] for e in notices(machine)] == [daemon.NOT_UPDATED]
+    assert "nowhere" in notices(machine)[0]["reason"] and "no branch or tag" in notices(machine)[0]["reason"]
+    again = machine.daemon()                                            # a restart does not repeat the open notice
+    again.tick()
+    assert len(notices(machine)) == 1
+    machine.set(remote.settings("release"))                             # the ref is right again: the notice is closed
+    later(machine, again)
+    assert inbox.open_ask(Journal(REPOSITORY, 0, machine.state).read()) is None
+
+
+def test_a_failed_update_keeps_commit_and_dispatch_goes_on(machine, remote):
+    remote.clone()
+    (remote.runtime / "vataga" / "__init__.py").write_text("dirty")
+    remote.push("release")
+    machine.tracker.add(1)
+    found = on_ref(machine, remote)
+    found.tick()
+    later(machine, found)
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first and machine.calls == [1]
+    assert len(notices(machine)) == 1 and "release" in notices(machine)[0]["reason"]
+    assert "uncommitted" in notices(machine)[0]["reason"]
+
+
+def test_start_on_other_commit_updates_and_restarts_before_dispatch(machine, remote):
+    remote.clone()
+    moved = remote.push("release")
+    machine.tracker.add(1)
+    found = on_ref(machine, remote)
+    found.tick()
+    assert machine.calls == [] and found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+def survivor():
+    """A real process standing in for a run a previous daemon left."""
+    return subprocess.Popen(["sleep", "60"], start_new_session=True)
+
+
+def test_update_waits_for_surviving_live_agent(machine, remote):
+    process = survivor()
+
+    class Agent(FakeAgent):
+        def poll(self, handle):
+            return RUNNING if process.poll() is None else FINISHED
+
+    machine.agent = Agent()
+    machine.journal(1).append({"started": "worker", "handle": "old", "runs": "agent", "source": "engine"})
+    machine.tracker.add(1)
+    remote.clone()
+    moved = remote.push("release")
+    try:
+        found = on_ref(machine, remote)
+        found.tick()
+        later(machine, found)
+        assert found.exit_code is None and remote.head() == remote.first and machine.calls == []
+        process.kill()
+        process.wait()
+        found.tick()
+        assert machine.calls == [] and found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    finally:
+        process.kill()
+
+
+def test_update_waits_for_surviving_live_check(machine, remote, tmp_path):
+    checks = CommandCheck(state=tmp_path / "checks")
+    connect = machine.connect
+    machine.connect = lambda loaded, repository: replace(connect(loaded, repository), command=checks)
+    checks.start("old", tmp_path, "exec sleep 60")
+    machine.journal(1).append({"started": "checks", "handle": "old", "runs": "command", "source": "engine"})
+    machine.tracker.add(1)
+    remote.clone()
+    moved = remote.push("release")
+    try:
+        found = on_ref(machine, remote)
+        found.tick()
+        later(machine, found)
+        assert found.exit_code is None and remote.head() == remote.first and machine.calls == []
+        checks.kill("old")
+        checks.children["old"].wait(10)
+        for _ in range(100):
+            found.tick()
+            if found.exit_code is not None:
+                break
+            time.sleep(0.05)
+        assert machine.calls == [] and found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    finally:
+        checks.kill("old")
+
+
+def test_install_clones_runtime_at_ref(machine, remote, tmp_path, monkeypatch):
+    git(remote.work, "tag", "v1")
+    git(remote.work, "push", "origin", "v1")
+    remote.push("main", "release")
+    monkeypatch.setattr(versions, "source_of", lambda root=None: remote.work)
+    machine.set(remote.settings("v1"))
+    daemon.install(machine.machine, tmp_path / "units")
+    assert remote.head() == remote.first and daemon.Checkout(remote.runtime / "vataga").head() == remote.first
+    daemon.install(machine.machine, tmp_path / "units")                 # an existing clone is left to the daemon
+    assert remote.head() == remote.first
+
+
+def test_unit_pythonpath_is_runtime_path(machine, remote, tmp_path, monkeypatch):
+    monkeypatch.setattr(versions, "source_of", lambda root=None: remote.work)
+    machine.set(remote.settings())
+    unit = daemon.install(machine.machine, tmp_path / "units").read_text()
+    assert f"Environment=PYTHONPATH={remote.runtime}\n" in unit
+
+
+def test_start_line_and_report_name_running_commit(machine, remote, monkeypatch):
+    remote.clone()
+    machine.set(remote.settings())
+    lines = []
+    monkeypatch.setattr(daemon.Daemon, "serve", lambda self, stop: None)
+    monkeypatch.setattr(daemon.orphans, "spawn", lambda *args: None)
+    monkeypatch.setattr(daemon.signal, "signal", lambda *args: None)
+    monkeypatch.setenv("HOME", str(machine.root))
+    monkeypatch.setenv("XDG_STATE_HOME", str(machine.state))
+    daemon.run_daemon(machine.machine, log=lines.append)
+    assert any("daemon started" in line and remote.first in line for line in lines)
+    found = machine.daemon()
+    status, report = api.get_report(SimpleNamespace(daemon=found, loaded=found.loaded), {}, {}, b"")
+    assert status == 200 and report["commit"] == remote.first
+
+
+def surviving_command(machine, remote, tmp_path, step, extra="", pinned=False):
+    """A daemon that starts on another commit while a real command run of `step` is left; `(daemon, its command port, the remote's commit)`."""
+    checks = CommandCheck(state=tmp_path / "checks")
+    connect = machine.connect
+    machine.connect = lambda loaded, repository: replace(connect(loaded, repository), command=checks)
+    machine.set(remote.settings() + extra)
+    checks.start("old", tmp_path, "exec sleep 60")
+    if pinned:
+        scheme = settings.load(REPOSITORY, machine_file=machine.machine, shipped=shipped.DIR).scheme(REPOSITORY, "cmd")
+        machine.journal(1).append({"scheme": pin.pin_record(scheme)})
+    machine.journal(1).append({"started": step, "handle": "old", "runs": "command", "source": "engine"})
+    machine.tracker.add(1)
+    remote.clone()
+    moved = remote.push("release")
+    return machine.daemon(), checks, moved
+
+
+@pytest.mark.parametrize("step, extra, pinned", [("setup", "", False), ("run it", table(["true"], extra="timeout = 600\n"), True)],
+                         ids=["setup", "command node"])
+def test_update_kills_a_surviving_command_past_its_timeout(machine, remote, tmp_path, step, extra, pinned):
+    found, checks, moved = surviving_command(machine, remote, tmp_path, step, extra, pinned)
+    try:
+        found.tick()
+        later(machine, found)
+        assert checks.poll("old") == RUNNING and found.exit_code is None     # within its timeout: waited for
+        checks.clock = lambda: time.time() + 601
+        for _ in range(100):
+            found.tick()
+            if found.exit_code is not None:
+                break
+            time.sleep(0.05)
+        assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == []
+        assert checks.result("old")["timeout"]                              # its result will say why
+    finally:
+        checks.kill("old")
+
+
+def test_an_unreachable_remote_is_no_notice(machine, remote, tmp_path):
+    found = on_ref(machine, remote)
+    lines = []
+    found.log = lines.append
+    away = remote.bare.rename(tmp_path / "away.git")
+    machine.tracker.add(1)
+    found.tick()
+    assert not notices(machine) and machine.calls == [1] and any("could not be read" in line for line in lines)
+    away.rename(remote.bare)
+    machine.finish(1)
+    moved = remote.push("release")
+    later(machine, found)
+    later(machine, found)
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+def test_a_stalled_remote_is_cut_off(remote):
+    remote.clone()
+    git(remote.runtime, "config", "core.sshCommand", "exec sleep 30 #")
+    git(remote.runtime, "remote", "set-url", "origin", "ssh://nowhere/repo")
+    checkout = daemon.Checkout(remote.runtime / "vataga")
+    checkout.timeout = 0.5
+    began = time.monotonic()
+    with pytest.raises(daemon.Unreachable, match="longer than 0.5 s"):
+        checkout.resolve("origin", "release")
+    assert time.monotonic() - began < 10
+
+
+def test_the_git_timeout_is_a_setting(machine, remote):
+    machine.set(remote.settings().replace("[queue]", "code_git_timeout = 7\n[queue]"))
+    remote.clone()
+    found = machine.daemon()
+    found.tick()
+    assert found.checkout.timeout == 7
+
+
+def test_update_waits_for_a_chat_reply_in_flight(machine, remote):
+    remote.clone()
+    moved = remote.push("release")
+    found = on_ref(machine, remote)
+    reply = found.chatting[f"{REPOSITORY}#1"] = Future()
+    found.tick()
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first
+    reply.set_result(None)
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+def test_turning_the_restart_off_releases_a_due_update(machine, remote):
+    remote.clone()
+    remote.push("release")
+    machine.tracker.add(1)
+    found = on_ref(machine, remote)
+    found.chatting[f"{REPOSITORY}#9"] = Future()         # something to wait for: the update stays due
+    found.tick()
+    assert machine.calls == []
+    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
+    later(machine, found)
+    later(machine, found)
+    assert machine.calls == [1] and found.exit_code is None and remote.head() == remote.first
+
+
+def test_a_wait_on_an_unreachable_repository_is_logged_once(machine, remote):
+    process = survivor()
+
+    class Agent(FakeAgent):
+        def poll(self, handle):
+            return RUNNING if process.poll() is None else FINISHED
+
+    machine.agent = Agent()
+    machine.journal(1).append({"started": "worker", "handle": "old", "runs": "agent", "source": "engine"})
+    remote.clone()
+    remote.push("release")
+    try:
+        found = on_ref(machine, remote)
+        found.tick()
+        lines = []
+        found.log, found.cache = lines.append, {}
+
+        def unreachable(loaded, repository):
+            raise OSError("no network")
+
+        found.connect = unreachable
+        later(machine, found)
+        later(machine, found)
+        assert [line for line in lines if "waits for" in line] == [f"the update waits for: {REPOSITORY}#1 worker (the repository cannot be reached)"]
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_a_remote_lost_during_the_update_is_tried_again_at_the_next_poll(machine, remote, tmp_path):
+    remote.clone()
+    moved = remote.push("release")
+    machine.tracker.add(1)
+    found = on_ref(machine, remote)
+    lines = []
+    found.log = lines.append
+    reply = found.chatting[f"{REPOSITORY}#9"] = Future()         # the update stays due
+    found.tick()
+    away = remote.bare.rename(tmp_path / "away.git")
+    reply.set_result(None)
+    found.tick()
+    found.tick()
+    assert not notices(machine) and machine.calls == [] and found.exit_code is None
+    assert len([line for line in lines if "the update failed, trying again" in line]) == 1     # not at every tick
+    away.rename(remote.bare)
+    later(machine, found)
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == []
+
+
+def test_a_failed_fetch_is_one_notice_and_dispatch_goes_on(machine, remote):
+    remote.clone()
+    moved = remote.push("release")
+    blocked = remote.runtime / ".git" / "FETCH_HEAD"                    # `ls-remote` answers, `fetch` cannot write
+    blocked.unlink(missing_ok=True)
+    blocked.mkdir()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote)
+    found.tick()
+    found.tick()
+    assert machine.calls == [1]
+    later(machine, found)
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first
+    assert [e["asked"] for e in notices(machine)] == [daemon.NOT_UPDATED]
+    assert "release" in notices(machine)[0]["reason"] and "FETCH_HEAD" in notices(machine)[0]["reason"]
+    machine.finish(1)
+    later(machine, found)
+    later(machine, found)                                               # no step runs: fetched, and failed, again
+    assert found.exit_code is None and [e["asked"] for e in notices(machine)] == [daemon.NOT_UPDATED]
+    blocked.rmdir()
+    for _ in range(3):
+        later(machine, found)
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    assert inbox.open_ask(Journal(REPOSITORY, 0, machine.state).read()) is None
+
+
+def test_an_error_after_the_update_releases_the_chat_gate(machine, remote, monkeypatch):
+    remote.clone()
+    moved = remote.push("release")
+    found = on_ref(machine, remote)
+
+    def broken(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(found, "close_refusal", broken)
+        with pytest.raises(OSError, match="disk full"):
+            found.tick()
+    assert found.chat_gate is None and found.exit_code is None
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+@pytest.mark.parametrize("error", [daemon.FetchFailed, daemon.CannotUpdate, daemon.Unreachable, OSError])
+def test_a_chat_message_queued_during_a_failed_update_is_sent_when_it_ends(machine, remote, monkeypatch, error):
+    remote.clone()
+    remote.push("release")
+    found = on_ref(machine, remote)
+    sent, queued = [], []
+    monkeypatch.setattr(chat, "run_command", lambda *args, **options: sent.append(args) or ("hello", None))
+    monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
+    monkeypatch.setattr(isolation, "required", lambda *args: False)
+    engine = found.engine(REPOSITORY)
+    ref = refs.parse(engine.loaded, f"{REPOSITORY}#1")
+
+    def update(*args):
+        done = found.chatting[ref.text()] = Future()        # an earlier flush that ended and is not yet harvested
+        done.set_result(None)
+        queued.append(chat.send(engine, ref, "hi"))
+        raise error("failed")
+
+    monkeypatch.setattr(found.checkout, "update", update)
+    if error is OSError:
+        with pytest.raises(OSError, match="failed"):
+            found.tick()
+    else:
+        found.tick()
+    assert [message["state"] for message in queued] == ["queued"] and found.exit_code is None
+    assert len(sent) == 1 and chat.get(engine, ref, queued[0]["id"])["state"] == "replied"
+
+
+def slow_chat(machine, found, monkeypatch):
+    """A chat message of task 1 sent as the API and the hub's relay send it, not by the daemon; `(thread, reply event)`."""
+    replying, reply = threading.Event(), threading.Event()
+
+    def run_command(*args, **options):
+        replying.set()
+        reply.wait(30)
+        return "hello", None
+
+    monkeypatch.setattr(chat, "run_command", run_command)
+    monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
+    monkeypatch.setattr(isolation, "required", lambda *args: False)
+    engine = found.engine(REPOSITORY)
+    thread = threading.Thread(target=chat.send, args=(engine, refs.parse(engine.loaded, f"{REPOSITORY}#1"), "hi"), daemon=True)
+    thread.start()
+    assert replying.wait(10)
+    return thread, reply
+
+
+def test_update_waits_for_a_chat_reply_the_daemon_did_not_start(machine, remote, monkeypatch):
+    remote.clone()
+    moved = remote.push("release")
+    found = on_ref(machine, remote)
+    thread, reply = slow_chat(machine, found, monkeypatch)
+    try:
+        found.tick()
+        later(machine, found)
+        assert found.exit_code is None and remote.head() == remote.first
+    finally:
+        reply.set()
+        thread.join(10)
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+def test_no_chat_message_is_sent_once_the_code_is_updated(machine, remote, monkeypatch):
+    remote.clone()
+    remote.push("release")
+    found = on_ref(machine, remote)
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE
+    sent = []
+    monkeypatch.setattr(chat, "run_command", lambda *args, **options: sent.append(args) or ("hello", None))
+    monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
+    engine = found.engine(REPOSITORY)
+    message = chat.send(engine, refs.parse(engine.loaded, f"{REPOSITORY}#1"), "hi")
+    assert message["state"] == "queued" and not sent                    # the next daemon sends it, once
+
+
+@pytest.mark.parametrize("annotated", [False, True])
+def test_a_failed_checkout_leaves_head(remote, annotated):
+    remote.clone()
+    (remote.work / "new").write_text("pushed")
+    git(remote.work, "add", "new")
+    remote.push("release")
+    git(remote.runtime, "checkout", "--detach")
+    if annotated:                                       # on a commit that is not the local branch's
+        git(remote.runtime, "commit", "--allow-empty", "-m", "elsewhere")
+    before = remote.head()
+    (remote.runtime / "new").write_text("untracked, in the way")
+    with pytest.raises(daemon.CannotUpdate):
+        daemon.Checkout(remote.runtime / "vataga").update("origin", "release")
+    assert remote.head() == before and git(remote.runtime, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+
+
+@pytest.mark.parametrize("ending", ["dropped", "failed"])
+def test_chat_messages_held_at_start_are_sent_when_the_update_ends_without_a_restart(machine, remote, monkeypatch, ending):
+    remote.clone()
+    remote.push("release")
+    if ending == "failed":
+        (remote.runtime / "vataga" / "__init__.py").write_text("dirty")
+    found = on_ref(machine, remote)
+    waited = found.chatting[f"{REPOSITORY}#9"] = Future()        # the update is due at start and stays due
+    flushed, seen, stop, tick = [], [], threading.Event(), found.tick
+    found.flush_chats = lambda: flushed.append(True)
+
+    def ticking():
+        tick()
+        seen.append(len(flushed))
+        if len(seen) == 1 and ending == "dropped":
+            machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
+        elif len(seen) == 1:
+            waited.set_result(None)
+        machine.time += 61
+        if len(seen) == 4:
+            stop.set()
+        found.kick.set()
+
+    def taken(self):
+        raise OSError("the port is taken")
+
+    monkeypatch.setattr(api.Server, "start", taken)
+    found.tick, found.pool.shutdown = ticking, lambda wait: None
+    found.serve(stop)
+    assert seen[0] == 0 and flushed == [True] and found.exit_code is None
