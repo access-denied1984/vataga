@@ -284,7 +284,7 @@
     },
     "detail": {
       "type": "object", "additionalProperties": false,
-      "required": ["ref", "workflow", "id", "number", "title", "closed", "pr", "step", "history", "row", "pin", "actions"],
+      "required": ["ref", "workflow", "id", "number", "title", "closed", "pr", "step", "history", "row", "pin", "actions", "machine", "runs"],
       "properties": {
         "ref": {"type": "string"}, "workflow": {"type": "string"}, "id": {"type": "string"}, "number": {"type": ["integer", "null"]},
         "title": {"type": "string"}, "closed": {"type": "boolean"}, "pr": {"type": ["string", "null"]},
@@ -295,7 +295,17 @@
         },
         "row": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/task"}]},
         "pin": {"type": "object", "additionalProperties": false, "required": ["differs"], "properties": {"differs": {"type": "boolean"}}},
-        "actions": {"type": "array", "items": {"type": "string"}}
+        "actions": {"type": "array", "items": {"type": "string"}},
+        "machine": {"type": "string"},
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["machine", "entries", "ended", "selected"],
+            "properties": {
+              "machine": {"type": "string"}, "entries": {"type": "integer"}, "ended": {"type": "boolean"}, "selected": {"type": "boolean"}
+            }
+          }
+        }
       }
     },
     "queue": {
