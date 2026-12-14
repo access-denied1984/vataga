@@ -29,6 +29,7 @@ class Resolve(Protocol):
     """What the scopes of a write need to read first. Reads only; each may raise."""
     def branch_of(self, folder: str) -> str: ...
     def head_of(self, folder: str) -> str: ...
+    def commit_of(self, ref: str) -> str: ...                   # the commit `ref` names in the main checkout
     def pr_branches(self, pr: int) -> tuple[str, str]: ...      # (head branch, base branch)
     def closes(self, pr: int) -> list[int]: ...                 # the issues the PR's body closes by the tracker's `closing_reference` words
     def last_event(self, number: int) -> str | None: ...        # the id of the issue's last event; None when the tracker has no event read
@@ -86,6 +87,23 @@ def _sent(branch, sha):
     return lambda args, resolve: {"branch": args[branch], "sha": args[sha]}
 
 
+def _made(args, resolve):
+    """`ensure_branch` takes a ref as `start`: the detail holds the commit it names, which is what is pushed. When that cannot
+    be read, the ref stays: no branch head equals it, so no read proves the write, and its scope stays the one branch."""
+    try:
+        sha = resolve.commit_of(args["start"])
+    except _Unproven:
+        sha = args["start"]
+    return {"branch": args["name"], "sha": sha}
+
+
+def _split(args, resolve):
+    """`parts`: for each task the index of its issue among those the call makes: tasks of one title are one issue."""
+    titles = [task.get("title") for task in args["tasks"]]
+    distinct = list(dict.fromkeys(titles))
+    return {"number": args["number"], "marker": args["marker"], "parts": [distinct.index(title) for title in titles]}
+
+
 def _event(subject, name):
     """The argument `name`, and the last event of the issue `subject` names as it was before the call."""
     return lambda args, resolve: {name: args[name], "before_event": resolve.last_event(args[subject])}
@@ -105,7 +123,7 @@ WRITES: dict[tuple[str, str], Spec] = {
                                      _event("number", "number")),
     ("tracker", "attach"): Spec(lambda args, resolve: (f"issue:{args['parent']}", f"issue:{args['child']}"),
                                 _event("child", "child")),
-    ("tracker", "split"): Spec(lambda args, resolve: (f"issue:{args['number']}", "new-issues"), _take("number", "marker"), "tasks"),
+    ("tracker", "split"): Spec(lambda args, resolve: (f"issue:{args['number']}", "new-issues"), _split, "tasks"),
     ("tracker", "create_task"): Spec(lambda args, resolve: ("new-issues",), _take("marker"), "body"),
     ("host", "open_pr"): Spec(_branch("branch"), _take("branch", "marker"), "body"),
     ("host", "edit_pr"): Spec(_pr, _take("pr", "marker"), "body"),
@@ -118,7 +136,7 @@ WRITES: dict[tuple[str, str], Spec] = {
     ("git", "push"): Spec(lambda args, resolve: (f"branch:{resolve.branch_of(args['folder'])}",),
                           lambda args, resolve: {"branch": resolve.branch_of(args["folder"]), "sha": resolve.head_of(args["folder"])}),
     ("git", "push_branch"): Spec(_branch("name"), _sent("name", "source")),
-    ("git", "ensure_branch"): Spec(_branch("name"), _sent("name", "start")),
+    ("git", "ensure_branch"): Spec(_branch("name"), _made),
     ("git", "push_merge"): Spec(lambda args, resolve: (f"branch:{args['target']}", "merges"), _sent("target", "new")),
 }
 

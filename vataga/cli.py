@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .common import versions, pathinstall
@@ -750,6 +751,45 @@ def run_engine_lists(args):
     return 0
 
 
+def run_engine_writes(args):
+    """`engine writes [--repository R]`: the open write operations, no argument of a write among what is printed;
+    `engine writes recheck [--id ID] [--evidence OBJ]`: settle now those a read proves."""
+    from .engine import run as engine_run, settings
+    from .engine.writes import ledger, verify
+    from .ports.tracker import TrackerError
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        names = [args.repository] if args.repository else loaded.names("repositories")
+        found = {name: ledger.open_ops(None, name) for name in names}
+        if args.writes_action != "recheck":
+            now = datetime.now(timezone.utc)
+            lines = [f"{open_op.op.id} {name} {open_op.op.port}.{open_op.op.method} reference={open_op.reference or '-'} "
+                     f"scopes={','.join(open_op.op.scopes)} age={int((now - datetime.fromisoformat(open_op.at)).total_seconds())}s "
+                     f"legacy={'yes' if open_op.legacy else 'no'} verifiable={'yes' if verify.verifiable(open_op.op) else 'no'}"
+                     for name, opened in found.items() for open_op in opened]
+            print("\n".join(lines) or "no open operations")
+            return 0
+        if args.id is not None:
+            found = {name: [o for o in opened if o.op.id == args.id] for name, opened in found.items()}
+            if not any(found.values()):
+                print(f"engine: {args.id} is not an open operation", file=sys.stderr)
+                return 1
+        for name, opened in found.items():
+            if not opened:
+                continue
+            engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR), name)
+            done = verify.recheck(engine, engine.state, name, [o.op.id for o in opened], args.evidence,
+                                  log=lambda text: print(text, file=sys.stderr))
+            for id, proven in done.items():     # said at once: a later repository may fail
+                print(f"{id}: {'settled done' if proven else 'still open'}")
+        if not any(found.values()):
+            print("no open operations")
+    except (settings.SettingsError, ledger.LedgerError, TrackerError, OSError, ValueError) as error:
+        print(f"engine: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def run_engine_isolation(args):
     """`engine isolation probe`: try the boundary of `isolation.adapter` on this machine; one JSON object, exit 0 only when all passed."""
     from .engine import isolation, settings
@@ -778,6 +818,8 @@ def run_engine_command(args):
             return run_engine_install(args)
         if args.action == "isolation":
             return run_engine_isolation(args)
+        if args.action == "writes":
+            return run_engine_writes(args)
         if args.action == "open":
             return run_engine_open(args)
         if args.action == "endpoint":
@@ -893,6 +935,13 @@ def run(argv=None):
     eng_install.add_argument("--unit-dir", default=None, help="where to write it (default: ~/.config/systemd/user)")
     eng_isolation = eng_actions.add_parser("isolation", help="the boundary a role runs in (`isolation.*`)")
     eng_isolation.add_argument("isolation_action", choices=["probe"], help="probe: try it on this machine and print one JSON object")
+    eng_writes = eng_actions.add_parser("writes", help="the open write operations: list them, or recheck them")
+    eng_writes.add_argument("--repository", default=None)
+    writes_actions = eng_writes.add_subparsers(dest="writes_action")
+    writes_recheck = writes_actions.add_parser("recheck", help="settle now the open operations a read proves")
+    writes_recheck.add_argument("--repository", default=argparse.SUPPRESS)
+    writes_recheck.add_argument("--id", default=None, help="only this operation")
+    writes_recheck.add_argument("--evidence", default=None, help="the id of the review, comment, PR or issue the write made")
     eng_actions.add_parser("queue", help="the queue: mode, parallel and the tasks in the owner's order")
     eng_actions.add_parser("tasks", help="each task: its step, since when, the last agent output, its PR")
     eng_actions.add_parser("inbox", help="what the engine asks of the owner: task, step, question, options, PR, last output")

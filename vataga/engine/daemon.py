@@ -70,6 +70,7 @@ from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
 from .rounds import begun, last_ended
+from .writes import ledger, verify
 from . import fleet as fleet_
 from .fleet import roots as fleet_roots
 from .fleet.ports import Elsewhere, Hold
@@ -335,6 +336,7 @@ class Daemon:
         self.deliveries = webhooks.Deliveries(folder(state) / "deliveries")
         self.event_log = None           # the event log (`serve` hands it over); made when a wake is first written without one
         self.next_safety = self.clock() + self.loaded.value("daemon.safety_interval")
+        self.next_recheck = 0.0         # when open write operations are next looked at (`writes.recheck_after`)
         self.seen = self.signature()
         self.kick = threading.Event()
         self.checkout = checkout or Checkout()
@@ -1416,6 +1418,9 @@ class Daemon:
             self.wake_all("safety pass")
         self.read_wakes()
         self.read_hooks()
+        if now >= self.next_recheck:
+            self.next_recheck = now + self.value("writes.recheck_after")
+            self.recheck_writes(now)
         self.fleet.tick(self)
         self.watch_agents()
         for _ in range(STEPS_AT_MOST):
@@ -1426,6 +1431,18 @@ class Daemon:
         self.update_code()
         self.notify_owner()
         orphans.beat(folder(self.state), self.clock)
+
+    def recheck_writes(self, now):
+        """The writes open longer than `writes.recheck_after`: those a read proves are settled (`writes/verify.py`)."""
+        after = self.value("writes.recheck_after")
+        for repository in self.served():
+            try:
+                old = [found.op.id for found in ledger.open_ops(self.state, repository)
+                       if verify.verifiable(found.op) and now - datetime.fromisoformat(found.at).timestamp() > after]
+                if old and (engine := self.engine(repository)) is not None:
+                    verify.recheck(engine, self.state, repository, old, log=self.log)
+            except (ledger.LedgerError, OSError) as error:
+                self.log(f"engine: {repository}: the open writes were not rechecked: {error}")
 
     def watched(self, batch):
         """The event log watcher saw new journal lines (any process wrote them): look at the questions now, not at the next poll."""
