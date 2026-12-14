@@ -150,3 +150,11 @@ def test_the_command_reports_a_refusal(machine, server, capsys):
     machine.set(machine.hub.replace("[api]\n", f"[api]\nport = {server.local_port}\n"))
     assert cli.main(["--config", str(machine.machine), "machine", "switch", "beta", REPOSITORY, "on"]) == 1
     assert "beta may not run" in capsys.readouterr().err
+
+
+def test_the_command_names_a_refused_listener(machine, server, capsys):
+    text = machine.hub.replace("[api]\n", f"[api]\nport = {server.local_port}\n") + '[web]\nsettings_edit = ["public"]\n'
+    machine.set(text)
+    server.daemon.reload(force=True)
+    assert cli.main(["--config", str(machine.machine), "machine", "switch", "alpha", REPOSITORY, "on"]) == 1
+    assert "settings are not edited from the local listener" in capsys.readouterr().err
