@@ -77,7 +77,7 @@ export function register(PAGES, { el, guard, notice, refresh, show, back, footer
         root.replaceChildren(el("p", { class: "muted" }, t("inbox.already_answered")));
         return;
       }
-      const row = await rowOf(item), choices = choicesOf(item), asked = item.question, seen = item.kind === "notice";
+      const row = await rowOf(item), choices = choicesOf(item), asked = item.question, seen = item.kind === "notice" && choices.some((choice) => choice.key === "e:seen");
       if (stale(root)) return;
       if (picked.qid !== qid) firstPick(qid, choices);
       if (seen) picked.key = "e:seen";

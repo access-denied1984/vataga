@@ -506,6 +506,11 @@ def test_a_notice_has_one_seen_button(inbox_screen):
     assert inbox_screen["n_post"] == [["/api/answer", {"qid": "o/r#0@3", "option": "seen"}]]
 
 
+def test_a_notice_with_its_own_options_sends_the_chosen_one(inbox_screen):
+    assert inbox_screen["o_radios"] == 2 and not inbox_screen["o_enabled"]
+    assert inbox_screen["o_post"] == [["/api/answer", {"qid": "o/r#0@3", "option": "mark free"}]]
+
+
 def test_a_notice_that_takes_a_text_has_its_options_and_a_text_box(inbox_screen):
     for part in ("merge of o/r#1 waits for abc (outcome unknown)", "Outside writes of people are not covered."):
         assert part in inbox_screen["t_text"]

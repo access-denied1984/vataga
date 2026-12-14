@@ -185,6 +185,18 @@ const open = async (items, qid, options) => { const w = await world(items, optio
     out.held_post = posts(w);
   }
 
+  // a notice with options of its own and no `seen`: they are chosen as a question's, nothing is picked in advance
+  {
+    const own = Object.assign({}, NOTICE, { options: ["retry down", "mark free"], choices: [choice("e:retry down", "retry down"), choice("e:mark free", "mark free")] });
+    const { w, root } = await open([own], own.qid);
+    out.o_radios = radios(root).length;
+    out.o_enabled = !("disabled" in send(w).attrs);
+    group(root).listeners.ionChange({ detail: { value: "e:mark free" } });
+    await send(w).listeners.click();
+    await settle();
+    out.o_post = posts(w);
+  }
+
   // a notice that takes a text: the option buttons and a text box with its own send, beside the footer's Seen
   {
     const step = "write held: merge of o/r#1 waits for abc (outcome unknown)";

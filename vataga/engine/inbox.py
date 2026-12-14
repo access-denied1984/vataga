@@ -31,7 +31,7 @@ from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
-SEEN = "seen"           # the one answer to a notice
+SEEN = "seen"           # the answer to a notice that lists no options of its own
 
 
 class AnswerError(Exception):
@@ -276,7 +276,7 @@ def _stops(entry):
 def open_ask(entries):
     """The last `asked` entry that no step, start or stop has followed, else None."""
     for index in range(len(entries) - 1, -1, -1):
-        if "write" in entries[index]:       # a held write's notice stands on its own (`writes/held.py`)
+        if "write" in entries[index] or "stand" in entries[index]:     # a held write's and a stand's notice stand on their own
             continue
         if _stops(entries[index]) or (("step" in entries[index] or "started" in entries[index]) and not entries_module.keeps_question(entries[index])):
             return None
@@ -497,7 +497,10 @@ def find(engine, ref, read=None):
 
 
 def _notice_options(asked):
-    return [held_writes.RECHECK, SEEN] if "write" in asked else [SEEN]
+    if "write" in asked:
+        return [held_writes.RECHECK, SEEN]
+    options = asked.get("options")
+    return list(options) if isinstance(options, list) and options else [SEEN]
 
 
 def _daemon_notices(repository, entries):
@@ -700,7 +703,7 @@ def parse_qid(qid):
 
 
 def see_notice(engine, qid, option, text=None):
-    """Answer a notice of journal 0: `seen` closes it. A notice of a held write also takes `recheck`, or a text alone, the text being
+    """Answer a notice of journal 0 with one of its options (`seen` unless it lists others): that closes it. A notice of a held write also takes `recheck`, or a text alone, the text being
     the evidence: `{"settled": bool}` then, else `{}`. `AnswerError("already answered")` when `qid` is not open."""
     repository, _, _ = parse_qid(qid)
     if repository != engine.repository:
@@ -725,7 +728,8 @@ def see_notice(engine, qid, option, text=None):
         if "write" in asked:
             held_writes.seen(journal, asked)
         else:
-            journal.append({"step": asked["asked"], "result": SEEN, "source": "owner"})
+            own = {key: asked[key] for key in ("token", "stand") if key in asked}       # closes this notice, no other
+            journal.append({"step": asked["asked"], "result": option, "source": "owner", **own})
     return {}
 
 
