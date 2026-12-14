@@ -1,4 +1,6 @@
 """A runner without its hub (B1): the `hub.fallback` modes go on locally; writes follow their writer."""
+import urllib.error
+
 import pytest
 
 from tests.engine.test_fleet_runner import BASE, REPOSITORY, World, command, hub, lease  # noqa: F401 (`hub` is a fixture)
@@ -180,3 +182,84 @@ def test_all_on_a_shared_repository_steps_while_its_writes_are_held(make):
     world.hub.close()
     found = remote_writer.HubWriter(daemon.fleet).admit(op((1, "alpha", 1)), REFERENCE)
     assert isinstance(found, ledger.Held) and found.reason.startswith("writer unreachable: ")
+
+
+# a task taken on the fallback, after the hub is back
+
+LEASE = {"id": "lease-1", "seq": 4, "term": [3, "alpha"]}
+
+
+def answer(daemon, **given):
+    daemon.fleet.answers.put(("answer", (given, clock.elapsed())))
+    daemon.fleet.tick(daemon)
+
+
+def taken_on_fallback(make):
+    """A runner that was cut off, took task 1 and ran its step; its poll thread is stopped."""
+    world = make(EXCLUSIVE)
+    world.machine.tracker.add(1)
+    daemon = disconnected(world)
+    daemon.fleet.stop()
+    daemon.fleet.thread.join(5)
+    daemon.tick()
+    world.pool.release()
+    daemon.harvest()
+    world.machine.finish(1)
+    assert world.machine.calls == [1] and REFERENCE not in daemon.fleet.leases
+    return world, daemon
+
+
+def test_the_hubs_lease_of_a_task_taken_on_the_fallback_continues_it(make):
+    world, daemon = taken_on_fallback(make)
+    answer(daemon)                                          # the hub answers, it has not adopted the claim yet
+    assert daemon.fleet.place(daemon, REFERENCE, True, 1) == Hold("no lease")
+    answer(daemon, leases={REFERENCE: LEASE})
+    assert daemon.fleet.lease_of(REFERENCE) == LEASE
+    assert daemon.fleet.place(daemon, REFERENCE, True, 1) == Here()
+    assert daemon.fleet.snapshot["leases"] == [REFERENCE] and REFERENCE in daemon.woken
+
+
+def test_a_lease_of_a_task_not_begun_here_or_released_is_not_taken(make):
+    world, daemon = taken_on_fallback(make)
+    world.machine.tracker.add(2)
+    Journal(REPOSITORY, 1, world.machine.state).append({"action": "released", "source": "engine"})
+    answer(daemon, leases={REFERENCE: LEASE, f"{REPOSITORY}#2": LEASE, "other/repo#1": LEASE, f"{REPOSITORY}#3": "bad"})
+    assert daemon.fleet.leases == {}
+
+
+def test_a_reconnect_forgets_what_the_fallback_found(make):
+    world, daemon = taken_on_fallback(make)
+    assert daemon.found
+    answer(daemon)
+    assert not daemon.found
+
+
+def test_nothing_is_discovered_before_the_first_poll_ends(make):
+    world = make(EXCLUSIVE, "all")
+    daemon = world.daemon()
+    daemon.fleet.daemon = daemon
+    assert not daemon.fleet.discovers(REPOSITORY)
+
+
+@pytest.mark.parametrize("code, local", [(500, False), (401, False), (502, True), (503, True), (504, True), (530, True)])
+def test_a_gateway_error_is_no_answer_of_the_hub(tmp_path, monkeypatch, code, local):
+    state, writer = link(tmp_path, monkeypatch, "beta")
+
+    def post(route, body):
+        raise urllib.error.HTTPError("http://hub", code, "error", {}, None)
+
+    monkeypatch.setattr(writer, "_post", post)
+    assert isinstance(writer.admit(op((1, "alpha", 1)), REF), ledger.Granted) is local
+
+
+def test_an_outcome_the_ledger_here_cannot_record_is_logged(tmp_path, monkeypatch):
+    state, writer = link(tmp_path, monkeypatch, "beta")
+
+    def broken(*args, **kwargs):
+        raise ledger.LedgerError("damaged")
+
+    monkeypatch.setattr(ledger, "settle", broken)
+    logs = []
+    writer.runner.log = logs.append
+    writer.settle(APP, "1" * 32, "done", None)
+    assert logs

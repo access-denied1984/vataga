@@ -38,7 +38,7 @@ run are not covered.
 
 ## When the hub is gone
 
-A runner is cut off when no poll succeeded for `hub.lease_ttl`, or the hub refused it. It then goes on by `hub.fallback`, a setting of its own machine:
+A runner is cut off when no poll succeeded for `hub.lease_ttl`, or none has succeeded since its start (the first failed poll starts the fallback, without waiting `hub.lease_ttl`), or the hub refused it. It then goes on by `hub.fallback`, a setting of its own machine:
 
 | `hub.fallback` | New tasks | Tasks leased to it |
 |---|---|---|
@@ -50,7 +50,7 @@ The repositories' `machines` are read from the fleet keys last received, so the 
 
 Writes pass the gate as always: a repository whose writer is this machine writes (see "One writer per repository"), another one waits with `writer unreachable`.
 
-On reconnect the poll reports what the runner has begun (`begun_offsets`). A `release` from the hub is applied before any further step of that task, and a released task is not taken on the fallback again.
+On reconnect the poll reports what the runner has begun (`begun_offsets`). The hub adopts those claims and names its leases in each poll answer (`leases`); a task taken on the fallback goes on once its lease is there, and until then it waits (`no lease`, and its writes are held). One the hub cannot adopt, because another machine holds it, stays waiting. A `release` from the hub is applied before any further step of that task, and a released task is not taken on the fallback again.
 
 ## Answers to a question on another machine
 
@@ -74,7 +74,7 @@ A runner asks the hub before each write (`POST /api/hub/write`) and reports how 
 
 When another machine than the hub is the writer, the hub asks it by the commands `admit`, `settle` and `fence`, both for its own writes and for a runner's, and the writer's ledger admits them. Each is waited for up to `hub.relay_wait`; with no result the write is held (`writer <m> has not answered`; a runner gets `pending`). An unanswered `admit` is withdrawn, so a writer that has not taken it never grants it; a grant the writer reports afterwards is settled `failed`, as nothing was sent; `settle` and `fence` stay queued until the writer takes them. A runner polls about every `hub.poll_wait`, so set `hub.relay_wait` above it, and `hub.request_timeout` above `hub.relay_wait`.
 
-A runner that is the writer of a repository, as the hub last said, does not wait for a hub it cannot reach: its own ledger admits and settles. A hub that answers, even with an error, is reached.
+A runner that is the writer of a repository, as the hub last said, does not wait for a hub it cannot reach: its own ledger admits and settles. A hub that answers, even with an error, is reached; a status of 502 or above is taken as the answer of a proxy or tunnel in front of a gone hub, not of the hub.
 
 ### Changing the writer
 

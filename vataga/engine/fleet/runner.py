@@ -327,7 +327,7 @@ class Runner:
         """Cut off, the runner takes new tasks by `hub.fallback`: `own` of the repositories only it may run, `all` of every
         one, `none` of none."""
         daemon = self.daemon
-        if daemon is None or not self.cut_off(daemon.loaded):
+        if daemon is None or not self.heard or not self.cut_off(daemon.loaded):
             return False
         mode = daemon.loaded.value("hub.fallback")
         if mode != "own":
@@ -347,7 +347,7 @@ class Runner:
         repository = reference.rpartition("#")[0]
         # Before the first poll ends nothing is taken on the fallback: the answer may bring a lease or a release.
         if reference not in self.leases:
-            if self.heard and self.discovers(repository) and not self.released(daemon, reference):
+            if self.discovers(repository) and not self.released(daemon, reference):
                 return Here()
             return Hold("no lease")
         if self.cut_off(daemon.loaded):
@@ -366,11 +366,14 @@ class Runner:
 
     def released(self, daemon, reference):
         """Whether the hub took the task away and has not started it here again: the journal ends with the release."""
-        known = daemon.known.get(reference)
-        engine = daemon.engine(known.repository) if known is not None else None
+        try:
+            ref = parse(daemon, reference)
+        except ValueError:
+            return False
+        engine = daemon.engine(ref.repository)
         if engine is None:
             return False
-        entries = Journal(known.repository, known.ref.name(), engine.state).read()
+        entries = Journal(ref.repository, ref.name(), engine.state).read()
         return bool(entries) and entries[-1].get("action") == "released"
 
     # the clock rule (C9)
@@ -468,6 +471,8 @@ class Runner:
         for id, (kind, args) in list(self.waiting.items()):
             self.run_command(daemon, id, kind, args)
         cut = self.cut_off(daemon.loaded)
+        if not cut:
+            daemon.found.clear()        # found on the fallback: from here the hub says what this machine takes
         if cut != self.cut:
             self.cut = cut
             self.log("fleet: cut off from the hub" if cut else "fleet: the hub answers again")
@@ -490,6 +495,8 @@ class Runner:
             self.save()
             if changed:
                 daemon.reload(force=True)
+        if isinstance(leases := answer.get("leases"), dict):
+            self.take_leases(daemon, leases)        # before the commands: a `release` among them has the last word
         for command in answer.get("commands") or []:
             id = command.get("id") if isinstance(command, dict) else None
             with self.lock:
@@ -503,6 +510,22 @@ class Runner:
                 if command.get("kind") == "chat":
                     args = {**args, "command_id": id}
                 self.run_command(daemon, id, str(command.get("kind")), args)
+
+    def take_leases(self, daemon, leases):
+        """Store the hub's lease of a task begun here without one: it was taken on the fallback, and the hub adopted the
+        claim, which sends no `start`."""
+        missing = {reference: row for reference, row in leases.items()
+                   if reference not in self.leases and reference not in self.releasing and isinstance(row, dict)
+                   and isinstance(row.get("id"), str) and type(row.get("seq")) is int
+                   and isinstance(row.get("term"), list) and len(row["term"]) == 2}
+        if not missing:
+            return
+        begun = self.begun_offsets(daemon)
+        for reference, row in missing.items():
+            if reference in begun and not self.released(daemon, reference):
+                self.lease(reference, {"id": row["id"], "seq": row["seq"], "term": row["term"]})
+                daemon.add(parse(daemon, reference), "leased")
+                daemon.wake(reference, "leased")
 
     def run_command(self, daemon, id, kind, args):
         handler = HANDLERS.get(kind)

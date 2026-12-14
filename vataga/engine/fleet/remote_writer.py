@@ -11,7 +11,7 @@ import http.client
 import json
 import urllib.error
 import urllib.request
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from .. import settings
 from ..journal import state_root
@@ -44,11 +44,18 @@ class HubWriter:
         self.runner = runner
 
     def admit(self, op, reference):
+        # A step begun on the fallback has no generation; the lease the hub gave since is in the runner's state.
+        if reference is not None and op.generation == context.NO_GENERATION:
+            op = replace(op, generation=self.runner.generation(reference))
         try:
-            return parsed(op.id, self._post("write", {"op": asdict(op), "reference": reference}))
+            found = parsed(op.id, self._post("write", {"op": asdict(op), "reference": reference}))
+            if reference is not None and op.generation == context.NO_GENERATION and found == ledger.Refused("superseded"):
+                return ledger.Held("the hub has not leased the task to this machine yet", ())
+            return found
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as error:
-            # `HTTPError` is an answer: the hub is there
-            if isinstance(error, OSError) and not isinstance(error, urllib.error.HTTPError) and self._writes_here(op.repository):
+            # An `HTTPError` is the hub's answer, except from 502 on: a proxy or tunnel in front of a gone hub.
+            answered = isinstance(error, urllib.error.HTTPError) and error.code < 502
+            if isinstance(error, OSError) and not answered and self._writes_here(op.repository):
                 return ledger.admit(self.runner.state, op, reference)
             return ledger.Held(f"writer unreachable: {self._clean(error)}", ())
 
@@ -57,8 +64,11 @@ class HubWriter:
         try:
             self._post("write-outcome", {"repository": repository, "id": id, "outcome": outcome, "result": result})
         except (OSError, ValueError, TypeError, http.client.HTTPException) as error:
-            if self._writes_here(repository) and ledger.settle(self.runner.state, repository, id, outcome, result):
-                return
+            try:
+                if self._writes_here(repository) and ledger.settle(self.runner.state, repository, id, outcome, result):
+                    return
+            except (OSError, ValueError, ledger.LedgerError) as failed:
+                error = failed
             self.runner.log(f"fleet: the outcome of {id} did not reach the writer: {self._clean(error)}")
 
     def _writes_here(self, repository):
