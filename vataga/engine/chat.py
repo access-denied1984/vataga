@@ -10,7 +10,8 @@ Who may talk when:
   message being admitted. A role step of the task running: the message is queued, and flushed after the step. No session and
   no role running: `NoSession`.
 - A step that decides to START a role flushes the outbox first (`run.step`); recovery of a finished role never waits, since it
-  is what records the session. The daemon flushes after a task's step ends and once at start.
+  is what records the session. The daemon flushes after a task's step ends, once at start and after an update that ends without
+  a restart.
 - `flush` takes the task's flush lock, so one process sends at a time and, whoever holds it, a `sending` message nobody sends is
   left from a crash: it is sent again (at least once). The session is read at flush time: the one at the message's
   journal `entry`, else the last. A message that finds no session

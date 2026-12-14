@@ -89,7 +89,8 @@ daemon that finds another commit at its start (first install, a manual checkout,
 nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
 
 A chat reply in flight is waited for too, whoever sent the message (a message that comes during the update stays queued for
-the next daemon), and the log names the runs waited for. While it waits, a `setup` run or a `command`
+the next daemon; when the update fails and there is no restart, the running daemon sends it then), and the log names the runs
+waited for. While it waits, a `setup` run or a `command`
 node older than its timeout (`daemon.setup_timeout`, the node's `timeout`) is killed; a check has no timeout and is waited for
 until it ends. Turning `daemon.restart_on_update` off drops a due update.
 

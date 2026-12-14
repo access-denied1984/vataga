@@ -2641,8 +2641,11 @@ def test_a_failed_fetch_is_one_notice_and_dispatch_goes_on(machine, remote):
     assert found.exit_code is None and remote.head() == remote.first
     assert [e["asked"] for e in notices(machine)] == [daemon.NOT_UPDATED]
     assert "release" in notices(machine)[0]["reason"] and "FETCH_HEAD" in notices(machine)[0]["reason"]
-    blocked.rmdir()
     machine.finish(1)
+    later(machine, found)
+    later(machine, found)                                               # no step runs: fetched, and failed, again
+    assert found.exit_code is None and [e["asked"] for e in notices(machine)] == [daemon.NOT_UPDATED]
+    blocked.rmdir()
     for _ in range(3):
         later(machine, found)
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
@@ -2664,6 +2667,34 @@ def test_an_error_after_the_update_releases_the_chat_gate(machine, remote, monke
     assert found.chat_gate is None and found.exit_code is None
     found.tick()
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+@pytest.mark.parametrize("error", [daemon.FetchFailed, daemon.CannotUpdate, daemon.Unreachable, OSError])
+def test_a_chat_message_queued_during_a_failed_update_is_sent_when_it_ends(machine, remote, monkeypatch, error):
+    remote.clone()
+    remote.push("release")
+    found = on_ref(machine, remote)
+    sent, queued = [], []
+    monkeypatch.setattr(chat, "run_command", lambda *args, **options: sent.append(args) or ("hello", None))
+    monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
+    monkeypatch.setattr(isolation, "required", lambda *args: False)
+    engine = found.engine(REPOSITORY)
+    ref = refs.parse(engine.loaded, f"{REPOSITORY}#1")
+
+    def update(*args):
+        done = found.chatting[ref.text()] = Future()        # an earlier flush that ended and is not yet harvested
+        done.set_result(None)
+        queued.append(chat.send(engine, ref, "hi"))
+        raise error("failed")
+
+    monkeypatch.setattr(found.checkout, "update", update)
+    if error is OSError:
+        with pytest.raises(OSError, match="failed"):
+            found.tick()
+    else:
+        found.tick()
+    assert [message["state"] for message in queued] == ["queued"] and found.exit_code is None
+    assert len(sent) == 1 and chat.get(engine, ref, queued[0]["id"])["state"] == "replied"
 
 
 def slow_chat(machine, found, monkeypatch):

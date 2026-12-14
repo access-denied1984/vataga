@@ -661,6 +661,9 @@ class Daemon:
         finally:
             if self.chat_gate is not gate:      # no restart: sends go on
                 gate.close()
+                self.harvest_chats()        # a flush that ended is not to keep its reference from a new one
+                self.chats_held = False     # those of the start are among them
+                self.flush_chats()          # what was queued while the gate was held
         self.kick.set()
 
     def pause_reads(self):
@@ -1451,6 +1454,9 @@ class Daemon:
                     self.known[reference].quiet = False
                     self.failed(reference, error)
                 self.flush_chat(self.known[reference].ref)
+        self.harvest_chats()
+
+    def harvest_chats(self):
         for reference, future in list(self.chatting.items()):
             if future.done():
                 del self.chatting[reference]
@@ -1458,7 +1464,7 @@ class Daemon:
                     self.log(f"engine: {reference}: the chat flush failed: {future.exception()!r}")
 
     def flush_chat(self, ref):
-        """Send the owner's queued messages of a reference whose role is not running (after its step, and at start); in the pool."""
+        """Send the owner's queued messages of a reference whose role is not running (after its step, at start and after a failed update); in the pool."""
         reference, engine = ref.text(), self.engine(ref.repository)
         if not self.fleet.here(reference) or engine is None or reference in self.chatting:
             return
@@ -1473,7 +1479,8 @@ class Daemon:
         self.chatting[reference] = future
 
     def flush_chats(self):
-        """At start: the messages a stopped daemon left (queued, or sending without a reply) are sent now, or when their role ends."""
+        """At start and after an update that ends without a restart: the messages left unsent (queued, or sending without a reply)
+        are sent now, or when their role ends."""
         for repository, name in chat.outboxes(self.state):
             if repository not in self.served():
                 continue
