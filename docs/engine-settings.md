@@ -553,7 +553,9 @@ node and leave it only through `stands down`. Each stand node has the arg `role 
   the worker, the owner's yes or the question. Its edges read `result('qa')` and `result('qa again')`; the default edge is
   `stands down: done`. It leads the same way when its result is `failed` (the notice of a slot left dirty is the owner's). An edge of your
   own that answers a result of the walk has `from = "stands down"`; overriding only its `to` keeps working. The node has the tag
-  `releases`: it runs as soon as it is reached, before any interrupt or stale `per` fact, so the run never goes elsewhere holding a stand.
+  `releases`: once reached, it runs before any interrupt or stale `per` fact.
+- An interrupt or a moved head can still take the run away between `stands up` and the end of the walk, with the stand held. The next
+  `stands up` of the round takes a stand of another head down and brings it up again.
 - A run of `qa` that itself failed (`failed`) stays at its node, with the stand held, for the owner's `retry`; a Stop or the end of the
   round frees it.
 

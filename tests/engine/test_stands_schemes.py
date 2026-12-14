@@ -245,6 +245,47 @@ def test_shipped_down_node_role_bound(harness, tmp_path, roles):
         assert ran.read_text() == "app\n"
 
 
+# ---- a moved head: the stand of the old one is not walked
+
+def recording(harness, tmp_path, found, up="true"):
+    ran = tmp_path / "ran"
+    return harness(found, surfaces(tmp_path, up=f"sh -c 'echo up {{head}} >>{ran}; {up}'",
+                                   down=f"sh -c 'echo down >>{ran}'")), ran
+
+
+def move_head(h, head="h9"):
+    h.world.local = head
+    h.world.remote = {branch: head for branch in h.world.remote}
+
+
+def recorded(h, step, result):
+    """Stop right after the step's result: what comes next has not started."""
+    return lambda decision: [(x.get("step"), x.get("result")) for x in h.entries() if "result" in x][-1:] == [(step, result)]
+
+
+@pytest.mark.parametrize("before,result", [("stands up", "ok"), ("qa", "invalid verdict")])
+def test_moved_head_brings_the_stand_up_again(harness, tmp_path, before, result):
+    h, ran = recording(harness, tmp_path, script(*([BROKEN] if before == "qa" else []), PASS))
+    h.until(recorded(h, before, result))
+    old = h.world.local
+    move_head(h)
+    h.until(waits_for("owner yes on merge"))
+    assert ran.read_text().splitlines() == [f"up {old}", "down", "up h9", "down"]
+    assert h.claims() == []
+
+
+def test_moved_head_after_a_failed_stand_retakes_the_held_one(harness, tmp_path):
+    ran = tmp_path / "ran"
+    text = surfaces(tmp_path, up=f"sh -c 'echo up {{head}} >>{ran}'", down=f"sh -c 'echo down >>{ran}'")
+    text += '[stands.bad]\nup = "false"\ndown = "true"\n[repositories.demo.live_check.surfaces.api]\nstand = "bad"\n'
+    h = harness(script(PASS), text)
+    h.until(asks("stands up: failed"))
+    old = h.world.local
+    move_head(h)
+    h.answer("stands up: failed", "QA without it")     # an answer after the head moved: `stands up` runs again
+    h.until(lambda d: isinstance(d, Ask) and ran.read_text().splitlines() == [f"up {old}", "down", "up h9"])
+
+
 # ---- the epic that closes
 
 SET, GREW = "11:closed,12:closed", "11:closed,12:closed,14:closed"

@@ -1012,3 +1012,26 @@ next = "reviewer"
         picks[0] = 'ok'
         assert run.step(engine, REF).result == 'ok'
         assert inbox.open_notice(journal(engine)) is None
+
+
+@pytest.mark.parametrize("state", ["starting", "held"])
+def test_a_claim_of_another_head_is_taken_down_before_the_stand_is_used(context, state):
+    ctx = context()
+    assert action(ctx).result == "ok"
+    where = stands.folder(ctx.loaded)
+    stands.update(where, "app", 1, state=state)
+    ctx.facts = facts(head="def")
+    assert isinstance(action(ctx), run.Pending)
+    assert [(c.state, c.context["head"]) for c in stands.read(where)] == [("stopping", "abc")]
+    stands.release(where, "app", 1)                      # what the reconcile does when `down` exits 0
+    assert action(ctx).result == "ok"
+    assert [(c.state, c.context["head"]) for c in stands.read(where)] == [("held", "def")]
+
+
+def test_the_head_of_a_stand_is_the_one_the_run_checked_out(context, tmp_path):
+    ctx = context()
+    ctx.entries = [{"step": "checkout target", "result": "ok", "data": {"head": "walked", "folder": str(tmp_path)}}]
+    assert action(ctx).result == "ok"
+    ctx.facts = facts(head="target-moved")
+    assert action(ctx).result == "ok"                    # the folder holds the same code: the stand is kept
+    assert [(c.state, c.context["head"]) for c in stands.read(stands.folder(ctx.loaded))] == [("held", "walked")]
