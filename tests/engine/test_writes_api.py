@@ -1,6 +1,8 @@
 """Held writes on the owner's surfaces (#836): `GET /api/writes`, `POST /api/writes/recheck`, the notice of journal 0 and its
 answers (`vataga/engine/writes/held.py`)."""
 import json
+import threading
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -10,8 +12,8 @@ from tests.engine import test_daemon as machine_tests
 from tests.engine.conftest import problems
 from vataga import cli
 from vataga.engine import api, inbox, settings
-from vataga.engine.fleet import runner
-from vataga.engine.writes import ledger, scopes, verify
+from vataga.engine.fleet import runner, store
+from vataga.engine.writes import held, ledger, scopes, verify
 
 REPO = machine_tests.REPOSITORY
 ID, OTHER = "1" * 32, "2" * 32
@@ -275,3 +277,37 @@ def test_notice_after_has_a_floor_and_a_shipped_value(tmp_path, monkeypatch):
     assert machine.daemon().value("writes.notice_after") == 900
     with pytest.raises(settings.SettingsError):
         settings.validate(machine.machine, "[writes]\nnotice_after = 59\n")
+
+
+def test_a_text_for_the_notice_of_another_machine_is_relayed_to_it(world):
+    store.save_machine(world.state, store.Machine("beta", "hash", "2026-01-01T00:00:00+00:00", None))      # offline: queued
+    world.daemon.fleet = SimpleNamespace(holder=lambda reference: "", name="hub", state=world.state)
+    status, found = world.answer(f"{REPO}#0@0~beta", text="42")
+    assert status == 202 and found["queued"] is True
+    queued = json.loads((store.folder(world.state) / "commands.json").read_text())
+    assert [(one["machine"], one["args"]) for one in queued] == [("beta", {"qid": f"{REPO}#0@0", "option": None, "text": "42"})]
+
+
+@pytest.mark.parametrize("qid", [f"{REPO}#5@0~beta", f"{REPO}#0@0~Not A Name"])
+def test_a_text_alone_for_a_bad_qid_of_another_machine_is_refused(world, qid):
+    assert world.answer(qid, text="42")[0] == 400
+
+
+def test_two_threads_write_one_notice_per_operation(world, monkeypatch):
+    world.held()
+    after = datetime.fromisoformat(ledger.open_ops(world.state, REPO)[0].at).timestamp() + 61
+    listed = machine_tests.Journal.listed
+
+    def slow(journal):
+        found = listed(journal)
+        time.sleep(0.2)     # both threads have read before either writes, unless one waits for the other
+        return found
+
+    monkeypatch.setattr(machine_tests.Journal, "listed", slow)
+    threads = [threading.Thread(target=held.sync, args=(world.state, REPO, 60, after)) for _ in range(2)]
+    for one in threads:
+        one.start()
+    for one in threads:
+        one.join()
+    monkeypatch.setattr(machine_tests.Journal, "listed", listed)
+    assert len([e for e in machine_tests.Journal(REPO, 0, world.state).read() if "asked" in e]) == 1

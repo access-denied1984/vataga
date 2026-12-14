@@ -4,6 +4,7 @@ A notice is an `asked` entry of the repository's journal 0 under the token of it
 beside each other and beside the daemon's own notices. A `rechecked` entry adds what a recheck found; a `step` entry marked the same
 closes it (`seen` by the owner, or `settled`). An operation gets one notice, ever.
 """
+import threading
 from datetime import datetime
 
 from ..journal import NOTICES, Journal
@@ -12,6 +13,7 @@ from . import ledger, verify
 RECHECK = "recheck"
 ASKED = "write held"
 SCOPE_NOTE = "Outside writes of people and integrations vataga does not run are not covered."
+SYNCING = threading.Lock()      # the tick and the API thread both sync: without it each would write the same notice
 
 
 def rows(state, repository) -> list[dict]:
@@ -51,22 +53,24 @@ def seen(journal, asked):
 def sync(state, repository, after, now) -> bool:
     """Close the notices of the operations no longer open, and write one for each open longer than `after` seconds that never had one.
     Whether journal 0 changed."""
-    journal = Journal(repository, NOTICES, state)
-    told, open_notices = _notices(journal.listed())
-    found = ledger.open_ops(state, repository)
-    open_ids = {one.op.id for one in found}
-    changed = False
-    for id, asked in open_notices.items():
-        if id not in open_ids:
-            _close(journal, asked, "settled", "daemon")
+    with SYNCING:
+        journal = Journal(repository, NOTICES, state)
+        told, open_notices = _notices(journal.listed())
+        found = ledger.open_ops(state, repository)
+        open_ids = {one.op.id for one in found}
+        changed = False
+        for id, asked in open_notices.items():
+            if id not in open_ids:
+                _close(journal, asked, "settled", "daemon")
+                changed = True
+        for one in found:
+            if one.op.id in told or now - datetime.fromisoformat(one.at).timestamp() <= after:
+                continue
+            journal.append({"asked": f"{ASKED}: {one.op.method} of {one.reference or 'no task'} waits for {one.op.id} ({_reason(one)})",
+                            "token": one.op.id, "write": one.op.id, "options": {}, "head": None, "reason": SCOPE_NOTE, "source": "daemon"})
             changed = True
-    for one in found:
-        if one.op.id in told or now - datetime.fromisoformat(one.at).timestamp() <= after:
-            continue
-        journal.append({"asked": f"{ASKED}: {one.op.method} of {one.reference or 'no task'} waits for {one.op.id} ({_reason(one)})",
-                        "token": one.op.id, "write": one.op.id, "options": {}, "head": None, "reason": SCOPE_NOTE, "source": "daemon"})
-        changed = True
-    return changed
+        return changed
+
 
 
 def output(entries, asked) -> str:

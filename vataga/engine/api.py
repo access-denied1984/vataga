@@ -242,7 +242,8 @@ def post_answer(server, query, headers, body):
     try:
         given = json.loads(body or b"{}")
         qid, text = given["qid"], given.get("text")
-        text_alone = "choice" not in given and "option" not in given and isinstance(text, str) and inbox.parse_qid(qid)[1] == journal.NOTICES
+        text_alone = "choice" not in given and "option" not in given and isinstance(text, str) \
+            and inbox.parse_qid(inbox.split_machine(qid)[1])[1] == journal.NOTICES      # `~<machine>`: a replica's, relayed below
         if ("choice" in given) == ("option" in given) and not text_alone:
             raise TypeError
         if "choice" in given:
