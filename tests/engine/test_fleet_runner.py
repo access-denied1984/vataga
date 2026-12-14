@@ -754,3 +754,87 @@ def test_poll_body_carries_the_epoch(world, hub):
     daemon.fleet.publish(daemon)
     daemon.fleet.exchange()
     assert hub.polls[-1][1]["runner_epoch"] == daemon.fleet.epoch
+
+
+def results_file(world):
+    return json.loads((world.machine.state / "fleet" / "results.json").read_text())
+
+
+def deliver(daemon, *commands):
+    daemon.fleet.answers.put(("answer", {"commands": list(commands)}))
+    daemon.tick()
+
+
+@pytest.fixture
+def handled(monkeypatch):
+    """The `wake` handler, counting its calls; each call answers with its own number."""
+    calls = []
+    monkeypatch.setitem(runner_.HANDLERS, "wake", lambda daemon, args: calls.append(args) or ("ok", {"call": len(calls)}))
+    return calls
+
+
+WOKEN = {"id": "id-wake-0-", "outcome": "ok", "detail": {"call": 1}}
+
+
+def test_a_result_survives_a_restart_before_the_answer(world, hub, handled):
+    daemon = world.daemon()
+    deliver(daemon, command("wake"))
+    assert results_file(world) == [WOKEN]
+    again = world.daemon()
+    deliver(again, command("wake"))             # the hub has no result yet: it delivers the command again
+    assert len(handled) == 1 and again.fleet.results == [WOKEN]
+    again.fleet.publish(again)
+    again.fleet.exchange()
+    assert hub.polls[-1][1]["results"] == [WOKEN]
+    assert results_file(world) == [] and again.fleet.results == []
+
+
+def test_an_acknowledged_id_delivered_again_is_not_run(world, hub, handled):
+    daemon = world.daemon()
+    deliver(daemon, command("wake"))
+    daemon.fleet.publish(daemon)
+    daemon.fleet.exchange()
+    assert saved_runner(world)["done_ids"] == [WOKEN["id"]]
+    again = world.daemon()
+    deliver(again, command("wake"))
+    assert len(handled) == 1 and again.fleet.results == [WOKEN] and results_file(world) == [WOKEN]
+    again.fleet.publish(again)
+    again.fleet.exchange()
+    assert hub.polls[-1][1]["results"] == [WOKEN]
+    assert saved_runner(world)["done_ids"] == [WOKEN["id"]]
+
+
+def test_a_failed_poll_keeps_the_result(world, hub, handled):
+    daemon = world.daemon()
+    deliver(daemon, command("wake"))
+    daemon.fleet.publish(daemon)
+    hub.status = 500
+    with pytest.raises(runner_.urllib.error.HTTPError):
+        daemon.fleet.exchange()
+    assert results_file(world) == [WOKEN] and daemon.fleet.results == [WOKEN]
+    assert saved_runner(world).get("done_ids", []) == []
+
+
+def test_a_result_that_cannot_be_stored_is_not_sent(world, handled, monkeypatch):
+    daemon = world.daemon()
+
+    def full(*args):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(runner_.store, "write", full)
+    with pytest.raises(OSError):
+        daemon.fleet.run_command(daemon, "id-wake-0-", "wake", {})
+    assert daemon.fleet.results == []
+
+
+def test_only_the_last_result_keep_ids_are_remembered(world, hub, handled, monkeypatch):
+    daemon = world.daemon()
+    fleet = daemon.fleet
+    original = fleet.loaded.value
+    monkeypatch.setattr(fleet.loaded, "value", lambda path: 2 if path == "hub.result_keep" else original(path))
+    fleet.publish(daemon)
+    for number in (1, 2, 3):
+        fleet.run_command(daemon, f"id-{number}", "wake", {})
+        fleet.exchange()
+    assert saved_runner(world)["done_ids"] == ["id-2", "id-3"]
+    assert set(saved_runner(world)["done_results"]) == {"id-2", "id-3"}
