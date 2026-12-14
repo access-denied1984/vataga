@@ -216,7 +216,11 @@ class CannotUpdate(Exception):
 
 
 class Unreachable(CannotUpdate):
-    """A git command that reads the remote failed or ran too long: the next look may succeed."""
+    """`git ls-remote` failed or ran too long, so the remote is lost: the next look may succeed."""
+
+
+class FetchFailed(CannotUpdate):
+    """The remote answered, but `git fetch` failed or ran too long: reported, and tried again at the next poll."""
 
 
 class Checkout:
@@ -229,12 +233,12 @@ class Checkout:
 
     def git(self, *args):
         remote = args[0] in ("ls-remote", "fetch")         # only these are cut off: a killed local command may leave the checkout half written
-        failure = Unreachable if remote else CannotUpdate
+        failure = {"ls-remote": Unreachable, "fetch": FetchFailed}.get(args[0], CannotUpdate)
         try:
             found = subprocess.run(["git", "-C", str(self.folder), *args], capture_output=True, text=True,
                                    timeout=self.timeout if remote else None)
         except subprocess.TimeoutExpired:
-            raise Unreachable(f"git {args[0]} took longer than {self.timeout} s") from None
+            raise failure(f"git {args[0]} took longer than {self.timeout} s") from None
         if found.returncode:
             raise failure((found.stderr or found.stdout).strip() or f"git {args[0]} failed")
         return found.stdout.strip()
@@ -641,21 +645,22 @@ class Daemon:
         try:
             ref = ref or engine.host.default_branch()
             self.checkout.update(remote, ref)
+            self.close_refusal(engine, self.moved_to)
+            self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
+            self.chat_gate = gate
+            self.exit_code = RESTART_CODE
         except Unreachable as error:
-            gate.close()
             self.unreached = True
             self.log(f"engine: {repository}: the update failed, trying again after the next poll: {error}")
             return
         except CannotUpdate as error:
-            gate.close()
-            self.failed_for = self.moved_to
+            if not isinstance(error, FetchFailed):
+                self.failed_for = self.moved_to     # not tried again until the ref moves or the daemon restarts
             self.not_updated(engine, ref, self.moved_to, error)
             self.moved_to = None            # no restart: dispatching goes on
-            return
-        self.chat_gate = gate
-        self.close_refusal(engine, self.moved_to)
-        self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
-        self.exit_code = RESTART_CODE
+        finally:
+            if self.chat_gate is not gate:      # no restart: sends go on
+                gate.close()
         self.kick.set()
 
     def pause_reads(self):

@@ -2625,6 +2625,47 @@ def test_a_remote_lost_during_the_update_is_tried_again_at_the_next_poll(machine
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == []
 
 
+def test_a_failed_fetch_is_one_notice_and_dispatch_goes_on(machine, remote):
+    remote.clone()
+    moved = remote.push("release")
+    blocked = remote.runtime / ".git" / "FETCH_HEAD"                    # `ls-remote` answers, `fetch` cannot write
+    blocked.unlink(missing_ok=True)
+    blocked.mkdir()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote)
+    found.tick()
+    found.tick()
+    assert machine.calls == [1]
+    later(machine, found)
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first
+    assert [e["asked"] for e in notices(machine)] == [daemon.NOT_UPDATED]
+    assert "release" in notices(machine)[0]["reason"] and "FETCH_HEAD" in notices(machine)[0]["reason"]
+    blocked.rmdir()
+    machine.finish(1)
+    for _ in range(3):
+        later(machine, found)
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    assert inbox.open_ask(Journal(REPOSITORY, 0, machine.state).read()) is None
+
+
+def test_an_error_after_the_update_releases_the_chat_gate(machine, remote, monkeypatch):
+    remote.clone()
+    moved = remote.push("release")
+    found = on_ref(machine, remote)
+
+    def broken(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(found, "close_refusal", broken)
+        with pytest.raises(OSError, match="disk full"):
+            found.tick()
+    assert found.chat_gate is None and found.exit_code is None
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
 def slow_chat(machine, found, monkeypatch):
     """A chat message of task 1 sent as the API and the hub's relay send it, not by the daemon; `(thread, reply event)`."""
     replying, reply = threading.Event(), threading.Event()

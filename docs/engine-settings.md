@@ -94,11 +94,14 @@ node older than its timeout (`daemon.setup_timeout`, the node's `timeout`) is ki
 until it ends. Turning `daemon.restart_on_update` off drops a due update.
 
 `git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote`
-or `git fetch` that fails or is cut off is logged, not put in the inbox, and tried again at the next poll.
+that fails or is cut off is logged, not put in the inbox, and tried again at the next poll. When it fails at the daemon's
+start, the daemon dispatches on the commit it has until the ref can be read. A `git fetch` that fails or is cut off while
+`git ls-remote` answers is a failed update: it is the notice below, dispatching goes on, and the update is tried again at
+the next poll (new steps are held again until it has run).
 
 A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing during the update), is one inbox
-notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update is
-tried again when the ref moves or the daemon restarts; the notice closes when the daemon is on the ref again.
+notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update,
+other than a failed fetch, is tried again when the ref moves or the daemon restarts; the notice closes when the daemon is on the ref again.
 
 ## `queue.take`: which cards make the queue
 
