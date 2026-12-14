@@ -161,6 +161,7 @@ class FakeGit:
     def base_ahead(self, branch, base=None, *_): return self.ahead
     def commit(self, branch): return None
     def conflict(self, branch): return False
+    def commits_ahead(self, branch, base=None, base_from="remote"): return None
 
 
 class Machine:

@@ -49,7 +49,7 @@ READS: dict[str, frozenset[str]] = {
                        "reviews_by", "first_parents", "supports")),
     # git: these may write on this machine (worktrees, local branches, a local merge), never on the remote
     "git": frozenset(("branch", "folder", "prepare", "branches", "branch_head", "worktree_of", "worktree", "checkout_detached",
-                      "sync_branch", "commit", "status_outside", "base_ahead", "merge_base", "cleanup", "conflict", "outgoing",
+                      "sync_branch", "commit", "status_outside", "base_ahead", "commits_ahead", "merge_base", "cleanup", "conflict", "outgoing",
                       "main_checkout", "integration_lock", "checkout_busy", "prepare_merge", "apply_merge", "recover_merge",
                       "checkout_state", "contains", "changed_paths", "changed_lines", "fetch", "build_merge", "merge_outgoing")),
 }

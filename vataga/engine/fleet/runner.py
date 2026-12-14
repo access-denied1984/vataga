@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import re
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -511,9 +512,23 @@ class Runner:
     def begun_offsets(self, daemon):
         return begun_.local_begun(daemon, self.state)
 
+    def commits_ahead(self, engine, ref, entries):
+        """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names last;
+        None without such a branch or worktree, or when git cannot say."""
+        branch = next((entry["branch"] for entry in reversed(entries) if entry.get("branch")), None)
+        if branch is None:
+            return None
+        base = next((data.get("epic_branch") or data["target"] for entry in reversed(entries)
+                     if entry.get("result") == "ok" and (data := entry.get("data") or {}).get("target")), None)
+        try:
+            return engine.git.commits_ahead(branch, base, engine.loaded.workflow_value(ref.repository, ref.workflow, "base_from", "remote"))
+        except (OSError, subprocess.CalledProcessError) as error:
+            self.log(f"fleet: {ref.text()}: the commits of {branch} are not counted: {type(error).__name__}")
+            return None
+
     def publish(self, daemon):
         loaded = daemon.loaded
-        begun = []
+        begun, ahead = [], {}
         for reference in sorted(self.leases):
             known, engine = daemon.known.get(reference), None
             engine = daemon.engine(known.repository) if known is not None else None
@@ -526,6 +541,8 @@ class Runner:
                     entries = [json.loads(line) for line in data[:data.rfind(b"\n") + 1].splitlines() if line.strip()]
                 if entries:
                     begun.append(reference)
+                if (count := self.commits_ahead(engine, known.ref, entries)) is not None:
+                    ahead[reference] = count
         providers = {name: {"kind": loaded.value(f"providers.{name}.kind"), "models": list(loaded.value(f"providers.{name}.models") or []),
                             "account": provider_checks.account_of(loaded, name)}
                      for name in loaded.names("providers")}
@@ -538,7 +555,7 @@ class Runner:
         from .. import api
         found = {"version": api.version(), "commit": daemon.started_at or "", "api_url": loaded.value("web.api_url") or "",
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
-                 "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun,
+                 "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun, "commits_ahead": ahead,
                  "begun_offsets": self.begun_offsets(daemon),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)}}
         with self.lock:
@@ -602,7 +619,7 @@ class Runner:
         with self.lock:
             sent = list(self.results)
             body = {**self.snapshot, "machine": self.name, "sent_at": datetime.now(timezone.utc).isoformat(),
-                    "commits_ahead": {}, "running": running, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
+                    "running": running, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
                     "wait": False}
         with self.state_lock:
             self.poll_seq += 1

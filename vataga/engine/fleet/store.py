@@ -40,6 +40,7 @@ class Machine:
     capabilities: dict = field(default_factory=dict)
     poll_sent_at: str | None = None
     running: dict = field(default_factory=dict)      # {account: runs in flight} of the latest poll
+    ahead: dict = field(default_factory=dict)        # {reference: {"count", "at"}}: commits not on the remote (C15)
 
 
 @dataclass(frozen=True)
