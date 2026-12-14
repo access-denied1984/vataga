@@ -482,7 +482,8 @@ def test_the_token_file_is_the_github_token_only_for_a_github_tracker(home, monk
     monkeypatch.setattr(github, "token_of", lambda path: asked.append(path) or "login")
     (home.parent / "token").write_text("from-file\n")
     (home.parent / "engine.toml").write_text(
-        f'[repositories.other]\n{tracker}\npath = "{home.parent}"\ntoken_file = "{home.parent}/token"\n')
+        f'[repositories.other]\n{tracker}\npath = "{home.parent}"\ntoken_file = "{home.parent}/token"\n'
+        '[adapters.x]\ncommand = ["true"]\n')
     loaded = settings.load("other", home, shipped=shipped.DIR)
     assert github.transport_of(loaded, "other").token() == expected
     assert asked == ([str(home.parent)] if expected == "login" else [])
