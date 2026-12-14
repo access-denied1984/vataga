@@ -343,7 +343,8 @@ def pr_of(row):
     return Pr(row["number"], "merged" if merged else row["state"], head["sha"], base["ref"], head.get("ref") or "", row.get("html_url") or "",
               row.get("title") or "", (row.get("user") or {}).get("login") or "", bool(row.get("draft")),
               (head.get("repo") or {}).get("full_name") or "", row.get("updated_at") or "",
-              tuple(r["login"] for r in row.get("requested_reviewers") or ()), (row.get("merge_commit_sha") or "") if merged else "")
+              tuple(r["login"] for r in row.get("requested_reviewers") or ()), (row.get("merge_commit_sha") or "") if merged else "",
+              body=row.get("body") or "")
 
 
 def comment_of(row):

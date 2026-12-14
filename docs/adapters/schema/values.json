@@ -182,6 +182,10 @@
    },
    "commits": {
     "type": "integer"
+   },
+   "body": {
+    "type": "string",
+    "nullable": true
    }
   }
  },

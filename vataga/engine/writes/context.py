@@ -1,0 +1,60 @@
+"""What the current outside write belongs to (T11): the reference, its generation, the step and the write's ordinal in it.
+
+`run.step` opens `using` around the step it executes; a write made outside any `using` is taskless: no reference and a step of its own.
+"""
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Callable
+
+NO_GENERATION = (0, "", 0)
+_CURRENT = ContextVar("vataga_write_context", default=None)     # [reference, generation, step, the next ordinal]
+_source = None
+
+
+@contextmanager
+def using(reference: str | None, generation, step: str):
+    """The writes made inside belong to `step` of `reference`; their ordinals count from 0."""
+    token = _CURRENT.set([reference, tuple(generation), step, 0])
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
+
+
+def current() -> tuple[str | None, tuple[int, str, int], str]:
+    """`(reference, generation, step)`; outside any `using`, a new step at each call."""
+    found = _CURRENT.get()
+    return (None, NO_GENERATION, uuid.uuid4().hex) if found is None else (found[0], found[1], found[2])
+
+
+@contextmanager
+def item(name):
+    """The writes made inside are those of the item `name` of the step, counted from 0. A step that writes item by item names each
+    write this way: a replay that skips one (made already, or a read before it failed) leaves the ids of the others as they were.
+    Outside any `using` there is nothing to name."""
+    found = _CURRENT.get()
+    if found is None:
+        yield
+        return
+    with using(found[0], found[1], f"{found[2]}#{name}"):
+        yield
+
+
+def next_ordinal() -> int:
+    """The number of this write among those of its step, or of its item."""
+    found = _CURRENT.get()
+    if found is None:
+        return 0
+    found[3] += 1
+    return found[3] - 1
+
+
+def set_generation_source(fn: Callable[[str], tuple[int, str, int]] | None) -> None:
+    """Where the generation of a reference is read from, for the whole process; None: the constant `NO_GENERATION`."""
+    global _source
+    _source = fn
+
+
+def generation_of(reference: str) -> tuple[int, str, int]:
+    return NO_GENERATION if _source is None else tuple(_source(reference))

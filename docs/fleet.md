@@ -12,6 +12,13 @@ A task is stepped on the hub only under the hub's lease. A task with no lease ge
 
 The hub places nothing on another machine yet: it is the only candidate, so a task it may not run waits.
 
+## The write gate
+
+Every outside write of the engine (tracker, code host, pushes) is admitted by the machine's write ledger before it is made
+(`vataga/engine/writes/`), on a single machine too. A write whose outcome is unknown (a crash or a lost answer during the call)
+stays open and is never sent again; overlapping writes wait (`write held: …`) until it is proven. The text a write posts ends with
+the hidden marker `<!-- vataga-op:<id> -->`.
+
 ## Answers to a question on another machine
 
 An answer to a question another machine holds (its id ends in `~<machine>`, or its task is leased to that machine) is sent to that machine, which records it in its own journal. The hub never writes to the replica. An online machine's own result is the answer. For an offline machine the answer is queued: `202 {"queued": true, "command": id}` (a bot tap says `queued`), it is delivered at the machine's next poll, and `GET /api/commands/{id}` tells what became of it. A second answer to the same question is refused by the machine as `already answered`. Revoking a machine drops its queued answers.

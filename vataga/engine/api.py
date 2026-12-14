@@ -30,6 +30,7 @@ from . import api_json, chat, events, inbox, journal, look as look_files, machin
 from .adapters import github
 from .fleet import relay, roots as fleet_roots, store
 from .journal import Journal
+from .writes import gate
 
 LOCAL, PUBLIC, HUB = "local", "public", "hub"
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -951,6 +952,10 @@ def set_queue_status(server, query, headers, ref, event):
             engine.tracker.set_epic_status(ref.id, event)
         else:
             engine.tracker.set_status(inbox.task_number(ref), event)
+    except gate.WriteHeld as error:
+        return 409, {"error": f"write held: {error.reason}"}
+    except gate.WriteRefused as error:
+        return 409, {"error": f"write refused: {error.reason}"}
     except Exception as error:
         if getattr(error, "reason", None) == "invalid":      # no status for the event: the message names the setting
             return 409, {"error": str(error)}
