@@ -31,7 +31,7 @@ def read(path):
         return None
 
 found = {"hidden": read(sys.argv[1]), "outside": read(sys.argv[2]), "token": os.environ.get("GH_TOKEN"),
-         "given": os.environ.get("LIVE_VALUE"), "prompt": sys.argv[3]}
+         "given": os.environ.get("LIVE_VALUE"), "own": os.environ.get("OWN_TOKEN"), "prompt": sys.argv[3]}
 os.makedirs(".vataga", exist_ok=True)
 with open(".vataga/result.json", "w") as file:
     json.dump({"verdict": "done", "data": found}, file)
@@ -74,12 +74,12 @@ def run_agent(world, adapter, isolate, **more):     # noqa: F811
 @needs_boundary
 def test_an_isolated_role_sees_no_secret(secrets_of):
     _, seen = run_agent(secrets_of, ADAPTER, True)
-    assert seen == {"hidden": None, "outside": None, "token": None, "given": None, "prompt": "go"}
+    assert seen == {"hidden": None, "outside": None, "token": None, "given": None, "own": None, "prompt": "go"}
 
 
 def test_a_role_outside_the_boundary_sees_them(secrets_of):
     _, seen = run_agent(secrets_of, "none", False)
-    assert seen == {"hidden": SECRET, "outside": "private", "token": TOKEN, "given": None, "prompt": "go"}
+    assert seen == {"hidden": SECRET, "outside": "private", "token": TOKEN, "given": None, "own": None, "prompt": "go"}
 
 
 @needs_boundary
@@ -87,8 +87,21 @@ def test_the_capture_runs_inside_and_gives_the_values(secrets_of):
     home, seen = run_agent(secrets_of, ADAPTER, True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own"})
     assert seen["given"] == "[redacted]" or seen["given"] == "synthetic-live-value"
     assert seen["hidden"] is None and seen["outside"] is None and seen["token"] is None
+    assert seen["own"] is None      # a live-check value under a protected name does not get in
     assert (home / "out.jsonl").read_text() == "given is [redacted]\n"      # the capture redacts it
     assert (home / "exit").read_text() == "0"
+
+
+@needs_boundary
+def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of):
+    (secrets_of / "tools" / "agent").write_text('#!/bin/sh\ncat "$1" > seen\n')
+    agent = processes.ProcessAgent(f"{secrets_of}/tools/agent {{tool_args}}", lambda lines: None, state=secrets_of / "runs" / "agents",
+                                   loaded=load(secrets_of, ADAPTER), tool_args=lambda tools: ["{secrets_file}"])
+    handle = agent.start("worker", "p:m", str(secrets_of / "work"), "go", tools=("browser",), isolate=True,
+                         env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
+    finished(agent, handle)
+    seen = (secrets_of / "work" / "seen").read_text()
+    assert "LIVE_VALUE" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
 
 
 @needs_boundary

@@ -434,14 +434,14 @@ class ProcessAgent:
         if env:
             write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
         if any(str(home / SECRETS_FILE) in word for word in tool_words):
-            write_secrets(home / SECRETS_FILE, env or {})      # before the process; `scrub` deletes it
+            write_secrets(home / SECRETS_FILE, self.given(env or {}, isolate))      # before the process; `scrub` deletes it
         info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
         if env:
             info["capture"] = True        # recorded with the pid
-            process = self.start_captured(home, folder, argv, {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}}, env, info,
-                                          isolate)
+            process = self.start_captured(home, folder, argv, {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}},
+                                          self.given(env, isolate), info, isolate)
         else:
             own = {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
                    TOKEN_ENV: info["run_token"]}
@@ -453,6 +453,13 @@ class ProcessAgent:
         self.children[handle] = process
         return handle
 
+    def given(self, values, isolate):
+        """The live-check `values` a run gets: inside the boundary, none under a protected name, by the pipe or the secrets file."""
+        if not isolate:
+            return values
+        from . import isolation            # it imports this module
+        return isolation.kept_env(self.loaded, {}, values)
+
     def inside(self, argv, own, folder, home):
         """`(argv, env)` of the run inside the boundary: it writes its worktree and its own folder."""
         from . import isolation            # it imports this module
@@ -461,11 +468,9 @@ class ProcessAgent:
     def start_captured(self, home, folder, argv, added, values, info, isolate=False):
         """The run of an agent with live-check `values`, under the output capture: the values reach it over a pipe it inherits, the
         agent's environment only; the capture is the leader of the run and writes its `exit`. With `isolate` the capture runs inside the
-        boundary with the agent, and a value under a protected name does not get in."""
+        boundary with the agent."""
         pythonpath = os.environ.get("PYTHONPATH")
         if isolate:
-            from . import isolation
-            values = isolation.kept_env(self.loaded, {}, values)
             own = {**added, **({"PYTHONPATH": pythonpath} if pythonpath is not None else {}), "AGENT_DIR": str(home),
                    TOKEN_ENV: info["run_token"]}
             # the engine's source and venv need not be exposed: the capture (standard library only) goes as text to the base
