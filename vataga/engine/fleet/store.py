@@ -39,6 +39,7 @@ class Machine:
     slots_total: int = 0
     capabilities: dict = field(default_factory=dict)
     poll_sent_at: str | None = None
+    running: dict = field(default_factory=dict)      # {account: runs in flight} of the latest poll
 
 
 @dataclass(frozen=True)

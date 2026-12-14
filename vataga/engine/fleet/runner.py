@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import providers as provider_checks, refs, settings
+from .. import model_use, providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
 from . import begun as begun_, clock, keys, ledger, replica, store
@@ -361,7 +361,7 @@ class Runner:
                  "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun,
                  "begun_offsets": self.begun_offsets(daemon),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)},
-                 "running": {}}
+                 "running": model_use.running_of(self.state, list(providers))}
         with self.lock:
             self.snapshot = found
             self.snapshot["term"] = list(self.term) if self.term else None
