@@ -63,3 +63,17 @@ export const QuestionWithOptions = story("inbox/question_with_options.json", asy
   await userEvent.click(within(document.getElementById("footer")).getByText("Send"));
   await waitFor(() => expect(posted).toEqual([{ qid: QUESTION, choice: { option: "json" } }]));
 }, "question", QUESTION, [answer]);
+
+// A notice of a held write: Recheck and a text box of its own stand beside Seen; the text is sent alone.
+export const HeldWrite = story("inbox/held_write.json", async (canvas, root) => {
+  posted.length = 0;
+  await expect(canvas.getByText(/write held: merge of demo\/app#22/)).toBeInTheDocument();
+  await expect(canvas.getByText("Recheck")).toBeInTheDocument();
+  await expect(within(document.getElementById("footer")).getByText("Seen")).toBeInTheDocument();
+  const box = root.querySelector("ion-textarea");
+  await waitFor(() => expect(box.classList.contains("hydrated")).toBe(true));
+  await userEvent.type(box.querySelector("textarea"), "The pull request is merged");
+  expect(posted).toEqual([]);
+  await userEvent.click(canvas.getByText("Send"));
+  await waitFor(() => expect(posted).toEqual([{ qid: "demo/app#0@3", text: "The pull request is merged" }]));
+}, "question", "demo/app#0@3", [answer]);
