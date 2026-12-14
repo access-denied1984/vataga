@@ -2191,6 +2191,18 @@
                 "minLength": 1
               },
               "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
+            },
+            "authorities": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "approval",
+                  "decision"
+                ],
+                "description": "The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision."
+              }
             }
           }
         },
@@ -2649,6 +2661,18 @@
                   "minLength": 1
                 },
                 "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
+              },
+              "authorities": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "enum": [
+                    "approval",
+                    "decision"
+                  ],
+                  "description": "The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision."
+                }
               }
             }
           },

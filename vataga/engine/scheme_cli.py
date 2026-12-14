@@ -3,7 +3,8 @@ from dataclasses import fields
 
 from . import refs, scheme_check
 from .scheme import Node
-from .settings import FLEET, MACHINE, REPOSITORY, SHIPPED
+from .settings import FLEET, MACHINE, REPOSITORY, SHIPPED, SettingsLive
+from .vocabulary import OWNER
 
 LAYERS = (SHIPPED, REPOSITORY, FLEET, MACHINE)
 
@@ -36,6 +37,19 @@ def _edge_layer(loaded, repository, workflow, edge):
     """An edge written out has its own layer; one expanded from a node's shorthand (`next`, `passes`) has that of its node."""
     return (_layer(loaded, repository, f"workflows|{workflow}|edges|{edge.id}")
             or _layer(loaded, repository, f"workflows|{workflow}|nodes|{edge.from_}") or SHIPPED)
+
+
+def asks(loaded, repository):
+    """One line per ask node of each enabled workflow: its authority and who is asked first."""
+    live = SettingsLive(loaded, repository)
+    answered_by = loaded.repository_value(repository, "questions.answered_by")
+    for name in refs.enabled(loaded, repository):
+        scheme = loaded.scheme(repository, name)
+        for id in sorted(id for id, node in (scheme.nodes if scheme else {}).items() if node.kind == "ask"):
+            authority = scheme_check.authority(scheme, id, live.authorities())
+            routed = authority == scheme_check.DECISION and any(
+                e.from_ == id and scheme_check.is_route(scheme, e) for e in scheme.edges)
+            yield f'ask {name} "{id}": {authority}, answered by {answered_by if routed else OWNER}'
 
 
 def show(loaded_for, repository, workflow, out):

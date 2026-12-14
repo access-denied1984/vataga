@@ -7,14 +7,17 @@ import pytest
 
 from datetime import timezone
 
-from vataga.engine import inbox, report, run, settings
+from vataga.engine import inbox, per, providers, report, run, settings
+from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.decisions import Ask, Step
+from vataga.engine.replay import replay
+from vataga.engine import interpret
+from vataga.engine.ports import Epic, Facts
 from tests.engine.test_run import REPOSITORY, TASK, build, journal
 
 QUESTION = {"question": "Cache the result?", "options": [{"id": "cache", "label": "Cache it", "recommended": True}, {"id": "plain", "label": "Do not"}]}
 ANSWER = {"option": "cache", "reason": "the spec says repeated calls are common (task body)", "text": "Cache it, keyed by the arguments."}
-ANALYSIS = {"question": "Analysis: the choice changes the price of the plan. Recommendation: take the cheaper one.",
-            "options": [{"id": "cheap", "label": "Take the cheaper plan", "recommended": True}, {"id": "dear", "label": "Take the dearer plan"}]}
+ANALYSIS = {"reason": "the choice changes the price of the plan; I would take the cheaper one"}
 NO_GO = ("no_go", {"findings": ["power(0, 0) is not defined"]})
 
 
@@ -135,24 +138,26 @@ def test_an_escalation_of_the_reviewer_is_answered_by_the_orchestrator_and_the_r
     assert "the spec allows it" in agent.started[3]["prompt"]
 
 
+def qid(tmp_path):
+    return inbox.qid_of(f"{REPOSITORY}#{TASK.name()}", entries(tmp_path))
+
+
 def test_an_escalation_opens_one_inbox_item_for_the_owner_with_the_analysis(tmp_path):
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION)], "orchestrator": [("escalate", ANALYSIS)]})
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
     found = asked(tmp_path)
-    assert [a["asked"] for a in found] == ["orchestrator"] and roles(agent) == ["worker", "orchestrator"]
-    question = inbox.asked_question(engine.loaded, entries(tmp_path), found[0])
-    assert question.text == ANALYSIS["question"] and [o.id for o in question.options] == ["cheap", "dear"]
+    assert [a["asked"] for a in found] == ["worker"] and roles(agent) == ["worker", "orchestrator"]
+    assert found[0]["shows"] == ANALYSIS["reason"]
 
 
-def test_the_owners_answer_to_an_escalation_reaches_the_orchestrator_which_passes_it_on_to_the_worker(tmp_path):
-    relayed = {"option": "cheap", "text": "go cheap"}
-    script = {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("escalate", ANALYSIS), ("answer", relayed)], "reviewer": [("go", {})]}
+def test_the_owners_answer_to_an_escalation_reaches_the_worker(tmp_path):
+    script = {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("escalate", ANALYSIS)], "reviewer": [("go", {})]}
     world, agent, engine = orchestrated(tmp_path, script)
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
-    inbox.record_choice(engine, inbox.qid_of(f"{REPOSITORY}#{TASK.name()}", entries(tmp_path)), "cheap", "go cheap")
+    inbox.record_choice(engine, qid(tmp_path), "plain", "go plain")
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
-    assert roles(agent)[:4] == ["worker", "orchestrator", "orchestrator", "worker"]
-    assert "go cheap" in agent.started[2]["prompt"] and "go cheap" in agent.started[3]["prompt"] and asked(tmp_path) == []
+    assert roles(agent)[:3] == ["worker", "orchestrator", "worker"]
+    assert "go plain" in agent.started[2]["prompt"] and asked(tmp_path) == []
 
 
 @pytest.mark.parametrize("kind", ["money", "keys", "infrastructure", "product"])
@@ -197,18 +202,19 @@ def test_the_orchestrator_may_stop_a_task_at_the_round_limit(tmp_path):
     assert seen[-1].reason == "stop"
 
 
-def test_an_orchestrator_that_gives_no_option_sends_the_work_back_for_one_more_round(tmp_path):
-    script = {"worker": [("done", {})] * 4, "reviewer": [NO_GO] * 3 + [("go", {})], "orchestrator": [("answer", {"text": "fix the zero case"})]}
+@pytest.mark.parametrize("data", [{"text": "fix the zero case"}, {"option": "merge it", "text": "go"}])
+def test_an_answer_to_an_ask_that_names_no_option_of_it_asks_the_owner(tmp_path, data):
+    script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 3, "orchestrator": [("answer", data)]}
     world, agent, engine = orchestrated(tmp_path, script)
-    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
-    assert roles(agent)[-3:] == ["orchestrator", "worker", "reviewer"]
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    assert [a["asked"] for a in asked(tmp_path)] == ["reviewer: round limit"] and roles(agent).count("orchestrator") == 1
 
 
 def test_an_orchestrator_that_escalates_a_round_limit_asks_the_owner(tmp_path):
     script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 3, "orchestrator": [("escalate", ANALYSIS)]}
     world, agent, engine = orchestrated(tmp_path, script)
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
-    assert [a["asked"] for a in asked(tmp_path)] == ["orchestrator"]
+    assert [a["asked"] for a in asked(tmp_path)] == ["reviewer: round limit"]
 
 
 def test_the_orchestrators_rounds_are_limited_and_then_the_owner_is_asked(tmp_path):
@@ -283,3 +289,197 @@ def test_the_orchestrator_prompt_holds_open_cards(tmp_path):
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
     prompt = agent.started[1]["prompt"]
     assert "## open_cards\n#3 Add CSV (Queue)\n" in prompt and "#4" not in prompt
+
+
+# ---- decisions go to the answering role (#886)
+
+LIMIT = "reviewer: round limit"
+LIMIT_OPTIONS = ["one more round", "accept", "stop"]
+
+
+def at_the_limit(*answers):
+    return {"worker": [("done", {})] * 4, "reviewer": [NO_GO] * 3 + [("go", {})], "orchestrator": list(answers)}
+
+
+def closed_model(role, loaded, now):
+    return providers.Wait(None, ["closed"]) if role == "orchestrator" else providers.Pick("claude:sonnet")
+
+
+def test_reviewer_round_limit_task_without_pr_goes_to_orchestrator(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit(("answer", {"option": "one more round"})))
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "orchestrator")
+    assert world.pr_number is None and asked(tmp_path) == []
+
+
+def test_untagged_round_limit_task_local_goes_to_orchestrator(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit(("answer", {"option": "accept"})))
+    engine.git.main_checkout, engine.git.checkout_busy = lambda: str(tmp_path), lambda target, folder: False
+    engine.workflow = SchemeFlow(engine.loaded.scheme(REPOSITORY, "task local"), settings.SettingsLive(engine.loaded, REPOSITORY), False)
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    assert roles(agent)[-1] == "orchestrator" and asked(tmp_path) == []
+
+
+def test_worker_ask_owner_goes_to_orchestrator_with_options(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    prompt = agent.started[1]["prompt"]
+    assert "## question\n" in prompt and "Cache the result?" in prompt and "- cache: Cache it" in prompt and "- plain: Do not" in prompt
+
+
+def test_reviewer_round_limit_role_receives_the_asks_exact_options(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit(("answer", {"option": "accept"})))
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    block = agent.started[-1]["prompt"].split("## question\n")[1]
+    assert block.startswith(f"{LIMIT}\n- one more round\n- accept\n- stop\n")
+
+
+def test_decision_ask_answered_by_role_resumes_on_chosen_edge(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit(("answer", {"option": "accept", "text": "nits"})))
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    found = [e for e in entries(tmp_path) if e.get("step") == LIMIT and "result" in e]
+    assert [(e["result"], e["source"]) for e in found] == [("accept", "orchestrator")]
+
+
+def test_escalate_reaches_owner_with_same_options(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit(("escalate", ANALYSIS)))
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    found = asked(tmp_path)
+    assert [a["asked"] for a in found] == [LIMIT] and found[0]["options"] == LIMIT_OPTIONS and found[0]["recommended"] == "one more round"
+    inbox.record(engine, TASK, "accept", asked=found[0])
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+
+
+def test_worker_structured_question_answer_and_escalate_keep_options(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION)], "orchestrator": [("escalate", ANALYSIS)]})
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    question = inbox.asked_question(engine.loaded, entries(tmp_path), asked(tmp_path)[0])
+    assert question.text == QUESTION["question"] and [o.id for o in question.options] == ["cache", "plain"]
+
+
+def test_escalation_shows_question_options_and_reason(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION)], "orchestrator": [("escalate", ANALYSIS)]})
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    item = inbox.items_of(engine, TASK, entries(tmp_path))[0]
+    assert item.question.text == QUESTION["question"] and [o.id for o in item.question.options] == ["cache", "plain"]
+    assert item.output == ANALYSIS["reason"] and item.step == "worker"
+
+
+def test_money_subject_reaches_owner(tmp_path):
+    script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 2 + [("no_go", {**NO_GO[1], "kind": "money"})]}
+    world, agent, engine = orchestrated(tmp_path, script)
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    assert [a["asked"] for a in asked(tmp_path)] == [LIMIT] and "orchestrator" not in roles(agent)
+
+
+def test_approval_ask_never_goes_to_role(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("done", {})], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: getattr(d, "step", "") == "owner yes on merge")
+    run.step(engine, TASK)
+    assert [a["asked"] for a in asked(tmp_path)] == ["owner yes on merge"] and "orchestrator" not in roles(agent)
+
+
+def test_answering_role_without_open_model_puts_question_to_owner(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit())
+    engine.choose = closed_model
+    until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
+    for _ in range(3):
+        run.step(engine, TASK)
+    assert [a["asked"] for a in asked(tmp_path)] == [LIMIT] and asked(tmp_path)[0]["options"] == LIMIT_OPTIONS
+    assert len([e for e in entries(tmp_path) if e.get("asked")]) == 1
+    inbox.record(engine, TASK, "accept", asked=asked(tmp_path)[0])
+    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    assert "orchestrator" not in roles(agent)
+
+
+def test_second_answer_refused_as_stale(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit(("answer", {"option": "stop"})))
+    engine.choose = closed_model
+    until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
+    old = qid(tmp_path)
+    agent.running = 1
+    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    run.step(engine, TASK)                  # the orchestrator starts: the owner's question stays open
+    assert qid(tmp_path) == old
+    run.step(engine, TASK)
+    run.step(engine, TASK)                  # its answer comes first
+    with pytest.raises(inbox.AnswerError, match="already answered"):
+        inbox.answer_qid(engine, old, "accept")
+
+
+def test_the_owners_answer_given_while_the_role_runs_discards_the_roles(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit(("answer", {"option": "stop"})))
+    engine.choose = closed_model
+    until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
+    agent.running = 1
+    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    run.step(engine, TASK)
+    inbox.answer_qid(engine, qid(tmp_path), "accept")
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    assert not [e for e in entries(tmp_path) if e.get("result") in ("stop", "answer")]
+
+
+def test_an_answering_role_missing_a_skill_leaves_the_asks_question_to_the_owner(tmp_path, monkeypatch):
+    world, agent, engine = orchestrated(tmp_path, at_the_limit())
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    monkeypatch.setattr(run, "skills_missing", lambda ctx, step: run.Pending("skills") if step == "orchestrator" else None)
+    until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
+    assert [a["asked"] for a in asked(tmp_path)] == [LIMIT]
+
+
+def test_a_second_run_of_the_answering_role_keeps_the_path_walked_since_the_first(tmp_path):
+    script = at_the_limit(("answer", ANSWER), ("answer", {"option": "accept"}))
+    script["worker"] = [("ask_owner", QUESTION)] + [("done", {})] * 3
+    world, agent, engine = orchestrated(tmp_path, script)
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    walked = replay(engine.loaded.scheme(REPOSITORY, "task"), entries(tmp_path), settings.SettingsLive(engine.loaded, REPOSITORY)).path_nodes()
+    assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "checks"]
+
+
+def members_limit(tmp_path, monkeypatch, members):
+    """`reviewer: round limit` counted for the member set, as every ask of `epic close` is; `members` holds its value now."""
+    monkeypatch.setitem(vars(per.PER["members"]), "value", lambda facts, journal: members[0])       # the object the interpreter holds too
+    return orchestrated(tmp_path, at_the_limit(("answer", {"option": "accept"})),
+                        '[repositories.demo.questions]\nanswered_by = "orchestrator"\n'
+                        f'[repositories.demo.workflows.task.nodes."{LIMIT}"]\nper = ["members"]\n')
+
+
+def test_the_roles_answer_counts_for_the_per_values_of_its_ask(tmp_path, monkeypatch):
+    world, agent, engine = members_limit(tmp_path, monkeypatch, ["11:closed"])
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    found = [e for e in entries(tmp_path) if e.get("step") == LIMIT and "result" in e]
+    assert [(e["result"], e["per"]["members"]) for e in found] == [("accept", "11:closed")] and asked(tmp_path) == []
+
+
+def test_the_roles_answer_is_stale_when_a_per_value_changed_while_it_ran(tmp_path, monkeypatch):
+    members = ["11:closed"]
+    world, agent, engine = members_limit(tmp_path, monkeypatch, members)
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "orchestrator")
+    agent.running = 1
+    run.step(engine, TASK)                  # the orchestrator starts on the set as it is
+    members[0] = "11:closed,14:open"
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    assert [a["asked"] for a in asked(tmp_path)] == [LIMIT]
+
+
+def test_the_report_counts_an_owners_answer_given_while_the_role_runs():
+    at = "2026-01-01T10:{}:00+00:00"
+    answer = {"step": LIMIT, "result": "accept", "source": "owner", "at": at.format("20")}
+    log = [{"asked": LIMIT, "options": LIMIT_OPTIONS, "at": at.format("00")},
+           {"started": "orchestrator", "answers": LIMIT, "source": "engine"},
+           {"step": "orchestrator", "answers": LIMIT, "result": "escalate", "source": "role"}, answer]
+    assert report.answers(log, timezone.utc) == [(answer, 20)]
+
+
+@pytest.mark.parametrize("data, goes_to", [({}, "Step"), ({"kind": "money"}, "Ask")])
+def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
+    loaded = settings.load(None, machine_text='[repositories.demo]\npath = "/x"\n[repositories.demo.questions]\nanswered_by = "orchestrator"\n',
+                           shipped=shipped.DIR)
+    live = settings.SettingsLive(loaded, "demo")
+    facts = Facts(task=None, head="t1", base="master", pr=None, checks="none", closed=False, target="master", members_open=(),
+                  members_set="", subject=Epic("10", "an epic", "open", None, body="## QA\n\nScenario: s\n  Then t\n"))
+    log = [{"step": "checkout target", "result": "ok", "head": "t1", "source": "engine", "per": {"members": ""},
+            "data": {"head": "t1", "folder": "/w"}},
+           {"step": "qa", "result": "fail", "head": "t1", "source": "role", "per": {"members": ""}, "data": data}]
+    found = interpret.decide(loaded.scheme("demo", "epic close"), facts, log, live)[0]
+    assert type(found).__name__ == goes_to

@@ -24,6 +24,7 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
+from .scheme_check import answers_questions, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
@@ -137,8 +138,7 @@ class _Chain:
             if spec.kind == "ask":
                 if spec.passes is not None:
                     return Wait(node)
-                self.question = True
-                return Ask(node, dict.fromkeys(spec.options, ""))
+                return self._asked(node)
             if spec.kind == "end":
                 return End(spec.reason or self._reason(node))
             if spec.kind == "wait" and not _true(spec.until or "false", Env(self.facts, self.r, self.source)):
@@ -162,10 +162,38 @@ class _Chain:
         last = self.r.path[-1] if self.r.path else None
         return f"{last.node}: {last.entry.get('result')}" if last else node
 
-    def choose(self, node):
-        """The first edge from `node` whose condition holds, else its default edge, else None."""
+    def _answering(self, id):
+        spec = self.scheme.nodes.get(id)
+        return spec is not None and answers_questions(spec)
+
+    def _asked(self, node):
+        """The token arrives at the ask `node`: the answering role runs for it while the ask's edge to that role holds and the role has
+        visits left, else the owner is asked; once the role has run for it and left it open, the owner is."""
+        latest = self.r.path[-1].entry if self.r.path else {}
+        if latest.get("answers") == node:
+            return self._owners_question(node, latest)
         env = Env(self.facts, self.r, node)
-        return next((e for e in self.scheme.edges_from(node) if not e.when or _true(e.when, env)), None)
+        for edge in self.scheme.edges_from(node):
+            if is_route(self.scheme, edge) and _true(edge.when, env):
+                limit = self.limit(edge.to)
+                if limit is None or self.r.visits(edge.to) < limit:
+                    return Step(edge.to, answers=node)
+        self.question = True
+        return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
+
+    def _owners_question(self, asker, entry):
+        """The question of `asker` that the answering role (its `entry`) did not answer: the owner's, with the same options."""
+        data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
+        reason = next((data[key] for key in ("reason", "question") if isinstance(data.get(key), str) and data[key]), "")
+        self.question = True
+        return Ask(asker, dict.fromkeys(self.scheme.nodes[asker].options, ""), reason=reason)
+
+    def choose(self, node):
+        """The first edge from `node` whose condition holds, else its default edge, else None. The edge of an ask to the answering role
+        says who is asked, not where an answer leads: it is no edge to leave by."""
+        env = Env(self.facts, self.r, node)
+        ask = self.scheme.nodes[node].kind == "ask"
+        return next((e for e in self.scheme.edges_from(node) if not (ask and is_route(self.scheme, e)) and (not e.when or _true(e.when, env))), None)
 
     def is_return(self, edge):
         return edge.return_ or edge.to in self.r.path_nodes()
@@ -197,10 +225,17 @@ class _Chain:
         """The token leaves `node` by its first true edge."""
         edge = self.choose(node)
         target = self.route(edge) if edge else OWNER
+        entry = (self.r.latest(node) or {}) if self._answering(node) else {}
+        asker = entry.get("answers")
+        if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") == "answer")):
+            return self._owners_question(asker, entry)      # an ask's answer is recorded as the ask's own result: none was
         if target == OWNER:
             return self._owner(node)
         self.source = node
-        return self.enter(target)
+        ahead = self.enter(target)
+        if isinstance(ahead, Step) and ahead.name == edge.to and is_route(self.scheme, edge):
+            return replace(ahead, answers=node)
+        return ahead
 
 
 def _stale(scheme, facts, r, entries, settled):

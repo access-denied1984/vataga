@@ -201,6 +201,11 @@ to = "stop"
 when = "result == 'stop'"
 order = 2
 
+[repositories."owner/name".workflows."task local".edges."push target: round limit: orchestrator"]
+from = "push target: round limit"
+to = "orchestrator"
+when = "role_answers('push target: round limit')"
+
 [repositories."owner/name".workflows."task local".edges."push target: round limit: owner"]
 from = "push target: round limit"
 to = "@owner"

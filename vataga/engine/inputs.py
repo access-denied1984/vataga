@@ -1,4 +1,5 @@
 """The input blocks a role is told at its start (`roles.<r>.inputs`): a registry of named blocks, each read from the tracker when the role starts."""
+import json
 import re
 from dataclasses import dataclass
 from typing import Callable
@@ -133,7 +134,24 @@ def epic_labels(ctx):
     return f"epic {epic}: " + (", ".join(labels) if labels else "(no labels)")
 
 
-INPUTS = {"open_cards": Input("open_cards", open_cards, Cost(2, "per_decision")),
+def question(ctx):
+    """The question the role is run to answer: the asker's text and options; None for a role run for none."""
+    from . import inbox      # inbox -> run -> this module
+    asker = getattr(ctx, "answers", "")
+    if not asker:
+        return None
+    node = ctx.flow.scheme.nodes[asker]
+    if node.kind == "ask":
+        return "\n".join([f"{asker}: {node.text}" if node.text else asker, *(f"- {option}" for option in node.options)])
+    data = next((e.get("data") for e in reversed(ctx.round) if e.get("step") == asker and "result" in e), None)
+    found = inbox.question_of(ctx.loaded, data)
+    if found is None:
+        return f"{asker}: {json.dumps(data, ensure_ascii=False)}"
+    return "\n".join([f"{asker}: {found.text}", *(f"- {o.id}: {o.label}" + (f" ({o.detail})" if o.detail else "") for o in found.options)])
+
+
+INPUTS = {"question": Input("question", question, Cost(0, "per_decision")),
+          "open_cards": Input("open_cards", open_cards, Cost(2, "per_decision")),
           "finding_overlap": Input("finding_overlap", finding_overlap, Cost(2, "per_decision")),      # epic_of, one git diff
           "similar_tasks": Input("similar_tasks", similar_tasks, Cost(1, "per_decision")),            # the queue
           "epic_labels": Input("epic_labels", epic_labels, Cost(2, "per_decision"))}                  # epic_of, epic

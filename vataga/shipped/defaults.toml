@@ -241,7 +241,7 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are for a finding (`[workflows.finding]`): look into it with an outcome, or drop it
 skills = []
-inputs = ["open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
+inputs = ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
 passes = ["answer"]
 rounds = 5                       # answers a task takes before the owner is asked
 
@@ -378,7 +378,7 @@ kind = "role"
 role = "splitter"
 on_limit = "splitter: round limit"
 
-# Entered by the routes `worker: ask orchestrator`, `reviewer: escalate orchestrator` and `reviewer: limit orchestrator` alone (`questions.answered_by = "orchestrator"`).
+# Entered by the routes to the orchestrator alone (a role's question, a decision ask) (`questions.answered_by = "orchestrator"`).
 [workflows."task".nodes.orchestrator]
 kind = "role"
 role = "{setting:questions.answered_by}"
@@ -581,8 +581,8 @@ to = "worker"
 when = "result == 'no_go'"
 order = 1
 
-# `questions.answered_by = "orchestrator"`: a question of the worker or the reviewer, and the reviewer's round limit, go to the orchestrator first
-# (`role_answers(node)` is false for a question marked with a kind of `questions.always_owner`: it stays the owner's).
+# `questions.answered_by = "orchestrator"`: a question of the worker or the reviewer, and every decision ask (`… : orchestrator` edges below), go to
+# the orchestrator first (`role_answers(node)` is false for a question marked with a kind of `questions.always_owner`: it stays the owner's).
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
@@ -595,14 +595,6 @@ to = "orchestrator"
 when = "result == 'escalate' && role_answers('reviewer')"
 order = 0
 
-[workflows."task".edges."reviewer: limit orchestrator"]
-from = "reviewer"
-to = "orchestrator"
-when = "result == 'no_go' && limit_reached('reviewer') && role_answers('reviewer')"
-order = 0
-
-# The answer goes back to the step that asked, which finds the orchestrator's data in what was recorded since it ran. At the reviewer's round limit
-# the option it chose decides: `accept` goes on to the checks, `stop` ends the task, any other (or none) is one more round of the worker.
 [workflows."task".edges."orchestrator: answer to worker"]
 from = "orchestrator"
 to = "worker"
@@ -615,25 +607,7 @@ to = "reviewer"
 when = "result == 'answer' && came_from('orchestrator', 'reviewer') && result('reviewer') == 'escalate'"
 order = 1
 
-[workflows."task".edges."orchestrator: accept"]
-from = "orchestrator"
-to = "checks gate"
-when = "result == 'answer' && came_from('orchestrator', 'reviewer') && result('reviewer') == 'no_go' && data.option == 'accept'"
-order = 1
-
-[workflows."task".edges."orchestrator: stop"]
-from = "orchestrator"
-to = "stop"
-when = "result == 'answer' && came_from('orchestrator', 'reviewer') && result('reviewer') == 'no_go' && data.option == 'stop'"
-order = 2
-
-[workflows."task".edges."orchestrator: one more round"]
-from = "orchestrator"
-to = "worker"
-when = "result == 'answer' && came_from('orchestrator', 'reviewer') && result('reviewer') == 'no_go'"
-order = 3
-
-# What the orchestrator escalates (or leaves unrouted) is the owner's question, with its analysis.
+# What the orchestrator escalates (or leaves unrouted) is the owner's: the same question and options, with its reason.
 [workflows."task".edges."orchestrator: owner"]
 from = "orchestrator"
 to = "@owner"
@@ -924,6 +898,55 @@ order = 3
 from = "qa: invalid verdict"
 to = "@owner"
 
+# Decisions go to the answering role first (`questions.answered_by`); what it escalates is the owner's, with the same options.
+[workflows.task.edges."qa: round limit: orchestrator"]
+from = "qa: round limit"
+to = "orchestrator"
+when = "role_answers('qa: round limit')"
+order = 0
+
+[workflows.task.edges."qa: no scenario: orchestrator"]
+from = "qa: no scenario"
+to = "orchestrator"
+when = "role_answers('qa: no scenario')"
+order = 0
+
+[workflows.task.edges."qa: invalid verdict: orchestrator"]
+from = "qa: invalid verdict"
+to = "orchestrator"
+when = "role_answers('qa: invalid verdict')"
+order = 0
+
+[workflows.task.edges."worker: round limit: orchestrator"]
+from = "worker: round limit"
+to = "orchestrator"
+when = "role_answers('worker: round limit')"
+order = 0
+
+[workflows.task.edges."reviewer: round limit: orchestrator"]
+from = "reviewer: round limit"
+to = "orchestrator"
+when = "role_answers('reviewer: round limit')"
+order = 0
+
+[workflows.task.edges."base conflict: round limit: orchestrator"]
+from = "base conflict: round limit"
+to = "orchestrator"
+when = "role_answers('base conflict: round limit')"
+order = 0
+
+[workflows.task.edges."splitter: round limit: orchestrator"]
+from = "splitter: round limit"
+to = "orchestrator"
+when = "role_answers('splitter: round limit')"
+order = 0
+
+[workflows.task.edges."split task: round limit: orchestrator"]
+from = "split task: round limit"
+to = "orchestrator"
+when = "role_answers('split task: round limit')"
+order = 0
+
 [workflows."task".interrupts.closed]
 phase = "first"
 when = "closed && !passed_any('final') && result('merge') != 'unchecked' && result('merge') != 'closed' && result('merge') != 'refused' && !passed('split task')"
@@ -1010,7 +1033,7 @@ via = "conflict"
 # A scheme (see `pr review`). To publish the target afterwards, add the nodes `owner yes on push target` (an ask, `passes = ["yes"]`) and `push target`
 # (an action, `passes = ["ok"]`) after `merge locally` (its `next`), and the edges `push target: moved` (back to `push target`) and
 # `push target: changed` (back to `owner yes on push target`), with `max_visits = 3` on `push target`, its `on_limit` an ask of your own
-# (`push target: round limit`) with its edges. The whole example is in docs/engine-trackers.md.
+# (`push target: round limit`) with its edges, one of them to `orchestrator` (`when = "role_answers('push target: round limit')"`). The whole example is in docs/engine-trackers.md.
 [workflows."task local"]
 prefix = ""
 id_pattern = "[1-9][0-9]*"
@@ -1446,6 +1469,75 @@ order = 3
 [workflows."task local".edges."qa: invalid verdict: owner"]
 from = "qa: invalid verdict"
 to = "@owner"
+
+# Decisions go to the answering role first (`questions.answered_by`); what it escalates is the owner's, with the same options.
+[workflows."task local".nodes.orchestrator]
+kind = "role"
+role = "{setting:questions.answered_by}"
+
+[workflows."task local".edges."worker: ask orchestrator"]
+from = "worker"
+to = "orchestrator"
+when = "result == 'ask_owner' && role_answers('worker')"
+order = 0
+
+[workflows."task local".edges."reviewer: escalate orchestrator"]
+from = "reviewer"
+to = "orchestrator"
+when = "result == 'escalate' && role_answers('reviewer')"
+order = 0
+
+[workflows."task local".edges."orchestrator: answer to worker"]
+from = "orchestrator"
+to = "worker"
+when = "result == 'answer' && came_from('orchestrator', 'worker')"
+order = 1
+
+[workflows."task local".edges."orchestrator: answer to reviewer"]
+from = "orchestrator"
+to = "reviewer"
+when = "result == 'answer' && came_from('orchestrator', 'reviewer') && result('reviewer') == 'escalate'"
+order = 1
+
+[workflows."task local".edges."orchestrator: owner"]
+from = "orchestrator"
+to = "@owner"
+
+[workflows."task local".edges."qa: round limit: orchestrator"]
+from = "qa: round limit"
+to = "orchestrator"
+when = "role_answers('qa: round limit')"
+order = 0
+
+[workflows."task local".edges."qa: no scenario: orchestrator"]
+from = "qa: no scenario"
+to = "orchestrator"
+when = "role_answers('qa: no scenario')"
+order = 0
+
+[workflows."task local".edges."qa: invalid verdict: orchestrator"]
+from = "qa: invalid verdict"
+to = "orchestrator"
+when = "role_answers('qa: invalid verdict')"
+order = 0
+
+[workflows."task local".edges."worker: round limit: orchestrator"]
+from = "worker: round limit"
+to = "orchestrator"
+when = "role_answers('worker: round limit')"
+order = 0
+
+[workflows."task local".edges."reviewer: round limit: orchestrator"]
+from = "reviewer: round limit"
+to = "orchestrator"
+when = "role_answers('reviewer: round limit')"
+order = 0
+
+[workflows."task local".edges."base conflict: round limit: orchestrator"]
+from = "base conflict: round limit"
+to = "orchestrator"
+when = "role_answers('base conflict: round limit')"
+order = 0
 
 [workflows."task local".interrupts.closed]
 phase = "first"
@@ -2070,6 +2162,75 @@ to = "add tasks"
 when = "result == 'partial'"
 order = 2
 
+# Decisions go to the answering role first (`questions.answered_by`); what it escalates is the owner's, with the same options.
+[workflows.epic.nodes.orchestrator]
+kind = "role"
+role = "{setting:questions.answered_by}"
+
+[workflows.epic.edges."orchestrator: owner"]
+from = "orchestrator"
+to = "@owner"
+
+[workflows.epic.edges."base conflict: orchestrator"]
+from = "base conflict"
+to = "orchestrator"
+when = "role_answers('base conflict')"
+order = 0
+
+[workflows.epic.edges."merge base: round limit: orchestrator"]
+from = "merge base: round limit"
+to = "orchestrator"
+when = "role_answers('merge base: round limit')"
+order = 0
+
+[workflows.epic.edges."tasks status: done: round limit: orchestrator"]
+from = "tasks status: done: round limit"
+to = "orchestrator"
+when = "role_answers('tasks status: done: round limit')"
+order = 0
+
+[workflows.epic.edges."close tasks: round limit: orchestrator"]
+from = "close tasks: round limit"
+to = "orchestrator"
+when = "role_answers('close tasks: round limit')"
+order = 0
+
+[workflows.epic.edges."qa: fail: orchestrator"]
+from = "qa: fail"
+to = "orchestrator"
+when = "role_answers('qa: fail')"
+order = 0
+
+[workflows.epic.edges."qa: round limit: orchestrator"]
+from = "qa: round limit"
+to = "orchestrator"
+when = "role_answers('qa: round limit')"
+order = 0
+
+[workflows.epic.edges."qa: no tasks: orchestrator"]
+from = "qa: no tasks"
+to = "orchestrator"
+when = "role_answers('qa: no tasks')"
+order = 0
+
+[workflows.epic.edges."add tasks: round limit: orchestrator"]
+from = "add tasks: round limit"
+to = "orchestrator"
+when = "role_answers('add tasks: round limit')"
+order = 0
+
+[workflows.epic.edges."qa: invalid verdict: orchestrator"]
+from = "qa: invalid verdict"
+to = "orchestrator"
+when = "role_answers('qa: invalid verdict')"
+order = 0
+
+[workflows.epic.edges."qa: no scenario: orchestrator"]
+from = "qa: no scenario"
+to = "orchestrator"
+when = "role_answers('qa: no scenario')"
+order = 0
+
 [workflows.epic.interrupts.closed]
 phase = "first"
 when = "closed && !passed_any('final') && result('merge') != 'unchecked' && result('merge') != 'closed' && result('merge') != 'refused'"
@@ -2629,6 +2790,75 @@ to = "add tasks"
 when = "result == 'partial'"
 order = 2
 
+# Decisions go to the answering role first (`questions.answered_by`); what it escalates is the owner's, with the same options.
+[workflows."epic local".nodes.orchestrator]
+kind = "role"
+role = "{setting:questions.answered_by}"
+
+[workflows."epic local".edges."orchestrator: owner"]
+from = "orchestrator"
+to = "@owner"
+
+[workflows."epic local".edges."base conflict: orchestrator"]
+from = "base conflict"
+to = "orchestrator"
+when = "role_answers('base conflict')"
+order = 0
+
+[workflows."epic local".edges."merge base: round limit: orchestrator"]
+from = "merge base: round limit"
+to = "orchestrator"
+when = "role_answers('merge base: round limit')"
+order = 0
+
+[workflows."epic local".edges."tasks status: done: round limit: orchestrator"]
+from = "tasks status: done: round limit"
+to = "orchestrator"
+when = "role_answers('tasks status: done: round limit')"
+order = 0
+
+[workflows."epic local".edges."close tasks: round limit: orchestrator"]
+from = "close tasks: round limit"
+to = "orchestrator"
+when = "role_answers('close tasks: round limit')"
+order = 0
+
+[workflows."epic local".edges."qa: fail: orchestrator"]
+from = "qa: fail"
+to = "orchestrator"
+when = "role_answers('qa: fail')"
+order = 0
+
+[workflows."epic local".edges."qa: round limit: orchestrator"]
+from = "qa: round limit"
+to = "orchestrator"
+when = "role_answers('qa: round limit')"
+order = 0
+
+[workflows."epic local".edges."qa: no tasks: orchestrator"]
+from = "qa: no tasks"
+to = "orchestrator"
+when = "role_answers('qa: no tasks')"
+order = 0
+
+[workflows."epic local".edges."add tasks: round limit: orchestrator"]
+from = "add tasks: round limit"
+to = "orchestrator"
+when = "role_answers('add tasks: round limit')"
+order = 0
+
+[workflows."epic local".edges."qa: invalid verdict: orchestrator"]
+from = "qa: invalid verdict"
+to = "orchestrator"
+when = "role_answers('qa: invalid verdict')"
+order = 0
+
+[workflows."epic local".edges."qa: no scenario: orchestrator"]
+from = "qa: no scenario"
+to = "orchestrator"
+when = "role_answers('qa: no scenario')"
+order = 0
+
 [workflows."epic local".interrupts.closed]
 phase = "first"
 when = "closed && !passed_any('final') && result('merge locally') != 'checkout not updated'"
@@ -2978,6 +3208,45 @@ order = 3
 from = "qa: invalid verdict"
 to = "@owner"
 
+# Decisions go to the answering role first (`questions.answered_by`); what it escalates is the owner's, with the same options.
+[workflows."epic close".nodes.orchestrator]
+kind = "role"
+role = "{setting:questions.answered_by}"
+
+[workflows."epic close".edges."orchestrator: owner"]
+from = "orchestrator"
+to = "@owner"
+
+[workflows."epic close".edges."qa: fail: orchestrator"]
+from = "qa: fail"
+to = "orchestrator"
+when = "role_answers('qa: fail')"
+order = 0
+
+[workflows."epic close".edges."add tasks: none: orchestrator"]
+from = "add tasks: none"
+to = "orchestrator"
+when = "role_answers('add tasks: none')"
+order = 0
+
+[workflows."epic close".edges."qa: round limit: orchestrator"]
+from = "qa: round limit"
+to = "orchestrator"
+when = "role_answers('qa: round limit')"
+order = 0
+
+[workflows."epic close".edges."qa: no scenario: orchestrator"]
+from = "qa: no scenario"
+to = "orchestrator"
+when = "role_answers('qa: no scenario')"
+order = 0
+
+[workflows."epic close".edges."qa: invalid verdict: orchestrator"]
+from = "qa: invalid verdict"
+to = "orchestrator"
+when = "role_answers('qa: invalid verdict')"
+order = 0
+
 # The epic closed by hand ends the run.
 [workflows."epic close".interrupts.closed]
 phase = "first"
@@ -3319,6 +3588,57 @@ from = "reply in threads"
 to = "stopped"
 when = "result == 'closed'"
 order = 1
+
+# Decisions go to the answering role first (`questions.answered_by`); what it escalates is the owner's, with the same options.
+[workflows."pr comments".nodes.orchestrator]
+kind = "role"
+role = "{setting:questions.answered_by}"
+
+[workflows."pr comments".edges."fixer: ask orchestrator"]
+from = "fixer"
+to = "orchestrator"
+when = "result == 'ask_owner' && role_answers('fixer')"
+order = 0
+
+[workflows."pr comments".edges."reviewer: escalate orchestrator"]
+from = "reviewer"
+to = "orchestrator"
+when = "result == 'escalate' && role_answers('reviewer')"
+order = 0
+
+[workflows."pr comments".edges."orchestrator: answer to fixer"]
+from = "orchestrator"
+to = "fixer"
+when = "result == 'answer' && came_from('orchestrator', 'fixer')"
+order = 1
+
+[workflows."pr comments".edges."orchestrator: answer to reviewer"]
+from = "orchestrator"
+to = "reviewer"
+when = "result == 'answer' && came_from('orchestrator', 'reviewer') && result('reviewer') == 'escalate'"
+order = 1
+
+[workflows."pr comments".edges."orchestrator: owner"]
+from = "orchestrator"
+to = "@owner"
+
+[workflows."pr comments".edges."reviewer: round limit: orchestrator"]
+from = "reviewer: round limit"
+to = "orchestrator"
+when = "role_answers('reviewer: round limit')"
+order = 0
+
+[workflows."pr comments".edges."fixer: round limit: orchestrator"]
+from = "fixer: round limit"
+to = "orchestrator"
+when = "role_answers('fixer: round limit')"
+order = 0
+
+[workflows."pr comments".edges."base conflict: round limit: orchestrator"]
+from = "base conflict: round limit"
+to = "orchestrator"
+when = "role_answers('base conflict: round limit')"
+order = 0
 
 [workflows."pr comments".interrupts.closed]
 phase = "first"
@@ -3820,6 +4140,21 @@ to = "@owner"
 from = "add tasks"
 to = "@owner"
 
+# Decisions go to the answering role first (`questions.answered_by`); what it escalates is the owner's, with the same options.
+[workflows.remainder.nodes.orchestrator]
+kind = "role"
+role = "{setting:questions.answered_by}"
+
+[workflows.remainder.edges."orchestrator: owner"]
+from = "orchestrator"
+to = "@owner"
+
+[workflows.remainder.edges."splitter: round limit: orchestrator"]
+from = "splitter: round limit"
+to = "orchestrator"
+when = "role_answers('splitter: round limit')"
+order = 0
+
 # What a role with `check = "walk"` walks (`repositories.<name>.walk` overrides any of them for one repository).
 [walk]
 subject_tags = { task = "@task-{number}", epic = "@epic-{number}" }   # the tag of the subject's scenarios in the feature files
@@ -3884,6 +4219,10 @@ checks_from = "codehost"           # codehost: the code host's checks | command:
 [repository_defaults.questions]
 answered_by = "owner"              # owner: every question of a task is the owner's | the name of a role (say `orchestrator`, see [roles.orchestrator]): that role answers first
 always_owner = ["money", "keys", "infrastructure", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
+
+# The authority of an ask node: `approval` (the owner's alone) or `decision`. An ask a gated action names is an approval without a line here.
+[repository_defaults.questions.authorities]
+"owner yes on cards" = "approval"          # the yes on the cards a splitter proposed (`cards.confirm = "owner"`)
 
 [repository_defaults.languages]
 code = "en"                # the language the code the worker writes is in: its comments and docstrings; "" = the clause is dropped

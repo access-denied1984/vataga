@@ -208,3 +208,46 @@ def test_shipped_schemes_name_no_architect():
     for path in [shipped.DIR / "defaults.toml", *(shipped.DIR / "roles").glob("*.md")]:
         assert "architect" not in path.read_text(encoding="utf-8").lower(), path.name
     assert not (shipped.DIR / "roles" / "architect.md").exists()
+
+
+# ---- who answers an ask (#886)
+
+DELIVERY = ("task", "task local", "pr comments", "remainder", "epic", "epic local", "epic close")
+
+
+def shipped_loaded(tmp_path, text=""):
+    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\npath = "/x"\n{text}')
+    return settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
+
+
+@pytest.mark.parametrize("name", DELIVERY)
+def test_every_decision_ask_of_delivery_has_a_route_to_the_answering_role(tmp_path, name):
+    loaded = shipped_loaded(tmp_path)
+    scheme, live = loaded.scheme("demo", name), settings.SettingsLive(loaded, "demo")
+    assert not [p for p in scheme_check.check(scheme, live) if p.level == "error"]
+    asks = [id for id, n in scheme.nodes.items() if n.kind == "ask"]
+    routed = {e.from_ for e in scheme.edges if scheme_check.is_route(scheme, e)}
+    assert {a for a in asks if scheme_check.authority(scheme, a, live.authorities()) == "decision"} == {a for a in asks if a in routed}
+
+
+@pytest.mark.parametrize("workflow, ask, found", [
+    ("task", "owner yes on merge", "approval"), ("task", "worker: split", "approval"), ("task", "reviewer: round limit", "decision"),
+    ("pr comments", "owner yes on push", "approval"), ("pr comments", "owner yes on reply", "approval")])
+def test_an_ask_a_gated_action_names_is_an_approval(tmp_path, workflow, ask, found):
+    assert scheme_check.authority(shipped_loaded(tmp_path).scheme("demo", workflow), ask) == found
+
+
+def test_an_ask_of_delivery_without_a_route_to_the_answering_role_is_refused(tmp_path):
+    with pytest.raises(settings.SettingsError, match="has no role_answers edge"):
+        shipped_loaded(tmp_path, '[repositories.demo.workflows.task.edges."worker: round limit: orchestrator"]\ndisabled = true\n')
+
+
+def test_the_authorities_setting_cannot_make_an_approval_a_decision(tmp_path):
+    with pytest.raises(settings.SettingsError, match="is an approval"):
+        shipped_loaded(tmp_path, '[repositories.demo.questions.authorities]\n"owner yes on merge" = "decision"\n')
+
+
+def test_the_authorities_setting_makes_a_decision_the_owners(tmp_path):
+    loaded = shipped_loaded(tmp_path, '[repositories.demo.questions.authorities]\n"reviewer: round limit" = "approval"\n')
+    live = settings.SettingsLive(loaded, "demo")
+    assert live.authorities()["reviewer: round limit"] == "approval" and live.authorities()["owner yes on cards"] == "approval"

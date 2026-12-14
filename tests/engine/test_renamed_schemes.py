@@ -91,9 +91,14 @@ def rename(table):
     """The table with every workflow, node, edge, interrupt and role name generated, and `names` mapping each shipped name to its new one."""
     workflows = {name: f"flow-{n}" for n, name in enumerate(table["workflows"])}
     roles = {name: f"role-{n}" for n, name in enumerate(table["roles"])}
-    ids = {name: {part: {i: f"{part[:-1]}-{n}" for n, i in enumerate(raw.get(part, {}))} for part in ("nodes", "edges", "interrupts")}
-           for name, raw in table["workflows"].items()}
+    ids = {name: {part: {i: f"{part[:-1]}-{w}-{n}" for n, i in enumerate(raw.get(part, {}))} for part in ("nodes", "edges", "interrupts")}
+           for w, (name, raw) in enumerate(table["workflows"].items())}
     outside = _outside({key: value for key, value in table.items() if key not in ("workflows", "roles")}, {**roles, **workflows})
+    # an ask the registry knows as an approval by its shipped name, or `questions.authorities` lists: said by its new name
+    gated = {action.approved_by for action in run.ACTIONS.values() if action.approved_by}
+    listed = table["repository_defaults"]["questions"]["authorities"]
+    outside["repository_defaults"]["questions"]["authorities"] = {
+        ids[name]["nodes"][ask]: "approval" for name, raw in table["workflows"].items() for ask in raw.get("nodes", {}) if ask in gated or ask in listed}
     out = {**outside, "roles": {roles[name]: role for name, role in table["roles"].items()},
            "workflows": {workflows[name]: _renamed_workflow(raw, ids[name], roles) for name, raw in table["workflows"].items()}}
     return out, {"workflows": workflows, "roles": roles, "ids": ids}

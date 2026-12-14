@@ -194,6 +194,7 @@ class Ctx:
         self.do = ""        # the action of the node being run or recovered: its name, unless a scheme's node names another by `do`
         self.via = ""       # the interrupt the step being run is an excursion for
         self.token = ""     # the token the step being run is for ("" = main): its entries carry it
+        self.answers = ""   # the node whose question the answering role is being run for
 
     def source(self):
         """`(base_from, fetch)` of this reference's workflow: passed to every git call that reads the base."""
@@ -1372,7 +1373,7 @@ def approved_commit(flow, engine, facts, step):
 def question(ctx, step, options, source="engine", **more):
     """Record a question for the owner once: not again while its token has taken no step since the same one."""
     entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
-    if per := {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}:
+    if per := asked_per(ctx):
         entry["per"] = per
     own = [e for e in ctx.entries if entries_module.closing_token(e) == getattr(ctx, "token", "")]
     asked = [i for i, e in enumerate(own) if "asked" in e]
@@ -1381,6 +1382,11 @@ def question(ctx, step, options, source="engine", **more):
         if {key: last.get(key) for key in entry} == entry and not any("step" in e for e in own[asked[-1] + 1:]):
             return
     ctx.journal.append({**entry, "source": source})
+
+
+def asked_per(ctx):
+    """`{fact: value}` of the workflow's `per` facts except `head`, as a question asked now is answered for."""
+    return {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}
 
 
 def shown(ctx, step):
@@ -1403,12 +1409,19 @@ def preview(ctx, field):
     return {"shows": f"{draft.get('event')}: {draft.get('body')} ({count} comment{'' if count == 1 else 's'})"}
 
 
-def ask_run(ctx, step):
-    """The question of an ask node: a scheme's records the node's options (a list), text and recommended option."""
+def ask_run(ctx, step, reason=""):
+    """The question of an ask node: a scheme's records the node's options (a list), text and recommended option. `reason` is why the
+    answering role left it to the owner: the owner is shown it."""
     node = ctx.flow.scheme.nodes.get(step) if isinstance(ctx.flow, SchemeFlow) else None
     more = {"text": node.text, "recommended": node.recommended} if node else {}
-    question(ctx, step, list(node.options) if node else {}, **more, **shown(ctx, step))
+    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step), **({"shows": reason} if reason else {})})
     return Pending("waiting for the owner")
+
+
+def owner_answered(ctx, asker, started):
+    """Whether the owner has answered the question of `asker` since the answering role was started for it."""
+    at = next((i for i, e in enumerate(ctx.entries) if e == started), len(ctx.entries))
+    return any(e.get("source") == "owner" and e.get("step") == asker for e in ctx.entries[at + 1:])
 
 
 # ---- roles
@@ -1439,12 +1452,16 @@ def marks_token(ctx):
 
 
 def marks(ctx, step):
-    """What the entries of a scheme's step say besides its node: the `role` of a role node, the `via` of an excursion."""
+    """What the entries of a scheme's step say besides its node: the `role` of a role node, the `via` of an excursion, and for the answering role of an ask the `per` values
+    its answer counts for (`record_answer`)."""
     token = marks_token(ctx)
     if not isinstance(ctx.flow, SchemeFlow):
         return token
     role = ctx.flow.role_of_node(step)
-    return {**({"role": role} if role else {}), **({"via": ctx.via} if ctx.via else {}), **token}
+    per = asked_per(ctx) if ctx.answers and ctx.flow.node_kind(ctx.answers) == "ask" else {}
+    return {**({"role": role} if role else {}), **({"via": ctx.via} if ctx.via else {}),
+            **({"answers": ctx.answers} if ctx.answers else {}),
+            **({"per": per} if per else {}), **token}
 
 
 ANSWERED_HEADING = "Recorded since the run whose question you are deciding (your later questions to the owner and the owner's answers included):"
@@ -1715,6 +1732,8 @@ def skills_missing(ctx, step):
         return None
     how = port.install(adapter)
     reason = f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." + (f" Install: {how}" if how else "")
+    if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)
+        return Pending(reason)
     question(ctx, f"{step}: missing skills", {}, source="skills", reason=reason)
     return Pending(reason)
 
@@ -1879,10 +1898,12 @@ def role_recover(ctx, step, started):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
     state = ctx.agent.poll(info["handle"])
+    if state not in (UNKNOWN, FINISHED):
+        return Pending(f"agent {info['handle']} is running")
+    if info.get("answers") and owner_answered(ctx, info["answers"], info):
+        return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
-    if state != FINISHED:
-        return Pending(f"agent {info['handle']} is running")
     try:
         values = live_check_env(ctx, role)        # read again on every read of the result, also after a restart
     except LiveCheckError:
@@ -2176,7 +2197,7 @@ def record(ctx, step, done):
     journal = ctx.journal.read()
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
-    entry.update({key: last[key] for key in ("role", "via") if key in last})
+    entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
     if "role" in entry:         # started before a migration renamed the role
         entry["role"] = entries_module.role_of(entry, (), entries_module.renames(journal))
     if token := getattr(ctx, "token", ""):
@@ -2195,7 +2216,22 @@ def record(ctx, step, done):
     if stand_action:
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     ctx.journal.append(entry)
+    record_answer(ctx, entry, last)
     return Outcome(Step(step), done.result, done.note)
+
+
+def record_answer(ctx, entry, started):
+    """The answering role's `answer` to an ask, naming one of its options, is the ask's own result, with the role's name as its source. It
+    counts for the head and the `per` values the role was `started` at."""
+    asker = entry.get("answers")
+    node = ctx.flow.scheme.nodes.get(asker) if asker and isinstance(ctx.flow, SchemeFlow) else None
+    data = entry.get("data")
+    option = data.get("option") if isinstance(data, dict) else None
+    if node is None or node.kind != "ask" or entry["result"] != "answer" or option not in node.options:
+        return
+    ctx.journal.append({"step": asker, "result": option, "head": started.get("head", entry["head"]), "source": entry["role"],
+                        **{key: started[key] for key in ("per",) if key in started},
+                        **({"token": entry["token"]} if "token" in entry else {})})
 
 
 def settle(ctx, step, found):
@@ -2269,6 +2305,11 @@ def run_step(ctx, step):
         raise ValueError(f"engine: no step kind for {step!r}")
     if kind.ready and (stop := kind.ready(ctx, step)):
         journal_waiting(ctx, step, stop.note, stop.wait)
+        if ctx.answers:         # the answering role cannot start: the owner is asked too, whoever answers first
+            if ctx.flow.node_kind(ctx.answers) == "ask":
+                ask_run(ctx, ctx.answers)
+            else:
+                question(ctx, ctx.answers, {}, **shown(ctx, ctx.answers))
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
     stand_action = ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository)
     role = ctx.flow.role_of_node(step) if kind is KINDS['role'] else None
@@ -2553,7 +2594,7 @@ def advance(ctx):
             return replace(busy, tokens=tokens)
         if kind_of(ctx, decision.name) == "role":
             wait_for_chat(engine, ref)
-        ctx.via, ctx.token = decision.via, decision.token
+        ctx.via, ctx.token, ctx.answers = decision.via, decision.token, decision.answers
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)
@@ -2594,9 +2635,9 @@ def idle(ctx, decision, record_only=False):
     workflow, facts = ctx.flow, ctx.facts
     if record_only:
         if workflow.node_kind(decision.step) == "ask" and isinstance(workflow, SchemeFlow):
-            ask_run(ctx, decision.step)
+            ask_run(ctx, decision.step, decision.reason)
         else:
-            question(ctx, decision.step, decision.options, **shown(ctx, decision.step))
+            question(ctx, decision.step, decision.options, **shown(ctx, decision.step), **({"shows": decision.reason} if decision.reason else {}))
         return None
     if isinstance(decision, Wait) and (auto := workflow.auto_yes(decision.step)) \
             and ctx.engine.loaded.repository_value(ctx.engine.repository, auto):
@@ -2606,10 +2647,11 @@ def idle(ctx, decision, record_only=False):
         release_branch(ctx)
         return Outcome(decision)
     options = decision.options if isinstance(decision, Ask) else {}
+    reason = decision.reason if isinstance(decision, Ask) else ""
     if isinstance(workflow, SchemeFlow) and workflow.node_kind(decision.step) == "ask":
-        ask_run(ctx, decision.step)
+        ask_run(ctx, decision.step, reason)
     elif isinstance(decision, Ask) or workflow.node_kind(decision.step) == "ask":
-        question(ctx, decision.step, options, **shown(ctx, decision.step))
+        question(ctx, decision.step, options, **{**shown(ctx, decision.step), **({"shows": reason} if reason else {})})
     if isinstance(decision, Ask) or workflow.node_kind(decision.step) == "ask" or workflow.waiting(decision):
         release_branch(ctx)
     note = "options: " + ", ".join(options) if options else (facts.wait_note if workflow.waiting(decision) else "")
