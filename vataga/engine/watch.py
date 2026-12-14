@@ -29,25 +29,22 @@ class Watcher:
         self.cursor = {}                        # source -> (byte offset, index) just after the last committed line
         self.pending = {}                       # (source, index) -> byte offset after that line
         self.replicas = {}                      # source of a replica -> (ref, machine)
-        found = self.journals()
-        if virgin:
-            for source, path in found:
-                self.skip(source, path)
-            self.log.save_positions(self.next)
+        self.journals(virgin)
 
-    def journals(self):
-        """`[(source, path)]` of every journal; a replica seen for the first time is skipped to its end."""
+    def journals(self, virgin=False):
+        """`[(source, path)]` of every journal. A replica seen for the first time, and at the very first start (`virgin`)
+        every journal, is skipped to its end; the checkpoint is written only after all of them are."""
         found, new = [], False
         for one in roots.physical(self.state):
             source, path = one.reference, roots.journal_of(one).path
             if one.machine:
                 source = f"{one.reference}~{one.machine}"
                 self.replicas[source] = (one.reference, one.machine)
-                if source not in self.next:
-                    self.skip(source, path)
-                    new = True
+            if source not in self.next and (virgin or one.machine):
+                self.skip(source, path)
+                new = True
             found.append((source, path))
-        if new:
+        if new or virgin:
             self.log.save_positions(self.next)
         return found
 

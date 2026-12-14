@@ -299,3 +299,20 @@ def test_replica_present_at_a_start_without_its_checkpoint_starts_at_its_end(tmp
     assert watcher.publish(log) == []
     replica_journal(tmp_path).append({"step": "new"})
     assert [index for _, index, _ in watcher.publish(log)] == [1]
+
+
+def test_first_start_that_dies_midway_leaves_no_checkpoint(tmp_path, monkeypatch):
+    journal(tmp_path).append({"step": "old"})
+    replica_journal(tmp_path).append({"step": "old"})
+    read = watch.Watcher.read
+
+    def failing(watcher, source, path, floor):
+        if "~" not in source:
+            raise OSError("unreadable")
+        return read(watcher, source, path, floor)
+
+    monkeypatch.setattr(watch.Watcher, "read", failing)
+    with pytest.raises(OSError):
+        watch.Watcher(tmp_path)
+    monkeypatch.undo()
+    assert watch.Watcher(tmp_path).publish(events.Log(tmp_path, 100)) == []
