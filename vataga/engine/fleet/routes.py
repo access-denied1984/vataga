@@ -13,8 +13,8 @@ import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from .. import api, settings
-from . import channel, claims, clock, ledger, store
+from .. import api, settings, settings_view
+from . import channel, claims, clock, ledger, relay, store
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -172,6 +172,54 @@ def delete_machine(server, query, headers, body):
     return 200, {"ok": True}
 
 
+def get_machine_settings(server, query, headers, body):
+    """`GET /api/machines/{m}/settings?section=`: the hub's own as `GET /api/settings`; another machine's own answer to `settings.get`."""
+    name = headers[":name"]
+    if name == settings.machine_name(server.loaded):
+        return api.get_settings(server, query, headers, body)
+    if query.get("repository"):
+        return 400, {"error": "repository layers are decided by the hub"}
+    section = query.get("section")
+    return relay.call(server, name, "settings.get", {"section": section} if section else {})
+
+
+def put_machine_settings(server, query, headers, body):
+    """`PUT /api/machines/{m}/settings {version, set?, reset?}`: the hub's own as `PUT /api/settings`; another machine's as
+    `settings.put`, never queued. The runner writes as its local listener, so what the listener of this request may not edit,
+    and every secret, is refused here, before anything is sent."""
+    name = headers[":name"]
+    if name == settings.machine_name(server.loaded):
+        return api.put_settings(server, query, headers, body)
+    submitted = {}
+
+    def work():
+        shape = "{version, set?: {key: value}, reset?: [key]}"
+        given = api.asked(body, shape)
+        version, set_, reset = given.get("version"), given.get("set") or {}, given.get("reset") or []
+        if not (isinstance(version, str) and isinstance(set_, dict) and isinstance(reset, list)
+                and all(isinstance(key, str) for key in [*set_, *reset])):
+            raise settings_view.Refused(400, None, f"expected {shape}")
+        if given.get("repository") is not None:
+            raise settings_view.Refused(400, None, "repository layers are decided by the hub")
+        submitted.update(set_)
+        listener = headers.get(":listener", api.LOCAL)
+        settings_view.check_edit(settings_view.Context(listener, server.loaded), set_, reset)
+        if listener == api.PUBLIC:
+            check_public_tables(server.loaded, reset)
+        return relay.call(server, name, "settings.put", {"version": version, "set": set_, "reset": reset})
+    return api.guarded(server, submitted, work)
+
+
+def check_public_tables(loaded, reset):
+    """403 for the reset of a table a `web.public_readonly` pattern reaches into: which of its leaves the other machine set is
+    not known here."""
+    patterns = [pattern.split(".") for pattern in loaded.value("web.public_readonly")]
+    for key in reset:
+        found = settings.parse_key(key)
+        if settings.is_table(found) and any(all(part in ("*", segment) for part, segment in zip(pattern, found)) for pattern in patterns):
+            raise settings_view.Refused(403, key, f"{key} is read-only from the public listener")
+
+
 def ensure_self(loaded, state):
     """The hub's own row (`hub=True`) with a token in `hub.token_file` (0600), created when missing. Only the hash is stored;
     the token is for this machine when it later becomes a runner."""
@@ -195,5 +243,8 @@ def ensure_self(loaded, state):
 
 HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result})
 api.ROUTES.update({("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
-                   ("DELETE", "/api/machines/{m}"): delete_machine})
+                   ("DELETE", "/api/machines/{m}"): delete_machine,
+                   ("GET", "/api/machines/{m}/settings"): get_machine_settings,
+                   ("PUT", "/api/machines/{m}/settings"): put_machine_settings})
 api.NAMED_ROUTES.append((re.compile(r"/api/machines/([^/]+)"), "/api/machines/{m}"))
+api.NAMED_ROUTES.append((re.compile(r"/api/machines/([^/]+)/settings"), "/api/machines/{m}/settings"))

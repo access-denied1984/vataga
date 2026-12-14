@@ -13,8 +13,9 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
-from .. import model_use, providers as provider_checks, refs, settings
+from .. import events, model_use, providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
 from . import begun as begun_, clock, keys, ledger, replica, store
@@ -164,8 +165,38 @@ def handle_answer(daemon, args):
     return "ok", {"status": 200, "body": {"ok": True}}
 
 
+def settings_server(daemon):
+    """What `api.get_settings` and `api.put_settings` read of a server, for a command of the hub."""
+    if daemon.event_log is None:
+        daemon.event_log = events.Log(daemon.state, daemon.value("api.events_keep"))
+    return SimpleNamespace(daemon=daemon, loaded=daemon.loaded, events=daemon.event_log)
+
+
+def handle_settings_get(daemon, args):
+    from .. import api
+    status, body = api.get_settings(settings_server(daemon), {"section": args.get("section")}, {":listener": api.LOCAL}, b"")
+    return "ok", {"status": status, "body": body}
+
+
+def handle_settings_put(daemon, args):
+    """The owner's write relayed by the hub, as the local route makes it; a key the fleet's layer holds is the hub's to set."""
+    from .. import api
+    set_, reset = args.get("set") or {}, args.get("reset") or []
+    for key in [*(set_ if isinstance(set_, dict) else []), *(reset if isinstance(reset, list) else [])]:
+        try:
+            found = settings.parse_key(key)
+        except (ValueError, TypeError):
+            continue                        # the write below says what is wrong with it
+        if settings.leaf_of(found) is not None and not settings.is_own(key):
+            return "ok", {"status": 400, "body": {"error": f"{key} is decided by the hub"}}
+    body = json.dumps({"version": args.get("version"), "set": set_, "reset": reset}).encode("utf-8")
+    status, found = api.put_settings(settings_server(daemon), {}, {":listener": api.LOCAL}, body)
+    return "ok", {"status": status, "body": found}
+
+
 HANDLERS = {"answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
-            "stop": handle_stop, "restart": handle_restart, "repin": handle_repin}
+            "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
+            "settings.get": handle_settings_get, "settings.put": handle_settings_put}
 
 
 class Runner:

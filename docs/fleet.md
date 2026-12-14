@@ -15,3 +15,9 @@ The hub places nothing on another machine yet: it is the only candidate, so a ta
 ## Answers to a question on another machine
 
 An answer to a question another machine holds (its id ends in `~<machine>`, or its task is leased to that machine) is sent to that machine, which records it in its own journal. The hub never writes to the replica. An online machine's own result is the answer. For an offline machine the answer is queued: `202 {"queued": true, "command": id}` (a bot tap says `queued`), it is delivered at the machine's next poll, and `GET /api/commands/{id}` tells what became of it. A second answer to the same question is refused by the machine as `already answered`. Revoking a machine drops its queued answers.
+
+## A machine's own settings
+
+`GET /api/machines/{m}/settings[?section=]` and `PUT /api/machines/{m}/settings {version, set, reset}` on the hub read and write the settings of the machine `{m}` as `/api/settings` does. For the hub's own name they are the local ones. Another machine gets the command `settings.get` or `settings.put` and runs it as its own local listener; its answer is the owner's answer, and with no result within `hub.relay_wait` it is 202 as for other relayed actions.
+
+Only the machine's own keys are written this way: a fleet key is refused with 400 `<key> is decided by the hub`, and there is no `repository`. The hub refuses, before anything is sent, a secret value and what `web.settings_edit` and `web.public_readonly` of the hub forbid the listener of the request; from the public listener this includes the reset of a table such a pattern reaches into. An offline machine gives 409 `<m> offline`; the command is never queued.

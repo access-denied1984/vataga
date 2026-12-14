@@ -106,6 +106,23 @@
       "200": {"$ref": "#/$defs/ok"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "GET /api/machines/{m}/settings": {
+      "200": {
+        "anyOf": [
+          {"$ref": "#/$defs/settings_index"}, {"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_section"},
+          {"$ref": "#/$defs/settings_section_providers"}, {"$ref": "#/$defs/settings_section_roles"}
+        ]
+      },
+      "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
+      "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
+    "PUT /api/machines/{m}/settings": {
+      "200": {"$ref": "#/$defs/settings"}, "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/refused"},
+      "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"},
+      "409": {"$ref": "#/$defs/refused"}, "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"},
+      "503": {"$ref": "#/$defs/error"}
+    },
     "GET /api/report": {
       "200": {"$ref": "#/$defs/report"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"},
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
