@@ -106,8 +106,15 @@ def _split(args, resolve):
 
 
 def _event(subject, name):
-    """The argument `name`, and the last event of the issue `subject` names as it was before the call."""
-    return lambda args, resolve: {name: args[name], "before_event": resolve.last_event(args[subject])}
+    """The argument `name`, and the last event of the issue `subject` names as it was before the call. When that cannot be read it
+    is None: no read proves the write, and its scopes, which need no read, stay as they are."""
+    def detail(args, resolve):
+        try:
+            before = resolve.last_event(args[subject])
+        except _Unproven:
+            before = None
+        return {name: args[name], "before_event": before}
+    return detail
 
 
 def _thread(args, resolve):

@@ -72,7 +72,8 @@ writes are not settled by `engine writes recheck` or the daemon:
   `{"id": str, "kind": str, "actor": str}`. The kinds that settle a write are those of `writes/verify.EVENT_KINDS`, and `actor`
   is compared with the tracker's `me()`, or with the code host's account when the tracker has no `me`. Before a `set_status`,
   `close`, `add_blocker` or `attach` the engine reads the id of the last of these events: by `last_event(number) -> str | None`
-  when the tracker has it, else from `events_after(number, None)`.
+  when the tracker has it, else from `events_after(number, None)`. It is read twice, before the write is admitted and again
+  before the call: when it changed in between, the write is held and asked again.
 
 Checks need no plugin: step `checks` reads the code host's checks (`checks_from = "codehost"`, shipped), or runs the repository's
 own command, `[repositories.<name>] check` (machine layer), in the task's worktree as a process of its own

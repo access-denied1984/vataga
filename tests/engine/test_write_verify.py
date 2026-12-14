@@ -16,7 +16,7 @@ from tests.engine import test_daemon as machine_tests
 from vataga import cli
 from vataga.engine import settings, trackers
 from vataga.engine.adapters import forgejo, github
-from vataga.engine.writes import gate, ledger, scopes, verify
+from vataga.engine.writes import context, gate, ledger, scopes, verify
 from vataga.adapters.github.issues_transport import Transport
 
 RECORDED = json.loads((Path(__file__).parent / "fixtures" / "github" / "write_verify.json").read_text())
@@ -556,3 +556,87 @@ def test_writes_recheck_settles_by_the_owners_command(command, capsys, monkeypat
     assert capsys.readouterr().out.splitlines() == [f"{kept.id}: still open"]
     assert run("recheck", "--id", merged.id) == 1
     assert "not an open operation" in capsys.readouterr().err
+
+
+# ---- what the gate leaves for the event and comment reads
+
+class Issue:
+    """A tracker whose issue gets the events `events`; `calls` are the writes that reached it."""
+
+    def __init__(self):
+        self.events, self.calls = ["1"], []
+
+    def last_event(self, number):
+        if isinstance(self.events, Exception):
+            raise self.events
+        return self.events[-1]
+
+    def close(self, number, reason):
+        self.calls.append(("close", number))
+
+    def comment(self, number, text):
+        self.calls.append(("comment", number))
+        raise ConnectionError("the answer was lost")
+
+
+class Meanwhile(gate.LocalWriter):
+    """The writer of this machine; `before` runs once, between the reads of a write and its grant."""
+
+    def __init__(self, state, before):
+        super().__init__(state)
+        self.before = before
+
+    def admit(self, op, reference):
+        before, self.before = self.before, lambda: None
+        before()
+        return super().admit(op, reference)
+
+
+def behind_the_gate(state, tracker, before=lambda: None):
+    engine = SimpleNamespace(repository="a/b", tracker=tracker, host=None, git=None)
+    return gate.protect(engine, Meanwhile(state, before))
+
+
+def test_an_event_made_between_the_read_and_the_grant_stops_the_write(tmp_path):
+    """It would pass for this write's own if the answer of the call were lost."""
+    tracker = Issue()
+    engine = behind_the_gate(tmp_path, tracker, lambda: tracker.events.append("2"))
+    with context.using("a/b#1", (0, "", 0), "node::0"):
+        with pytest.raises(gate.WriteHeld):
+            engine.tracker.close(3, "completed")
+    assert tracker.calls == [] and ledger.open_ops(tmp_path, "a/b") == []
+    with context.using("a/b#1", (0, "", 0), "node::0"):     # asked again: the same id, and it goes through
+        engine.tracker.close(3, "completed")
+    assert tracker.calls == [("close", 3)] and ledger.open_ops(tmp_path, "a/b") == []
+
+
+def test_a_second_read_that_fails_sends_nothing_and_holds_nothing(tmp_path):
+    tracker = Issue()
+    engine = behind_the_gate(tmp_path, tracker, lambda: setattr(tracker, "events", ConnectionError("down")))
+    with pytest.raises(ConnectionError):
+        engine.tracker.close(3, "completed")
+    assert tracker.calls == [] and ledger.open_ops(tmp_path, "a/b") == []
+
+
+def test_a_first_read_that_fails_leaves_the_write_on_its_issue_and_unprovable(tmp_path):
+    tracker = Issue()
+    tracker.events = ConnectionError("down")
+    tracker.close = lambda number, reason: (_ for _ in ()).throw(ConnectionError("lost"))
+    engine = behind_the_gate(tmp_path, tracker)
+    with pytest.raises(ConnectionError):
+        engine.tracker.close(3, "completed")
+    [found] = ledger.open_ops(tmp_path, "a/b")
+    assert found.op.scopes == ("issue:3",) and found.op.detail == {"number": 3, "before_event": None}
+    assert not verify.verifiable(found.op)
+
+
+@pytest.mark.parametrize("finds", [True, False])
+def test_an_open_comment_is_verifiable_only_with_a_tracker_that_finds_comments(tmp_path, finds):
+    tracker = Issue()
+    if finds:
+        tracker.find_comment = lambda number, marker: None
+    engine = behind_the_gate(tmp_path, tracker)
+    with pytest.raises(ConnectionError):
+        engine.tracker.comment(3, "hello")
+    [found] = ledger.open_ops(tmp_path, "a/b")
+    assert found.op.scopes == ("issue:3",) and verify.verifiable(found.op) is finds

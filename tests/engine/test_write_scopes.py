@@ -162,7 +162,6 @@ def test_an_unknown_method_is_an_error_not_a_read():
 
 
 @pytest.mark.parametrize("failing, port, method, args", [
-    ("last_event", "tracker", "set_status", {"number": 3, "event": "ready"}),
     ("pr_branches", "host", "retarget", {"pr": 9, "base": "next"}),
     ("pr_branches", "host", "merge", {"pr": 9, "head": "sha-head"}),
     ("closes", "host", "merge", {"pr": 9, "head": "sha-head"}),
@@ -174,6 +173,17 @@ def test_a_resolve_that_raises_holds_the_whole_repository(failing, port, method,
     assert made.scopes == ("repo",) and made.detail == {}
     assert made.id == op(port, method, args).id and made.digest == op(port, method, args).digest
     assert scopes.overlaps(made.scopes, ("issue:99",))
+
+
+@pytest.mark.parametrize("method, args", [
+    ("set_status", {"number": 3, "event": "ready"}),
+    ("close", {"number": 3, "reason": "completed"}),
+    ("add_blocker", {"number": 3, "blocker": 4}),
+    ("attach", {"parent": "5", "child": 4}),
+])
+def test_a_last_event_that_cannot_be_read_does_not_widen_the_scopes(method, args):
+    made = op("tracker", method, args, Resolve(failing={"last_event"}))
+    assert made.scopes == op("tracker", method, args).scopes and made.detail["before_event"] is None
 
 
 def test_a_missing_argument_is_an_error_not_a_wider_scope():
