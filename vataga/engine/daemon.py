@@ -1336,7 +1336,8 @@ class Daemon:
             # every engine runs commands in the same folder; with none connected, the runner of the settings does
             engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded))
             for reference in stands.reconcile(self.loaded, journal_of, run.command_runner(engine), self.clock(), log=self.log,
-                                              repository_of=repository_of):
+                                              repository_of=repository_of,
+                                              notices_of=lambda repository: Journal(repository, 0, self.state)):
                 wake(self.state, reference)
         except Exception as error:      # a claims file that cannot be read must not stop the daemon
             self.log(f"engine: the stands were not reconciled: {error}")
