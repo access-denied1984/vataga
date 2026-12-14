@@ -68,6 +68,42 @@ reader (`vataga/engine/walk/scenarios.py`) needs the third-party package `gherki
 it where the unit's interpreter, this one, can import it. An installed version does not install it either: its environment
 sees only the site directories of the Python that ran the install. `vataga doctor` (check `interpreters`) names a launcher or unit file whose interpreter does not exist.
 
+## `daemon.code_repository`, `daemon.code_ref`, `daemon.runtime_path`: the code the daemon runs
+
+`daemon.code_repository` (machine layer; unset = never restarts) names the repository the daemon's code is of; its `remote`,
+`base` and inbox are used. `daemon.restart_on_update` (shipped `true`) turns the update off.
+
+`daemon.code_ref` (machine layer, shipped `""`) is the branch or tag the daemon runs; empty: `repositories.<r>.base`, else
+the code host's default branch. A branch wins over a tag of the same name. `daemon.runtime_path` (machine layer, shipped `""`)
+is a clone the daemon runs from and only it updates; empty: the checkout the package is in. Then an update checks the ref out
+in that checkout (the ref's branch, or a detached tag), leaving whatever was checked out there, also at start.
+
+`vataga engine install` creates the clone at the ref, from the remote of the source the install runs from, and writes a unit
+whose `PYTHONPATH` is the clone. An existing clone is left as it is. Changing `runtime_path` needs a new `engine install` and
+`systemctl --user daemon-reload`.
+
+At each poll the daemon reads the ref's commit with `git ls-remote`. When it is not the commit the daemon started on, no new
+step starts; once the running steps have ended and no agent or command (a check, `setup`) is alive, the clone is brought to
+the ref (a branch is fast-forwarded, a tag checked out detached) and the daemon exits 75, which systemd starts again. A
+daemon that finds another commit at its start (first install, a manual checkout, a restart after the ref moved) dispatches
+nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
+
+A chat reply in flight is waited for too, whoever sent the message (a message that comes during the update stays queued for
+the next daemon; when the update fails and there is no restart, the running daemon sends it then), and the log names the runs
+waited for. While it waits, a `setup` run or a `command`
+node older than its timeout (`daemon.setup_timeout`, the node's `timeout`) is killed; a check has no timeout and is waited for
+until it ends. Turning `daemon.restart_on_update` off drops a due update.
+
+`git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote`
+that fails or is cut off is logged, not put in the inbox, and tried again at the next poll. When it fails at the daemon's
+start, the daemon dispatches on the commit it has until the ref can be read. A `git fetch` that fails or is cut off while
+`git ls-remote` answers is a failed update: it is the notice below, dispatching goes on, and the update is tried again at
+the next poll (new steps are held again until it has run).
+
+A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing during the update), is one inbox
+notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update,
+other than a failed fetch, is tried again when the ref moves or the daemon restarts; the notice closes when the daemon is on the ref again.
+
 ## `queue.take`: which cards make the queue
 
 `queue.take` (shipped `status`; machine and settings layers) and `repositories.<r>.queue_take`, which wins for its repository.

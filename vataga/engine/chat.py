@@ -10,11 +10,14 @@ Who may talk when:
   message being admitted. A role step of the task running: the message is queued, and flushed after the step. No session and
   no role running: `NoSession`.
 - A step that decides to START a role flushes the outbox first (`run.step`); recovery of a finished role never waits, since it
-  is what records the session. The daemon flushes after a task's step ends and once at start.
+  is what records the session. The daemon flushes after a task's step ends, once at start and after an update that ends without
+  a restart.
 - `flush` takes the task's flush lock, so one process sends at a time and, whoever holds it, a `sending` message nobody sends is
   left from a crash: it is sent again (at least once). The session is read at flush time: the one at the message's
   journal `entry`, else the last. A message that finds no session
   while no role runs is `failed` with `no agent session`.
+- Each send holds `<state>/chat/.sending` shared, whoever makes it. The daemon takes it alone to update its code and exit
+  (`hold_sends`): with a send in flight it waits, and while it holds it a message stays queued.
 """
 import fcntl
 import os
@@ -48,6 +51,36 @@ def outboxes(state):
     """`[(repository, name)]` that have an outbox under `state`."""
     base = (Path(state) if state is not None else state_root()) / "chat"
     return sorted((str(file.parent.relative_to(base)), file.stem) for file in base.rglob("*.jsonl"))
+
+
+def gate(state):
+    """The file every send holds shared."""
+    path = (Path(state) if state is not None else state_root()) / "chat" / ".sending"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.open("w")
+
+
+@contextmanager
+def sending(state):
+    """Whether a message may be sent now; if so, it is counted as in flight until the block ends."""
+    with gate(state) as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def hold_sends(state):
+    """Stop sends, in every process of this state: the open file that does so until it is closed, or None while one is in flight."""
+    handle = gate(state)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    return handle
 
 
 def fold(entries):
@@ -178,20 +211,23 @@ def flush(engine, ref):
             if not todo or running(engine, ref):
                 return settled
             message = todo[0]
-            record(engine, ref, box, {"id": message["id"], "state": SENDING})
-            try:
-                model, session, folder = inbox.chat_target(engine, ref, message["entry"])
-            except inbox.NoSession:
-                record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": NO_SESSION})
-            except inbox.AnswerError as error:
-                record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": str(error)})
-            else:
-                isolate = isolation.required(engine.loaded, engine.repository)
-                reason = isolation.check(engine.loaded, folder if folder and Path(folder).is_dir() else None) if isolate else None
-                if reason:
-                    answer, error = None, f"isolation required for {engine.repository}: {reason}"
+            with sending(engine.state) as may:
+                if not may:
+                    return settled
+                record(engine, ref, box, {"id": message["id"], "state": SENDING})
+                try:
+                    model, session, folder = inbox.chat_target(engine, ref, message["entry"])
+                except inbox.NoSession:
+                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": NO_SESSION})
+                except inbox.AnswerError as error:
+                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": str(error)})
                 else:
-                    answer, error = run_command(engine, model, session, folder, message["text"], **({"isolate": True} if isolate else {}))
-                record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
-                       {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
+                    isolate = isolation.required(engine.loaded, engine.repository)
+                    reason = isolation.check(engine.loaded, folder if folder and Path(folder).is_dir() else None) if isolate else None
+                    if reason:
+                        answer, error = None, f"isolation required for {engine.repository}: {reason}"
+                    else:
+                        answer, error = run_command(engine, model, session, folder, message["text"], **({"isolate": True} if isolate else {}))
+                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
+                           {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))

@@ -438,7 +438,7 @@ def day_of(text, tz):
         raise ValueError(f"{text!r} is not a date (YYYY-MM-DD)") from None
 
 
-def weekly(loaded, state, facts, week=None, since=None, until=None, epics=None, tasks=None):
+def weekly(loaded, state, facts, week=None, since=None, until=None, epics=None, tasks=None, commit=""):
     """`(status, ReportJson)` of `[since, until)` (`YYYY-MM-DD`, local days; `until` exclusive) or of ISO week `week` (default: this one)
     from the journals under `state`, this machine's and every replica, each a stream of its own (`ref`, a replica's `ref~machine`); the PR of a merge that did not journal its URL, and a title, are the ones in `facts`
     (`{reference: store.Entry}`), never asked of the code host. `epics` and `tasks`: the store's snapshots and listed tasks."""
@@ -479,7 +479,7 @@ def weekly(loaded, state, facts, week=None, since=None, until=None, epics=None, 
         if end <= start:
             raise ValueError("`to` must be after `from`")
         return 200, report.period(by_ref, start, end, tz, pr_of, roles=list(loaded.names("roles")), loaded=loaded, titles=title_of,
-                                  epics=epics, tasks=tasks, readings=providers.readings(state), tags_of=tags_of)
+                                  epics=epics, tasks=tasks, readings=providers.readings(state), tags_of=tags_of, commit=commit)
     except ValueError as error:
         return 400, {"error": str(error)}
 
@@ -489,7 +489,8 @@ def get_report(server, query, headers, body):
     owner answers, what was done, what the limits took and where work got stuck, from the journals (default: this week)."""
     daemon = server.daemon
     return weekly(server.loaded, daemon.state, daemon.facts(), query.get("week"), query.get("from"), query.get("to"),
-                  daemon.epics_stored() if hasattr(daemon, "epics_stored") else {}, daemon.listed() if hasattr(daemon, "listed") else {})
+                  daemon.epics_stored() if hasattr(daemon, "epics_stored") else {}, daemon.listed() if hasattr(daemon, "listed") else {},
+                  getattr(daemon, "started_at", None) or "")
 
 
 class LocalRefused(OSError):

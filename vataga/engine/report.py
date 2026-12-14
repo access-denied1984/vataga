@@ -208,13 +208,14 @@ def limits_block(entries_by_ref, start, end, tz, loaded, readings, roles, titles
 
 
 def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *, loaded, titles=lambda ref: ref.partition("#")[2],
-           epics=None, tasks=None, readings=(), tags_of=lambda ref: (lambda node: frozenset())):
+           epics=None, tasks=None, readings=(), tags_of=lambda ref: (lambda node: frozenset()), commit=""):
     """The `ReportJson` of `[start, end)` (aware datetimes in `tz`). `tags_of` as in `week`. `epics` and `tasks`:
     the snapshots and the listed tasks of the store; `readings`: the lines of providers.jsonl. A key of `entries_by_ref` is
-    one journal (`stream`): rounds and questions stay within it, and its rows carry its `ref` and `machine`."""
+    one journal (`stream`): rounds and questions stay within it, and its rows carry its `ref` and `machine`. `commit`: the
+    commit of the code that runs ("" when it is in no git checkout)."""
     one_week = start.weekday() == 0 and (end - start) == timedelta(days=7) and start.time() == datetime.min.time()
     out = {"week": week_of(start) if one_week else None, "from": start.isoformat(), "to": end.isoformat(), "merged": [], "ended": [],
-           "rounds": {}, "owner_answers": 0, "orchestrator_answers": 0, "gave_up": []}
+           "rounds": {}, "owner_answers": 0, "orchestrator_answers": 0, "gave_up": [], "commit": commit}
     handles, entries_of = {}, {key: [e for e in entries if isinstance(e, dict)]
                                for key, entries in sorted(entries_by_ref.items(), key=lambda item: stream(item[0]))}
 
