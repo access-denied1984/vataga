@@ -112,3 +112,13 @@ def test_unanswering_daemon_falls_back_to_state_for_each(tmp_path, monkeypatch, 
     assert cli.run(["engine", "stop", "--all"]) == 0
     assert capsys.readouterr().out.splitlines() == ["stopped a/b#1", "stopped a/b#3"]
     assert "stopping" in last(tmp_path, 1) and "stopping" in last(tmp_path, 3)
+
+
+def test_stop_sent_to_another_machine_is_not_reported_as_stopped(tmp_path, monkeypatch, capsys):
+    engine = world(tmp_path, {3: RUNNING})
+    use(monkeypatch, engine, True)
+    monkeypatch.setattr(api, "ask_local", lambda loaded, path, body: {"command": "c1", "state": "sent"})
+    assert cli.run(["engine", "stop", "a/b#3"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["stop of a/b#3 sent: its machine has not answered yet"]
+    assert cli.run(["engine", "restart", "a/b#3"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["restart of a/b#3 sent: its machine has not answered yet"]
