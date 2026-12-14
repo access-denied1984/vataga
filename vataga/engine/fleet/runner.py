@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import providers as provider_checks, refs, settings
+from .. import model_use, providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
 from . import begun as begun_, clock, keys, ledger, replica, store
@@ -421,8 +421,7 @@ class Runner:
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
                  "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun,
                  "begun_offsets": self.begun_offsets(daemon),
-                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)},
-                 "running": {}}
+                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)}}
         with self.lock:
             self.snapshot = found
             self.snapshot["term"] = list(self.term) if self.term else None
@@ -480,10 +479,11 @@ class Runner:
         loaded = self.loaded
         token = self.token()
         readings = self.unsent_readings()
+        running = model_use.running_of(self.state, loaded.names("providers"))     # counted here: once a poll, off the daemon's thread
         with self.lock:
             sent = list(self.results)
             body = {**self.snapshot, "machine": self.name, "sent_at": datetime.now(timezone.utc).isoformat(),
-                    "commits_ahead": {}, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
+                    "commits_ahead": {}, "running": running, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
                     "wait": False}
         with self.state_lock:
             self.poll_seq += 1

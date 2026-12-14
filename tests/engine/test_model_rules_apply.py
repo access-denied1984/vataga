@@ -1,4 +1,5 @@
 """Evaluating model rules: the four actions, roles, order, what a rule never opens, and that no matching rule is today."""
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -7,6 +8,7 @@ from vataga import shipped
 from vataga.accounts import endpoint
 from vataga.accounts.usage import Credits, Window, Windows
 from vataga.engine import choice_facts, model_rules, providers, settings
+from vataga.engine.journal import Journal
 from vataga.engine.model_rules import Rule
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -292,3 +294,17 @@ def test_order_and_share_never_open_a_closed_model(tmp_path, case):
     verdicts = {v.model: v for v in providers.status("worker", loaded, NOW, reading, state=state)}
     assert not verdicts[closed].open and reason in verdicts[closed].reason
     assert providers.choose("worker", loaded, NOW, reading, state=state).model == "claude:sonnet"
+
+
+@pytest.mark.parametrize("machine, count", [
+    ("", 1),                                                                     # one machine: its journals only
+    ('[machine]\nname = "beta"\n[hub]\nurl = "http://127.0.0.1:1"\n', 3),      # a fleet: the other machines' runs too
+])
+def test_the_running_fact_counts_the_fleet_only_when_one_is_configured(tmp_path, machine, count):
+    loaded = load(tmp_path, machine)
+    state = tmp_path / "state"
+    Journal("owner/app", "1", state).append({"started": "worker", "runs": "agent", "model": "claude:opus"})
+    (state / "fleet").mkdir()
+    (state / "fleet" / "ledger.json").write_text(json.dumps({"running": {"claude": {"alpha": 2, "beta": 1}}}))
+    env = choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, at(12)), "worker", at(12), state)
+    assert env.call("running", ("claude",)) == count

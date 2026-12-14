@@ -42,6 +42,14 @@ def _used(recorded, provider, window):
     return found[WINDOWS.index(window)].used_pct
 
 
+def _running(recorded, provider, root=None):
+    if root is None:
+        return 0
+    if recorded.loaded.value("hub.url") or recorded.loaded.value("hub.port"):
+        return model_use.running_fleet(root, provider, recorded.loaded)
+    return model_use.running(root, provider)
+
+
 def _on_credits(recorded, provider):
     found = recorded.windows(provider)
     credits = getattr(found, "credits", None)
@@ -88,8 +96,7 @@ CHOICE_FACTS = dict([
           lambda recorded, provider: recorded.loaded.value(f"providers.{provider}.credits") == "allow"),
     _fact("started", "int", ("provider", "int"), lambda recorded, provider, hours, root=None: model_use.started(root, provider, hours, recorded.now_)
           if root is not None else 0, Cost(rate="per_decision"), rooted=True),
-    _fact("running", "int", ("provider",), lambda recorded, provider, root=None: model_use.running(root, provider) if root is not None else 0,
-          Cost(rate="per_decision"), rooted=True),
+    _fact("running", "int", ("provider",), _running, Cost(rate="per_decision"), rooted=True),
 ])
 
 

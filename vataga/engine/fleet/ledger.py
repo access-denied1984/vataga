@@ -3,6 +3,9 @@
 The hub keeps what its runners send in `<state>/fleet/readings.jsonl`, a line of `providers.jsonl` plus the `machine`
 that sent it; its own readings stay in its `providers.jsonl`. A runner keeps the hub's last answer in
 `<state>/fleet/ledger.json`.
+
+Runs in flight: each poll reports them per provider, the hub keeps them per account in the machine's row and answers
+`{account: {machine: count}}`, its own counted from its journals.
 """
 import json
 import os
@@ -10,7 +13,7 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .. import providers
+from .. import providers, settings
 from . import store
 
 READINGS = "readings.jsonl"       # under <state>/fleet/, on the hub
@@ -56,6 +59,51 @@ def held(state):
         return []
     latest = found.get("latest") if isinstance(found, dict) else None
     return [line for line in latest.values() if _valid(line)] if isinstance(latest, dict) else []
+
+
+def _count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def reported(running, capabilities) -> dict[str, int]:
+    """`{account: count}` of a poll's `running: {provider: count}`; the account is the one the machine's capabilities name."""
+    named = capabilities.get("providers") if isinstance(capabilities, dict) else None
+    named = named if isinstance(named, dict) else {}
+    found = {}
+    for provider, count in running.items() if isinstance(running, dict) else ():
+        if _count(count):
+            row = named.get(provider)
+            account = row.get("account") if isinstance(row, dict) else None
+            account = account if isinstance(account, str) and account else provider
+            found[account] = found.get(account, 0) + count
+    return found
+
+
+def running(state, loaded) -> dict[str, dict[str, int]]:
+    """On the hub, `{account: {machine: count}}`: its own journals now and each joined machine's last report."""
+    from .. import model_use       # model_use imports this module
+    counts = {settings.machine_name(loaded): model_use.running_by_account(state, loaded)}
+    counts |= {name: machine.running for name, machine in store.machines(state).items() if not machine.hub}
+    found = {}
+    for name, accounts in counts.items():
+        for account, count in accounts.items():
+            found.setdefault(account, {})[name] = count
+    return found
+
+
+def running_elsewhere(state, loaded, account) -> int:
+    """Runs on `account` of every machine but this one: a runner reads the hub's last ledger, the hub its machines' rows."""
+    if loaded.value("hub.url"):
+        try:
+            found = store.read(store.folder(state), LEDGER, {})
+        except ValueError:
+            return 0
+        found = found.get("running") if isinstance(found, dict) else None
+    else:
+        found = running(state, loaded)
+    counts = found.get(account) if isinstance(found, dict) else None
+    own = settings.machine_name(loaded)
+    return sum(count for name, count in counts.items() if name != own and _count(count)) if isinstance(counts, dict) else 0
 
 
 def ingest(state, machine: str, lines: list, keep_days: int) -> str | None:
