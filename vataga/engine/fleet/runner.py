@@ -317,29 +317,60 @@ class Runner:
         self.drained, self.fresh, self.stopping = threading.Event(), threading.Event(), threading.Event()
         self.thread = None
         self.log = print
+        self.daemon = None
+        self.heard = False                  # whether a poll since the start has finished: answered, refused or failed
 
     # the port
 
-    def discovers(self, repository): return False
+    def discovers(self, repository):
+        """Cut off, the runner takes new tasks by `hub.fallback`: `own` of the repositories only it may run, `all` of every
+        one, `none` of none."""
+        daemon = self.daemon
+        if daemon is None or not self.cut_off(daemon.loaded):
+            return False
+        mode = daemon.loaded.value("hub.fallback")
+        if mode != "own":
+            return mode == "all"
+        loaded = self.layer_of(repository)
+        return loaded is not None and list(loaded.value(f"repositories.{repository}.machines") or []) == [self.name]
+
     def notifies(self): return False
     def here(self, reference): return True
     def root_of(self, reference): return None
     def send(self, daemon, reference, placement): raise AssertionError("a runner does not send tasks")
 
     def place(self, daemon, reference, begun, local_slots):
-        if reference not in self.leases:
-            return Hold("no lease")
+        self.daemon = daemon
         if reference in self.releasing:
             return Hold("released")
+        repository = reference.rpartition("#")[0]
+        # Before the first poll ends nothing is taken on the fallback: the answer may bring a lease or a release.
+        if reference not in self.leases:
+            if self.heard and self.discovers(repository) and not self.released(daemon, reference):
+                return Here()
+            return Hold("no lease")
         if self.cut_off(daemon.loaded):
-            repository = reference.rpartition("#")[0]
-            try:
-                loaded = daemon.load(repository, daemon.machine_file)
-            except Exception:
-                return Hold("hub unreachable")
-            if self.shared(loaded, repository):
+            loaded = self.layer_of(repository)
+            if loaded is None or self.shared(loaded, repository) \
+                    and not (self.heard and daemon.loaded.value("hub.fallback") == "all"):
                 return Hold("hub unreachable")
         return Here()
+
+    def layer_of(self, repository):
+        """The settings of a repository with the fleet keys last received; None when they cannot be read."""
+        try:
+            return self.daemon.load(repository, self.daemon.machine_file)
+        except Exception:
+            return None
+
+    def released(self, daemon, reference):
+        """Whether the hub took the task away and has not started it here again: the journal ends with the release."""
+        known = daemon.known.get(reference)
+        engine = daemon.engine(known.repository) if known is not None else None
+        if engine is None:
+            return False
+        entries = Journal(known.repository, known.ref.name(), engine.state).read()
+        return bool(entries) and entries[-1].get("action") == "released"
 
     # the clock rule (C9)
 
@@ -398,7 +429,7 @@ class Runner:
     # the daemon's side
 
     def start(self, daemon):
-        self.log = daemon.log
+        self.daemon, self.log = daemon, daemon.log
         self.loaded = daemon.loaded
         for reference in sorted(self.leases):       # a restart: the tasks leased before it come back without a second `start`
             try:
@@ -415,15 +446,16 @@ class Runner:
         self.fresh.set()
 
     def tick(self, daemon):
-        self.loaded, self.log = daemon.loaded, daemon.log
+        self.daemon, self.loaded, self.log = daemon, daemon.loaded, daemon.log
         while True:
             try:
                 kind, answer = self.answers.get_nowait()
             except queue.Empty:
                 break
+            self.heard = True
             if kind == "revoked":
                 self.revoke(daemon)
-            else:
+            elif kind == "answer":
                 if isinstance(answer, tuple):
                     answer, began = answer
                     self.apply(daemon, answer)
@@ -558,6 +590,8 @@ class Runner:
                 return
             except Exception as error:
                 self.log(f"fleet: the hub's answer failed: {self.clean(error)}")
+                self.answers.put(("failed", None))
+                daemon.kick.set()
                 self.stopping.wait(self.loaded.value("hub.retry_wait"))
                 continue
             self.answers.put(("answer", answer))

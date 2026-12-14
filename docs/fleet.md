@@ -36,6 +36,22 @@ run are not covered.
   text), or `vataga engine answer <repository>#0 recheck [text]`. With several notices open, the notice's id takes the place
   of `<repository>#0` (`vataga engine inbox` prints it).
 
+## When the hub is gone
+
+A runner is cut off when no poll succeeded for `hub.lease_ttl`, or the hub refused it. It then goes on by `hub.fallback`, a setting of its own machine:
+
+| `hub.fallback` | New tasks | Tasks leased to it |
+|---|---|---|
+| `own` (shipped) | of the repositories whose `machines` is exactly this runner | go on in those repositories; in a shared one the running step ends and the next waits |
+| `all` | of every repository it serves; a task may then run twice when the hub is alive behind a broken network | all go on |
+| `none` | none | as with `own` |
+
+The repositories' `machines` are read from the fleet keys last received, so the mode holds across a restart. Nothing is taken on the fallback before the first poll since the start has finished: its answer may bring a lease or a release. `repositories.<r>.on` and a workflow's `machines` do not narrow what a cut-off runner takes.
+
+Writes pass the gate as always: a repository whose writer is this machine writes (see "One writer per repository"), another one waits with `writer unreachable`.
+
+On reconnect the poll reports what the runner has begun (`begun_offsets`). A `release` from the hub is applied before any further step of that task, and a released task is not taken on the fallback again.
+
 ## Answers to a question on another machine
 
 An answer to a question another machine holds (its id ends in `~<machine>`, or its task is leased to that machine) is sent to that machine, which records it in its own journal. The hub never writes to the replica. An online machine's own result is the answer. For an offline machine the answer is queued: `202 {"queued": true, "command": id}` (a bot tap says `queued`), it is delivered at the machine's next poll, and `GET /api/commands/{id}` tells what became of it. A second answer to the same question is refused by the machine as `already answered`. Revoking a machine drops its queued answers.
@@ -57,6 +73,8 @@ One machine admits every protected outside write of a repository, on its own wri
 A runner asks the hub before each write (`POST /api/hub/write`) and reports how it ended (`POST /api/hub/write-outcome`), each waiting `hub.request_timeout`. The hub admits only an operation of the lease the runner holds now (else `refused`, `superseded`). When the hub cannot be reached or its answer cannot be read, the write is held and nothing is sent.
 
 When another machine than the hub is the writer, the hub asks it by the commands `admit`, `settle` and `fence`, both for its own writes and for a runner's, and the writer's ledger admits them. Each is waited for up to `hub.relay_wait`; with no result the write is held (`writer <m> has not answered`; a runner gets `pending`). An unanswered `admit` is withdrawn, so a writer that has not taken it never grants it; a grant the writer reports afterwards is settled `failed`, as nothing was sent; `settle` and `fence` stay queued until the writer takes them. A runner polls about every `hub.poll_wait`, so set `hub.relay_wait` above it, and `hub.request_timeout` above `hub.relay_wait`.
+
+A runner that is the writer of a repository, as the hub last said, does not wait for a hub it cannot reach: its own ledger admits and settles. A hub that answers, even with an error, is reached.
 
 ### Changing the writer
 
