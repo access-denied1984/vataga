@@ -3,6 +3,7 @@ from typing import Iterable
 
 
 ROLE = "role"      # the `source` of a result of a role that is not the answering one
+RENAMED = "role_renamed"      # the key of a migration's mapping entry: `{old role name: new}`
 
 
 def source_of(role: str, answering: str | None = None) -> str:
@@ -22,12 +23,21 @@ def answered_by_role(entry: dict) -> bool:
     return entry.get("result") == "answer" and entry.get("source") != ROLE and is_role_source(entry)
 
 
-def role_of(entry: dict, roles: Iterable[str]) -> str | None:
-    """The role of a journal entry: its `role` key; else, for a legacy entry whose `step` or `started` is a role name, that name; else None."""
+def renames(entries: Iterable[dict]) -> dict:
+    """`{old role name: new}` of the mapping entries of a journal (`migrations.py`): how its earlier entries are read."""
+    return {old: new for entry in entries if isinstance(entry.get(RENAMED), dict) for old, new in entry[RENAMED].items()}
+
+
+def role_of(entry: dict, roles: Iterable[str], renamed: dict | None = None) -> str | None:
+    """The role of a journal entry: its `role` key; else, for a legacy entry whose `step` or `started` is a role name, that name; else None.
+    `renamed` is the journal's mapping (`renames`): an old name is read as the new one."""
+    renamed = renamed or {}
     if isinstance(entry.get("role"), str) and entry["role"]:
-        return entry["role"]
+        return renamed.get(entry["role"], entry["role"])
     roles = set(roles)
-    return next((name for name in (entry.get("step"), entry.get("started")) if isinstance(name, str) and name in roles), None)
+    roles |= {old for old, new in renamed.items() if new in roles}
+    found = next((name for name in (entry.get("step"), entry.get("started")) if isinstance(name, str) and name in roles), None)
+    return renamed.get(found, found)
 
 
 def token_of(entry: dict) -> str:

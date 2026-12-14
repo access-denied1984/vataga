@@ -353,9 +353,9 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 - `confirm` (shipped `owner`): `owner` means the owner confirms the cards a role proposes before they are filed; `none` means they are filed
   without asking. Any other value stops the load, naming the key. A scheme reads it as `setting('cards.confirm')`.
 
-### The role `architect` in the scheme `task`
+### The role `splitter` in the scheme `task`
 
-A worker's `split` is a proposal. The node `architect` (role `architect`, shipped `roles.architect`: instruction `roles/architect.md`, verdicts
+A worker's `split` is a proposal. The node `splitter` (role `splitter`, shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts
 `split`, `refuse` and the check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) decides it:
 
 - `split` carries `data.tasks`, at least two parts `{title, body, result, needs}` (`needs`: 0-based indices of the parts it waits for, no self, no cycle).
@@ -363,8 +363,8 @@ A worker's `split` is a proposal. The node `architect` (role `architect`, shippe
   at once. Each part's body starts with the line `Result: <result>`. While the split is pending (and until the owner says `no`) the interrupts `setup`,
   `retarget`, `redo` and the conflict ones start nothing on the task.
 - `refuse` carries `data.reason` and returns to the worker, which names the reason in the PR `summary`.
-- An answer that does not keep to the shape (the check `cards`, `vataga/engine/cards_check`) is `invalid result`: the architect runs again; over
-  `roles.architect.rounds` the owner is asked (`architect: round limit`).
+- An answer that does not keep to the shape (the check `cards`, `vataga/engine/cards_check`) is `invalid result`: the splitter runs again; over
+  `roles.splitter.rounds` the owner is asked (`splitter: round limit`).
 
 ## The workflow `remainder`: leftover work becomes a card
 
@@ -374,11 +374,23 @@ journal `remainder-<marker>` (the marker is the sha256 of the task and the text,
 it is entered. With no enabled workflow that `works_on = "remainder"` the task's journal holds one note, `a remainder of <role> was not entered: <reason>`,
 and nothing else changes. `[workflows.remainder]` is shipped but not in `repository_defaults.workflows`: list `remainder` to enable it.
 
-- `architect` reads the remainder (and `open_cards`, which also lists the remainders still waiting in the same epic) and answers `remainder` with the cards in
+- `splitter` reads the remainder (and `open_cards`, which also lists the remainders still waiting in the same epic) and answers `remainder` with the cards in
   `data.tasks` (no `needs`), or `refuse` with a `reason`.
 - With `cards.confirm = "owner"` the owner sees the cards (`owner yes on cards`; `no` ends the remainder `refused`); with `none` they are made at once.
 - `add tasks` (`parent = "epic"`, `blocked_by = "source"`) makes each card in the epic of the source task, blocked by it; a source with no epic, or a closed one,
-  gives a standalone card. `roles.architect.verdicts` and `passes` hold `remainder`.
+  gives a standalone card. `roles.splitter.verdicts` and `passes` hold `remainder`.
+
+### The former role `architect`
+
+The role `splitter` was named `architect`. A `roles.architect` table in any layer stops the load with the message `roles.architect moved to
+roles.splitter`. The daemon migrates the open journals before it steps their tasks (`vataga/engine/migrations.py`): a round pinned
+with the old name gets, appended, the mapping entry `{"role_renamed": {"architect": "splitter"}, "source": "engine"}` and a new pin of its
+own scheme with the role renamed (node ids, such as `architect` and `architect: round limit`, stay). Journal 0 marks each migration done, once every
+journal is migrated. A journal that is busy or cannot be read is logged with its reference and does not stop the others: its task is not
+stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
+holds every task of the repository.
+
+The shipped `[agents.claude].command` names the session after its role (`--name {role}`); the `codex` and `hermes` commands have no such flag.
 
 ## `findings`: how the findings of a repository are found and decided
 

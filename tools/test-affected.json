@@ -19,6 +19,7 @@
           "6",
           "--dist",
           "loadfile",
+          "tests/engine/test_agents.py",
           "tests/engine/test_answers.py",
           "tests/engine/test_api_schema.py",
           "tests/engine/test_api_server.py",
@@ -57,6 +58,7 @@
           "tests/engine/test_scheme_check_semantic.py",
           "tests/engine/test_scheme_roles.py",
           "tests/engine/test_scheme_run.py",
+          "tests/engine/test_scheme_task.py",
           "tests/engine/test_settings.py",
           "tests/engine/test_settings_api.py",
           "tests/engine/test_settings_view.py",
@@ -66,6 +68,7 @@
           "{files}"
         ],
         "except": [
+          "tests/engine/test_agents.py",
           "tests/engine/test_answers.py",
           "tests/engine/test_api_schema.py",
           "tests/engine/test_api_server.py",
@@ -104,6 +107,7 @@
           "tests/engine/test_scheme_check_semantic.py",
           "tests/engine/test_scheme_roles.py",
           "tests/engine/test_scheme_run.py",
+          "tests/engine/test_scheme_task.py",
           "tests/engine/test_settings.py",
           "tests/engine/test_settings_api.py",
           "tests/engine/test_settings_view.py",

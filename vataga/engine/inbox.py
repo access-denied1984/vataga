@@ -228,7 +228,7 @@ def _role_ask(loaded, entries, asked):
         return None
     start = last_ended(entries) + 1
     entry = next((e for e in reversed(entries[start:at]) if e.get("step") == step), None)
-    if entry is None or not entries_module.is_role_source(entry) or entry.get("result") in (FAILED, *loaded.value(f"roles.{entries_module.role_of(entry, loaded.names('roles'))}.passes", [])):
+    if entry is None or not entries_module.is_role_source(entry) or entry.get("result") in (FAILED, *loaded.value(f"roles.{entries_module.role_of(entry, loaded.names('roles'), entries_module.renames(entries))}.passes", [])):
         return None
     return entry
 
@@ -422,7 +422,8 @@ def last_output(engine, entries):
     does not: the reviewer after it must not hide what is about to be posted), then the latest result of each code host step of the round
     (whether the checks ran, what was posted)."""
     roles = engine.loaded.names("roles")
-    outputs = [e for e in entries[last_ended(entries) + 1:] if "step" in e and entries_module.role_of(e, roles) in roles]
+    renamed = entries_module.renames(entries)
+    outputs = [e for e in entries[last_ended(entries) + 1:] if "step" in e and entries_module.role_of(e, roles, renamed) in roles]
     chosen = next((e for e in reversed(outputs) if "replies" in (e.get("data") or {})), outputs[-1] if outputs else None)
     lines = []
     if chosen:
@@ -876,9 +877,9 @@ class NoSession(AnswerError):
     """No role of the task has recorded an agent session (yet)."""
 
 
-def holds_session(entry, roles):
+def holds_session(entry, roles, renamed):
     """Whether the journal entry is a role's result that recorded an agent session."""
-    return entries_module.role_of(entry, roles) in roles and bool(entry.get("session"))
+    return entries_module.role_of(entry, roles, renamed) in roles and bool(entry.get("session"))
 
 
 def begun_of(entries, index):
@@ -890,12 +891,12 @@ def chat_target(engine, ref, entry: int | None = None):
     """`(model, session, folder)` of reference `ref`: the session of the role result at journal index `entry` (None: the last
     one), the model that role ran with and where it ran (`folder` None when unknown)."""
     entries = journal_of(engine, ref).read()
-    roles = engine.loaded.names("roles")
+    roles, renamed = engine.loaded.names("roles"), entries_module.renames(entries)
     if entry is None:
-        index = next((i for i in range(len(entries) - 1, -1, -1) if holds_session(entries[i], roles)), None)
+        index = next((i for i in range(len(entries) - 1, -1, -1) if holds_session(entries[i], roles, renamed)), None)
         if index is None:
             raise NoSession(f"no agent session is recorded for {ref.text()}")
-    elif 0 <= entry < len(entries) and holds_session(entries[entry], roles):
+    elif 0 <= entry < len(entries) and holds_session(entries[entry], roles, renamed):
         index = entry
     else:
         raise AnswerError(f"no agent session is recorded at entry {entry}")
@@ -909,12 +910,12 @@ def chat_target(engine, ref, entry: int | None = None):
 def sessions(engine, entries):
     """`[(index, role, session, open)]` of the role sessions in `entries` that can be opened (their model is recorded); `open`
     is the adapter's `chat` command as one shell line, without the adapter's environment."""
-    roles = engine.loaded.names("roles")
+    roles, renamed = engine.loaded.names("roles"), entries_module.renames(entries)
     found = []
     for index, entry in enumerate(entries):
-        if holds_session(entry, roles) and (model := begun_of(entries, index).get("model")):
+        if holds_session(entry, roles, renamed) and (model := begun_of(entries, index).get("model")):
             command = shlex.join(agents.chat_argv(engine.loaded, model, entry["session"]))
-            found.append((index, entries_module.role_of(entry, roles), entry["session"], command))
+            found.append((index, entries_module.role_of(entry, roles, renamed), entry["session"], command))
     return found
 
 
