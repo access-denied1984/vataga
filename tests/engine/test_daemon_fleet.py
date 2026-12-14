@@ -427,3 +427,9 @@ def test_rows_write_no_replica_file(machine, monkeypatch):
     daemon.task_rows(found.loaded, found.engines(), machine.state, facts)
     assert {str(p): p.stat().st_mtime_ns for p in (machine.state / 'fleet' / 'replica').rglob('*')} == before
     assert not local.exists() and path.exists()
+
+
+def test_a_daemon_with_a_hub_port_uses_the_hub(machine):
+    from vataga.engine.fleet.hub import Hub
+    machine.set('[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n')
+    assert isinstance(machine.daemon().fleet, Hub)
