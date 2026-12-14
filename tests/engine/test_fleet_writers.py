@@ -1,0 +1,409 @@
+"""One writer per repository (T1, C12): `vataga/engine/fleet/writers.py`, `remote_writer.py`, the hub's write routes."""
+import hashlib
+import json
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+import pytest
+
+from vataga import shipped
+from vataga.engine import api, run, settings, trackers
+from vataga.engine import agents as agents_
+from vataga.engine.adapters import git as git_
+from vataga.engine.fleet import channel, remote_writer, routes, runner as runner_, store, writers
+from vataga.engine.writes import context, gate, ledger, scopes
+
+APP = "owner/app"
+REF = "owner/app#1"
+TOKEN = "tok-beta"
+LEASE_TERM = (1, "alpha")
+
+
+@pytest.fixture(autouse=True)
+def clean(monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    monkeypatch.setattr(channel, "SEEN", {})
+    yield
+    context.set_generation_source(None)
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def load(folder, text):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "engine.toml").write_text(text)
+    return settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
+
+
+def repository(extra="", name=APP):
+    return f'[repositories."{name}"]\nengine = "new"\ntracker = "github:owner/app"\n{extra}'
+
+
+def hub_text(folder, extra="", port=0):
+    return (f'[machine]\nname = "alpha"\n[api]\ntoken_file = "{folder / "api.token"}"\n[hub]\nport = {port}\npoll_wait = 1\n'
+            + repository(extra))
+
+
+def runner_text(folder, url):
+    return (f'[machine]\nname = "beta"\n[hub]\nurl = "{url}"\ntoken_file = "{folder / "hub-token"}"\nrequest_timeout = 2\n'
+            + f'[repositories."{APP}"]\nengine = "new"\n')       # the rest of a repository is the hub's: `fleet.toml`
+
+
+def load_runner(folder, url):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "fleet.toml").write_text(f'repositories."{APP}".tracker = "github:owner/app"\n')
+    return load(folder, runner_text(folder, url))
+
+
+class World:
+    """A hub with its real runner listener, and the settings and state of the runner `beta`."""
+
+    def __init__(self, root, extra=f'writer = "alpha"\n'):
+        self.hub_folder, self.folder = root / "hub", root / "runner"
+        self.state, self.runner_state = root / "hub-state", root / "runner-state"
+        port = free_port()
+        self.hub_loaded = load(self.hub_folder, hub_text(self.hub_folder, extra, port))
+        self.server = api.Server(SimpleNamespace(state=self.state), self.hub_loaded, ports=(0, 0))
+        self.server.start()
+        store.save_machine(self.state, store.Machine("beta", hashlib.sha256(TOKEN.encode()).hexdigest(), store.now_text(), None))
+        self.url = f"http://127.0.0.1:{port}"
+        self.loaded = load_runner(self.folder, self.url)
+        (self.folder / "hub-token").write_text(TOKEN + "\n")
+        self.logs = []
+
+    def lease(self, reference=REF, machine="beta"):
+        lease = store.grant(self.state, reference, machine, LEASE_TERM)
+        return store.generation(lease)
+
+    def writer(self, loaded=None):
+        link = remote_writer.Link(loaded or self.loaded, self.runner_state, log=self.logs.append)
+        return remote_writer.HubWriter(link)
+
+
+@pytest.fixture
+def world(tmp_path):
+    found = World(tmp_path)
+    yield found
+    found.server.stop()
+
+
+def op(generation, id="1" * 32, repository=APP, scopes_=("issue:1",), digest="d" * 64):
+    return scopes.Op(id, repository, "tracker", "comment", scopes_, tuple(generation), digest, {"number": 1, "marker": "m"})
+
+
+# who the writer is
+
+@pytest.mark.parametrize("extra, expected", [
+    ('writer = "gamma"\nmachines = ["beta"]\n', "gamma"),       # the setting
+    ('machines = ["beta"]\n', "beta"),                          # the only allowed machine
+    ('machines = ["beta", "gamma"]\n', "alpha"),                # several: the hub
+    ('machines = []\n', "alpha"),                               # none
+    ("", "alpha"),                                              # unset: the hub machine only
+])
+def test_the_writer_is_resolved_by_the_rule(tmp_path, extra, expected):
+    loaded = load(tmp_path, hub_text(tmp_path, extra))
+    assert writers.table(tmp_path) == {}
+    assert writers.writer_of(tmp_path, loaded, APP, "alpha") == expected
+    assert writers.table(tmp_path) == {APP: expected}
+    assert json.loads((tmp_path / "fleet" / "writers.json").read_text()) == {APP: expected}
+
+
+def test_a_changed_setting_does_not_move_the_writer(tmp_path):
+    first = load(tmp_path, hub_text(tmp_path, 'writer = "beta"\n'))
+    assert writers.writer_of(tmp_path, first, APP, "alpha") == "beta"
+    second = load(tmp_path, hub_text(tmp_path, 'writer = "gamma"\n'))
+    assert writers.writer_of(tmp_path, second, APP, "alpha") == "beta"
+    assert writers.writer_of(tmp_path, second, APP, "delta") == "beta"
+
+
+def test_an_unreadable_file_of_writers_is_not_resolved_anew(tmp_path):
+    (tmp_path / "fleet").mkdir()
+    (tmp_path / "fleet" / "writers.json").write_text("{")
+    with pytest.raises(ValueError):
+        writers.writer_of(tmp_path, load(tmp_path, hub_text(tmp_path)), APP, "alpha")
+
+
+@pytest.mark.parametrize("value", ['""', '"Not A Name"', "1"])
+def test_the_setting_is_a_machine_name(tmp_path, value):
+    with pytest.raises(settings.SettingsError):
+        load(tmp_path, hub_text(tmp_path, f"writer = {value}\n"))
+
+
+def test_the_setting_is_unset_as_shipped(tmp_path):
+    assert load(tmp_path, hub_text(tmp_path)).value(f"repositories.{APP}.writer") is None
+
+
+# the transport
+
+def test_a_runner_op_is_granted_by_the_hubs_ledger(world):
+    generation = world.lease()
+    writer = world.writer()
+    assert writer.admit(op(generation), REF) == ledger.Granted("1" * 32)
+    assert [found.op.id for found in ledger.open_ops(world.state, APP)] == ["1" * 32]
+    assert ledger.open_ops(world.runner_state, APP) == []
+    writer.settle(APP, "1" * 32, "done", {"number": 7})
+    assert ledger.open_ops(world.state, APP) == []
+    assert writer.admit(op(generation), REF) == ledger.Done("1" * 32, {"number": 7})
+
+
+def test_held_and_refused_answers_of_the_ledger_reach_the_runner(world):
+    generation = world.lease()
+    writer = world.writer()
+    writer.admit(op(generation), REF)
+    held = writer.admit(op(generation, id="2" * 32), REF)
+    assert isinstance(held, ledger.Held) and held.blocking == ("1" * 32,)
+    refused = writer.admit(op(generation, digest="e" * 64), REF)
+    assert refused == ledger.Refused("operation id reused with other content")
+
+
+def test_a_superseded_generation_is_refused(world):
+    old = world.lease()
+    store.drop_lease(world.state, REF)
+    new = world.lease()
+    assert new != old
+    writer = world.writer()
+    assert writer.admit(op(old), REF) == ledger.Refused("superseded")
+    assert ledger.open_ops(world.state, APP) == []
+    assert writer.admit(op(new), REF) == ledger.Granted("1" * 32)
+
+
+@pytest.mark.parametrize("case", ["no lease", "another machine", "another repository", "taskless with a generation"])
+def test_an_op_the_caller_has_no_lease_for_is_refused(world, case):
+    reference, generation, given = REF, (1, "alpha", 1), {}
+    if case == "another machine":
+        generation = world.lease(machine="gamma")
+    if case == "another repository":
+        generation = world.lease()
+        given = {"repository": "owner/other"}
+        world.server.loaded.names = lambda table: [APP, "owner/other"]      # the hub serves both
+    if case == "taskless with a generation":
+        reference = None
+    assert world.writer().admit(op(generation, **given), reference) == ledger.Refused("superseded")
+    assert ledger.open_ops(world.state, given.get("repository", APP)) == []
+
+
+def test_a_taskless_op_is_admitted(world):
+    assert world.writer().admit(op(context.NO_GENERATION), None) == ledger.Granted("1" * 32)
+
+
+def test_a_repository_the_hub_does_not_know_is_refused(world):
+    answer = world.writer().admit(op(context.NO_GENERATION, repository="owner/unknown"), None)
+    assert answer == ledger.Refused("unknown repository")
+    assert writers.table(world.state) == {}
+
+
+def test_another_writer_is_pending_and_nothing_is_admitted(tmp_path):
+    world = World(tmp_path, extra='writer = "beta"\n')
+    try:
+        answer = world.writer().admit(op(world.lease()), REF)
+        assert isinstance(answer, ledger.Held) and answer.blocking == ()
+        assert ledger.open_ops(world.state, APP) == []
+    finally:
+        world.server.stop()
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"op": None, "reference": None}, {"op": {"id": "x"}, "reference": None},
+    {"op": {**vars(op((0, "", 0))), "generation": ["0", "", 0]}, "reference": None},
+    {"op": {**vars(op((0, "", 0))), "scopes": "repo"}, "reference": None},
+    {"op": vars(op((0, "", 0))), "reference": 5},
+])
+def test_a_malformed_write_is_a_bad_request(world, body):
+    headers = {"authorization": f"Machine {TOKEN}"}
+    status, _, _ = api.route("hub", "POST", "/api/hub/write", {}, headers, json.dumps(body).encode())
+    assert status == 400
+    assert ledger.open_ops(world.state, APP) == []
+
+
+def test_a_malformed_outcome_is_a_bad_request(world):
+    headers = {"authorization": f"Machine {TOKEN}"}
+    body = {"repository": APP, "id": "1" * 32, "outcome": "maybe", "result": None}
+    status, _, _ = api.route("hub", "POST", "/api/hub/write-outcome", {}, headers, json.dumps(body).encode())
+    assert status == 400
+
+
+@pytest.mark.parametrize("path", ["/api/hub/write", "/api/hub/write-outcome"])
+def test_the_write_routes_need_a_machine_token(world, path):
+    assert api.route("hub", "POST", path, {}, {}, b"{}")[0] == 401
+    assert api.route("local", "POST", path, {}, {}, b"{}")[0] == 404
+
+
+# the hub does not answer
+
+def assert_unreachable(answer):
+    assert isinstance(answer, ledger.Held) and answer.blocking == ()
+    assert answer.reason.startswith("writer unreachable: ")
+    assert TOKEN not in answer.reason
+
+
+def test_an_unreachable_hub_holds_with_the_reason(world):
+    world.server.stop()
+    writer = world.writer()
+    answer = writer.admit(op((1, "alpha", 1)), REF)
+    assert_unreachable(answer)
+    assert "refused" in answer.reason.lower()
+    writer.settle(APP, "1" * 32, "done", {"secret": "value"})      # the write was made: nothing is raised
+    assert world.logs and "value" not in world.logs[-1]
+
+
+def test_a_refused_token_holds(world):
+    (world.folder / "hub-token").write_text("tok-other\n")
+    answer = world.writer().admit(op((1, "alpha", 1)), REF)
+    assert_unreachable(answer)
+    assert "401" in answer.reason
+
+
+def test_a_missing_token_holds(world):
+    (world.folder / "hub-token").unlink()
+    assert_unreachable(world.writer().admit(op((1, "alpha", 1)), REF))
+
+
+@pytest.mark.parametrize("answered", [
+    b"not json", b"[]", b"{}", b'{"result": "maybe"}', b'{"result": "held"}', b'{"result": "done"}',
+    b'{"result": "held", "reason": "r", "blocking": "x"}', b'{"result": "refused", "reason": 1}',
+])
+def test_an_unparsable_answer_holds(world, answered):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args): pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answered)))
+            self.end_headers()
+            self.wfile.write(answered)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        loaded = load_runner(world.folder, f"http://127.0.0.1:{server.server_address[1]}")
+        assert_unreachable(world.writer(loaded).admit(op((1, "alpha", 1)), REF))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_lost_answer_to_a_granted_admit_holds_the_next_call(world, monkeypatch):
+    generation = world.lease()
+    real = routes.HUB_ROUTES[("POST", "/api/hub/write")]
+
+    def lost(*args):
+        real(*args)
+        raise OSError("the answer is lost")
+
+    monkeypatch.setitem(routes.HUB_ROUTES, ("POST", "/api/hub/write"), lost)
+    writer = world.writer()
+    assert_unreachable(writer.admit(op(generation), REF))
+    monkeypatch.setitem(routes.HUB_ROUTES, ("POST", "/api/hub/write"), real)
+    again = writer.admit(op(generation), REF)
+    assert again == ledger.Held(f"outcome of {'1' * 32} unknown", ("1" * 32,))
+
+
+# what the engine of a repository is given
+
+class Tracker:
+    def __init__(self):
+        self.said = []
+
+    def comment(self, number, text):
+        self.said.append((number, text))
+
+    def last_event(self, number):
+        return None
+
+
+def connected(monkeypatch, loaded, tracker):
+    monkeypatch.setattr(trackers, "connect", lambda *args: (tracker, SimpleNamespace()))
+    monkeypatch.setattr(git_, "connect", lambda *args: SimpleNamespace(repo="."))
+    monkeypatch.setattr(agents_, "connect", lambda *args: SimpleNamespace())
+    return run.connect(loaded, APP)
+
+
+def writer_used(engine):
+    return engine.tracker._gate.writer
+
+
+@pytest.fixture
+def state_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    return tmp_path / "xdg" / "vataga"
+
+
+@pytest.mark.parametrize("port, extra, kind", [
+    (0, 'writer = "beta"\n', gate.LocalWriter),         # Solo: the setting is not looked at
+    (8765, "", gate.LocalWriter),                       # a hub that is the writer
+])
+def test_connect_picks_the_local_writer(monkeypatch, tmp_path, state_home, port, extra, kind):
+    engine = connected(monkeypatch, load(tmp_path, hub_text(tmp_path, extra, port)), Tracker())
+    assert type(writer_used(engine)) is kind
+    assert writers.table(state_home) == ({APP: "alpha"} if port else {})
+
+
+def test_a_hub_that_is_not_the_writer_holds_its_own_writes(monkeypatch, tmp_path, state_home):
+    tracker = Tracker()
+    engine = connected(monkeypatch, load(tmp_path, hub_text(tmp_path, 'writer = "beta"\n', 8765)), tracker)
+    with pytest.raises(gate.WriteHeld, match="beta"):
+        engine.tracker.comment(1, "text")
+    assert tracker.said == []
+    assert ledger.open_ops(state_home, APP) == []
+
+
+def save_lease(state, row):
+    (state / "fleet").mkdir(parents=True, exist_ok=True)
+    (state / "fleet" / runner_.STATE_FILE).write_text(json.dumps({"leases": {REF: row}}))
+
+
+def test_a_runners_engine_writes_through_the_hub_at_its_leases_generation(world, monkeypatch, state_home, capsys):
+    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
+    save_lease(state_home, {"id": lease.id, "seq": lease.seq, "term": list(lease.term)})
+    tracker = Tracker()
+    engine = connected(monkeypatch, world.loaded, tracker)
+    assert isinstance(writer_used(engine), remote_writer.HubWriter)
+    with context.using(REF, context.generation_of(REF), "node::0"):
+        engine.tracker.comment(1, "argument-value-never-logged")
+    assert [number for number, _ in tracker.said] == [1]
+    assert ledger.open_ops(world.state, APP) == []
+    lines = next((world.state / "writes").glob("*.jsonl")).read_text()
+    assert '"outcome": "done"' in lines and "argument-value-never-logged" not in lines
+    out = capsys.readouterr()
+    assert "argument-value-never-logged" not in out.out + out.err
+
+
+def test_a_reference_without_a_lease_row_has_no_generation(world, monkeypatch, state_home):
+    connected(monkeypatch, world.loaded, Tracker())
+    assert context.generation_of(REF) == context.NO_GENERATION
+
+
+# the poll carries the writers, the runner keeps them
+
+def test_the_poll_answer_carries_the_writers(world):
+    writers.writer_of(world.state, world.hub_loaded, APP, "alpha")
+    headers = {"authorization": f"Machine {TOKEN}"}
+    status, _, content = api.route("hub", "POST", "/api/hub/poll", {}, headers, json.dumps({"machine": "beta"}).encode())
+    assert status == 200 and json.loads(content)["writers"] == {APP: "alpha"}
+
+
+def test_the_runner_saves_the_writers(tmp_path):
+    loaded = load_runner(tmp_path, "http://127.0.0.1:1")
+
+    def made():
+        return runner_.Runner(loaded, tmp_path / "state", tmp_path / "machine.toml")
+
+    def saved():
+        return json.loads((tmp_path / "state" / "fleet" / "runner.json").read_text())
+
+    found = made()
+    found.apply(None, {"writers": {APP: "alpha"}})
+    assert saved()["writers"] == {APP: "alpha"}
+    assert made().writers == {APP: "alpha"}
+    found.apply(None, {})                               # a hub without the key: the saved ones stay
+    found.apply(None, {"writers": {APP: 3}})            # a malformed table: not taken
+    assert saved()["writers"] == {APP: "alpha"}
+    found.apply(None, {"writers": {}})
+    assert "writers" not in saved() and made().writers == {}

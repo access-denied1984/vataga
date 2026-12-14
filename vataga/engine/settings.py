@@ -534,6 +534,7 @@ SPEC = Table({
         "machines": Leaf("list", empty=True, pattern=NAME_PATTERN),
         "prefer": Leaf("list", empty=True, pattern=NAME_PATTERN),
         "on": Leaf("list", empty=True, pattern=NAME_PATTERN),
+        "writer": Leaf("str", pattern=NAME_PATTERN, description="The machine whose write ledger admits the repository's outside writes; read once, at first use. Unset: its only allowed machine, else the hub."),
         "path": Leaf("str", machine=True),
         "queue_take": Leaf("str", enum=TAKE, description="The repository's own `queue.take`."),
         "mode": Leaf("str", enum=QUEUE_MODES, description="The repository's own `queue.mode`."),

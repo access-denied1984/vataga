@@ -246,6 +246,7 @@ class Runner:
         self.leases = held                          # reference -> {"id", "seq", "term"}
         self.term = tuple(saved["term"]) if saved.get("term") else None
         self.keys_sha = saved.get("keys_sha")
+        self.writers = saved.get("writers") or {}   # repository -> the machine that writes to it, as the hub last said
         self.poll_seq = saved.get("poll_seq", 0)
         self.readings_ack = saved.get("readings_ack")       # the newest `at` of this machine's readings the hub holds
         self.state_lock = threading.RLock()
@@ -323,6 +324,8 @@ class Runner:
                 state["done_results"] = {id: {"outcome": row["outcome"], "detail": row["detail"]} for id, row in done.items()}
             if self.readings_ack is not None:
                 state["readings_ack"] = self.readings_ack
+            if self.writers:
+                state["writers"] = self.writers
             store.write(root, STATE_FILE, state)
 
     def keep_results(self, rows):
@@ -399,6 +402,10 @@ class Runner:
         term = answer.get("term")
         if isinstance(term, list) and len(term) == 2 and tuple(term) != self.term:
             self.term = (term[0], term[1])
+            self.save()
+        writers = answer.get("writers")
+        if isinstance(writers, dict) and writers != self.writers and all(isinstance(v, str) for v in writers.values()):
+            self.writers = writers
             self.save()
         sent, sha = answer.get("keys"), answer.get("keys_sha")
         if isinstance(sent, dict) and sha != self.keys_sha and all(isinstance(v, str) for v in sent.values()):

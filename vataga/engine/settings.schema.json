@@ -2363,6 +2363,12 @@
               "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])"
             }
           },
+          "writer": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+            "description": "The machine whose write ledger admits the repository's outside writes; read once, at first use. Unset: its only allowed machine, else the hub."
+          },
           "path": {
             "type": "string",
             "minLength": 1

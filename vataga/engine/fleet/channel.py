@@ -3,7 +3,7 @@ import threading
 
 from .. import settings
 from . import claims as claim_store
-from . import clock, keys, ledger, replica, store
+from . import clock, keys, ledger, replica, store, writers
 
 NOTIFY: dict[str, threading.Event] = {}     # a machine's poll waits on its event; `store.enqueue` sets it
 SEEN: dict[str, float] = {}                 # machine -> elapsed() at the receipt of its latest poll
@@ -122,6 +122,7 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
             "hub_commit": hubs[0].commit if hubs else "",
             "commands": [vars(command) for command in commands],
             "keys": sent, "keys_sha": keys.sha(sent),
+            "writers": writers.table(state),
             "tokens": sorted(one.token_sha256 for one in store.machines(state).values()),
             "acks": {"journal": replica.append(state, machine.name, body.get("journal")), "readings": newest},
             "ledger": {"latest": ledger.latest(state, loaded), "running": ledger.running(state, loaded), "at": now.isoformat()}}
