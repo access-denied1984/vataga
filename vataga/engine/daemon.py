@@ -69,7 +69,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import api, api_json, bridge, chat, events, funnel, inbox, notify, orphans, queue_tree, refs, run, settings, store, take, watch, webhooks
+from . import api, api_json, bridge, chat, events, funnel, inbox, notify, orphans, pin, queue_tree, refs, run, settings, store, take, watch, webhooks
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -215,16 +215,28 @@ class CannotUpdate(Exception):
     """The checkout cannot be brought to the ref (no such ref, dirty, diverged, or git failed); the message says why."""
 
 
+class Unreachable(CannotUpdate):
+    """A git command that reads the remote failed or ran too long: the next look may succeed."""
+
+
 class Checkout:
     """The git checkout the daemon's code runs from."""
+
+    timeout = None          # seconds a command that reads the remote may take (`daemon.code_git_timeout`)
 
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder is not None else Path(__file__).resolve().parents[1]
 
     def git(self, *args):
-        found = subprocess.run(["git", "-C", str(self.folder), *args], capture_output=True, text=True)
+        remote = args[0] in ("ls-remote", "fetch")         # only these are cut off: a killed local command may leave the checkout half written
+        failure = Unreachable if remote else CannotUpdate
+        try:
+            found = subprocess.run(["git", "-C", str(self.folder), *args], capture_output=True, text=True,
+                                   timeout=self.timeout if remote else None)
+        except subprocess.TimeoutExpired:
+            raise Unreachable(f"git {args[0]} took longer than {self.timeout} s") from None
         if found.returncode:
-            raise CannotUpdate((found.stderr or found.stdout).strip() or f"git {args[0]} failed")
+            raise failure((found.stderr or found.stdout).strip() or f"git {args[0]} failed")
         return found.stdout.strip()
 
     def head(self):
@@ -375,6 +387,7 @@ class Daemon:
         self.refused = None                         # the reason last reported as `NOT_UPDATED`
         self.at_start = True                        # nothing was dispatched yet: with another commit to move to, nothing is
         self.chats_held = False                     # the queued chat messages of the start wait for the update
+        self.waits_for = ""                         # the runs the update waits for, as last logged
         self.exit_code = None
         self.keep_notifier = notifier is not None   # a notifier handed in stays
         self.notifier = notifier        # the Notify adapter of `telegram.via` (built at start, again after a change of `telegram.*`)
@@ -516,6 +529,7 @@ class Daemon:
         """Resolve the code's ref; when it differs from the commit the code started at, stop dispatching."""
         found = self.code_base()
         if found is None:
+            self.moved_to = None            # the restart is off: an update already due is dropped and dispatching goes on
             return
         repository, ref, remote = found
         engine = self.engine(repository)
@@ -527,7 +541,11 @@ class Daemon:
             self.log(f"engine: {repository}: the code's base could not be read: {error}")
             return
         try:
+            self.checkout.timeout = self.value("daemon.code_git_timeout")
             head = self.checkout.resolve(remote, ref)
+        except Unreachable as error:
+            self.log(f"engine: {repository}: the code's ref {ref} could not be read: {error}")
+            return
         except CannotUpdate as error:
             if self.moved_to is None:       # an update already due stays due: `update_code` reports what it cannot do
                 self.not_updated(engine, ref, None, error)
@@ -561,26 +579,59 @@ class Daemon:
 
     def runs_alive(self):
         """Whether an agent or a command of a started and unfinished step still runs, by the journals: a run of this daemon or of
-        an earlier one. A run of a repository that cannot be reached counts as alive: it cannot be looked at."""
-        served = set(self.served())
+        an earlier one. A run of a repository that cannot be reached counts as alive: it cannot be looked at. A command past its
+        timeout is killed here: while the update is due, no step may be dispatched to do it."""
+        served, alive = set(self.served()), []
         for repository, name in Journal.all(self.state):
             if repository not in served:
                 continue
             entries = Journal(repository, name, self.state).read()
             for item in run.running_handles(entries):
+                step, handle = item["step"], item["handle"]
                 engine = self.engine(repository)
                 if engine is None:
-                    return True
-                command = run.runs_of(entries, item["step"], item["handle"]) == "command"
+                    alive.append(f"{repository}#{name} {step} (the repository cannot be reached)")
+                    continue
+                command = run.runs_of(entries, step, handle) == "command"
                 port = run.command_runner(engine) if command else engine.agent
-                if port.poll(item["handle"]) == RUNNING:
-                    return True
-        return False
+                if port.poll(handle) != RUNNING:
+                    continue
+                alive.append(f"{repository}#{name} {step}")
+                if command:
+                    self.kill_overdue(engine, name, entries, step, handle)
+        waits = ", ".join(alive)
+        if waits and waits != self.waits_for:
+            self.log(f"the update waits for: {waits}")
+        self.waits_for = waits
+        return bool(alive)
+
+    def kill_overdue(self, engine, name, entries, step, handle):
+        """Kill the command run of `step` when it is older than its timeout: `daemon.setup_timeout`, or the `timeout` of the
+        command node in the round's pin (no pin: in the current scheme). Its result is recorded by the step's recover."""
+        try:
+            if step == run.SETUP:
+                timeout = engine.loaded.value("daemon.setup_timeout")
+            else:
+                if (pinned := pin.pin_of(entries)) is not None:
+                    scheme = pin.pinned_scheme(pinned.get("name", ""), pinned)
+                else:
+                    workflow = next((k.ref.workflow for k in self.known.values()
+                                     if k.repository == engine.repository and str(k.ref.name()) == str(name)), None)
+                    scheme = engine.loaded.scheme(engine.repository, workflow) if workflow else None
+                node = scheme.nodes.get(step) if scheme is not None else None
+                timeout = node.timeout if node is not None and node.kind == "command" else None
+            runner = run.command_runner(engine)
+            if timeout is not None and runner.age(handle) > timeout:
+                self.log(f"engine: {engine.repository}#{name}: {step} ran longer than {timeout} s: killed")
+                runner.kill(handle)
+        except Exception as error:      # a pin or a scheme that cannot be read must not stop the daemon
+            self.log(f"engine: {engine.repository}#{name}: the timeout of {step} is not known: {error}")
 
     def update_code(self):
         """With no step and no run alive and the ref moved: update the checkout and ask to exit with `RESTART_CODE`."""
         repository, ref, remote = self.code_base() or (None, None, None)
-        if repository is None or self.moved_to is None or self.busy or self.runs_alive():
+        replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
+        if repository is None or self.moved_to is None or self.busy or replying or self.runs_alive():
             return
         engine = self.engine(repository)
         try:

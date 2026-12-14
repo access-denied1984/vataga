@@ -87,7 +87,14 @@ the ref (a branch is fast-forwarded, a tag checked out detached) and the daemon 
 daemon that finds another commit at its start (first install, a manual checkout, a restart after the ref moved) dispatches
 nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
 
-A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing), is one inbox
+A chat reply in flight is waited for too, and the log names what is waited for. While it waits, a `setup` run or a `command`
+node older than its timeout (`daemon.setup_timeout`, the node's `timeout`) is killed; a check has no timeout and is waited for
+until it ends. Turning `daemon.restart_on_update` off drops a due update.
+
+`git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote` that
+fails or is cut off is logged, not put in the inbox, and tried again at the next poll.
+
+A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing during the update), is one inbox
 notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update is
 tried again when the ref moves or the daemon restarts; the notice closes when the daemon is on the ref again.
 

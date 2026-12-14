@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import Future
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -20,9 +21,10 @@ import pytest
 
 from tests.engine.numbered import Numbered, read_queue
 from tests.engine.pr_comments_trim import trimmed
+from tests.engine.test_command_node import table
 from vataga import cli
 from vataga.common import versions
-from vataga.engine import api, daemon, inbox, queue_tree, run, settings, store, works_on
+from vataga.engine import api, daemon, inbox, pin, queue_tree, run, settings, store, works_on
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
@@ -2471,3 +2473,132 @@ def test_start_line_and_report_name_running_commit(machine, remote, monkeypatch)
     found = machine.daemon()
     status, report = api.get_report(SimpleNamespace(daemon=found, loaded=found.loaded), {}, {}, b"")
     assert status == 200 and report["commit"] == remote.first
+
+
+def surviving_command(machine, remote, tmp_path, step, extra="", pinned=False):
+    """A daemon that starts on another commit while a real command run of `step` is left; `(daemon, its command port, the remote's commit)`."""
+    checks = CommandCheck(state=tmp_path / "checks")
+    connect = machine.connect
+    machine.connect = lambda loaded, repository: replace(connect(loaded, repository), command=checks)
+    machine.set(remote.settings() + extra)
+    checks.start("old", tmp_path, "exec sleep 60")
+    if pinned:
+        scheme = settings.load(REPOSITORY, machine_file=machine.machine, shipped=shipped.DIR).scheme(REPOSITORY, "cmd")
+        machine.journal(1).append({"scheme": pin.pin_record(scheme)})
+    machine.journal(1).append({"started": step, "handle": "old", "runs": "command", "source": "engine"})
+    machine.tracker.add(1)
+    remote.clone()
+    moved = remote.push("release")
+    return machine.daemon(), checks, moved
+
+
+@pytest.mark.parametrize("step, extra, pinned", [("setup", "", False), ("run it", table(["true"], extra="timeout = 600\n"), True)],
+                         ids=["setup", "command node"])
+def test_update_kills_a_surviving_command_past_its_timeout(machine, remote, tmp_path, step, extra, pinned):
+    found, checks, moved = surviving_command(machine, remote, tmp_path, step, extra, pinned)
+    try:
+        found.tick()
+        later(machine, found)
+        assert checks.poll("old") == RUNNING and found.exit_code is None     # within its timeout: waited for
+        checks.clock = lambda: time.time() + 601
+        for _ in range(100):
+            found.tick()
+            if found.exit_code is not None:
+                break
+            time.sleep(0.05)
+        assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == []
+        assert checks.result("old")["timeout"]                              # its result will say why
+    finally:
+        checks.kill("old")
+
+
+def test_an_unreachable_remote_is_no_notice(machine, remote, tmp_path):
+    found = on_ref(machine, remote)
+    lines = []
+    found.log = lines.append
+    away = remote.bare.rename(tmp_path / "away.git")
+    machine.tracker.add(1)
+    found.tick()
+    assert not notices(machine) and machine.calls == [1] and any("could not be read" in line for line in lines)
+    away.rename(remote.bare)
+    machine.finish(1)
+    moved = remote.push("release")
+    later(machine, found)
+    later(machine, found)
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+def test_a_stalled_remote_is_cut_off(remote):
+    remote.clone()
+    git(remote.runtime, "config", "core.sshCommand", "exec sleep 30 #")
+    git(remote.runtime, "remote", "set-url", "origin", "ssh://nowhere/repo")
+    checkout = daemon.Checkout(remote.runtime / "vataga")
+    checkout.timeout = 0.5
+    began = time.monotonic()
+    with pytest.raises(daemon.Unreachable, match="longer than 0.5 s"):
+        checkout.resolve("origin", "release")
+    assert time.monotonic() - began < 10
+
+
+def test_the_git_timeout_is_a_setting(machine, remote):
+    machine.set(remote.settings().replace("[queue]", "code_git_timeout = 7\n[queue]"))
+    remote.clone()
+    found = machine.daemon()
+    found.tick()
+    assert found.checkout.timeout == 7
+
+
+def test_update_waits_for_a_chat_reply_in_flight(machine, remote):
+    remote.clone()
+    moved = remote.push("release")
+    found = on_ref(machine, remote)
+    reply = found.chatting[f"{REPOSITORY}#1"] = Future()
+    found.tick()
+    later(machine, found)
+    assert found.exit_code is None and remote.head() == remote.first
+    reply.set_result(None)
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+
+
+def test_turning_the_restart_off_releases_a_due_update(machine, remote):
+    remote.clone()
+    remote.push("release")
+    machine.tracker.add(1)
+    found = on_ref(machine, remote)
+    found.chatting[f"{REPOSITORY}#9"] = Future()         # something to wait for: the update stays due
+    found.tick()
+    assert machine.calls == []
+    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
+    later(machine, found)
+    later(machine, found)
+    assert machine.calls == [1] and found.exit_code is None and remote.head() == remote.first
+
+
+def test_a_wait_on_an_unreachable_repository_is_logged_once(machine, remote):
+    process = survivor()
+
+    class Agent(FakeAgent):
+        def poll(self, handle):
+            return RUNNING if process.poll() is None else FINISHED
+
+    machine.agent = Agent()
+    machine.journal(1).append({"started": "worker", "handle": "old", "runs": "agent", "source": "engine"})
+    remote.clone()
+    remote.push("release")
+    try:
+        found = on_ref(machine, remote)
+        found.tick()
+        lines = []
+        found.log, found.cache = lines.append, {}
+
+        def unreachable(loaded, repository):
+            raise OSError("no network")
+
+        found.connect = unreachable
+        later(machine, found)
+        later(machine, found)
+        assert [line for line in lines if "waits for" in line] == [f"the update waits for: {REPOSITORY}#1 worker (the repository cannot be reached)"]
+    finally:
+        process.kill()
+        process.wait()

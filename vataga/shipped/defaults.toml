@@ -86,6 +86,7 @@ output_tail_lines = 20           # lines of a failed command's output kept in it
 restart_on_update = true         # the code's ref (of `code_repository`, a machine setting; unset = off) moved: no new steps; after the running ones the daemon updates its checkout and exits 75, systemd starts it again
 code_ref = ""                    # the branch or tag the daemon runs (machine layer); "" = the base of `code_repository`
 runtime_path = ""                # the clone the daemon runs from, made by `engine install` (machine layer); "" = the checkout the package is in
+code_git_timeout = 120           # seconds `git ls-remote` or `git fetch` of the code may take
 
 # The HTTP API (vataga/engine/api.py), served by the daemon on 127.0.0.1 only. Machine layer only.
 [api]

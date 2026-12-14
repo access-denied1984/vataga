@@ -482,6 +482,7 @@ SPEC = Table({
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
         "runtime_path": Leaf("str", machine=True, empty=True, description="The clone the daemon runs from and updates, created by `engine install`; empty: the checkout the package is in."),
+        "code_git_timeout": Leaf("int", minimum=1, description="Seconds `git ls-remote` or `git fetch` of the daemon's code may take; then it is cut off and tried again at the next poll."),
     }),
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
