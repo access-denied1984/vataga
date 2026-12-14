@@ -191,6 +191,7 @@ banned = []                      # provider:model never used
 
 [writes]
 recheck_after = 600                               # seconds an open write operation waits before it is rechecked
+notice_after = 900                                # seconds a held write waits before one inbox notice
 
 [skills]
 adapter = "superpowers"          # the skill set the roles use: superpowers | none (vataga/engine/skills.py)

@@ -6,6 +6,7 @@ qid check of `inbox.answer_qid` ("already answered") makes the replay harmless. 
 `sp2:<short>:<g>:<k>`: `g` is the generation of the keyboard (a `keys` line of `notify.Sent` holds the choice keys it was sent with)
 and `k` the index in them, so a tap always acts on the key its button showed, however the choices changed since. `short -> qid` comes
 from `notify.Sent`. The older `sp:<short>:<k>` is never answered: the keyboard is sent again.
+An owner's reply to the message of an item with `answer_text` is its `recheck` with the reply as text.
 """
 import json
 import threading
@@ -191,7 +192,7 @@ class BotNotify:
 
     def poll_once(self):
         """One `getUpdates`; each update is handled and only then is its offset saved. The number of updates seen."""
-        payload = {"timeout": self.poll_timeout, "allowed_updates": ["callback_query"]}
+        payload = {"timeout": self.poll_timeout, "allowed_updates": ["callback_query", "message"]}
         if self.offset() is not None:
             payload["offset"] = self.offset()
         updates = self.call("getUpdates", payload, self.poll_timeout + 10) or []
@@ -226,20 +227,51 @@ class BotNotify:
             refresh()
             return "changed"
         result = self.answer(qid, key, user)
-        if result in ("ok", "already answered"):
-            messages = [{"chat": line["chat"], "message": line["message"]} for line in self.sent.lines()
-                        if line["qid"] == qid and line.get("state") == "sent" and "chat" in line]
-            try:
-                self.close(qid, messages, "answered")
-                self.sent.mark_closed(qid)
-            except NotifyError as error:
-                self.log(f"engine: {qid}: buttons not removed: {error}")
+        self.finish(qid, result)
         return result
+
+    def finish(self, qid, result):
+        """Take the buttons off every message of an answered question."""
+        if result not in ("ok", "already answered"):
+            return
+        messages = [{"chat": line["chat"], "message": line["message"]} for line in self.sent.lines()
+                    if line["qid"] == qid and line.get("state") == "sent" and "chat" in line]
+        try:
+            self.close(qid, messages, "answered")
+            self.sent.mark_closed(qid)
+        except NotifyError as error:
+            self.log(f"engine: {qid}: buttons not removed: {error}")
+
+    def text_reply(self, message):
+        """An owner's reply to the message of a question: its text, when the question takes one. Anything else is ignored."""
+        user, chat, text = message.get("from", {}).get("id"), (message.get("chat") or {}).get("id"), message.get("text")
+        replied = (message.get("reply_to_message") or {}).get("message_id")
+        if user not in self.owners or not text or replied is None:
+            return
+        qid = next((line["qid"] for line in self.sent.lines() if line.get("chat") == chat and line.get("message") == replied), None)
+        if qid is None:
+            return
+        try:
+            item = self.items(qid)
+            if item is None:
+                said = "already answered"
+            elif not item.get("answer_text"):
+                said = "this question takes no text: use its buttons"
+            else:
+                said = self.answer(qid, "e:recheck", user, text)
+                self.finish(qid, said)
+        except Exception as error:           # as a tap: tell the owner, never replay it forever
+            self.log(f"engine: telegram: {qid}: {error}")
+            said = str(error)[:150] or "failed"
+        try:
+            self.call("sendMessage", {"chat_id": chat, "text": said, "reply_parameters": {"message_id": message["message_id"]}})
+        except NotifyError as error:
+            self.log(f"engine: telegram: {error}")
 
     def handle(self, update):
         query = update.get("callback_query")
         if not query:
-            return
+            return self.text_reply(update["message"]) if "message" in update else None
         found = parse(query.get("data", ""))
         if found is None or query.get("from", {}).get("id") not in self.owners:
             return self.reply(query, "already answered" if found is None and query.get("from", {}).get("id") in self.owners else "not allowed")

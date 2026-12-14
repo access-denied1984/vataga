@@ -12,12 +12,29 @@ A task is stepped on the hub only under the hub's lease. A task with no lease ge
 
 The hub places nothing on another machine yet: it is the only candidate, so a task it may not run waits.
 
-## The write gate
+## Protected writes
 
 Every outside write of the engine (tracker, code host, pushes) is admitted by the machine's write ledger before it is made
 (`vataga/engine/writes/`), on a single machine too. A write whose outcome is unknown (a crash or a lost answer during the call)
 stays open and is never sent again; overlapping writes wait (`write held: …`) until it is proven. The text a write posts ends with
 the hidden marker `<!-- vataga-op:<id> -->`.
+
+A held write is one state on every owner surface, under one id. Outside writes of people and integrations vataga does not
+run are not covered.
+
+- `GET /api/writes` lists, per repository, `writer`, `writer_online`, `handoff` (the machine the ledger was handed to, or
+  null) and `open`: `{id, method, reference, scopes, since, legacy, verifiable}`, never an argument of a write. `open` is what
+  this machine's own ledger holds, so the writer is the machine to ask. On a runner another machine reads as offline: only the
+  hub knows who polls. `vataga engine writes` prints the same operations.
+- `POST /api/writes/recheck {repository, id?, evidence?}` reads now and answers `{settled: {id: bool}}`.
+- An operation open longer than `writes.notice_after` seconds (fleet; at least 60, shipped 900) gets one inbox notice in the
+  repository's journal 0: `write held: <method> of <reference> waits for <id> (<reason>)`, with `recheck` and `seen`. `recheck`,
+  or a text, runs the read for that operation and adds the result to the notice; the text is the evidence (the id of the
+  review, comment, PR or issue the write made). Only a read that proves the outcome settles it, and the notice closes then.
+  `seen` closes the notice alone: the operation stays open, and no second notice comes.
+- To answer: the inbox (`POST /api/answer {qid, option?, text?}`), the bot (tap a button, or reply to the message with the
+  text), or `vataga engine answer <repository>#0 recheck [text]`. With several notices open, the notice's id takes the place
+  of `<repository>#0` (`vataga engine inbox` prints it).
 
 ## Answers to a question on another machine
 
