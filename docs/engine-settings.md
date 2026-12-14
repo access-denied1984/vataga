@@ -335,11 +335,12 @@ is given.
   Shipped: `local` for `worker` and `fixer`, `standard` for every other role. A role of your own without it has no floor. A
   role that no model of its list or its rules can bring to the floor stops the load.
 
-A role with no model open waits, and one notice goes to the inbox. The `waiting` entry of the journal says for what:
+A role with no model open waits (at its own step or at `stands up` before it), and one notice goes to the inbox. The `waiting` entry of the journal says for what:
 
 - `"waiting_for": "pool"` with `tier_min` and `pools`: the models at or above the floor are closed (limits, budget, an
-  endpoint that does not answer, `models.banned`). The daemon tries again at every poll.
-- `"waiting_for": "settings"` with `rules`: the list left after those model rules has no model at or above the floor. The poll
+  endpoint that does not answer, `models.banned`). The daemon tries again at every poll. A list that model rules left empty
+  waits this way too, with no `pools`: a condition that reads live state may clear by itself.
+- `"waiting_for": "settings"` with `rules`: the list left after those model rules has only models below the floor. The poll
   does not try again; a settings change does. Anything else that steps the task (a change of its facts, the safety pass, a
   restart of the daemon) evaluates the rules again, under the same floor.
 

@@ -954,3 +954,20 @@ def test_without_uses_latest_failed_result_after_retry(context, monkeypatch, int
     assert result.data == {'surfaces': ['web'], 'check': {'scenarios': [{'name': 'recorded'}]},
                            'stands': [{'stand': 'app', 'slot': 1, 'outputs': {'url': 'saved'}}],
                            'unavailable': ['api']}
+
+
+@pytest.mark.parametrize('wait, entry, retry, said', [
+    (providers.Wait(None, ('one:sonnet: closed', 'two:sonnet: closed')),
+     {'waiting_for': 'pool', 'tier_min': 'standard', 'pools': ['one:sonnet'.partition(':')[0], 'two']}, True, 'one, two'),
+    (providers.Wait(None, ('box:q: below',), 'settings', ('cheap',)),
+     {'waiting_for': 'settings', 'rules': ['cheap']}, False, 'cheap'),
+])
+def test_no_model_at_stands_up_waits_as_a_role_does(context, monkeypatch, wait, entry, retry, said):
+    ctx = context()
+    monkeypatch.setattr(tools, 'pick', lambda *args: 'closed')
+    ctx.engine.choose = lambda *args, **kwargs: wait
+    found = action(ctx)
+    assert isinstance(found, run.Pending) and found.note.startswith('no model is open: ')
+    assert (found.wait, found.retry) == (entry, retry)
+    [notice] = [e['notice'] for e in ctx.journal.entries if 'notice' in e]
+    assert 'qa' in notice and said in notice

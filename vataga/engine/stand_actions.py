@@ -261,8 +261,7 @@ def up_run(ctx, step):
             state = Path(ctx.engine.state) if ctx.engine.state is not None else journal.state_root()
             picked = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), lacks=tools.lacking(ctx.loaded, needed, stamp, state))
             if isinstance(picked, providers.Wait):
-                until = f'; reopens {providers.when(picked.until)}' if picked.until else ''
-                return run.Pending(hide('no model is open: ' + '; '.join(picked.reasons) + until))
+                return run.model_wait(ctx, role, step, picked, hide)
         return run.Pending('no model is open')
     names = sorted({s.stand for s in chosen if s.stand})
     wanted = {name: ctx.loaded.value(f'stands.{name}.slots', ctx.loaded.value('stand_defaults.slots')) for name in names}

@@ -8,7 +8,7 @@ What each kind of provider is checked by (all of it settings, `[providers.<name>
   api_key       `spent` is under `budget`; `spent` is entered by hand until a spend reader exists: nothing measures it
 `[models] banned` lists models that are never used. A model has a tier (`tier_of`) and a role a floor (`roles.<r>.tier_min`):
 a model below it is never used. When no model is open the result is a `Wait`: for a pool, until the earliest moment a closed
-provider reopens, or for the settings, when the list left after the model rules has no model at or above the floor.
+provider reopens, or for the settings, when the list left after the model rules holds only models below the floor.
 """
 import fcntl
 import json
@@ -261,8 +261,8 @@ class Pick:
 class Wait:
     until: datetime | None       # the earliest reopening of a closed provider; None when none is known
     reasons: tuple               # one line per model: why it is closed
-    cause: str = "pool"          # "pool": an eligible model is closed; "settings": none is left at or above the floor
-    rules: tuple = ()            # cause "settings": the model rules that edited the role's list
+    cause: str = "pool"          # "pool": the poll may find a model; "settings": only lower tiers are left
+    rules: tuple = ()            # the model rules, when the cause is "settings" or they emptied the list
 
 
 def _need(loaded, provider, key, what):
@@ -449,6 +449,8 @@ def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
         reasons = (f"no model left after the model rules {', '.join(edited.matched)}",)
     if eligible:
         return Wait(min(known) if known else None, reasons)
+    if not verdicts and edited.matched:       # a condition reads live state and may clear by itself: the poll tries again
+        return Wait(None, reasons, rules=edited.matched)
     return Wait(None, reasons, "settings", edited.matched)
 
 

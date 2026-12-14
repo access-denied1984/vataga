@@ -685,3 +685,17 @@ def test_conditional_rule_leaving_only_lower_tiers_waits_for_settings(tmp_path):
     assert (waiting["waiting_for"], waiting["rules"]) == ("settings", ["cheap"])
     [notice] = [e["notice"] for e in journal.read() if "notice" in e]
     assert "worker" in notice and "cheap" in notice
+
+
+BUSY = ('\n[model_rules.busy]\nwhen = "true"\nroles = ["worker"]\naction = "remove"\n'
+        'models = ["one:sonnet", "two:terra", "box:q"]\n')
+
+
+def test_a_list_the_rules_emptied_waits_for_a_pool(tmp_path):
+    """A rule's condition reads live state and may clear by itself: the poll tries again, no settings change is asked for."""
+    engine, outcome, journal = stepped(tmp_path, PAID.format(spent=0) + BUSY)
+    assert outcome.retry
+    [waiting] = [e for e in journal.read() if e.get("waiting") == "worker"]
+    assert (waiting["waiting_for"], waiting["pools"]) == ("pool", [])
+    [notice] = [e["notice"] for e in journal.read() if "notice" in e]
+    assert "busy" in notice and "settings change" not in notice and "tier" not in notice

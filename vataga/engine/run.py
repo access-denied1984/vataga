@@ -1582,18 +1582,22 @@ def role_ready(ctx, step):
     return skills_missing(ctx, step)
 
 
-def model_wait(ctx, role, step, pick):
-    """The wait of a role with no model: `waiting_for` a pool or the settings, and one notice for the inbox."""
+def model_wait(ctx, role, step, pick, hide=lambda value: value):
+    """The wait of a role with no model: `waiting_for` a pool or the settings, and one notice for the inbox; `hide` masks the texts."""
     until = f"; reopens {providers.when(pick.until)}" if pick.until else ""
     reason = "no model is open: " + "; ".join(pick.reasons) + until
     floor = ctx.loaded.value(f"roles.{role}.tier_min") or ctx.loaded.value("tiers")[-1]
     if pick.cause == "settings":
         rules = ", ".join(pick.rules)
-        notice(ctx, f"{role} waits for a settings change: the model rules {rules} leave no model of tier {floor} or higher")
-        return Pending(reason, wait={"waiting_for": "settings", "rules": list(pick.rules)}, retry=False)
-    pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
-    notice(ctx, f"{role} waits for a pool: no model of tier {floor} or higher is open ({', '.join(pools)})")
-    return Pending(reason, wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
+        notice(ctx, hide(f"{role} waits for a settings change: the model rules {rules} leave no model of tier {floor} or higher"))
+        return Pending(hide(reason), wait={"waiting_for": "settings", "rules": list(pick.rules)}, retry=False)
+    if pick.rules:      # the rules emptied the list: no pool is closed
+        pools, why = [], f"the model rules {', '.join(pick.rules)} leave no model for now"
+    else:
+        pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
+        why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
+    notice(ctx, hide(f"{role} waits for a pool: {why}"))
+    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
 
 
 def skills_missing(ctx, step):
