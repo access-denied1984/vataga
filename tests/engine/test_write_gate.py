@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import test_finding_workflow as findings_flow
 from tests.engine import test_run as base
 from vataga import shipped
 from vataga.engine import agents, api, guard, ports, run, settings, trackers
@@ -313,6 +314,126 @@ def test_writing_the_members_again_keeps_the_ids_of_the_writes_already_made(tmp_
         assert run.write_members(ctx, "done").result == "ok"
     first, second, again = [op.id for op, _ in writer.ops]
     assert first != second == again
+
+
+class Stopped(gate.WriteHeld):
+    """Ends an attempt at a write that wrote nothing, so the replay may send it."""
+    write = "none"
+
+
+class Flaky:
+    """A tracker for a replayed step: `fail` holds the calls that raise once, `(method, first argument)`."""
+
+    statuses = {"queue": "Queue"}
+
+    def __init__(self, *fail):
+        self.fail, self.state, self.made, self.dependents = list(fail), {}, [], [8, 9]
+
+    def _break(self, method, first):
+        for error in self.fail:
+            if error[:2] == (method, first):
+                self.fail.remove(error)
+                raise error[2] if len(error) == 3 else RuntimeError("unread")
+
+    def task(self, number):
+        self._break("task", number)
+        return SimpleNamespace(state="open", status=self.state.get(number, "taken"))
+
+    def set_status(self, number, event):
+        self._break("set_status", number)
+        self.state[number] = self.statuses.get(event, event)
+
+    def find_marked(self, marker):
+        self._break("find_marked", marker)
+        return []
+
+    def create_task(self, title, body, labels):
+        self.made.append(title)
+        return 100 + len(self.made)
+
+    def split(self, number, tasks):
+        return [11, 12]
+
+    def blocking(self, number):
+        return list(self.dependents)
+
+    def blockers(self, number):
+        return self.state.get(("blockers", number), [])
+
+    def add_blocker(self, number, blocker):
+        self._break("add_blocker", number)
+        self.state.setdefault(("blockers", number), []).append(blocker)
+
+
+def attempts(tmp_path, tracker, run_node, between=lambda: None):
+    """The node runs twice in the same visit, against the real ledger: the first run is stopped by a held write."""
+    engine = gate.protect(SimpleNamespace(repository="r", tracker=tracker, host=None, git=None), gate.LocalWriter(tmp_path))
+    ctx = SimpleNamespace(tracker=engine.tracker)
+    with context.using("r#9", (0, "", 0), "m::0"):
+        with pytest.raises(gate.WriteHeld):
+            run_node(ctx)
+    between()
+    with context.using("r#9", (0, "", 0), "m::0"):
+        return run_node(ctx)
+
+
+def test_a_member_whose_read_failed_does_not_move_the_ids_of_the_later_ones(tmp_path, monkeypatch):
+    tracker = Flaky(("task", 1), ("set_status", 3, Stopped("x")))
+    monkeypatch.setattr(run, "epic_members", lambda ctx: (1, 2, 3))
+    assert attempts(tmp_path, tracker, lambda ctx: run.write_members(ctx, "done")).result == "ok"
+    assert [tracker.state[n] for n in (1, 2, 3)] == ["done"] * 3
+
+
+def test_a_finding_whose_read_failed_does_not_move_the_ids_of_the_later_ones(tmp_path, monkeypatch):
+    first = run.ADD_MARKER.format(subject="finding-x", generation=1, index=0)
+    tracker = Flaky(("find_marked", first), ("set_status", 102, Stopped("x")))
+    monkeypatch.setattr(run, "role_findings", lambda *a: (1, [{"title": "a"}, {"title": "b"}, {"title": "c"}]))
+
+    def node(ctx):
+        ctx.args, ctx.subject, ctx.ref = {"from": "triage", "parent": "none"}, None, SimpleNamespace(name=lambda: "finding-x")
+        return run.run_add_tasks(ctx, "add")
+
+    done = attempts(tmp_path, tracker, node)
+    assert done.result == "ok" and len(tracker.made) == 3
+
+
+def test_a_split_whose_dependents_changed_keeps_the_ids_of_the_other_writes(tmp_path, monkeypatch):
+    tracker = Flaky(("set_status", 12, Stopped("x")))
+    monkeypatch.setattr(run, "split_tasks", lambda entries: [{"needs": []}, {"needs": []}])
+    monkeypatch.setattr(run.take, "admit_split", lambda *a: None)
+
+    def node(ctx):
+        ctx.entries, ctx.task = [], SimpleNamespace(number=5)
+        ctx.loaded = SimpleNamespace(repository_value=lambda *a: "done")
+        ctx.engine = SimpleNamespace(repository="r")
+        return run.run_split(ctx, "split")
+
+    closed = []
+    tracker.close = lambda number, reason: closed.append(number)
+    tracker.task = lambda number: SimpleNamespace(state="closed" if number in closed else "open", status=tracker.state.get(number))
+    attempts(tmp_path, tracker, node, between=lambda: tracker.dependents.remove(8))
+    assert tracker.state[12] == "Queue" and closed == [5]
+
+
+def test_a_replayed_comment_of_unknown_outcome_waits_and_is_not_sent_again(tmp_path):
+    tracker = findings_flow.Tracker()
+    tracker.tasks[41] = SimpleNamespace(number=41, status="Queue", state="open")
+    script = {"orchestrator": [findings_flow.investigate("comment on task", task=41)], "triage": [("confirmed", findings_flow.TRIAGE)]}
+    engine, _ = findings_flow.world_of(tmp_path, script, tracker=tracker)
+    gate.protect(engine, gate.LocalWriter(engine.state))
+    calls = []
+
+    def lost(number, text):
+        calls.append(number)
+        raise Unsure("the answer was lost")
+    tracker.comment = lost
+    ref = findings_flow.enter(engine, task=7)
+    with pytest.raises(Unsure):
+        findings_flow.settle(engine, ref)
+    [op] = [found.op for found in open_ops(engine)]
+    for _ in range(2):
+        assert run.step(engine, ref).decision == Wait(f"write held: outcome of {op.id} unknown")
+    assert calls == [41]
 
 
 # ---- connect and the api

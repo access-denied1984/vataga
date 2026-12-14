@@ -28,9 +28,21 @@ def current() -> tuple[str | None, tuple[int, str, int], str]:
     return (None, NO_GENERATION, uuid.uuid4().hex) if found is None else (found[0], found[1], found[2])
 
 
+@contextmanager
+def item(name):
+    """The writes made inside are those of the item `name` of the step, counted from 0. A step that writes item by item names each
+    write this way: a replay that skips one (made already, or a read before it failed) leaves the ids of the others as they were.
+    Outside any `using` there is nothing to name."""
+    found = _CURRENT.get()
+    if found is None:
+        yield
+        return
+    with using(found[0], found[1], f"{found[2]}#{name}"):
+        yield
+
+
 def next_ordinal() -> int:
-    """The number of this write among those of its step. A step that skips a write it finds made already calls this too, so that the
-    writes after it keep their numbers on a replay."""
+    """The number of this write among those of its step, or of its item."""
     found = _CURRENT.get()
     if found is None:
         return 0

@@ -272,17 +272,16 @@ def write_members(ctx, what):
         try:
             found = ctx.tracker.task(number)
             if found.state == "closed":
-                context.next_ordinal()      # the write is skipped: the later ones keep their ordinals
                 continue
             if what == "done":
                 if found.status != "done":
-                    ctx.tracker.set_status(number, "done")
+                    with context.item(number):
+                        ctx.tracker.set_status(number, "done")
                     if ctx.tracker.task(number).status != "done":
                         raise RuntimeError("the status was not read back as done")
-                else:
-                    context.next_ordinal()
             else:
-                ctx.tracker.close(number, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
+                with context.item(number):
+                    ctx.tracker.close(number, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
                 if ctx.tracker.task(number).state != "closed":
                     raise RuntimeError("the task was not read back as closed")
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
@@ -308,7 +307,8 @@ def run_split(ctx, node):
 
     def attempt(what, write, stands):
         try:
-            write()
+            with context.item(what):
+                write()
             if not stands():
                 raise RuntimeError(f"{what} was not read back")
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
@@ -446,30 +446,29 @@ def run_add_tasks(ctx, node):
         try:
             found = ctx.tracker.find_marked(marker)
             if found:
-                context.next_ordinal()      # a write skipped as made already keeps its ordinal, here and below
-            number = min(found) if found else ctx.tracker.create_task(title, f"{marker}\n\n{body}", labels)
+                number = min(found)
+            else:
+                with context.item(f"{index} create"):
+                    number = ctx.tracker.create_task(title, f"{marker}\n\n{body}", labels)
             tasks.append(number)
             what = f"#{number}"
             if parent is not None:
-                ctx.tracker.attach(parent, number)
+                with context.item(f"{index} attach"):
+                    ctx.tracker.attach(parent, number)
                 if str(ctx.tracker.epic_of(number)) != attached:
                     raise RuntimeError(f"the attachment to #{parent} was not read back")
-            elif parent_of != "none":
-                context.next_ordinal()
             if blocker is not None and not blocker_written and str(blocker) not in map(str, ctx.tracker.blockers(number)):
-                ctx.tracker.add_blocker(number, blocker)
+                with context.item(f"{index} blocker"):
+                    ctx.tracker.add_blocker(number, blocker)
                 if str(blocker) not in map(str, ctx.tracker.blockers(number)):
                     raise RuntimeError(f"the blocker #{blocker} was not read back")
-            elif blocker is not None:
-                context.next_ordinal()
             current = ctx.tracker.task(number)
             moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "done")} - {None}
             if not (found and moved_on):
-                ctx.tracker.set_status(number, event)
+                with context.item(f"{index} status"):
+                    ctx.tracker.set_status(number, event)
                 if ctx.tracker.task(number).status != ctx.tracker.statuses[event]:
                     raise RuntimeError("the status was not read back")
-            else:
-                context.next_ordinal()
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
@@ -1137,13 +1136,13 @@ def host_reply(ctx, step):
     commit = pushed_commit(ctx)[:7]
     for thread_id, text in result["data"]["replies"].items():
         if any(e.get("gen") == index and e.get("replied") == thread_id for e in ctx.entries):
-            context.next_ordinal()      # posted already: the later replies keep their ordinals
             continue
         if (refused := refused_write(ctx, step)) is not None:
             return refused
         marker = marker_of(ctx, step, index, thread_id)
         body = template.format(text=text, commit=commit) + "\n\n" + marker
-        comment = ctx.host.reply(ctx.facts.pr, thread_id, body, marker)
+        with context.item(thread_id):
+            comment = ctx.host.reply(ctx.facts.pr, thread_id, body, marker)
         ctx.journal.append({"replied": thread_id, "gen": index, "comment": comment, "head": ctx.facts.head, "source": "engine"})
     return Done("ok", {"gen": index, "handled": snapshot}, head=ctx.host.pr(ctx.facts.pr).head)
 
