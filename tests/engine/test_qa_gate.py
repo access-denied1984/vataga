@@ -4,7 +4,7 @@ import pytest
 from vataga import shipped
 from vataga.engine import interpret, settings
 from vataga.engine.ports import Task
-from tests.engine.cases import CHECKED, EARLY, PR, e, facts
+from tests.engine.cases import CHECKED, EARLY, PR, e, facts, through_stands
 
 LOADED = settings.load(None, shipped=shipped.DIR, machine_text='[repositories."o/r".qa]\nlabel = "needs walk"\n')
 LOCAL = EARLY[:3] + [e("worker", "done", "h1"), e("reviewer", "go", "h1"), e("checks", "passed", "h1")]
@@ -13,7 +13,8 @@ LOCAL = EARLY[:3] + [e("worker", "done", "h1"), e("reviewer", "go", "h1"), e("ch
 def decide(repository, label, journal, workflow, **kw):
     task = Task(1, "a task", "open", None, labels=(label,))
     live = settings.SettingsLive(LOADED, repository)
-    decision = interpret.decide(LOADED.scheme(repository, workflow), facts(task=task, **kw), journal, live)[0]
+    scheme, found = LOADED.scheme(repository, workflow), facts(task=task, **kw)
+    decision = through_stands(lambda log: interpret.decide(scheme, found, log, live)[0], journal, found.head)
     return getattr(decision, "name", None) or getattr(decision, "step", None) or getattr(decision, "reason", None)
 
 

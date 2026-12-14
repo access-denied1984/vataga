@@ -4,7 +4,7 @@ import pytest
 
 from vataga.engine import interpret, scheme_check, settings
 from vataga.engine.ports import Epic, Facts
-from tests.engine.cases import e
+from tests.engine.cases import e, through_stands
 
 FINDINGS = {"findings": [{"title": "t", "body": "b", "scenario": "s", "step": "a step"}]}
 WITH = Epic("10", "an epic", "open", "queue", body="intro\n\n## QA\n\n- a scenario\n")
@@ -24,7 +24,8 @@ def decide(workflow, subject, journal, text="", **kw):
     got, live = loaded(text)
     found = Facts(**{**dict(task=None, subject=subject, head="h1", base="master", checks="passed", closed=False, epic_branch_ready=True),
                      **READY, **FLOWS[workflow][1], **kw})
-    decision = interpret.decide(got.scheme(None, workflow), found, journal, live)[0]
+    scheme = got.scheme(None, workflow)
+    decision = through_stands(lambda log: interpret.decide(scheme, found, log, live)[0], journal, found.head)
     return (type(decision).__name__, getattr(decision, "name", None) or getattr(decision, "step", None) or getattr(decision, "reason", None))
 
 

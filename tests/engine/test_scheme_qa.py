@@ -4,7 +4,7 @@ import pytest
 
 from vataga.engine import interpret, run, scheme_check, settings
 from vataga.engine.ports import Task
-from tests.engine.cases import CHECKED, EARLY, PR, e, facts
+from tests.engine.cases import CHECKED, EARLY, PR, e, facts, through_stands
 
 LOADED = settings.load(None, machine_text="", shipped=shipped.DIR)
 LIVE = settings.SettingsLive(LOADED, "")
@@ -15,7 +15,8 @@ LOCAL = EARLY[:3] + [e("worker", "done", "h1"), e("reviewer", "go", "h1"), e("ch
 
 
 def decide(found, journal, workflow="task"):
-    decision = interpret.decide(LOADED.scheme(None, workflow), found, journal, LIVE)[0]
+    scheme = LOADED.scheme(None, workflow)
+    decision = through_stands(lambda log: interpret.decide(scheme, found, log, LIVE)[0], journal, found.head)
     return (type(decision).__name__, getattr(decision, "name", None) or getattr(decision, "step", None) or getattr(decision, "reason", None))
 
 
