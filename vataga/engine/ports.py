@@ -93,6 +93,7 @@ class Pr:
     requested: tuple = ()       # logins of the requested reviewers (teams are not counted)
     merge_commit: str = ""      # the commit a merged PR left on its base ("" while it is not merged or the host does not say)
     commits: int = 0            # how many commits the PR has (0: not read)
+    body: str | None = None     # the PR's text ("" when it has none); None when the host does not say
 
 
 @dataclass(frozen=True)
