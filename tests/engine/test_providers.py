@@ -17,10 +17,13 @@ def windows(five, week, five_reset=2, week_reset=48):
     return Windows(Window(five, NOW + timedelta(hours=five_reset)), Window(week, NOW + timedelta(hours=week_reset)))
 
 
+TIERS = '\n[model_tiers]\nm = "standard"\n'       # the made-up model of the providers these tests define
+
+
 def load(tmp_path, machine=""):
     machine_file = tmp_path / "machine.toml"
     if machine:
-        (tmp_path / "engine.toml").write_text(machine)
+        (tmp_path / "engine.toml").write_text(machine + (TIERS if "[model_tiers]" not in machine else ""))
     return settings.load(None, machine_file, shipped=shipped.DIR)
 
 
@@ -534,3 +537,194 @@ def test_report_evaluates_rules_once(tmp_path, monkeypatch):
     providers.report(["worker"], loaded, lines.append, readers(claude=windows(10, 10), codex=windows(0, 0)), state=tmp_path / "state")
     assert len(calls) == 1
     assert "rules: night" in lines and lines[-1] == "worker: codex:terra" and any("codex:terra  open" in l for l in lines)
+
+
+# --- tiers and tier_min ------------------------------------------------------------------------------------------------------------
+
+from vataga.engine import model_rules, run
+from vataga.engine.journal import Journal
+from vataga.engine.refs import Ref
+from tests.engine.test_run import REPOSITORY, Agent, Git, Host, Tracker, World
+
+ACCOUNTS = """
+[providers.claude-personal]
+kind = "subscription"
+[providers.codex-work]
+kind = "subscription"
+[providers.box]
+kind = "local"
+url = "http://127.0.0.1:1/v1"
+timeout = 2
+"""
+# `api_key` providers: open or closed by settings alone, no reader and no network
+PAID = """
+[skills]
+adapter = "none"
+[providers.one]
+kind = "api_key"
+budget = 1
+spent = {spent}
+[providers.two]
+kind = "api_key"
+budget = 1
+spent = {spent}
+[providers.box]
+kind = "local"
+url = "http://127.0.0.1:1/v1"
+timeout = 2
+[roles.worker]
+tier_min = "standard"
+models = ["one:sonnet", "two:terra", "box:q"]
+"""
+LOWER = """
+[model_rules.cheap]
+when = "role == 'worker'"
+roles = ["worker"]
+action = "replace"
+models = ["box:q"]
+"""
+
+
+def test_tier_is_by_model_name_whatever_account(tmp_path):
+    loaded = load(tmp_path, ACCOUNTS)
+    assert providers.tier_of(loaded, "claude-personal:opus") == "strongest"
+    assert providers.tier_of(loaded, "codex-work:sol") == "strongest"
+    assert providers.tier_of(loaded, "claude:sonnet") == providers.tier_of(loaded, "codex:terra") == "standard"
+
+
+def test_local_provider_models_are_local(tmp_path):
+    loaded = load(tmp_path, ACCOUNTS)
+    assert providers.tier_of(loaded, "box:anything") == providers.tier_of(loaded, "box:opus") == "local"
+    assert providers.tier_of(loaded, "box:q") == loaded.value("tiers")[-1]
+
+
+def test_shipped_floors(tmp_path):
+    loaded = load(tmp_path)
+    assert loaded.value("tiers") == ["strongest", "standard", "local"]
+    assert {role: loaded.value(f"roles.{role}.tier_min") for role in loaded.names("roles")} == {
+        "worker": "local", "fixer": "local", "reviewer": "standard", "orchestrator": "standard", "triage": "standard",
+        "qa": "standard", "splitter": "standard", "pr reviewer": "standard"}
+
+
+@pytest.mark.parametrize("machine, path", [
+    ('[roles.worker]\nmodels = ["claude:mystery"]\n', "roles.worker.models"),
+    ('[model_rules.r]\naction = "append"\nmodels = ["claude:mystery"]\n', "model_rules.r.models"),
+])
+def test_model_without_tier_refused_at_load(tmp_path, machine, path):
+    with pytest.raises(settings.SettingsError) as raised:
+        load(tmp_path, machine)
+    assert raised.value.path == path and "model_tiers.mystery" in str(raised.value)
+
+
+def test_a_model_a_rule_only_removes_needs_no_tier(tmp_path):
+    load(tmp_path, '[model_rules.r]\naction = "remove"\nmodels = ["claude:mystery"]\n')
+
+
+@pytest.mark.parametrize("machine, path", [
+    ('[model_tiers]\nopus = "best"\n', "model_tiers.opus"),
+    ('[roles.reviewer]\ntier_min = "best"\n', "roles.reviewer.tier_min"),
+    ('tiers = ["strongest", "strongest", "standard", "local"]\n', "tiers"),
+])
+def test_a_tier_that_is_none_of_tiers_is_refused(tmp_path, machine, path):
+    with pytest.raises(settings.SettingsError) as raised:
+        load(tmp_path, machine)
+    assert raised.value.path == path
+
+
+def test_role_whose_reachable_models_never_meet_floor_refused(tmp_path):
+    with pytest.raises(settings.SettingsError) as raised:
+        load(tmp_path, '[roles.reviewer]\ntier_min = "strongest"\n')
+    assert raised.value.path == "roles.reviewer.tier_min" and "claude:sonnet" in str(raised.value)
+    loaded = load(tmp_path, '[roles.reviewer]\ntier_min = "strongest"\n'
+                            '[model_rules.up]\nroles = ["reviewer"]\naction = "prepend"\nmodels = ["claude:opus"]\n')
+    assert model_rules.reachable(loaded, "reviewer") == ["claude:sonnet", "codex:terra", "claude:opus"]
+    assert model_rules.reachable(loaded, "worker") == ["claude:sonnet", "codex:terra"]
+
+
+def test_a_model_below_the_floor_is_never_picked_nor_read(tmp_path):
+    loaded = load(tmp_path, PAID.format(spent=1))
+    result = providers.choose("worker", loaded, NOW, readers(local=lambda *a: pytest.fail("read below the floor")))
+    assert isinstance(result, providers.Wait) and (result.cause, result.rules) == ("pool", ())
+    assert [reason.partition(":")[0] for reason in result.reasons] == ["one", "two"]
+    assert "below tier_min standard" in providers.status("worker", loaded, NOW)[2].reason
+
+
+def test_replace_rule_cannot_lower_below_floor(tmp_path):
+    loaded = load(tmp_path, PAID.format(spent=0) + LOWER)
+    result = providers.choose("worker", loaded, NOW, readers(local=endpoint.Reading(True, "ok")))
+    assert isinstance(result, providers.Wait) and (result.cause, result.rules) == ("settings", ("cheap",))
+
+
+def stepped(tmp_path, machine):
+    """The entries of a task stepped until its worker waits for a model."""
+    world = World(tmp_path)
+    engine = run.Engine(load(tmp_path, machine), REPOSITORY, Tracker(world), Host(world), Git(world),
+                        Agent(world, {"worker": [("done", {})]}, running=1), state=tmp_path / "state")
+    for _ in range(10):
+        outcome = run.step(engine, Ref(REPOSITORY, "task", "7", ""))
+        if "no model is open" in outcome.note:
+            break
+    return engine, outcome, Journal(REPOSITORY, "7", tmp_path / "state")
+
+
+def test_closed_eligible_pools_wait_for_pool(tmp_path):
+    engine, outcome, journal = stepped(tmp_path, PAID.format(spent=1))
+    assert outcome.retry
+    run.step(engine, Ref(REPOSITORY, "task", "7", ""))
+    entries = journal.read()
+    [waiting] = [e for e in entries if e.get("waiting") == "worker"]
+    assert (waiting["waiting_for"], waiting["tier_min"], waiting["pools"]) == ("pool", "standard", ["one", "two"])
+    [notice] = [e["notice"] for e in entries if "notice" in e]
+    assert "worker" in notice and "one, two" in notice
+
+
+def test_conditional_rule_leaving_only_lower_tiers_waits_for_settings(tmp_path):
+    engine, outcome, journal = stepped(tmp_path, PAID.format(spent=0) + LOWER)
+    assert not outcome.retry
+    [waiting] = [e for e in journal.read() if e.get("waiting") == "worker"]
+    assert (waiting["waiting_for"], waiting["rules"]) == ("settings", ["cheap"])
+    [notice] = [e["notice"] for e in journal.read() if "notice" in e]
+    assert "worker" in notice and "cheap" in notice
+
+
+BUSY = ('\n[model_rules.busy]\nwhen = "true"\nroles = ["worker"]\naction = "remove"\n'
+        'models = ["one:sonnet", "two:terra", "box:q"]\n')
+
+
+def test_a_list_the_rules_emptied_waits_for_a_pool(tmp_path):
+    """A rule's condition reads live state and may clear by itself: the poll tries again, no settings change is asked for."""
+    engine, outcome, journal = stepped(tmp_path, PAID.format(spent=0) + BUSY)
+    assert outcome.retry
+    [waiting] = [e for e in journal.read() if e.get("waiting") == "worker"]
+    assert (waiting["waiting_for"], waiting["pools"]) == ("pool", [])
+    [notice] = [e["notice"] for e in journal.read() if "notice" in e]
+    assert "busy" in notice and "settings change" not in notice and "tier" not in notice
+
+
+NIGHT = """
+[roles.worker]
+tier_min = "strongest"
+models = ["one:sonnet"]
+[model_rules.night]
+when = "false"
+roles = ["worker"]
+action = "prepend"
+models = ["one:opus"]
+"""
+
+
+@pytest.mark.parametrize("other, matched", [
+    ("", ()),
+    ('[model_rules.keep]\naction = "remove"\nmodels = ["one:terra"]\n', ("keep",)),
+])
+def test_a_rule_that_may_still_add_a_high_enough_model_is_waited_for_by_the_poll(tmp_path, other, matched):
+    machine = PAID.format(spent=0).split("[roles.worker]")[0] + NIGHT + other
+    result = providers.choose("worker", load(tmp_path, machine), NOW)
+    assert isinstance(result, providers.Wait)
+    assert (result.cause, result.rules, result.adds) == ("pool", matched, ("night",))
+    engine, outcome, journal = stepped(tmp_path, machine)
+    assert outcome.retry
+    [waiting] = [e for e in journal.read() if e.get("waiting") == "worker"]
+    assert (waiting["waiting_for"], waiting["tier_min"], waiting["pools"]) == ("pool", "strongest", [])
+    [notice] = [e["notice"] for e in journal.read() if "notice" in e]
+    assert "night" in notice and "strongest" in notice and "settings change" not in notice

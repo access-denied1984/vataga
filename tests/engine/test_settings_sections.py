@@ -38,6 +38,7 @@ def machine_text():
     for n in range(4):
         parts.append(f'# the helper number {n}: a role of the owner\'s own, with its fallbacks in the order they are tried\n'
                      f'[roles.helper{n}]\ninstruction = "roles/worker.md"\nmodels = ["paid0:m", "local0:m", "claude:sonnet"]\neffort = "medium"\n')
+    parts.append('[model_tiers]\nm = "standard"\n')
     text = "\n".join(parts)
     return text + "\n" + "# a note the owner keeps next to the settings it explains, as a hand-edited file has them\n" * 25
 

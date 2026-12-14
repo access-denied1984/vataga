@@ -252,7 +252,7 @@ def test_start_entry_records_model_and_effort(tmp_path):
     live_check.until_started(engine, "worker")
     entry = next(e for e in base.journal(tmp_path).read() if e.get("started") == "worker" and e.get("runs") == "agent")
     assert (entry["model"], entry["effort"]) == ("claude:sonnet", "high")
-    assert agent.started[0]["effort"] == "high" and "tier" not in entry
+    assert agent.started[0]["effort"] == "high" and entry["tier"] == "standard"
 
 
 # ---- a gated write runs only on the owner's approval (`run.held_write`)

@@ -42,7 +42,7 @@ import json
 import types
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, field
 from functools import partial
 from pathlib import Path
 
@@ -95,6 +95,7 @@ class Outcome:
     note: str = ""
     more: bool = False          # another Step stays launchable (a fork's other branch)
     tokens: int = 1             # how many tokens are active
+    retry: bool = True          # a wait with a note: the daemon tries it again at its next poll
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,8 @@ class Done:
 class Pending:
     note: str
     started: bool = False       # the step has just begun and goes on without the engine (an agent)
+    wait: dict = field(default_factory=dict)        # more keys of the `waiting` entry
+    retry: bool = True          # False: the poll does not try it again, a settings change does
 
 
 @dataclass(frozen=True)
@@ -1677,10 +1680,29 @@ def role_ready(ctx, step):
     else:
         pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now())
     if isinstance(pick, providers.Wait):
-        until = f"; reopens {providers.when(pick.until)}" if pick.until else ""
-        return Pending("no model is open: " + "; ".join(pick.reasons) + until)
+        return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
     return skills_missing(ctx, step)
+
+
+def model_wait(ctx, role, step, pick, hide=lambda value: value):
+    """The wait of a role with no model: `waiting_for` a pool or the settings, and one notice for the inbox; `hide` masks the texts."""
+    until = f"; reopens {providers.when(pick.until)}" if pick.until else ""
+    reason = "no model is open: " + "; ".join(pick.reasons) + until
+    floor = ctx.loaded.value(f"roles.{role}.tier_min") or ctx.loaded.value("tiers")[-1]
+    if pick.cause == "settings":
+        rules = ", ".join(pick.rules)
+        notice(ctx, hide(f"{role} waits for a settings change: the model rules {rules} leave no model of tier {floor} or higher"))
+        return Pending(hide(reason), wait={"waiting_for": "settings", "rules": list(pick.rules)}, retry=False)
+    if pick.adds:       # a rule whose condition does not hold now may add a model high enough
+        pools, why = [], f"no model of tier {floor} or higher until a model rule adds one ({', '.join(pick.adds)})"
+    elif pick.rules:    # the rules emptied the list: no pool is closed
+        pools, why = [], f"the model rules {', '.join(pick.rules)} leave no model for now"
+    else:
+        pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
+        why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
+    notice(ctx, hide(f"{role} waits for a pool: {why}"))
+    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
 
 
 def skills_missing(ctx, step):
@@ -1782,6 +1804,7 @@ def role_run(ctx, step):
         ctx.rules, ctx.commits = pick.rules, pick.commits
         entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
                             "effort": ctx.loaded.value(f"roles.{role}.effort"),
+                            "tier": providers.tier_of(ctx.loaded, ctx.model),
                             **({"rules": list(ctx.rules)} if ctx.rules else {}),
                             "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
                             **untouched_start(ctx, role, folder),
@@ -2190,18 +2213,18 @@ def settle(ctx, step, found):
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
-    journal_waiting(ctx, step, found.note)
-    return Outcome(Wait(step), None, found.note)
+    journal_waiting(ctx, step, found.note, found.wait)
+    return Outcome(Wait(step), None, found.note, retry=found.retry)
 
 
-def journal_waiting(ctx, step, note):
+def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
     hide = (stand_actions.mask(ctx, ctx.args["role"])
             if ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx)
             and surfaces.configured(ctx.loaded, ctx.engine.repository) else lambda value: value)
-    entry = stand_actions.mask_record(hide, {"waiting": step, "reason": note, "source": "engine"})
+    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine"})
     last = next((e for e in reversed(ctx.journal.read()) if e.get("waiting") == step), None)
-    if note and (last is None or last["reason"] != entry["reason"]):
+    if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
         ctx.journal.append(entry)
 
 
@@ -2233,13 +2256,20 @@ def executor(ctx, node):
     return KINDS[kind] if kind else None
 
 
+def only_waited(entries, start):
+    """Whether `start` is the journal's last start again, with only waits and notices after it. Such a retry is not journalled: a new start
+    would hide the open notice of the wait (`inbox.open_notice`), which `note_once` does not write twice."""
+    last = next((e for e in reversed(entries) if not {"waiting", "notice"} & e.keys()), {})
+    return {key: value for key, value in last.items() if key != "at"} == start
+
+
 def run_step(ctx, step):
     kind = executor(ctx, step)
     if kind is None:
         raise ValueError(f"engine: no step kind for {step!r}")
     if kind.ready and (stop := kind.ready(ctx, step)):
-        journal_waiting(ctx, step, stop.note)
-        return Outcome(Wait(step), None, stop.note)
+        journal_waiting(ctx, step, stop.note, stop.wait)
+        return Outcome(Wait(step), None, stop.note, retry=stop.retry)
     stand_action = ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository)
     role = ctx.flow.role_of_node(step) if kind is KINDS['role'] else None
     role_hide = stand_actions.mask(ctx, role) if role and protect_stand_role(ctx, role) else None
@@ -2253,7 +2283,9 @@ def run_step(ctx, step):
             if role_hide(identity) != identity:
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
-        ctx.journal.append(stand_actions.mask_record(hide, entry))
+        entry = stand_actions.mask_record(hide, entry)
+        if not (ctx.do == "stands up" and only_waited(ctx.journal.read(), entry)):
+            ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:
         if not stand_action:
