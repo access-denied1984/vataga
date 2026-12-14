@@ -216,6 +216,20 @@ class GitAdapter:
             run_git(self.repo, "fetch", self.remote)
         return int(run_git(self.repo, "rev-list", "--count", f"{branch}..{self.ref_of(base or self.base, base_from)}"))
 
+    def commits_ahead(self, branch, base=None, base_from="remote"):
+        """The commits of `branch` the remote branch of its name has not; without one, those since `base` that no remote
+        branch holds. None when no worktree has the branch. Nothing is fetched."""
+        if not self.worktree_of(branch):
+            return None
+        remote = f"refs/remotes/{self.remote}/{branch}"
+        if self._exists(remote):
+            since = [f"^{remote}"]
+        else:
+            since = ["--not", f"--remotes={self.remote}"]
+            if (base or self.base) and self._exists(found := self.ref_of(base or self.base, base_from)):
+                since.append(found)
+        return int(run_git(self.repo, "rev-list", "--count", f"refs/heads/{branch}", *since))
+
     def _unfinished(self, folder):
         merging = subprocess.run(["git", "-C", str(folder), "rev-parse", "-q", "--verify", "MERGE_HEAD"],
                                  capture_output=True).returncode == 0
