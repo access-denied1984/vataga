@@ -75,7 +75,8 @@ sees only the site directories of the Python that ran the install. `vataga docto
 
 `daemon.code_ref` (machine layer, shipped `""`) is the branch or tag the daemon runs; empty: `repositories.<r>.base`, else
 the code host's default branch. A branch wins over a tag of the same name. `daemon.runtime_path` (machine layer, shipped `""`)
-is a clone the daemon runs from and only it updates; empty: the checkout the package is in.
+is a clone the daemon runs from and only it updates; empty: the checkout the package is in. Then an update checks the ref out
+in that checkout (the ref's branch, or a detached tag), leaving whatever was checked out there, also at start.
 
 `vataga engine install` creates the clone at the ref, from the remote of the source the install runs from, and writes a unit
 whose `PYTHONPATH` is the clone. An existing clone is left as it is. Changing `runtime_path` needs a new `engine install` and
@@ -87,12 +88,13 @@ the ref (a branch is fast-forwarded, a tag checked out detached) and the daemon 
 daemon that finds another commit at its start (first install, a manual checkout, a restart after the ref moved) dispatches
 nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
 
-A chat reply in flight is waited for too, and the log names what is waited for. While it waits, a `setup` run or a `command`
+A chat reply in flight is waited for too, whoever sent the message (a message that comes during the update stays queued for
+the next daemon), and the log names the runs waited for. While it waits, a `setup` run or a `command`
 node older than its timeout (`daemon.setup_timeout`, the node's `timeout`) is killed; a check has no timeout and is waited for
 until it ends. Turning `daemon.restart_on_update` off drops a due update.
 
-`git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote` that
-fails or is cut off is logged, not put in the inbox, and tried again at the next poll.
+`git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote`
+or `git fetch` that fails or is cut off is logged, not put in the inbox, and tried again at the next poll.
 
 A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing during the update), is one inbox
 notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update is

@@ -262,21 +262,19 @@ class Checkout:
         return self.find(remote, ref)[1]
 
     def update(self, remote, ref):
-        """Check out the commit of `ref`: a branch is checked out and fast-forwarded, a tag detached. CannotUpdate on a dirty
-        checkout, on a local branch that holds commits the remote's lacks, or when git fails; HEAD then stays."""
+        """Check out the commit of `ref`: a branch is checked out and fast-forwarded, a tag detached; whatever was checked out
+        before is left, also in a checkout that is not the daemon's own. CannotUpdate on a dirty checkout, on a local branch that
+        holds commits the remote's lacks, or when git fails; HEAD then stays."""
         if self.git("status", "--porcelain", "--untracked-files=no"):
             raise CannotUpdate("the checkout has uncommitted changes")
         full, commit = self.find(remote, ref)
         self.git("fetch", remote, full)
         if full.startswith("refs/tags/"):
             self.git("checkout", "--detach", commit)
-        elif not self.git("for-each-ref", "--format=%(refname)", full):
-            self.git("checkout", "--no-track", "-b", ref, commit)
         else:
-            if self.git("rev-list", "--max-count=1", f"{commit}..{full}"):
+            if self.git("for-each-ref", "--format=%(refname)", full) and self.git("rev-list", "--max-count=1", f"{commit}..{full}"):
                 raise CannotUpdate(f"the local branch {ref} has diverged from {remote}")
-            self.git("checkout", ref)
-            self.git("merge", "--ff-only", commit)
+            self.git("checkout", "--no-track", "-B", ref, commit)      # one command: a refused one moves nothing
 
 
 def starting_point(engine, workflow, create):
@@ -387,6 +385,8 @@ class Daemon:
         self.refused = None                         # the reason last reported as `NOT_UPDATED`
         self.at_start = True                        # nothing was dispatched yet: with another commit to move to, nothing is
         self.chats_held = False                     # the queued chat messages of the start wait for the update
+        self.unreached = False                      # the update could not read the remote: tried again after the next look
+        self.chat_gate = None                       # held from the update until the process exits: no chat message is sent
         self.waits_for = ""                         # the runs the update waits for, as last logged
         self.exit_code = None
         self.keep_notifier = notifier is not None   # a notifier handed in stays
@@ -550,6 +550,7 @@ class Daemon:
             if self.moved_to is None:       # an update already due stays due: `update_code` reports what it cannot do
                 self.not_updated(engine, ref, None, error)
             return
+        self.unreached = False
         if head == self.started_at:
             self.moved_to = None
             self.close_refusal(engine, head)
@@ -631,17 +632,27 @@ class Daemon:
         """With no step and no run alive and the ref moved: update the checkout and ask to exit with `RESTART_CODE`."""
         repository, ref, remote = self.code_base() or (None, None, None)
         replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
-        if repository is None or self.moved_to is None or self.busy or replying or self.runs_alive():
+        if repository is None or self.moved_to is None or self.unreached or self.busy or replying or self.runs_alive():
             return
         engine = self.engine(repository)
+        gate = chat.hold_sends(self.state)          # a reply the API or the hub's relay waits for is in flight
+        if gate is None:
+            return
         try:
             ref = ref or engine.host.default_branch()
             self.checkout.update(remote, ref)
+        except Unreachable as error:
+            gate.close()
+            self.unreached = True
+            self.log(f"engine: {repository}: the update failed, trying again after the next poll: {error}")
+            return
         except CannotUpdate as error:
+            gate.close()
             self.failed_for = self.moved_to
             self.not_updated(engine, ref, self.moved_to, error)
             self.moved_to = None            # no restart: dispatching goes on
             return
+        self.chat_gate = gate
         self.close_refusal(engine, self.moved_to)
         self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
         self.exit_code = RESTART_CODE
