@@ -327,3 +327,12 @@ def test_api_answers_a_notice_of_journal_zero(tmp_path):
     assert post(engine, {"qid": qid, "option": "seen"}) == (200, {"ok": True})
     assert Journal(REPOSITORY, "0", state).read()[-1]["result"] == "seen"
     assert post(engine, {"qid": qid, "option": "seen"}) == (409, {"error": "already answered"})
+
+
+def test_a_single_machine_still_refuses_the_question_of_another(tmp_path):
+    world, engine = at_merge_question(tmp_path)
+    qid = f"{open_qid(tmp_path)}~alpha"
+    assert post(engine, {"qid": qid, "option": "yes"}) == (409, {"error": "the question is on alpha"})
+    single = SimpleNamespace(engine=lambda repository: engine)
+    with pytest.raises(inbox.AnswerError, match="the question is on alpha"):
+        daemon.Daemon.answer_tap(single, qid, "e:yes", 42)

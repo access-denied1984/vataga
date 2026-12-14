@@ -34,7 +34,7 @@
           {"type": "object", "additionalProperties": false, "required": ["state"], "properties": {"state": {"const": "sent"}}},
           {"type": "object", "additionalProperties": false, "required": ["state", "status", "body"],
            "properties": {"state": {"const": "done"}, "status": {"type": "integer"},
-             "body": {"anyOf": [{"$ref": "#/$defs/ok"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/repinned"}]}}}
+             "body": {"anyOf": [{"$ref": "#/$defs/ok"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/repinned"}, {"$ref": "#/$defs/bad_option"}]}}}
         ]
       },
       "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"},
@@ -52,12 +52,9 @@
       "503": {"$ref": "#/$defs/error"}
     },
     "POST /api/answer": {
-      "200": {"$ref": "#/$defs/ok"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
+      "200": {"$ref": "#/$defs/ok"}, "202": {"anyOf": [{"$ref": "#/$defs/queued"}, {"$ref": "#/$defs/relayed"}]}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
       "404": {"$ref": "#/$defs/error"},
-      "409": {
-        "type": "object", "additionalProperties": false, "required": ["error"],
-        "properties": {"error": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}
-      },
+      "409": {"anyOf": [{"$ref": "#/$defs/error"}, {"$ref": "#/$defs/bad_option"}]},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "POST /api/answer-tap": {
@@ -186,6 +183,10 @@
     "reset": {"type": "object", "additionalProperties": false, "required": [], "properties": {}}
   },
   "$defs": {
+    "queued": {"type": "object", "additionalProperties": false, "required": ["queued", "command"],
+      "properties": {"queued": {"const": true}, "command": {"type": "string"}}},
+    "bad_option": {"type": "object", "additionalProperties": false, "required": ["error", "options"],
+      "properties": {"error": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}},
     "relayed": {"type": "object", "additionalProperties": false, "required": ["command", "state"],
       "properties": {"command": {"type": "string"}, "state": {"const": "sent"}}},
     "repinned": {"type": "object", "additionalProperties": false, "required": ["hash", "differs"],

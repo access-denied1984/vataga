@@ -11,3 +11,7 @@ At start the hub records its own machine row and, when there is none, the fleet'
 A task is stepped on the hub only under the hub's lease. A task with no lease gets one when placement picks the hub and no other machine has begun it; otherwise the daemon logs why it waits. A task leased to another machine is read from that machine's replica.
 
 The hub places nothing on another machine yet: it is the only candidate, so a task it may not run waits.
+
+## Answers to a question on another machine
+
+An answer to a question another machine holds (its id ends in `~<machine>`, or its task is leased to that machine) is sent to that machine, which records it in its own journal. The hub never writes to the replica. An online machine's own result is the answer. For an offline machine the answer is queued: `202 {"queued": true, "command": id}` (a bot tap says `queued`), it is delivered at the machine's next poll, and `GET /api/commands/{id}` tells what became of it. A second answer to the same question is refused by the machine as `already answered`. Revoking a machine drops its queued answers.

@@ -139,7 +139,32 @@ def handle_repin(daemon, args):
     return owner_action(daemon, args, repin.repin, 422)
 
 
-HANDLERS = {"start": handle_start, "wake": handle_wake, "release": handle_release,
+def handle_answer(daemon, args):
+    """An owner's answer relayed by the hub, recorded in this machine's journal; a busy task keeps it for the next tick."""
+    from .. import inbox
+    qid = args.get("qid")
+    try:
+        repository = inbox.parse_qid(qid)[0]
+    except (ValueError, AttributeError):
+        return "ok", {"status": 400, "body": {"error": f"{qid!r} is not a question"}}
+    if repository not in daemon.served():
+        return "ok", {"status": 404, "body": {"error": f"unknown repository {repository!r}"}}
+    engine = daemon.engine(repository)
+    if engine is None:
+        raise Pending()
+    try:
+        inbox.apply_answer(engine, qid, args)
+    except inbox.BadOption as error:
+        return "ok", {"status": 409, "body": {"error": str(error), "options": error.options}}
+    except inbox.AnswerError as error:
+        if str(error) == "busy":
+            raise Pending() from None
+        return "ok", {"status": 409, "body": {"error": str(error)}}
+    daemon.kick.set()
+    return "ok", {"status": 200, "body": {"ok": True}}
+
+
+HANDLERS = {"answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin}
 
 
