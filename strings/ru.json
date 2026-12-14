@@ -38,6 +38,8 @@
   "queue.empty": "Очередь пуста.",
   "queue.mode": "режим",
   "queue.parallel": "параллельно",
+  "queue.repository": "{name} · занято слотов: {used} из {cap}",
+  "queue.windows": "окна расписания",
   "queue.add": "репозиторий#номер",
   "queue.not_in_order": "Не в порядке очереди",
   "queue.unresolved": "Имена, за которыми нет задач",

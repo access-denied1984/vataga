@@ -56,9 +56,24 @@ export function register(PAGES, { el, button, guard, notice, refresh, show, foot
     const windows = (settings.sections.find((section) => section.path === "queue.schedule") || {}).value || [];
     const edit = (change) => guard(async () => { await SP.put("/api/queue", change); await refresh(); });
     const modes = { always: t("queue.mode.always"), schedule: t("queue.mode.schedule"), pause: t("queue.mode.pause") };
-    const pick = () => sheet(t("queue.mode"), [
-      ...Object.entries(modes).map(([mode, label]) => ({ text: mode === found.mode ? label + " " + MARK : label, handler: () => edit({ mode }) })),
+    const pickMode = (header, current, change) => () => sheet(header, [
+      ...Object.entries(modes).map(([mode, label]) => ({ text: mode === current ? label + " " + MARK : label, handler: () => change({ mode }) })),
       { text: t("button.cancel"), role: "cancel", handler: () => {} }]);
+    const pick = pickMode(t("queue.mode"), found.mode, edit);
+    // One repository's own mode, schedule and slot cap.
+    const repository = (one) => {
+      const change = (values) => guard(async () => { await SP.put("/api/queue/repositories/" + encodeURIComponent(one.name), values); await refresh(); });
+      const cap = el("input", { type: "number", min: "1", value: String(one.parallel), "data-repository-parallel": "",
+        onchange: () => change({ parallel: parseInt(cap.value, 10) }) });
+      const hours = el("input", { value: one.schedule.join(", "), placeholder: "22:00-07:00", "data-repository-schedule": "",
+        onchange: () => change({ schedule: hours.value.split(",").map((window) => window.trim()).filter(Boolean) }) });
+      return el("ion-list", { "data-repository": one.name },
+        el("ion-list-header", {}, el("ion-label", {}, el("span", {}, t("queue.repository", { name: one.name, used: one.in_use, cap: one.parallel })))),
+        el("ion-item", { "data-repository-mode": "", button: "", onclick: pickMode(one.name, one.mode, change) },
+          el("ion-label", {}, el("span", {}, t("queue.mode"))), el("ion-note", { slot: "end" }, el("span", {}, modes[one.mode] || one.mode))),
+        el("ion-item", {}, el("ion-label", {}, el("span", {}, t("queue.parallel"))), cap),
+        el("ion-item", {}, el("ion-label", {}, el("span", {}, t("queue.windows"))), hours));
+    };
     const parallel = el("input", { type: "number", min: "1", value: String(found.parallel), "data-parallel": "",
       onchange: () => edit({ parallel: parseInt(parallel.value, 10) }) });
     const add = el("input", { placeholder: t("queue.add"), "data-add": "" });
@@ -83,6 +98,7 @@ export function register(PAGES, { el, button, guard, notice, refresh, show, foot
           el("ion-label", {}, el("span", {}, t("queue.mode"))), el("ion-note", { slot: "end" }, el("span", {}, modes[found.mode] || found.mode))),
         el("ion-item", {}, el("ion-label", {}, el("span", {}, t("queue.parallel"))), parallel),
         windows.length ? el("ion-item", {}, el("ion-label", {}, el("span", {}, t("queue.schedule", { windows: windows.join(", ") })))) : null),
+      ...(found.repositories || []).map(repository),
       el("ion-list", {}, el("ion-item", {}, add, button(t("button.add"), () => guard(async () => {
         await SP.post("/api/queue/tasks", { ref: add.value.trim() }); await refresh(); })))),
       queued.length
