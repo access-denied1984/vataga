@@ -1,0 +1,44 @@
+{
+  "route": "GET /api/inbox",
+  "status": 200,
+  "schema": "800414de0f65d1ce773c492a024e1033518f2cfd71550b5903c9d201400b5be1",
+  "body": [
+    {
+      "qid": "demo/app#0@3",
+      "kind": "notice",
+      "choices": [
+        {
+          "key": "e:recheck",
+          "label": "recheck",
+          "recommended": false
+        },
+        {
+          "key": "e:seen",
+          "label": "seen",
+          "recommended": false
+        }
+      ],
+      "ref": "demo/app#0",
+      "branch": null,
+      "title": "daemon",
+      "step": "write held: merge of demo/app#22 waits for 0123456789abcdef0123456789abcdef (outcome unknown)",
+      "options": [
+        "recheck",
+        "seen"
+      ],
+      "pr": null,
+      "output": "Outside writes of people and integrations vataga does not run are not covered.",
+      "head": null,
+      "workflow": "",
+      "id": "0",
+      "number": null,
+      "question": null,
+      "recommended": null,
+      "reason": null,
+      "epic": null,
+      "position": null,
+      "machine": "",
+      "answer_text": true
+    }
+  ]
+}
