@@ -1,5 +1,8 @@
 """An owner action on a task another machine holds: it goes to that machine as a hub command (C7) and the machine's answer
-is the owner's answer."""
+is the owner's answer. An answer to a question also waits for a machine that is offline."""
+from types import SimpleNamespace
+
+from .. import inbox
 from . import channel, store
 
 
@@ -9,12 +12,32 @@ def owner_of(daemon, reference: str) -> str:
     return "" if fleet is None or fleet.here(reference) else fleet.holder(reference)
 
 
-def call(server, machine: str, kind: str, args: dict) -> tuple[int, dict]:
+def answer(daemon, qid: str, args: dict) -> tuple[int, dict] | None:
+    """Relay the answer `args` when `qid` is the question of another machine: it names one (`~m`), or its task is leased to one.
+    None when the question is this machine's to answer, or this machine is no hub."""
+    fleet = getattr(daemon, "fleet", None)
+    if getattr(fleet, "holder", None) is None:
+        return None
+    try:
+        machine, local = inbox.split_machine(qid)
+    except ValueError:          # no question at all: the reader of the qid says so
+        return None
+    machine = machine or owner_of(daemon, local.rpartition("@")[0])
+    if machine in ("", fleet.name):
+        return None
+    server = SimpleNamespace(state=fleet.state, loaded=daemon.loaded)
+    return call(server, machine, "answer", {"qid": local, **args}, queue=True)
+
+
+def call(server, machine: str, kind: str, args: dict, queue: bool = False) -> tuple[int, dict]:
     """Send the command and wait up to `hub.relay_wait` for its result: the machine's own `(status, body)`; 409 when it is
-    offline (nothing is enqueued); 202 with the command's id when no result came in time."""
+    offline (nothing is enqueued); 202 with the command's id when no result came in time. With `queue` the command of an offline
+    machine of this hub stays for its next poll: 202 `{queued, command}`."""
     row = store.machines(server.state).get(machine)
-    if row is None or not channel.online(row, server.loaded):
+    if row is None or not queue and not channel.online(row, server.loaded):
         return 409, {"error": f"{machine} offline"}
+    if not channel.online(row, server.loaded):
+        return 202, {"queued": True, "command": store.enqueue(server.state, machine, kind, args).id}
     command = store.enqueue(server.state, machine, kind, args)
     result = channel.await_result(server.state, command.id, server.loaded.value("hub.relay_wait"))
     if result is None:

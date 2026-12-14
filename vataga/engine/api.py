@@ -223,7 +223,8 @@ def get_queue(server, query, headers, body):
 def post_answer(server, query, headers, body):
     """`POST /api/answer {qid, option, text?}`: an option of the question (the settings', or an action); `{qid, choice: {option?, text?}}`:
     the choice of an option of a role's structured question, or the owner's own text. Exactly one of `option` and `choice`.
-    409 with the reason when it is refused (`already answered`, a bad option, stale)."""
+    409 with the reason when it is refused (`already answered`, a bad option, stale). The question of another machine is relayed
+    to it: its answer, or 202 `{queued, command}` while it is offline."""
     try:
         given = json.loads(body or b"{}")
         qid, text = given["qid"], given.get("text")
@@ -239,6 +240,9 @@ def post_answer(server, query, headers, body):
         if not (isinstance(qid, str) and (isinstance(option, str) or choice is not None and option is None)
                 and (text is None or isinstance(text, str))):
             raise TypeError
+        args = {"option": option, "text": text} if choice is None else {"choice": option, "text": text}
+        if relayed := relay.answer(server.daemon, qid, args):
+            return relayed
         inbox.refuse_remote(qid)
         repository = inbox.parse_qid(qid)[0]       # not `locate`: journal 0 (notices) is no reference
         engine = server.daemon.engines().get(repository)
@@ -251,10 +255,7 @@ def post_answer(server, query, headers, body):
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {qid, option, text?} or {qid, choice: {option?, text?}}"}
     try:
-        if choice is not None:
-            inbox.record_choice(engine, qid, option, text)
-        else:
-            inbox.answer_qid(engine, qid, option, text)
+        inbox.apply_answer(engine, qid, args)
     except inbox.BadOption as error:
         return 409, {"error": str(error), "options": error.options}
     except inbox.AnswerError as error:
