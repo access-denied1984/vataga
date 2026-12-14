@@ -943,3 +943,47 @@ def test_the_no_check_question_is_answerable_without_the_code_host(tmp_path, mon
     assert item.step == "checks" and item.pr is None
     outcome = inbox.answer(engine, refs_of(engine, "7"), "stop")
     assert outcome.decision.reason if hasattr(outcome.decision, "reason") else True
+
+
+# ---- a pinned round whose graph holds no ask before the write: the owner is asked at the write itself
+
+def pinned_local(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, _, _, engine = build(tmp_path, monkeypatch, world, standing="")
+    assert step(engine) == ("merge base", "ok")
+    before = sh(repo, "rev-parse", "master")
+    return repo, engine, before
+
+
+def open_questions(tmp_path):
+    return [e["asked"] for e in base.journal(tmp_path).read() if "asked" in e]
+
+
+def test_pinned_round_without_requires_asks_owner_once(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    for _ in range(3):
+        assert base.label(base.engine_step(engine)) == ("merge locally: approval", None)
+    assert open_questions(tmp_path) == ["merge locally: approval"]
+    assert sh(repo, "rev-parse", "master") == before
+
+
+def test_answering_pinned_approval_resumes_same_write(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    base.engine_step(engine)
+    assert base.label(inbox.answer(engine, base.TASK, "yes")) == ("merge locally", "ok")
+    assert sh(repo, "rev-parse", "master") != before
+
+
+def test_pinned_approval_yes_and_stop_through_inbox(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    base.engine_step(engine)
+    outcome = inbox.answer(engine, base.TASK, "stop")
+    assert outcome.decision == End("stopped by the owner")  # this graph has no `stop` end node
+    assert sh(repo, "rev-parse", "master") == before
+
+
+def test_pinned_round_with_earlier_owner_yes_proceeds(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    head = run.read(engine, base.TASK, base.journal(tmp_path).read()).head
+    base.journal(tmp_path).append({"step": "merge locally: approval", "result": "yes", "source": "owner", "head": head, "payload": head})
+    assert base.label(base.engine_step(engine)) == ("merge locally", "ok")
+    assert open_questions(tmp_path) == []

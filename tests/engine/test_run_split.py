@@ -662,16 +662,3 @@ def test_splitter_session_label_is_splitter(env):
     tmp_path, folder = env
     _, argv = run_agent(tmp_path, folder, "", "splitter", "claude:sonnet")
     assert argv[argv.index("--name") + 1] == "splitter"
-
-
-def test_owner_yes_cannot_split_replacement_parts_same_head(tmp_path):
-    from tests.engine.test_run_actions import asked, gate_ctx, said_yes
-    split = lambda *titles: {"step": "splitter", "role": "splitter", "result": "split", "source": "splitter",
-                             "data": {"tasks": [{"title": title} for title in titles]}}
-    ctx = gate_ctx(tmp_path, "split task", "worker: split", entries=[split("one")])
-    run.question(ctx, "worker: split", ["yes", "no"])
-    said_yes(ctx)
-    assert run.held_write(ctx, "write") is None
-    ctx.journal.append(split("one", "two"))
-    assert run.held_write(ctx, "write") is not None and asked(ctx)[-1] == "write: approval"
-    assert "two" in ctx.journal[-1]["shows"]

@@ -420,3 +420,15 @@ def test_an_approval_yes_does_not_survive_a_moved_head(tmp_path, do, ask, data):
     assert run.held_write(ctx, "write") is not None and asked(ctx) == ["write: approval"] * 2
     said_yes(ctx)
     assert run.held_write(ctx, "write") is None
+
+
+def test_owner_yes_cannot_split_replacement_parts_same_head(tmp_path):
+    split = lambda *titles: {"step": "splitter", "role": "splitter", "result": "split", "source": "splitter",
+                             "data": {"tasks": [{"title": title} for title in titles]}}
+    ctx = gate_ctx(tmp_path, "split task", "worker: split", entries=[split("one")])
+    run.question(ctx, "worker: split", ["yes", "no"])
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.journal.append(split("one", "two"))
+    assert run.held_write(ctx, "write") is not None and asked(ctx)[-1] == "write: approval"
+    assert "two" in ctx.journal[-1]["shows"]
