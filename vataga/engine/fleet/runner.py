@@ -259,7 +259,21 @@ def handle_fence(daemon, args):
     return "ok", {"status": 200, "body": {"result": "fenced"}}
 
 
-HANDLERS = {"admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+def handle_handoff(daemon, args):
+    """The writer of a repository changes (W9). To another machine: this one's ledger is handed over once nothing is open
+    in it. To this one: a ledger it handed over earlier admits again."""
+    repository, to = args.get("repository"), args.get("to")
+    if not (isinstance(repository, str) and isinstance(to, str) and to):
+        return "refused", {"reason": "expected {repository, to}"}
+    if to == daemon.fleet.name:
+        write_ledger.take_over(daemon.fleet.state, repository)
+        found = "taken"
+    else:
+        found = write_ledger.hand_over(daemon.fleet.state, repository, to)
+    return "ok", {"status": 200, "body": {"result": found}}
+
+
+HANDLERS = {"handoff": handle_handoff, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
             "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
 
