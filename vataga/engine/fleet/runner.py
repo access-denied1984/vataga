@@ -344,7 +344,7 @@ class Runner:
                 if entries:
                     begun.append(reference)
         providers = {name: {"kind": loaded.value(f"providers.{name}.kind"), "models": list(loaded.value(f"providers.{name}.models") or []),
-                            "account": loaded.value(f"providers.{name}.account") or name}
+                            "account": provider_checks.account_of(loaded, name)}
                      for name in loaded.names("providers")}
         checks = provider_checks._checks(self.state)
         local = {name: {"up": check["up"], "at": check["at"]}
