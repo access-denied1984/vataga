@@ -4,6 +4,7 @@
 that does not parse raises `StandsError`: treating it as empty would hand slots out twice."""
 import fcntl
 import json
+import logging
 import os
 import tempfile
 import uuid
@@ -18,6 +19,9 @@ FILE = "stands.json"
 LOCK = "stands.lock"
 VERSION = 1
 LAUNCH_STATE = {"up": "starting", "down": "stopping"}
+LOG = logging.getLogger(__name__)
+_SAID = set()           # what the reconcile has logged once: (folder, stand, slot, owner, what)
+_STOPPING = {}          # handle -> when the reconcile first signalled it (SIGKILL `daemon.stop_grace` later)
 
 
 class StandsError(Exception):
@@ -175,10 +179,11 @@ def launch(where: Path, stand: str, slot: int, kind: str, start: Callable[[str],
         return handle
 
 
-def release(where: Path, stand: str, slot: int) -> None:
+def release(where: Path, stand: str, slot: int, *, owner: Owner | None = None) -> None:
     with _locked(where):
         data = _load(where)
-        rows = [row for row in data["claims"] if not (row["stand"] == stand and row["slot"] == slot)]
+        rows = [row for row in data["claims"] if not (row["stand"] == stand and row["slot"] == slot
+                                                      and (owner is None or _owned(row, owner)))]
         if len(rows) != len(data["claims"]):
             data["claims"] = rows
             _save(where, data)
@@ -201,3 +206,98 @@ def take_waiters(where: Path, stand: str) -> list[tuple[str, str]]:
             data["waiters"] = [w for w in data["waiters"] if w["stand"] != stand]
             _save(where, data)
         return taken
+
+
+def reconcile(loaded, journal_of: Callable[[str, str], list | None], runner, now: float, *, log=LOG.warning) -> list[str]:
+    """Take down the claims that are due and free their slots; the references to wake. `journal_of(repository, ref)` gives the entries
+    of a reference's journal, None when the file is gone. A claim that fails is logged and the others are still looked at.
+
+    A claim is due when it is `stopping`, or its round is over. Its `up` is gone before its `down` is launched, and it is released only
+    when `down` exits 0; any other end of `down` leaves it `dirty`."""
+    where = folder(loaded)
+    if not (where / FILE).exists():
+        return []
+    woken = []
+    for claim in read(where):
+        try:
+            woken += _reconcile(loaded, journal_of, runner, now, where, claim, log)
+        except Exception as error:
+            log(f"stands: {claim.stand}#{claim.slot} of {claim.ref}: {error}")
+    return list(dict.fromkeys(woken))
+
+
+def _reconcile(loaded, journal_of, runner, now, where, claim, log) -> list[str]:
+    from . import rounds, stand_actions      # it imports this module
+    owner = (claim.repository, claim.ref, claim.round)
+    if claim.state == "dirty":
+        return []
+    if claim.state != "stopping":
+        entries = journal_of(claim.repository, claim.ref)
+        if entries is not None and rounds.last_ended(entries) < claim.round:
+            return []
+        # before anything else: an `up` not launched yet is now refused
+        if not update(where, claim.stand, claim.slot, owner=owner, states=("starting", "held"), state="stopping"):
+            return []
+
+    def once(what, text):
+        key = (where, claim.stand, claim.slot, owner, what)
+        if key not in _SAID:
+            _SAID.add(key)
+            log(f"stands: {claim.stand}#{claim.slot} of {claim.ref}: {text}")
+
+    def gone(handle):
+        found = _gone(loaded, runner, handle, now)
+        if found == "unknown":
+            once("unknown", "cannot confirm that its processes stopped: the slot stays taken")
+        return found == "gone"
+
+    def free():
+        release(where, claim.stand, claim.slot, owner=owner)
+        _SAID.difference_update({key for key in _SAID if key[:4] == (where, claim.stand, claim.slot, owner)})
+        return [claim.ref, *(ref for _, ref in take_waiters(where, claim.stand))]
+
+    def dirty():
+        changed = update(where, claim.stand, claim.slot, owner=owner, states=("stopping",), state="dirty")
+        return [claim.ref] if changed else []
+
+    state = runner.poll(claim.down) if claim.down else None
+    if state is None or state == "unknown":          # no `down` yet, or the daemon died before its process
+        if claim.up is not None:
+            if not gone(claim.up):
+                return []
+            stand_actions.tail_of(loaded, claim, "up", runner.state)      # scrubs what it printed
+        if not claim.context.get("down"):
+            return free()
+        try:
+            refused = stand_actions.launch_down(loaded, runner, where, claim, owner)
+        except (stand_actions.NotStarted, OSError, ValueError) as error:       # its text may quote a word of the command
+            log(f"stands: {claim.stand}#{claim.slot} of {claim.ref}: `down` was not started: {error.__class__.__name__}")
+            return dirty()
+        if refused:
+            once("isolation", refused)
+        return []
+    if state == "running":
+        if runner.age(claim.down) > stand_actions.stand_timeout(loaded, claim.stand) and runner.kill(claim.down) == "unknown":
+            once("unknown", "cannot confirm that its processes stopped: the slot stays taken")
+        return []
+    found = runner.result(claim.down)
+    succeeded = found["exit"] == 0 and not found.get("timeout")
+    if (found["exit"] is None or found.get("timeout")) and not gone(claim.down):
+        return []
+    stand_actions.tail_of(loaded, claim, "down", runner.state)
+    return free() if succeeded else dirty()
+
+
+def _gone(loaded, runner, handle, now) -> str:
+    """`gone` when no process of the run of `handle` can still run, else it is signalled: `signalled`, or `unknown`."""
+    since = _STOPPING.get(handle)
+    if since is None and runner.poll(handle) == "finished":
+        found = runner.result(handle)
+        if found["exit"] == 0 and not found.get("timeout"):
+            return "gone"                   # what a successful `up` left running is the stand: `down` takes it down
+    state = runner.stop(handle, force=since is not None and now - since > loaded.value("daemon.stop_grace"))
+    if state == "gone":
+        _STOPPING.pop(handle, None)
+    else:
+        _STOPPING.setdefault(handle, now)
+    return state
