@@ -22,6 +22,7 @@ def list_inbox(ctx) -> list[dict]:
 
 
 def _asked_engine(ctx, qid):
+    inbox.refuse_remote(qid)
     repository = inbox.parse_qid(qid)[0]       # not `api.locate`: journal 0 (notices) is no reference
     engine = ctx.daemon.engines().get(repository)
     if engine is None:
