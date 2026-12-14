@@ -55,6 +55,7 @@ from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
 from . import pin, vocabulary, surfaces, take
+from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
 from .writes import context, gate
@@ -640,9 +641,6 @@ def changed(ctx, folder, remote):
     """`data` of a step that changed the worktree: the folder's HEAD now, the remote branch head when the step started, the folder.
     Nothing is pushed by it: the step `push` publishes."""
     return {"commit": ctx.git.commit(ctx.branch), "remote": remote, "folder": str(folder)}
-
-
-APPROVAL = ": approval"     # `<node>: approval`: the question a gated write asks when the round's graph holds no owner's yes for it
 
 
 def act_of(ctx, step):
@@ -2483,10 +2481,6 @@ def advance(ctx):
     if engine.hold:
         begun_before = unfinished(entries)
         launchable = [d for d in launchable if (d.name, d.token) in begun_before]
-    for ask in decisions:       # a question of one branch is recorded while another branch launches
-        if isinstance(ask, Ask) and launchable:
-            ctx.token = ask.token
-            idle(ctx, ask, record_only=True)
     held = None
     while launchable:           # a write the owner has not approved is not started: its question is recorded instead
         ctx.token = launchable[0].token
@@ -2494,10 +2488,11 @@ def advance(ctx):
             break
         held = held or waits
         launchable = launchable[1:]
+    for ask in decisions:       # a question of one branch is recorded while another branch launches
+        if isinstance(ask, Ask) and launchable:
+            ctx.token = ask.token
+            idle(ctx, ask, record_only=True)
     ctx.token = ""
-    if held is not None and not launchable:
-        release_branch(ctx)
-        return replace(held, tokens=tokens)
     if launchable:
         decision = launchable[0]
         if (busy := take_branch(ctx)) is not None:
@@ -2517,6 +2512,9 @@ def advance(ctx):
             ctx.token = decision.token
             outcomes.append(idle(ctx, decision))
     ctx.token = ""
+    if held is not None:        # after the other branches' waits: one that passed by itself is the step's progress
+        release_branch(ctx)
+        return replace(next((o for o in outcomes if o.result is not None), held), tokens=tokens)
     if found.pending is not None:
         return Outcome(Wait(found.running[0][0]), None, found.pending.note, tokens=tokens)
     if outcomes:

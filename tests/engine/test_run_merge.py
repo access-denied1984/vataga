@@ -253,7 +253,7 @@ def test_pinned_approval_yes_and_stop_through_inbox(tmp_path, monkeypatch, world
     repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
     base.engine_step(engine)
     outcome = inbox.answer(engine, base.TASK, "stop")
-    assert isinstance(outcome.decision, End)
+    assert outcome.decision == End("stopped by the owner")  # this graph has no `stop` end node
     assert sh(repo, "rev-parse", "master") == before
 
 

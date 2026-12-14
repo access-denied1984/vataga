@@ -846,14 +846,11 @@ def record(engine, ref, option, text=None, asked=None):
         raise BadOption(f"{option!r} is not an option of {asked['asked']!r} (options: {', '.join(options) or 'none'})", options)
     data = {"text": text} if text else None
     entries = journal.read()
-    own = own_options(workflow_of(engine, ref), asked)
-    if asked["asked"].endswith(run.APPROVAL):       # `stop` at a write's approval ends the round, as the owner's stop does
-        own = [o for o in own if o != STOP]
-    if option == STOP and option not in own \
+    if option == STOP and option not in own_options(workflow_of(engine, ref), asked) \
             and (handles := run.running_handles(entries[last_ended(entries) + 1:])):     # another branch's agent: stopped before the round ends
         journal.append({"stopping": handles, "source": "owner", **({"data": data} if data else {})})
         return
-    if option not in own:       # an action of the settings
+    if option not in own_options(workflow_of(engine, ref), asked):       # an action of the settings
         step = node_of(asking_flow(engine, ref, journal.read()), asked)
         entry = {"step": step, "result": option, "action": option, "head": asked.get("head"), "source": "owner",
                  **(_of(asked) if option == RETRY else {})}

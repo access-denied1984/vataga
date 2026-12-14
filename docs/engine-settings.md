@@ -70,7 +70,7 @@ ask that approves them (`push` of `task` is not).
 - The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
   the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing.
 - With no such `yes` (no ask before the node, a changed payload, an older answer) the owner is asked at the write itself:
-  `<node>: approval`, `yes` or `stop`; `stop` ends the round. Disabling the ask node of a gated action does not remove the question.
+  `<node>: approval`, `yes` or `stop`; `stop` ends the round at the scheme's end node `stop` (without one: stopped by the owner). Disabling the ask node of a gated action does not remove the question.
 
 ## `daemon.python`
 
