@@ -217,7 +217,7 @@ def _names(description="", **more):
 # leaf of its own, so a layer changes one leaf of one node; `disabled = true` removes the entry of a lower layer.
 NODE = Table({
     "kind": Leaf("str", enum=("role", "command", "action", "ask", "wait", "xor", "fork", "join", "end"), description="What the node is."),
-    **{name: _words() for name in ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why_from", "legacy", "reason",
+    **{name: _words() for name in ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why_from", "legacy", "reason", "requires",
                                    "next", "on_limit", "until", "done_when")},
     "args": Leaf("table", description="The arguments of the action, validated by the action."),
     **{name: _names() for name in ("run", "env", "resets", "passes", "per", "tags")},

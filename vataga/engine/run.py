@@ -55,6 +55,7 @@ from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
 from . import pin, vocabulary, surfaces, take
+from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
 from .writes import context, gate
@@ -645,12 +646,104 @@ def changed(ctx, folder, remote):
     return {"commit": ctx.git.commit(ctx.branch), "remote": remote, "folder": str(folder)}
 
 
+def act_of(ctx, step):
+    """The `ACTIONS` entry of the action node `step`, None when it runs none."""
+    found = action_of(ctx.flow, step)
+    return ACTIONS.get(found[0] if found else step)
+
+
+def owner_yes(ctx, step):
+    """The owner's latest answer to the asks that approve `step`'s write (its ask node, `<step>: approval`) of the round, when it is `yes`."""
+    asks = {ask for ask in (ctx.flow.approver_of(step), step + APPROVAL) if ask}
+    found = next((e for e in reversed(ctx.round) if e.get("step") in asks and e.get("source") == "owner" and "action" not in e), None)
+    return found if found is not None and found.get("result") == "yes" else None
+
+
+def standing_yes(ctx, act):
+    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `cards.confirm = "none"`), else ""."""
+    held = act.standing and ctx.loaded.repository_value(ctx.engine.repository, act.standing)
+    return act.standing if held is True or held == "none" else ""
+
+
 def approval(ctx, step):
-    """The answer of the ask step that approves `step`'s write, when the workflow lists it: its latest entry of the round, else None."""
-    ask = ctx.flow.approver_of(step)
-    if not ask:
+    """What authorizes `step`'s write now: `{"standing": key}`, else the owner's `yes` (never a role's or a setting's entry) to exactly the
+    payload the write would publish, else None."""
+    act = act_of(ctx, step)
+    if act is not None and (key := standing_yes(ctx, act)):
+        return {"standing": key}
+    found = owner_yes(ctx, step)
+    if found is None or act is None:
+        return found
+    if act.on_head and found.get("step") == step + APPROVAL and found.get("head") != ctx.facts.head:
+        return None             # the same texts over another head: the write would end `stale`, no ask of the scheme comes again
+    return found if act.payload is None or found.get("payload") == act.payload(ctx) else None
+
+
+def says_stale(ctx, step):
+    """Whether `step` runs on the yes to `<step>: approval` of another head only to say `stale`: its payload is still the approved one and it has not
+    said so since that answer. Afterwards the yes is spent."""
+    act, found = act_of(ctx, step), owner_yes(ctx, step)
+    if not act.on_head or found is None or found.get("step") != step + APPROVAL or found.get("payload") != act.payload(ctx):
+        return False
+    return next(e for e in reversed(ctx.round) if e is found or (e.get("step"), e.get("result")) == (step, "stale")) is found
+
+
+def held_write(ctx, step):
+    """The `Outcome` of a gated write that may not run yet (the owner is asked at it, once per payload), else None. A write is gated when its
+    action is `gated` or the workflow holds the ask that approves it."""
+    act = act_of(ctx, step) if ctx.flow.node_kind(step) == "action" else None
+    if act is None or not (act.gated or ctx.flow.approver_of(step)) or approval(ctx, step) is not None or says_stale(ctx, step):
         return None
-    return next((e for e in reversed(ctx.round) if e.get("step") == ask and e.get("result") == "yes"), None)
+    payload = act.payload(ctx) if act.payload else None
+    if act.payload and not payload:
+        return None             # there is no head to write: the action says so itself
+    found = owner_yes(ctx, step) if act.refuses_moved else None
+    if found and found.get("step") != step + APPROVAL and found.get("commit") not in (None, payload):
+        return None             # the yes of the scheme's ask is for another commit: the action writes nothing and says `changed`, back to the ask
+    asked = step + APPROVAL
+    question(ctx, asked, ["yes", "stop"], text=f"Approve the write of `{step}`?", **preview(ctx, act.consumes))
+    return Outcome(Wait(asked), None, "options: yes, stop")
+
+
+def approved_payload(ctx, ask):
+    """`{"payload": digest}` of what the write approved by the question `ask` would publish now, `{}` when it approves none."""
+    if not isinstance(ctx.flow, SchemeFlow):
+        return {}
+    nodes = [ask[:-len(APPROVAL)]] if ask.endswith(APPROVAL) else [n for n in ctx.flow.scheme.nodes if ctx.flow.approver_of(n) == ask]
+    for node in nodes:
+        act = act_of(ctx, node)
+        if act is not None and act.payload and (found := act.payload(ctx)):
+            return {"payload": found}
+    return {}
+
+
+def digest_of(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def head_payload(ctx):
+    return ctx.facts.head
+
+
+def commit_payload(ctx):
+    return ctx.git.commit(ctx.branch)
+
+
+def target_payload(ctx):
+    return ctx.git.branch_head(ctx.facts.wanted or ctx.facts.target, "local")
+
+
+def split_payload(ctx):
+    return digest_of(split_tasks(ctx.entries))
+
+
+def replies_payload(ctx):
+    found = generation(ctx, "replies")
+    return digest_of(found[1]["data"]["replies"] if found else None)
+
+
+def draft_payload(ctx):
+    return digest_of(consumed(ctx, "draft"))
 
 
 def expected_remote(ctx):
@@ -665,7 +758,7 @@ def expected_remote(ctx):
 def git_push(ctx, step):
     folder = workspace(ctx)
     commit = ctx.git.commit(ctx.branch)
-    answer = approval(ctx, step)
+    answer = owner_yes(ctx, step)
     if answer is not None and answer.get("commit") is not None and answer["commit"] != commit:
         return Done("changed", {"approved": answer["commit"], "commit": commit}, head=ctx.facts.head)
     remote = ctx.host.branch_head(ctx.branch)
@@ -849,7 +942,7 @@ def git_push_target(ctx, step):
     in it (else `diverged`: a question); a remote that moved meanwhile is `moved`."""
     target = ctx.facts.wanted or ctx.facts.target
     local = ctx.git.branch_head(target, "local")
-    answer = approval(ctx, step)
+    answer = owner_yes(ctx, step)
     approved = answer["commit"] if answer is not None and answer.get("commit") else local
     if not local or approved != local:
         return Done("changed", {"approved": approved, "local": local}, head=ctx.facts.head)
@@ -1136,7 +1229,7 @@ def generation(ctx, field):
 def target_head(ctx, step):
     """The head a write of `step` is bound to: the one its listed ask approved, else the head the round's last `push: ok` published
     (`pr comments`) or its checkout read (`pr review`)."""
-    answer = approval(ctx, step)
+    answer = owner_yes(ctx, step)
     if answer is not None:
         return answer.get("head")
     made = next(iter(reversed(flow_module.tagged(ctx.flow, ctx.round, "head_made", "ok"))), None)
@@ -1269,14 +1362,16 @@ def merge_recover(ctx, step, started):
 def approved_commit(flow, engine, facts, step):
     """The commit a question of `step` records and its answer counts for: the local commit of the task, or for a step that approves the target
     (`approves = "target"`) the local head of the target."""
-    if flow.approves(step) == "target":
+    name = step.removesuffix(APPROVAL)
+    pushes_target = name != step and isinstance(flow, SchemeFlow) and (found := action_of(flow, name)) is not None and found[0] == "push target"
+    if pushes_target or flow.approves(step) == "target":
         return engine.git.branch_head(facts.wanted or facts.target, "local")
     return facts.commit
 
 
 def question(ctx, step, options, source="engine", **more):
     """Record a question for the owner once: not again while its token has taken no step since the same one."""
-    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **more}
+    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
     if per := {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}:
         entry["per"] = per
     own = [e for e in ctx.entries if entries_module.closing_token(e) == getattr(ctx, "token", "")]
@@ -1289,11 +1384,19 @@ def question(ctx, step, options, source="engine", **more):
 
 
 def shown(ctx, step):
-    """What the owner is shown with the question of `step`: the draft it approves (its event, body and number of comments), or the parts of a split."""
-    field = ctx.flow.consumes(step)
+    """What the owner is shown with the question of `step`: the draft it approves (its event, body and number of comments), the parts of a split
+    or the replies to the threads."""
+    return preview(ctx, ctx.flow.consumes(step))
+
+
+def preview(ctx, field):
+    """`{"shows": text}` of the result field `field` as it would be published, `{}` when there is none."""
+    if field == "replies":
+        found = generation(ctx, field)
+        return {"shows": "\n".join(f"- {thread}: {text}" for thread, text in found[1]["data"][field].items())} if found else {}
     draft = consumed(ctx, field) if field else None
     if isinstance(draft, list):       # the parts of a card cut in several: one line each
-        return {"shows": "\n".join(f"- {t['title']}" + (f" — {t['result']}" if t.get("result") else "") for t in draft if isinstance(t, dict))}
+        return {"shows": "\n".join(f"- {t['title']}" + (f" — {t['result']}" if t.get("result") else "") if isinstance(t, dict) else f"- {t}" for t in draft)}
     if not isinstance(draft, dict):
         return {}
     count = len(draft.get("comments") or ())
@@ -1910,14 +2013,19 @@ class Action:
     run: object                 # (ctx, node) -> Done | Pending | Aborted; reads ctx.args
     recover: object = None      # (ctx, node, started) -> Done | Pending | None
     needs_host: tuple = ()      # the `CodeHost` methods it calls: a workflow listing it cannot be enabled for a host that lacks one
-    approved_by: str = ""       # the ask node that approves this write when the workflow lists it
+    approved_by: str = ""       # the ask node that approves this write when the workflow lists it (a node's `requires` names another)
     consumes: str = ""          # the result field this action uses from the round's last role entry that has it
     results: frozenset = frozenset()
+    gated: bool = False         # the write runs only on the owner's yes or its standing one, whether or not the workflow lists an ask
+    standing: str = ""          # the setting that is a standing yes ("" none)
+    payload: object = None      # (ctx) -> str: what the write would publish, which the owner's yes is bound to
+    refuses_moved: bool = False     # the action itself writes nothing for a yes of another commit
+    on_head: bool = False       # the write lands on the PR's head, which its payload does not carry: a `<step>: approval` yes is for one head
 
 
-def action(kind, run, *results, recover=None, needs_host=(), approved_by="", consumes=""):
+def action(kind, run, *results, **more):
     """An entry of `ACTIONS`; `results` are the literals of every `Done` the function (and its helpers) can return."""
-    return Action(kind, run, recover, needs_host, approved_by, consumes, frozenset(results))
+    return Action(kind, run, results=frozenset(results), **more)
 
 
 _MERGE_BEHIND = ("behind", "changed")       # `epic_delivery` stops a delivering step with `changed`
@@ -1927,7 +2035,8 @@ ACTIONS = {      # the actions a node's `do` names
     "stands up": action("command", stand_actions.up_run, "ok", "none", "no scenario", "no tool", "failed", recover=stand_actions.up_recover),
     "set status": action("tracker", run_set_status, "ok"),
     "close task": action("tracker", run_close, "ok"),
-    "split task": action("tracker", run_split, "ok"),
+    "split task": action("tracker", run_split, "ok", approved_by="worker: split", consumes="tasks", gated=True,
+                         standing="cards.confirm", payload=split_payload),
     SETUP: action("command", setup_run, "ok", "failed", recover=setup_recover),
     "members": action("tracker", run_members, "ok", "partial"),
     "add tasks": action("tracker", run_add_tasks, "ok", "partial", "none"),
@@ -1938,20 +2047,24 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", approved_by="owner yes on push"),
-    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target"),
-    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover),
+    "push": action("git", git_push, "ok", "changed", "moved", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target",
+                          gated=True, payload=target_payload, refuses_moved=True),
+    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
+                            approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
-    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",)),
+    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
+                    approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
-                          approved_by="owner yes on review", consumes="draft"),
-    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies"),
+                          approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
+    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
+                               gated=True, payload=replies_payload, on_head=True),
     "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), approved_by="owner yes on resolve",
-                              consumes="replies"),
+                              consumes="replies", gated=True, payload=replies_payload, on_head=True),
 }
 
 
@@ -2422,6 +2535,13 @@ def advance(ctx):
     if engine.hold:
         begun_before = unfinished(entries)
         launchable = [d for d in launchable if (d.name, d.token) in begun_before]
+    held = None
+    while launchable:           # a write the owner has not approved is not started: its question is recorded instead
+        ctx.token = launchable[0].token
+        if (waits := held_write(ctx, launchable[0].name)) is None:
+            break
+        held = held or waits
+        launchable = launchable[1:]
     for ask in decisions:       # a question of one branch is recorded while another branch launches
         if isinstance(ask, Ask) and launchable:
             ctx.token = ask.token
@@ -2446,6 +2566,9 @@ def advance(ctx):
             ctx.token = decision.token
             outcomes.append(idle(ctx, decision))
     ctx.token = ""
+    if held is not None:        # after the other branches' waits: one that passed by itself is the step's progress
+        release_branch(ctx)
+        return replace(next((o for o in outcomes if o.result is not None), held), tokens=tokens)
     if found.pending is not None:
         return Outcome(Wait(found.running[0][0]), None, found.pending.note, tokens=tokens)
     if outcomes:

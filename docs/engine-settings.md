@@ -57,6 +57,22 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
   for example a URL with a password inside, reaches the journal if the command prints it. The node needs `repeat = "safe"` or a `done_when`: a run that left no
   result is started again, and a true `done_when` is `ok` without a process.
 
+## Gated writes: what runs only on the owner's approval
+
+The actions `merge`, `merge locally`, `split task`, `reply in threads`, `resolve threads` and `push target` are gated: each runs only on the
+owner's `yes` or on a standing yes. A role's result never authorizes them. `push` and `post review` are gated only where the workflow holds the
+ask that approves them (`push` of `task` is not).
+
+- The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
+  e.g. `owner yes on merge`, `worker: split`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
+  node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
+- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`).
+- The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
+  the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing. A `yes` to
+  `<node>: approval` of the replies, resolving or a review also counts for one head only.
+- With no such `yes` (no ask before the node, a changed payload, an older answer) the owner is asked at the write itself:
+  `<node>: approval`, `yes` or `stop`; `stop` ends the round at the scheme's end node `stop` (without one: stopped by the owner). Disabling the ask node of a gated action does not remove the question.
+
 ## `daemon.python`
 
 The interpreter the engine's systemd unit (`vataga engine install`) runs, and the one each installed version's virtual

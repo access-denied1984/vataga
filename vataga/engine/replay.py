@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .vocabulary import RETRY, STOP
+from .vocabulary import APPROVAL, RETRY, STOP
 
 STOPPED = "stopped by the owner"
 NOT_A_STEP = ("started", "asked", "ended", "aborted")      # entries that carry a `step` key but are not a result of a node
@@ -96,6 +96,9 @@ class Replay:
             if entry.get("action") == STOP:
                 self.ended = STOPPED
                 return
+            if self._stops_a_write(entry):          # ends the round, whichever branch asked
+                self.ended = self._stop_reason()
+                return
             if self._owners[index] not in ("", self.token):
                 continue
             if isinstance(entry.get("aborted"), str):
@@ -123,6 +126,16 @@ class Replay:
             self._history.setdefault(node, []).append(seen)
             self._visits[node] = self._visits.get(node, 0) + 1
             self._answered(node)
+
+    @staticmethod
+    def _stops_a_write(entry) -> bool:
+        """Whether `entry` is the owner's `stop` at the approval of a gated write."""
+        return str(entry.get("step", "")).endswith(APPROVAL) and entry.get("result") == STOP and entry.get("source") == "owner"
+
+    def _stop_reason(self) -> str:
+        """The reason of the scheme's end node `stop`, where its `stop` options lead; a scheme with none ends as by the owner's stop."""
+        found = self.scheme.nodes.get(STOP)
+        return (found.reason or STOP) if found is not None and found.kind == "end" else STOPPED
 
     def _via(self, entry, node) -> str:
         """The interrupt an entry ran for: its `via`, or (journals are never rewritten) that of a role result right after an `aborted`
@@ -221,7 +234,7 @@ def valid_under(scheme, entries) -> str | None:
             name = entry["step"]
             if "answer" in entry and entry.get("result"):
                 name = f"{name}: {entry['result']}"
-            if name not in scheme.nodes and entry["step"] not in scheme.nodes:
+            if name not in scheme.nodes and entry["step"].removesuffix(APPROVAL) not in scheme.nodes:
                 return f"the node {entry['step']!r} was visited and the scheme no longer has it"
             started.pop(entry["step"], None)
     for name in started:
