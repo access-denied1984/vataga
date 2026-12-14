@@ -1,4 +1,4 @@
-"""The hub's routes: the runner listener's table (`HUB_ROUTES`, C5 join) and the owner's machine routes (C10).
+"""The hub's routes: the runner listener's table (`HUB_ROUTES`, C5 join, C12 writes) and the owner's machine routes (C10).
 
 A handler is `handler(server, query, headers, body) -> (status, json-able)`, as in `api.ROUTES`. On the runner listener
 `api.route` has already checked `Authorization: Machine <token>` (join needs none) and put the machine's name in
@@ -10,12 +10,14 @@ import os
 import re
 import secrets
 import threading
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
 
 from ... import shipped
 from .. import api, machine_file, settings, settings_view
-from . import channel, claims, clock, ledger, placement, relay, store
+from ..writes import context, scopes
+from ..writes import ledger as write_ledger
+from . import channel, claims, clock, ledger, placement, relay, store, writers
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -122,6 +124,65 @@ def result(server, query, headers, body):
     detail = given.get("detail") if isinstance(given.get("detail"), dict) else {}
     store.record_result(server.state, store.Result(given["id"], given["outcome"], detail, store.now_text()),
                         server.loaded.value("hub.result_keep"))
+    return 200, {"ok": True}
+
+
+def op_of(given):
+    """The `scopes.Op` of an `OpJson` (C9); None when it is not one."""
+    if not isinstance(given, dict) or set(given) != {field.name for field in fields(scopes.Op)}:
+        return None
+    generation, tokens = given["generation"], given["scopes"]
+    if not (all(isinstance(given[key], str) for key in ("id", "repository", "port", "method", "digest"))
+            and isinstance(given["detail"], dict)
+            and isinstance(tokens, list) and all(isinstance(token, str) for token in tokens)
+            and isinstance(generation, list) and [type(part) for part in generation] == [int, str, int]):
+        return None
+    return scopes.Op(**{**given, "scopes": tuple(tokens), "generation": tuple(generation)})
+
+
+def holds(server, machine, op, reference):
+    """Whether `op` is of the generation `machine` holds `reference` at (C12); a taskless op has none."""
+    if reference is None:
+        return op.generation == context.NO_GENERATION
+    lease = store.leases(server.state).get(reference)
+    return (lease is not None and lease.machine == machine and reference.rpartition("#")[0] == op.repository
+            and op.generation == store.generation(lease))
+
+
+def write(server, query, headers, body):
+    """`POST /api/hub/write {op, reference}` (C12): whether a runner may make the write. The hub's ledger admits it when the hub
+    is the repository's writer; another writer is not asked yet: `pending`."""
+    given = asked(body) or {}
+    op, reference = op_of(given.get("op")), given.get("reference")
+    if op is None or not (reference is None or isinstance(reference, str)):
+        return 400, {"error": "expected {op, reference}"}
+    if op.repository not in server.loaded.names("repositories"):
+        return 200, {"result": "refused", "reason": "unknown repository"}
+    loaded = settings.load(op.repository, machine_file=server.loaded.files[settings.MACHINE], shipped=server.loaded.shipped)
+    hub_name = settings.machine_name(server.loaded)
+    with claims.admission(server.state):        # the lease is the same at the grant as at its check
+        if not holds(server, headers[":machine"], op, reference):
+            return 200, {"result": "refused", "reason": "superseded"}
+        if writers.writer_of(server.state, loaded, op.repository, hub_name) != hub_name:
+            return 200, {"result": "pending"}
+        answer = write_ledger.admit(server.state, op, reference)
+    if isinstance(answer, write_ledger.Granted):
+        return 200, {"result": "granted"}
+    if isinstance(answer, write_ledger.Done):
+        return 200, {"result": "done", "value": answer.result}
+    if isinstance(answer, write_ledger.Held):
+        return 200, {"result": "held", "reason": answer.reason, "blocking": list(answer.blocking)}
+    return 200, {"result": "refused", "reason": answer.reason}
+
+
+def write_outcome(server, query, headers, body):
+    """`POST /api/hub/write-outcome {repository, id, outcome, result}` (C12): how a granted write ended. No lease is asked: a
+    write already made is recorded whoever holds the task now."""
+    given = asked(body) or {}
+    repository, id, outcome = (given.get(key) for key in ("repository", "id", "outcome"))
+    if not (isinstance(repository, str) and isinstance(id, str) and outcome in ("done", "failed")):
+        return 400, {"error": "expected {repository, id, outcome, result}"}
+    write_ledger.settle(server.state, repository, id, outcome, given.get("result"))
     return 200, {"ok": True}
 
 
@@ -282,7 +343,8 @@ def ensure_self(loaded, state):
                            store.Machine(name, digest, store.now_text(), None, hub=True, commit=commit, version=version))
 
 
-HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result})
+HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result,
+                   ("POST", "/api/hub/write"): write, ("POST", "/api/hub/write-outcome"): write_outcome})
 api.ROUTES.update({("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
                    ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch,
                    ("GET", "/api/machines/{m}/settings"): get_machine_settings,

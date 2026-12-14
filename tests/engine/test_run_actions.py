@@ -252,4 +252,183 @@ def test_start_entry_records_model_and_effort(tmp_path):
     live_check.until_started(engine, "worker")
     entry = next(e for e in base.journal(tmp_path).read() if e.get("started") == "worker" and e.get("runs") == "agent")
     assert (entry["model"], entry["effort"]) == ("claude:sonnet", "high")
-    assert agent.started[0]["effort"] == "high" and "tier" not in entry
+    assert agent.started[0]["effort"] == "high" and entry["tier"] == "standard"
+
+
+# ---- a gated write runs only on the owner's approval (`run.held_write`)
+from vataga import shipped as shipped_dir   # noqa: E402
+from vataga.engine import scheme as scheme_module, settings   # noqa: E402
+from vataga.engine.journal import Journal   # noqa: E402
+from vataga.engine.replay import valid_under   # noqa: E402
+from vataga.engine.scheme_flow import SchemeFlow   # noqa: E402
+
+HEAD_A, HEAD_B = "a" * 40, "b" * 40
+
+
+class GateJournal(list):
+    def read(self):
+        return list(self)
+
+
+def gate_ctx(tmp_path, do, ask="", requires="", setting="", entries=()):
+    """A context of a two-node scheme: the action `write` (`do`) and, with `ask`, the ask node of that name."""
+    nodes = {"write": {"kind": "action", "do": do, **({"requires": requires} if requires else {})}}
+    if ask:
+        nodes[ask] = {"kind": "ask", "options": ["yes", "no"]}
+    scheme = scheme_module.parse("task", {"start": "write", "nodes": nodes})
+    (tmp_path / "engine.toml").write_text(f"[repositories.demo]\n{setting}\n")
+    loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped_dir.DIR)
+    live = settings.SettingsLive(loaded, "demo")
+    facts = SimpleNamespace(head=HEAD_A, commit=HEAD_A, wanted=None, target="master", pr=7)
+    git = SimpleNamespace(commit=lambda branch: facts.commit, branch_head=lambda target, where: facts.head)
+    journal = GateJournal(entries)
+    return SimpleNamespace(flow=SchemeFlow(scheme, live, False), entries=journal, journal=journal, round=journal, loaded=loaded,
+                           engine=SimpleNamespace(repository="demo", git=git), facts=facts, git=git, branch="feat/x", token="", via="", args={}, do="")
+
+
+def asked(ctx):
+    return [e["asked"] for e in ctx.journal if "asked" in e]
+
+
+def said_yes(ctx, step="write", source="owner", **more):
+    """The answer to the latest question, as the inbox records it."""
+    question = next((e for e in reversed(ctx.journal) if "asked" in e), {})
+    entry = {"step": question.get("asked", step), "result": "yes", "source": source, "head": ctx.facts.head, "commit": ctx.facts.commit,
+             **({"payload": question["payload"]} if "payload" in question else {}), **more}
+    ctx.journal.append(entry)
+
+
+@pytest.mark.parametrize("do, ask", [("merge", "owner yes on merge"), ("merge locally", "owner yes on merge"), ("split task", "worker: split"),
+                                     ("push", "owner yes on push"), ("reply in threads", "owner yes on reply")],
+                         ids=["merge", "merge_locally", "split_task", "push_after_owner_ask", "reply_publication"])
+def test_role_yes_does_not_authorize(tmp_path, do, ask):
+    ctx = gate_ctx(tmp_path, do, ask)
+    ctx.journal.append({"step": ask, "result": "yes", "source": "reviewer", "head": HEAD_A, "commit": HEAD_A})
+    held = run.held_write(ctx, "write")
+    assert held.decision.step == "write: approval" and asked(ctx) == ["write: approval"]
+
+
+def test_owner_yes_for_same_head_authorizes(tmp_path):
+    ctx = gate_ctx(tmp_path, "merge", "owner yes on merge")
+    run.question(ctx, "owner yes on merge", ["yes", "no"])
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    assert run.approval(ctx, "write")["source"] == "owner"
+
+
+def test_owner_yes_for_other_head_does_not(tmp_path):
+    ctx = gate_ctx(tmp_path, "merge", "owner yes on merge")
+    run.question(ctx, "owner yes on merge", ["yes", "no"])
+    said_yes(ctx)
+    ctx.facts.head = ctx.facts.commit = HEAD_B
+    assert run.approval(ctx, "write") is None
+    assert run.held_write(ctx, "write") is not None and asked(ctx)[-1] == "write: approval"
+
+
+@pytest.mark.parametrize("do, setting, key", [("merge", "merge_without_owner = true", "merge_without_owner"),
+                                              ("merge locally", "merge_without_owner = true", "merge_without_owner"),
+                                              ("split task", 'cards.confirm = "none"', "cards.confirm")])
+def test_standing_merge_without_owner_authorizes(tmp_path, do, setting, key):
+    ctx = gate_ctx(tmp_path, do, setting=setting)
+    assert run.held_write(ctx, "write") is None and asked(ctx) == []
+    assert run.approval(ctx, "write") == {"standing": key}
+
+
+def test_requires_names_the_ask_of_the_node(tmp_path):
+    ctx = gate_ctx(tmp_path, "push", "go ahead", requires="go ahead")
+    assert ctx.flow.approver_of("write") == "go ahead"
+    assert run.held_write(ctx, "write") is not None
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+
+
+def test_an_empty_requires_leaves_the_pinned_body_as_before():
+    nodes = {"write": {"kind": "action", "do": "push"}}
+    assert "requires" not in scheme_module.body(scheme_module.parse("task", {"start": "write", "nodes": nodes}))["nodes"]["write"]
+
+
+def test_task_push_stays_ungated_pr_comments_push_gated(tmp_path):
+    ctx = gate_ctx(tmp_path, "push")
+    live = settings.SettingsLive(ctx.loaded, "demo")
+    task, comments = (SchemeFlow(ctx.loaded.scheme("demo", name), live, False) for name in ("task", "pr comments"))
+    assert task.approver_of("push") == "" and comments.approver_of("push") == "owner yes on push"
+    assert run.held_write(ctx, "write") is None
+    for do in ("open PR", "add tasks"):
+        assert run.held_write(gate_ctx(tmp_path, do), "write") is None
+
+
+def replying(tmp_path, text="done"):
+    ctx = gate_ctx(tmp_path, "reply in threads", "owner yes on reply",
+                   entries=[{"step": "fixer", "role": "fixer", "result": "done", "source": "fixer", "data": {"replies": {"t1": text}}}])
+    run.question(ctx, "owner yes on reply", ["yes", "no"])
+    return ctx
+
+
+def test_owner_yes_cannot_publish_replacement_draft_same_head(tmp_path):
+    ctx = replying(tmp_path)
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.journal.append({"step": "fixer", "role": "fixer", "result": "done", "source": "fixer", "data": {"replies": {"t1": "other"}}})
+    assert run.held_write(ctx, "write") is not None
+    assert "other" in ctx.journal[-1]["shows"]
+
+
+def test_pre_release_answer_without_payload_asks_again_once(tmp_path):
+    ctx = replying(tmp_path)
+    ctx.journal.append({"step": "owner yes on reply", "result": "yes", "source": "owner", "head": HEAD_A, "commit": HEAD_A})
+    assert run.held_write(ctx, "write") is not None and run.held_write(ctx, "write") is not None
+    assert asked(ctx) == ["owner yes on reply", "write: approval"]
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+
+
+def test_the_approval_of_a_target_push_records_the_target_head(tmp_path):
+    ctx = gate_ctx(tmp_path, "push target")
+    ctx.facts.commit = HEAD_B          # the task's own commit: the target's head is HEAD_A
+    assert run.held_write(ctx, "write") is not None
+    assert (ctx.journal[-1]["commit"], ctx.journal[-1]["payload"]) == (HEAD_A, HEAD_A)
+
+
+def test_an_answered_approval_keeps_the_recorded_path_valid(tmp_path):
+    ctx = gate_ctx(tmp_path, "merge")
+    assert valid_under(ctx.flow.scheme, [{"asked": "write: approval"}, {"step": "write: approval", "result": "yes", "source": "owner"}]) is None
+
+
+@pytest.mark.parametrize("do, ask", [("push target", ""), ("push", "owner yes on push")])
+def test_a_stale_approval_yes_of_a_push_asks_again(tmp_path, do, ask):
+    ctx = gate_ctx(tmp_path, do, ask)
+    assert run.held_write(ctx, "write") is not None
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.facts.head = ctx.facts.commit = HEAD_B
+    assert run.held_write(ctx, "write") is not None and asked(ctx) == ["write: approval"] * 2
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+
+
+@pytest.mark.parametrize("do, ask, data", [("reply in threads", "", {"replies": {"t1": "done"}}), ("resolve threads", "", {"replies": {"t1": "done"}}),
+                                           ("post review", "owner yes on review", {"draft": {"event": "APPROVE", "body": "ok"}})])
+def test_an_approval_yes_does_not_survive_a_moved_head(tmp_path, do, ask, data):
+    ctx = gate_ctx(tmp_path, do, ask, entries=[{"step": "fixer", "role": "fixer", "result": "done", "source": "fixer", "data": data}])
+    assert run.held_write(ctx, "write") is not None
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.facts.head = HEAD_B          # the same texts over another head
+    assert run.approval(ctx, "write") is None
+    assert run.held_write(ctx, "write") is None and asked(ctx) == ["write: approval"]      # the write runs once, to say `stale`
+    ctx.journal.append({"step": "write", "result": "stale", "head": HEAD_B})
+    assert run.held_write(ctx, "write") is not None and asked(ctx) == ["write: approval"] * 2
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+
+
+def test_owner_yes_cannot_split_replacement_parts_same_head(tmp_path):
+    split = lambda *titles: {"step": "splitter", "role": "splitter", "result": "split", "source": "splitter",
+                             "data": {"tasks": [{"title": title} for title in titles]}}
+    ctx = gate_ctx(tmp_path, "split task", "worker: split", entries=[split("one")])
+    run.question(ctx, "worker: split", ["yes", "no"])
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.journal.append(split("one", "two"))
+    assert run.held_write(ctx, "write") is not None and asked(ctx)[-1] == "write: approval"
+    assert "two" in ctx.journal[-1]["shows"]

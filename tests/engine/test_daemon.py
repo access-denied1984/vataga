@@ -21,11 +21,13 @@ from types import SimpleNamespace
 import pytest
 
 from tests.engine.numbered import Numbered, read_queue
+from tests.engine import test_run
 from tests.engine.pr_comments_trim import trimmed
 from tests.engine.test_command_node import table
 from vataga import cli
+from vataga.accounts import endpoint
 from vataga.common import versions
-from vataga.engine import api, chat, daemon, inbox, isolation, pin, queue_tree, refs, run, settings, store, works_on
+from vataga.engine import api, chat, daemon, inbox, isolation, pin, providers, queue_tree, refs, run, settings, store, works_on
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
@@ -2953,3 +2955,73 @@ def test_the_queue_header_names_each_repository(two):
     assert lines[1:3] == ["demo  mode: schedule (22:00-07:00)  parallel: 3  in use: 0", "other  mode: always  parallel: 4  in use: 1"]
     without = [{key: value for key, value in row.items() if key != "in_use"} for row in rows]      # no daemon answers
     assert daemon.render_queue(found.loaded, [], {"repositories": without})[2] == "other  mode: always  parallel: 4"
+
+
+# ---- the two waits for a model: a closed pool, and settings that leave none at or above the floor
+
+POOLS = """[queue]
+parallel = 1
+[providers.box]
+kind = "local"
+url = "http://127.0.0.1:1/v1"
+timeout = 2
+[providers.paid]
+kind = "api_key"
+budget = 1
+spent = 0
+"""
+
+
+def choosing(machine):
+    """The daemon's steps are real ones of the engine up to the worker: its own settings and `providers.choose`."""
+    stepped = {}
+
+    def step(engine, ref):
+        if ref.id not in stepped:
+            folder = machine.root / f"world-{ref.id}"
+            folder.mkdir()
+            world = test_run.World(folder)
+            stepped[ref.id] = world, test_run.Agent(world, {"worker": [("done", {})]}, running=99)
+        world, agent = stepped[ref.id]
+        inner = run.Engine(engine.loaded, engine.repository, test_run.Tracker(world), test_run.Host(world), test_run.Git(world),
+                           agent, state=engine.state)
+        return run.step(inner, ref)
+
+    machine.by_ref = step
+
+
+def agent_starts(machine):
+    return [e for e in machine.journal(1).read() if e.get("runs") == "agent"]
+
+
+def test_pool_wait_starts_after_pool_reopens_on_poll(machine, monkeypatch):
+    up = [False]
+    monkeypatch.setitem(providers.READERS, "local", lambda pool: endpoint.Reading(up[0], "ok" if up[0] else "refused"))
+    machine.set(POOLS + '[roles.worker]\nmodels = ["box:q"]\n')
+    choosing(machine)
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    assert [e["waiting_for"] for e in machine.journal(1).read() if "waiting" in e] == ["pool"] and not agent_starts(machine)
+    up[0] = True
+    machine.time += found.value("daemon.poll_interval")
+    found.tick()
+    assert [e["model"] for e in agent_starts(machine)] == ["box:q"]
+
+
+def test_settings_wait_ignores_poll_and_starts_after_reload(machine):
+    role = '[roles.worker]\ntier_min = "standard"\nmodels = ["paid:sonnet"]\n'
+    machine.set(POOLS + role + '[model_rules.cheap]\nroles = ["worker"]\naction = "replace"\nmodels = ["box:q"]\n')
+    choosing(machine)
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    assert [e["waiting_for"] for e in machine.journal(1).read() if "waiting" in e] == ["settings"]
+    before = len(machine.calls)
+    for _ in range(3):
+        machine.time += found.value("daemon.poll_interval")
+        found.tick()
+    assert len(machine.calls) == before and not agent_starts(machine)
+    machine.set(POOLS + role)
+    found.tick()
+    assert [e["model"] for e in agent_starts(machine)] == ["paid:sonnet"]

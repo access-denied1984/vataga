@@ -11,7 +11,7 @@ VIRTUAL = ("wait", "xor")
 NO_NEXT = ("end", "fork", "join")
 PHASES = ("first", "before", "after")
 TOP_KEYS = ("start", "on_end", "again_when", "starts_when", "nodes", "edges", "interrupts")
-STRINGS = ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why_from", "legacy", "reason",
+STRINGS = ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why_from", "legacy", "reason", "requires",
            "next", "on_limit", "until", "done_when")
 LISTS = ("run", "env", "options", "resets", "passes", "per", "tags")
 INTS = ("timeout", "max_visits")
@@ -58,6 +58,7 @@ class Node:
     on_limit: str = ""
     legacy: str = ""
     reason: str = ""
+    requires: str = ""
 
 
 @dataclass(frozen=True)
@@ -301,7 +302,8 @@ def _plain(obj, skip=("id",)):
             v = list(v)
         elif isinstance(v, ResetOn):
             v = _plain(v, ())
-        out[f.name] = v
+        if f.name != "requires" or v:       # absent when empty: a pin made before the key stays equal to its scheme
+            out[f.name] = v
     return out
 
 

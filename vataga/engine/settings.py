@@ -133,6 +133,7 @@ LIVE_CHECK = Table({
 QUESTIONS = Table({
     "answered_by": Leaf("str", description="`owner`: every question of a task (a role's `ask_owner` or `escalate`, a round limit) is the owner's. The name of a role of `roles.*`: that role answers first; only what it escalates, or a question of a kind in `always_owner`, reaches the owner."),
     "always_owner": Leaf("list", empty=True, description="The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."),
+    "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
 })
 
 # `repository_defaults.languages` and `repositories.<r>.languages`: the language each kind of writing is in (docs/engine-settings.md,
@@ -222,7 +223,7 @@ def _names(description="", **more):
 # leaf of its own, so a layer changes one leaf of one node; `disabled = true` removes the entry of a lower layer.
 NODE = Table({
     "kind": Leaf("str", enum=("role", "command", "action", "ask", "wait", "xor", "fork", "join", "end"), description="What the node is."),
-    **{name: _words() for name in ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why_from", "legacy", "reason",
+    **{name: _words() for name in ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why_from", "legacy", "reason", "requires",
                                    "next", "on_limit", "until", "done_when")},
     "args": Leaf("table", description="The arguments of the action, validated by the action."),
     **{name: _names() for name in ("run", "env", "resets", "passes", "per", "tags")},
@@ -290,6 +291,8 @@ BUDGET_PAGES = ("inbox", "tasks", "queue", "report", "settings", "providers")   
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
 
 SPEC = Table({
+    "tiers": Leaf("list", description="The model tiers, the strongest first; the last one is the tier of every model of a `local` provider."),
+    "model_tiers": Each(Leaf("str", description="The tier (one of `tiers`) of the model of this name, whichever provider or account runs it.")),
     "machine": Table({"name": Leaf("str", empty=True, own=True, pattern=NAME_PATTERN)}),
     "isolation": Table({
         "adapter": Leaf("str", machine=True, own=True, enum=("none", "bwrap", "unshare"), description="The boundary a role runs in: `none`, or an adapter of the registry (vataga/engine/isolation.py)."),
@@ -406,6 +409,7 @@ SPEC = Table({
         "instruction": _text(),
         "models": Leaf("list"),
         "effort": _text(enum=("low", "medium", "high", "xhigh")),
+        "tier_min": Leaf("str", description="The lowest tier (one of `tiers`) a model of the role may have: no rule or fallback picks below it, the role waits; unset: no floor."),
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
         "passes": Leaf("list"),
@@ -536,6 +540,7 @@ SPEC = Table({
         "machines": Leaf("list", empty=True, pattern=NAME_PATTERN),
         "prefer": Leaf("list", empty=True, pattern=NAME_PATTERN),
         "on": Leaf("list", empty=True, pattern=NAME_PATTERN),
+        "writer": Leaf("str", pattern=NAME_PATTERN, description="The machine whose write ledger admits the repository's outside writes; read once, at first use. Unset: its only allowed machine, else the hub."),
         "path": Leaf("str", machine=True),
         "queue_take": Leaf("str", enum=TAKE, description="The repository's own `queue.take`."),
         "mode": Leaf("str", enum=QUEUE_MODES, description="The repository's own `queue.mode`."),
@@ -1226,6 +1231,7 @@ class Settings:
         roles = self.names("roles")
         from . import model_rules
         model_rules.check(self)
+        self.check_tiers()
         for step in self.value("report.review_steps", []):
             if step not in roles:
                 self.fail("report.review_steps", f"names {step!r}, which is not a role")
@@ -1336,6 +1342,31 @@ class Settings:
                 key = toml_key(("roles", role, "effort"))
                 raise SettingsError(f"{self.where(held)}: {path} is not set in any layer; every role needs one", key, key)
 
+    def check_tiers(self):
+        """`model_tiers` and `roles.<r>.tier_min` name `tiers`; every model a role lists or a rule may add has a tier; a role with a
+        floor can reach a model at or above it."""
+        from . import model_rules, providers        # both read settings
+        tiers = self.value("tiers", [])
+        if len(set(tiers)) != len(tiers):
+            self.fail("tiers", "names a tier twice")
+        named = [f"model_tiers.{name}" for name in self.table("model_tiers")]
+        for path in [*named, *(f"roles.{role}.tier_min" for role in self.names("roles"))]:
+            if (tier := self.value(path)) is not None and tier not in tiers:
+                self.fail(path, f"{tier!r} is not one of tiers ({', '.join(tiers)})")
+        added = [f"model_rules.{rule.name}.models" for rule in model_rules.rules(self) if rule.action in model_rules.ADDING]
+        for path in [*(f"roles.{role}.models" for role in self.names("roles")), *added]:
+            for model in self.value(path, []):
+                try:
+                    providers.tier_of(self, model)
+                except SettingsError as error:
+                    self.fail(path, str(error))
+        for role in self.names("roles"):
+            floor = self.value(f"roles.{role}.tier_min")
+            reachable = model_rules.reachable(self, role)
+            if floor is not None and not any(providers.meets(self, role, model) for model in reachable):
+                self.fail(f"roles.{role}.tier_min", f"is {floor!r}, and no model the role can reach is that high "
+                                                    f"(reachable: {', '.join(reachable) or 'none'})")
+
     def check_question_bounds(self):
         """The inbox's structured question: `inbox.option_id` is a regular expression, and the largest message a question can make
         (the question and every option's label and detail) stays within the 4096 characters of a Telegram message."""
@@ -1426,6 +1457,14 @@ class SettingsLive:
 
     def verdicts(self, role):
         return tuple(self.loaded.value(f"roles.{role}.verdicts", []))
+
+    def authorities(self):
+        """`questions.authorities` of the repository: `{ask node: authority}`."""
+        return {**self.loaded.table("repository_defaults.questions.authorities"),
+                **self.loaded.table(f"repositories.{self.repository}.questions.authorities")}
+
+    def tier_min(self, role):
+        return self.loaded.value(f"roles.{role}.tier_min") or ""
 
     def writes_code(self, role):
         return bool(self.loaded.value(f"roles.{role}.writes_code", False))

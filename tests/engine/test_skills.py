@@ -45,13 +45,20 @@ def test_a_worker_with_the_shipped_skills_is_told_to_load_the_three(tmp_path):
     assert "receiving-code-review" not in prompt
 
 
-def test_the_reviewer_gets_its_own_skills(tmp_path):
+def test_the_reviewer_is_given_no_skill(tmp_path):
     world, agent, engine = worker_prompt(tmp_path, settings_with(tmp_path))
     drive(engine, 3)                                    # the worker's result, its push, the reviewer starts
-    prompt = agent.started[1]["prompt"]
     assert agent.started[1]["role"] == "reviewer"
-    assert "`verification-before-completion`" in prompt and "receiving-code-review" not in prompt
-    assert "test-driven-development" not in prompt
+    assert "working practices" not in agent.started[1]["prompt"].lower()
+
+
+def test_each_shipped_role_has_the_skills_of_the_inventory():
+    """docs/research/superpowers-by-role.md: the kept skills of each role."""
+    loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
+    expected = {"worker": WORKER, "fixer": [*WORKER, "receiving-code-review"], "reviewer": [], "pr reviewer": [],
+                "qa": ["verification-before-completion"], "triage": ["systematic-debugging", "verification-before-completion"],
+                "orchestrator": [], "splitter": []}
+    assert {role: loaded.value(f"roles.{role}.skills") for role in expected} == expected
 
 
 def test_the_adapter_none_adds_no_lines_and_asks_for_no_install(tmp_path):
@@ -119,14 +126,14 @@ def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
 
 def test_role_probe_shows_the_skills_each_role_gets_and_whether_they_are_installed(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_RESULT", '{"verdict": "go", "data": {}}')
+    monkeypatch.setenv("FAKE_RESULT", '{"verdict": "disproved", "data": {}}')
     monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
-    install(tmp_path / "skills", ["test-driven-development"])
+    install(tmp_path / "skills", ["systematic-debugging"])
     (tmp_path / "engine.toml").write_text(f'[skills.superpowers.claude]\ndirs = ["{tmp_path}/skills"]\n')
     folder = tmp_path / "f"
     folder.mkdir()
-    code = cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "role-probe", "--role", "reviewer",
+    code = cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "role-probe", "--role", "triage",
                     "--model", "claude:sonnet", "--folder", str(folder)])
     out = capsys.readouterr().out
     assert code == 0
-    assert "skills reviewer (superpowers, claude): verification-before-completion MISSING" in out
+    assert "skills triage (superpowers, claude): systematic-debugging installed, verification-before-completion MISSING" in out

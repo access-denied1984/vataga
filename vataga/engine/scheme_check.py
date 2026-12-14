@@ -10,6 +10,8 @@ from .replay import ROLE_SETTING, role_of
 from .vocabulary import OWNER as NO_ROLE
 
 OWNER = "@owner"
+ANSWERING = "{setting:questions.answered_by}"      # the `role` of the node that answers questions before the owner
+APPROVAL, DECISION = "approval", "decision"        # the authority of an ask
 
 
 @dataclass(frozen=True)
@@ -341,6 +343,46 @@ def _dominated(scheme, ask, target):
     return target not in _reach([scheme.start], out)
 
 
+def answers_questions(node):
+    """Whether `node` runs the role that answers questions before the owner."""
+    return node.kind == "role" and node.role == ANSWERING
+
+
+def is_route(scheme, edge):
+    """Whether `edge` sends a question to the answering role: it leads to an answering node and its condition asks `role_answers`."""
+    expr = _parsed(edge.when) if edge.when and edge.to in scheme.nodes and answers_questions(scheme.nodes[edge.to]) else None
+    return expr is not None and "role_answers" in _named(expr)[0]
+
+
+def _approvals(scheme):
+    """The ask nodes the actions of the scheme name as what approves their write."""
+    actions = _actions()
+    return {node.requires or (actions[_do(node)].approved_by if _do(node) in actions else "")
+            for node in scheme.nodes.values() if node.kind == "action"}
+
+
+def authority(scheme, ask_id, declared=None):
+    """`approval` for an ask an action's `requires` or `approved_by` names, else what `declared` (`questions.authorities`) says, else
+    `decision`: who may answer it."""
+    return APPROVAL if ask_id in _approvals(scheme) else (declared or {}).get(ask_id, DECISION)
+
+
+def _authorities(scheme, live, err):
+    """Every decision ask of a workflow that sends questions to an answering role has a `role_answers` edge to it; an approval has none."""
+    top = f"workflows.{scheme.name}"
+    declared = getattr(live, "authorities", dict)()
+    routes = [e for e in scheme.edges if is_route(scheme, e)]
+    approvals = _approvals(scheme)
+    for id in sorted(id for id, node in scheme.nodes.items() if node.kind == "ask"):
+        if id in approvals and declared.get(id) == DECISION:
+            err(f"{top}.nodes.{id}", "kind", f"questions.authorities says {id!r} is a decision, but it is an approval: a gated action names it")
+        mine = [e for e in routes if e.from_ == id]
+        for e in mine if id in approvals else ():
+            err(f"{top}.edges.{e.id}", "to", f"{id} is an approval: no role answers it")
+        if authority(scheme, id, declared) == DECISION and routes and not mine:
+            err(f"{top}.nodes.{id}", "kind", f"the decision ask {id} has no role_answers edge to the answering role")
+
+
 def _branches(scheme, live, err):
     top = f"workflows.{scheme.name}"
     nodes, actions = scheme.nodes, _actions()
@@ -495,10 +537,13 @@ def check_semantic(scheme, live, host_supports=None):
             ends = any(e.from_ == ask.id and nodes.get(e.to) is not None and nodes[e.to].kind == "end" for e in scheme.edges)
             if "stop" not in ask.options and not ends:
                 err(path, "on_limit", f"the ask {ask.id} lists no stop and has no edge to an end")
-        if node.kind == "action" and _do(node) in actions:
-            ask = actions[_do(node)].approved_by
+        if node.requires and (node.kind != "action" or getattr(nodes.get(node.requires), "kind", "") != "ask"):
+            err(path, "requires", "only an action node has requires, and it names an ask node")
+        elif node.kind == "action" and _do(node) in actions:
+            found = actions[_do(node)]      # one with a standing yes may be reached without its ask: the write itself asks then
+            ask = node.requires or ("" if found.standing else found.approved_by)
             if ask in nodes and not _dominated(scheme, ask, id):
-                err(path, "approved_by", f"{id} is reachable from start without passing the ask {ask!r} that approves it")
+                err(path, "requires" if node.requires else "approved_by", f"{id} is reachable from start without passing the ask {ask!r} that approves it")
         for fact in node.per:
             found = FACTS.get(fact)
             if found is None or found.per is None:
@@ -525,6 +570,7 @@ def check_semantic(scheme, live, host_supports=None):
                 queue.append(e.to)
 
     _branches(scheme, live, err)
+    _authorities(scheme, live, err)
 
     if host_supports is not None:
         for path, key, method in _host_methods(scheme):

@@ -3,9 +3,9 @@ from dataclasses import replace
 
 import pytest
 
-from vataga.engine import run
+from vataga.engine import inbox, run
 from vataga.engine.agent import FINISHED
-from vataga.engine.decisions import Ask, Step, Wait
+from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine.test_run import SCRIPT, TASK, build, drive, journal as task_journal
@@ -168,3 +168,53 @@ def test_a_busy_branch_reports_the_active_tokens(tmp_path, monkeypatch):
     world, agent, engine = make(tmp_path)
     monkeypatch.setattr(run, "take_branch", lambda ctx: run.Outcome(Wait("branch busy"), None, "used elsewhere"))
     assert run.step(engine, TASK).tokens == 2
+
+
+# ---- a branch held at a write's approval does not hold the other branches
+
+def held_scheme(other):
+    return parse("task", {
+        "start": "fork",
+        "nodes": {
+            "fork": {"kind": "fork"},
+            "merge": {"kind": "action", "do": "push target"},
+            "other": other,
+            "join": {"kind": "join", "join": {"of": "fork"}},
+            "done": {"kind": "end", "reason": "done"},
+            "stop": {"kind": "end", "reason": "stop"},
+        },
+        "edges": {"a": {"from": "fork", "to": "merge"}, "b": {"from": "fork", "to": "other"},
+                  "merged": {"from": "merge", "to": "join"},
+                  "passed": {"from": "other", "to": "join"}, "after": {"from": "join", "to": "done"}},
+        "interrupts": {},
+    })
+
+
+def held(tmp_path, other):
+    world, agent, engine = build(tmp_path, {}, workflow=SchemeFlow(held_scheme(other), None, False))
+    engine.git.branch_head = lambda branch, where=None: "h"      # the target head the `push target` of `merge` publishes
+    return world, agent, engine
+
+
+def test_a_held_write_still_passes_the_auto_yes_of_another_branch(tmp_path):
+    _, _, engine = held(tmp_path, {"kind": "ask", "options": ["yes"], "passes": ["yes"], "auto_yes": "merge_method"})   # a setting that holds
+    out = run.step(engine, TASK)
+    assert out.result == "yes"
+    entries = task_journal(tmp_path).read()
+    assert [(e["step"], e["token"], e["source"]) for e in entries if "step" in e] == [("other", B, "setting")]
+    assert [e["asked"] for e in entries if "asked" in e] == ["merge: approval"]
+    assert run.step(engine, TASK).decision == Wait("merge: approval")
+
+
+def test_a_held_write_records_the_question_of_another_branch_once(tmp_path):
+    _, _, engine = held(tmp_path, {"kind": "ask", "options": ["yes", "no"]})
+    assert run.step(engine, TASK).decision == Wait("merge: approval")
+    run.step(engine, TASK)
+    assert sorted(e["asked"] for e in task_journal(tmp_path).read() if "asked" in e) == ["merge: approval", "other"]
+
+
+def test_stop_at_a_branch_approval_ends_the_round_at_the_stop_end(tmp_path):
+    _, _, engine = held(tmp_path, {"kind": "ask", "options": ["yes"], "passes": ["yes"], "auto_yes": "merge_method"})
+    run.step(engine, TASK)
+    assert inbox.answer(engine, TASK, "stop").decision == End("stop")       # as a scheme's `stop` option, not the owner's Stop action
+    assert not [e for e in task_journal(tmp_path).read() if e.get("action") == "stop"]

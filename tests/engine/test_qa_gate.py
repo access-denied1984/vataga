@@ -33,7 +33,7 @@ def test_qa_gate_reads_configured_label_task_local(repository, label, step):
 
 @pytest.mark.parametrize("role", ["reviewer", "pr reviewer"])
 def test_reviewer_skills_exclude_receiving_code_review(role):
-    assert LOADED.value(f"roles.{role}.skills") == ["verification-before-completion"]
+    assert LOADED.value(f"roles.{role}.skills") == []
 
 
 def test_an_empty_qa_label_is_refused():

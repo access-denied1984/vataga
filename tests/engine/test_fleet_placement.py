@@ -1,8 +1,13 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
 from vataga import shipped
-from vataga.engine import settings
+from vataga.engine import run, settings
+from vataga.engine.fleet.hub import Hub
 from vataga.engine.fleet.placement import Candidate, allowed, choose
 from vataga.engine.fleet.ports import Elsewhere, Here, Hold
 from vataga.engine.refs import Ref
+from vataga.engine.scheme_flow import SchemeFlow
 
 REF = Ref("owner/app", "task", "12")
 
@@ -76,3 +81,21 @@ def test_no_model_for_role(tmp_path):
     loaded = load(tmp_path)
     placement = choose(loaded, "alpha", REF, {"worker": ["p:x", "q:y"]}, [cand("alpha")])
     assert placement == Hold("no machine on for owner/app: alpha no model for role worker")
+
+
+def test_the_models_a_machine_must_offer_are_those_at_or_above_the_floor(tmp_path, monkeypatch):
+    """A role's list with nothing that high stays whole: the machine that takes it records the wait for the settings."""
+    (tmp_path / "engine.toml").write_text('[providers.box]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\ntimeout = 2\n'
+                                          '[roles.worker]\ntier_min = "standard"\nmodels = ["claude:sonnet", "box:q"]\n'
+                                          '[model_rules.cheap]\nroles = ["worker"]\naction = "replace"\nmodels = ["box:q"]\n'
+                                          'when = "hour == 3"\n')
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    flow = SchemeFlow.__new__(SchemeFlow)
+    flow.scheme = SimpleNamespace(nodes={"worker": None})
+    flow.role_of_node = lambda node: node
+    monkeypatch.setattr(run, "workflow_of", lambda engine, ref: flow)
+    at = lambda hour: SimpleNamespace(loaded=loaded, now=lambda: datetime(2026, 12, 4, hour, tzinfo=timezone.utc))
+    found = Hub.__new__(Hub)
+    found.state = tmp_path / "state"
+    assert found.roles_models(at(12), None) == {"worker": ["claude:sonnet"]}
+    assert found.roles_models(at(3), None) == {"worker": ["box:q"]}

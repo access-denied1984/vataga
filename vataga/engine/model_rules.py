@@ -17,6 +17,7 @@ from .choice_facts import CHOICE_FACTS, ChoiceScope
 ACTION_KEYS = {"replace": ("models",), "prepend": ("models",), "append": ("models",), "remove": ("models",),
                "order": ("by",), "share": ("weights",)}
 ANY_ROLE = "*"
+ADDING = ("replace", "prepend", "append")       # the actions that may put a model on a role's list
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,23 @@ def rules(loaded):
                           get("by"), get("direction", "asc"), tuple(loaded.table(f"model_rules.{name}.weights").items()),
                           get("window_hours", 24), get("hold", 0), get("order", 0)))
     return sorted(found, key=lambda rule: (rule.order, rule.name))
+
+
+def _applies(rule, role):
+    return rule.roles == (ANY_ROLE,) or role in rule.roles
+
+
+def adding(loaded, role):
+    """The rules for `role` that may put a model on its list, in order."""
+    return [rule for rule in rules(loaded) if rule.action in ADDING and _applies(rule, role)]
+
+
+def reachable(loaded, role):
+    """The models of `role` in its settings, then every other model a rule for it may add, whatever its condition."""
+    found = list(loaded.value(f"roles.{role}.models", []))
+    for rule in adding(loaded, role):
+        found.extend(rule.models)
+    return list(dict.fromkeys(found))
 
 
 def _models(loaded, path):
@@ -222,7 +240,7 @@ def evaluate(loaded, role, models, env, state=None):
     models = list(models)
     held = _holds(state) if state is not None else {}
     for rule in rules(loaded):
-        if rule.roles != (ANY_ROLE,) and role not in rule.roles:
+        if not _applies(rule, role):
             continue
         watched = _Unread(env)
         true = cel.evaluate(cel.parse(rule.when), watched) is True

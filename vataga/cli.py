@@ -880,7 +880,9 @@ def run_engine_command(args):
             from .engine.journal import state_root
             return providers.report([args.role] if args.role else loaded.names("roles"), loaded, state=state_root())
         if args.action == "settings":
-            print("\n".join(settings.load(args.repository, args.config, shipped=shipped.DIR).lines()))
+            from .engine import scheme_cli
+            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+            print("\n".join([*loaded.lines(), *scheme_cli.asks(loaded, args.repository)]))
             return 0
         if args.action == "scheme":
             from .engine import scheme_cli

@@ -274,7 +274,7 @@ def _stops(entry):
 def open_ask(entries):
     """The last `asked` entry that no step, start or stop has followed, else None."""
     for index in range(len(entries) - 1, -1, -1):
-        if _stops(entries[index]) or "step" in entries[index] or "started" in entries[index]:
+        if _stops(entries[index]) or (("step" in entries[index] or "started" in entries[index]) and not entries_module.keeps_question(entries[index])):
             return None
         if "asked" in entries[index]:
             return entries[index]
@@ -290,7 +290,7 @@ def _open(entries):
             found.clear()
         elif "ended" in entry:
             found = {token: one for token, one in found.items() if not token}
-        elif "step" in entry or "started" in entry:
+        elif ("step" in entry or "started" in entry) and not entries_module.keeps_question(entry):
             found.pop(entries_module.closing_token(entry), None)
         elif "asked" in entry:
             found[entries_module.token_of(entry)] = (index, entry)
@@ -868,6 +868,8 @@ def record(engine, ref, option, text=None, asked=None):
         entry["commit"] = asked["commit"]
     if asked.get("per"):                                     # and for the values of the workflow's `per` facts it was asked at
         entry["per"] = asked["per"]
+    if asked.get("payload"):                                 # and for exactly what the write would publish
+        entry["payload"] = asked["payload"]
     if data:
         entry["data"] = data
     journal.append(entry)

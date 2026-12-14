@@ -1,4 +1,4 @@
-"""Selection, acquisition and start of the stands for a live-check role."""
+"""The stands of a live-check role: selection, acquisition, start and take down, and the processes of their commands."""
 import re
 import shlex
 import uuid
@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import journal, processes, providers, rounds, settings_view, stands, surfaces, tools, walk
+from . import isolation, journal, processes, providers, rounds, settings, settings_view, stands, surfaces, tools, walk
 from .adapters.command_check import FINISHED, RUNNING, TAIL, UNKNOWN
 from .per import PER, recorded_value
 
@@ -63,7 +63,11 @@ def validate_words(ctx, step, hide):
         raise run.LiveCheckError(hide("Sensitive configuration collision"))
 
 
-def _timeout(loaded, stand):
+class NotStarted(Exception):
+    pass
+
+
+def stand_timeout(loaded, stand):
     return loaded.value(f"stands.{stand}.timeout", loaded.value("stand_defaults.timeout"))
 
 
@@ -72,41 +76,63 @@ def up_timeout(loaded, handle):
     where = stands.folder(loaded)
     if not (where / stands.FILE).exists():
         return None
-    return next((_timeout(loaded, claim.stand) for claim in stands.read(where) if claim.up == handle), None)
+    return next((stand_timeout(loaded, claim.stand) for claim in stands.read(where) if claim.up == handle), None)
 
 
-def _command(ctx, claim):
-    """`(argv, given)` of the `up` of `claim` (C7); `given` are the values its words hold that must not be shown."""
+def _command(loaded, claim, kind):
+    """`(folder, argv, given)` of the `up` or `down` of `claim` (C7); `given` are the values its words hold that must not be shown.
+    `down` is the command recorded at `take`, run in the worktree while it exists, else in the main checkout."""
     from . import command_node
-    words = shlex.split(ctx.loaded.value(f"stands.{claim.stand}.up"))
     folder = claim.context["folder"]
+    if kind == "down" and not Path(folder).is_dir():
+        folder = claim.context["checkout"]
+    words = shlex.split(claim.context["down"] if kind == "down" else loaded.value(f"stands.{claim.stand}.up"))
     given = command_node._given(SimpleNamespace(run=words, env=[]), folder)
     values = {key: claim.context[key] or "" for key in ("folder", "head", "branch", "ref")}
     values.update(stand=claim.stand, slot=str(claim.slot), **given)
     argv = [settings_view.REFERENCE.sub(lambda m: values.get(m[1], m[0]), word) for word in words]
-    return argv, given
+    return folder, argv, given
 
 
-def _output(ctx, claim):
-    """`(outputs, tail)` of the `up` run of `claim`, masked; both withheld when the values the run was given cannot be verified."""
+def _shown(loaded, claim, kind, state):
+    """The masked output of the `up` or `down` run of `claim`, the file rewritten with it; None (and the file deleted) when the values
+    the run was given cannot be verified."""
     from .command_node import Unresolved
-    fixed = ctx.loaded.table(f"stands.{claim.stand}.outputs")
-    if claim.up is None:
-        return dict(fixed), ""
-    home = run_state(ctx) / claim.up
+    home = Path(state) / getattr(claim, kind)
     out = home / "out.txt"
     try:
-        given = _command(ctx, claim)[1]
+        given = _command(loaded, claim, kind)[2]
     except (Unresolved, ValueError):
         given = None
     if (given is None or not out.exists() or not (home / processes.HIDDEN_FILE).exists()
             or not processes.hidden_unchanged(home, given)):
         processes.scrub_file(out, None)
-        return {name: settings_view.MASK for name in fixed}, settings_view.MASK
+        return None
     text = out.read_text(errors="replace")
-    shown = mask(ctx, ctx.args["role"], given.values())(text)      # the whole text first: a cut could leave a part of a value
+    # the mask reads no role; the whole text first: a cut could leave a part of a value
+    ctx = SimpleNamespace(loaded=loaded, engine=SimpleNamespace(repository=claim.repository))
+    shown = mask(ctx, None, given.values())(text)
     if shown != text:
         out.write_text(shown)
+    return shown
+
+
+def tail_of(loaded, claim, kind, state):
+    """The masked end of the output of the `up` or `down` run of `claim` ("" when there was none)."""
+    if getattr(claim, kind) is None:
+        return ""
+    shown = _shown(loaded, claim, kind, state)
+    return settings_view.MASK if shown is None else shown[-TAIL:]
+
+
+def _output(ctx, claim):
+    """`(outputs, tail)` of the `up` run of `claim`, masked; both withheld when the values the run was given cannot be verified."""
+    fixed = ctx.loaded.table(f"stands.{claim.stand}.outputs")
+    if claim.up is None:
+        return dict(fixed), ""
+    shown = _shown(ctx.loaded, claim, "up", run_state(ctx))
+    if shown is None:
+        return {name: settings_view.MASK for name in fixed}, settings_view.MASK
     printed = dict(found.groups() for line in shown.split("\n") if (found := OUTPUT_LINE.match(line)))
     return {**fixed, **printed}, shown[-TAIL:]
 
@@ -114,6 +140,32 @@ def _output(ctx, claim):
 def run_state(ctx):
     from . import run
     return run.command_check(ctx).state
+
+
+def launch_down(loaded, runner, where, claim, owner):
+    """Start the `down` of a `stopping` claim; the reason it has to wait for the boundary, else None. `NotStarted`, `OSError` or
+    `ValueError` when its command cannot be run."""
+    from .command_node import Unresolved
+    try:
+        folder, argv, given = _command(loaded, claim, "down")
+    except Unresolved as error:
+        raise NotStarted(str(error)) from None
+    if not argv:
+        raise NotStarted("the command is empty")
+    isolate = isolation.required(loaded, claim.repository)
+    if isolate:
+        try:
+            if reason := isolation.check(loaded, folder):
+                return f"isolation required for {claim.repository}: {reason}"
+            if name := isolation.holding(loaded, {**isolation.kept_env(loaded, {}, {}), **given}):
+                return f"isolation required for {claim.repository}: credential value in variable {name}"
+        except (isolation.IsolationUnavailable, settings.SettingsError) as error:
+            return f"isolation required for {claim.repository}: {error}"
+
+    def begin(name):
+        runner.start_argv(name, folder, argv, {}, given, **({"isolate": True} if isolate else {}))
+    stands.launch(where, claim.stand, claim.slot, "down", begin, owner=owner)
+    return None
 
 
 def _launch(ctx, step, record, claim, owner):
@@ -125,7 +177,7 @@ def _launch(ctx, step, record, claim, owner):
     if stop := run.boundary_wait(ctx, folder):
         return stop, None
     try:
-        argv, given = _command(ctx, claim)
+        _, argv, given = _command(ctx.loaded, claim, "up")
     except (Unresolved, ValueError) as error:
         return None, f"the command was not started: {error}"
     if stop := run.values_wait(ctx, {}, given):
@@ -185,7 +237,7 @@ def _advance(ctx, step, record, started, data):
                 fail(claim, None, reason)
                 continue
             if state != FINISHED:
-                if state == RUNNING and runner.age(handle) > _timeout(ctx.loaded, name):
+                if state == RUNNING and runner.age(handle) > stand_timeout(ctx.loaded, name):
                     runner.kill(handle)
                 return run.Pending(f"command {handle} is running")
             found = runner.result(handle)
@@ -261,8 +313,7 @@ def up_run(ctx, step):
             state = Path(ctx.engine.state) if ctx.engine.state is not None else journal.state_root()
             picked = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), lacks=tools.lacking(ctx.loaded, needed, stamp, state))
             if isinstance(picked, providers.Wait):
-                until = f'; reopens {providers.when(picked.until)}' if picked.until else ''
-                return run.Pending(hide('no model is open: ' + '; '.join(picked.reasons) + until))
+                return run.model_wait(ctx, role, step, picked, hide)
         return run.Pending('no model is open')
     names = sorted({s.stand for s in chosen if s.stand})
     wanted = {name: ctx.loaded.value(f'stands.{name}.slots', ctx.loaded.value('stand_defaults.slots')) for name in names}
@@ -326,3 +377,50 @@ def up_recover(ctx, step, started):
         return run.Done("failed", hide({**data, "failed": [], "reason": TAKEN_BACK}))
     base = {key: value for key, value in record.items() if key not in ("handle", "failed", "isolation")}
     return _advance(ctx, step, base, started, data)
+
+
+def down_run(ctx, step):
+    """Move every claim of the round to `stopping`: the reconcile (`stands.reconcile`) runs their `down`s."""
+    from . import run
+    if ctx.args["role"] not in run.live_check_roles(ctx):
+        return run.Done("ok", {"stopped": [], "failed": []})
+    where = stands.folder(ctx.loaded)
+    owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
+    claims = stands.claims_of(where, owner)
+    if not claims:
+        return run.Done("ok", {"stopped": [], "failed": []})
+    hide = mask(ctx, ctx.args["role"])
+    record = mask_record(hide, {"started": step, "handle": None, "runs": "command",
+                                "stands": [{"stand": c.stand, "slot": c.slot} for c in claims], "source": "engine",
+                                **run.marks(ctx, step)})
+    record.update(started=step, runs="command")
+    ctx.journal.append(record)             # before the claims change: what is reported survives a crash
+    return _down(ctx, record)
+
+
+def down_recover(ctx, step, started):
+    record = next((entry for entry in reversed(started) if "stands" in entry), None)
+    return None if record is None else _down(ctx, record)
+
+
+def _down(ctx, record):
+    """The result once every claim the record names is released or `dirty`, a `Pending` until then."""
+    from . import run
+    where = stands.folder(ctx.loaded)
+    owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
+    hide = mask(ctx, ctx.args["role"])
+    for claim in stands.claims_of(where, owner):
+        stands.update(where, claim.stand, claim.slot, owner=owner, states=("starting", "held"), state="stopping")
+    claims = {(claim.stand, claim.slot): claim for claim in stands.claims_of(where, owner)}
+    stopped, failed = [], []
+    for item in record["stands"]:
+        claim = claims.get((item["stand"], item["slot"]))
+        if claim is None:
+            stopped.append(item)
+        elif claim.state != "dirty":
+            return run.Pending(hide(f"waiting for stand {claim.stand} to be taken down"))
+        else:
+            state = run_state(ctx)
+            code = run.command_check(ctx).result(claim.down)["exit"] if claim.down else None
+            failed.append({**item, "exit": code, "tail": tail_of(ctx.loaded, claim, "down", state)})
+    return run.Done("failed" if failed else "ok", hide({"stopped": stopped, "failed": failed}))

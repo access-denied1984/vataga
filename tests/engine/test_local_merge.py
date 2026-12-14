@@ -19,7 +19,7 @@ from tests.engine import schemes, test_run as base
 from tests.engine.test_git_adapter import commit, run as sh, world  # noqa: F401  (fixture)
 
 BRANCH = "feat/sp-7/calc-add-power"
-TEXT = '[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\n{repository}\n[repositories.demo.workflows.task]\nbase_from = "local"\nfetch = false\n{daemon}'
+TEXT = '[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\n{standing}{repository}\n[repositories.demo.workflows.task]\nbase_from = "local"\nfetch = false\n{daemon}'
 
 
 class Crash(BaseException):
@@ -50,10 +50,11 @@ def workflow():
     return flow_of(schemes.cut(shipped, ("merge base", "merge locally"), on={"merge locally: behind": "merge base"}, gates=("checkout gate",), interrupts=("redo",)))
 
 
-def build(tmp_path, monkeypatch, world, repository="", daemon=""):
+def build(tmp_path, monkeypatch, world, repository="", daemon="", standing="merge_without_owner = true\n"):
+    """`standing`: the cut workflows here hold no ask before the merge, so by default the owner's standing yes lets it run."""
     repo, origin, git = world
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    (tmp_path / "engine.toml").write_text(TEXT.format(repository=repository, daemon=daemon))
+    (tmp_path / "engine.toml").write_text(TEXT.format(repository=repository, daemon=daemon, standing=standing))
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
     folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "local", False))
     commit(folder, "feature.txt", "feature\n")
@@ -378,7 +379,7 @@ def build_push(tmp_path, monkeypatch, world, repository="merge_via = \"push\"\n"
     commit(repo, "b.txt")
     sh(repo, "push", "origin", "master")
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\n{repository}')
+    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\nmerge_without_owner = true\n{repository}')
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
     folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "remote", False))
     commit(folder, "feature.txt", "feature\n")
@@ -603,7 +604,7 @@ def drive_until(engine, wanted, limit=200):
 
 def yes(tmp_path, engine, step="owner yes on merge", commit_of=None):
     asked = [e for e in entries(tmp_path) if e.get("asked") == step][-1]
-    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner"})
+    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner", "payload": asked.get("payload")})
 
 
 def to_the_yes(tmp_path, engine):
@@ -828,6 +829,7 @@ PUSHING = LOCAL + (      # the nodes of the publishing, as a repository's layer 
     f'[{TASK_LOCAL}.nodes."push target: round limit"]\nkind = "ask"\noptions = ["one more round", "stop"]\n'
     f'[{TASK_LOCAL}.edges."push target: round limit: one more round"]\nfrom = "push target: round limit"\nto = "push target"\nwhen = "result == \'one more round\'"\norder = 1\n'
     f'[{TASK_LOCAL}.edges."push target: round limit: stop"]\nfrom = "push target: round limit"\nto = "stop"\nwhen = "result == \'stop\'"\norder = 2\n'
+    f'[{TASK_LOCAL}.edges."push target: round limit: orchestrator"]\nfrom = "push target: round limit"\nto = "orchestrator"\nwhen = "role_answers(\'push target: round limit\')"\n'
     f'[{TASK_LOCAL}.edges."push target: round limit: owner"]\nfrom = "push target: round limit"\nto = "@owner"\n'
     f'[{TASK_LOCAL}.edges."owner yes on push target: no"]\nfrom = "owner yes on push target"\nto = "stop"\nwhen = "result == \'no\'"\norder = 1\n')
 
@@ -942,3 +944,47 @@ def test_the_no_check_question_is_answerable_without_the_code_host(tmp_path, mon
     assert item.step == "checks" and item.pr is None
     outcome = inbox.answer(engine, refs_of(engine, "7"), "stop")
     assert outcome.decision.reason if hasattr(outcome.decision, "reason") else True
+
+
+# ---- a pinned round whose graph holds no ask before the write: the owner is asked at the write itself
+
+def pinned_local(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, _, _, engine = build(tmp_path, monkeypatch, world, standing="")
+    assert step(engine) == ("merge base", "ok")
+    before = sh(repo, "rev-parse", "master")
+    return repo, engine, before
+
+
+def open_questions(tmp_path):
+    return [e["asked"] for e in base.journal(tmp_path).read() if "asked" in e]
+
+
+def test_pinned_round_without_requires_asks_owner_once(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    for _ in range(3):
+        assert base.label(base.engine_step(engine)) == ("merge locally: approval", None)
+    assert open_questions(tmp_path) == ["merge locally: approval"]
+    assert sh(repo, "rev-parse", "master") == before
+
+
+def test_answering_pinned_approval_resumes_same_write(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    base.engine_step(engine)
+    assert base.label(inbox.answer(engine, base.TASK, "yes")) == ("merge locally", "ok")
+    assert sh(repo, "rev-parse", "master") != before
+
+
+def test_pinned_approval_yes_and_stop_through_inbox(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    base.engine_step(engine)
+    outcome = inbox.answer(engine, base.TASK, "stop")
+    assert outcome.decision == End("stopped by the owner")  # this graph has no `stop` end node
+    assert sh(repo, "rev-parse", "master") == before
+
+
+def test_pinned_round_with_earlier_owner_yes_proceeds(tmp_path, monkeypatch, world):   # noqa: F811
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    head = run.read(engine, base.TASK, base.journal(tmp_path).read()).head
+    base.journal(tmp_path).append({"step": "merge locally: approval", "result": "yes", "source": "owner", "head": head, "payload": head})
+    assert base.label(base.engine_step(engine)) == ("merge locally", "ok")
+    assert open_questions(tmp_path) == []

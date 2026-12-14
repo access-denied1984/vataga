@@ -18,6 +18,15 @@ def _data(r, node, key):
     return ((entry or {}).get("data") or {}).get(key)
 
 
+def _tier_min(r, node):
+    return r.live.tier_min(role_of(r.scheme.nodes[node], r.live))
+
+
+def _model_tier(r, node):
+    """The tier of the model of the latest run started at `node`; "" without one."""
+    return next((e.get("tier", "") for e in reversed(r.entries) if isinstance(e, dict) and e.get("started") == node), "")
+
+
 def _after_abort(r, node):
     return any(v.node == node and v.after_abort for v in r.path)
 
@@ -72,11 +81,17 @@ def _limit_reached(r, node):
 
 
 def _role_answers(r, node):
-    """Whether the question of `node`'s latest result goes to the role `questions.answered_by` names: it names one (not `owner`) and the
-    question is not marked with a kind of `questions.always_owner`."""
+    """Whether the question of `node` (of its latest result; of an ask node, the ask itself) goes to the role `questions.answered_by`
+    names: it names one (not `owner`), an ask is a decision, and the question is not marked with a kind of `questions.always_owner`. The
+    kind of an ask is that of the latest result on the path, the one that led to it."""
     if r.live.setting("questions.answered_by") == vocabulary.OWNER:
         return False
-    kind = _data(r, node, "kind")
+    if r.scheme.nodes[node].kind == "ask":
+        from .scheme_check import APPROVAL, authority      # scheme_check imports this module
+        if authority(r.scheme, node, getattr(r.live, "authorities", dict)()) == APPROVAL:
+            return False
+        node = r.path[-1].node if r.path else ""
+    kind = _data(r, node, "kind") if node else None
     return not (isinstance(kind, str) and kind in (r.live.setting("questions.always_owner") or ()))
 
 
@@ -89,6 +104,8 @@ _journal("stale", "bool", _stale, ("node",), with_facts=True)      # the node's 
 _journal("unseen", "bool", _unseen, with_facts=True)      # a comment needing work that no run of a role in this round was shown
 _journal("passed", "bool", lambda r, node: r.passed(node), ("node",))      # `passed()` without an argument: the interpreter binds the edge's `from` node
 _journal("after_abort", "bool", _after_abort, ("node",))      # the node's visit on the path followed an `aborted` of it
+_journal("tier_min", "string", _tier_min, ("node",))      # the floor of the node's role, "" without one
+_journal("model_tier", "string", _model_tier, ("node",))
 _journal("visits", "int", lambda r, node: r.visits(node), ("node",))
 _journal("fired", "int", lambda r, id: r.fired(id), ("interrupt",))
 _journal("data", "string", _data, ("node", "string"), nullable=True)

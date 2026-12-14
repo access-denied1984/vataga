@@ -57,6 +57,22 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
   for example a URL with a password inside, reaches the journal if the command prints it. The node needs `repeat = "safe"` or a `done_when`: a run that left no
   result is started again, and a true `done_when` is `ok` without a process.
 
+## Gated writes: what runs only on the owner's approval
+
+The actions `merge`, `merge locally`, `split task`, `reply in threads`, `resolve threads` and `push target` are gated: each runs only on the
+owner's `yes` or on a standing yes. A role's result never authorizes them. `push` and `post review` are gated only where the workflow holds the
+ask that approves them (`push` of `task` is not).
+
+- The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
+  e.g. `owner yes on merge`, `worker: split`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
+  node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
+- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`).
+- The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
+  the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing. A `yes` to
+  `<node>: approval` of the replies, resolving or a review also counts for one head only.
+- With no such `yes` (no ask before the node, a changed payload, an older answer) the owner is asked at the write itself:
+  `<node>: approval`, `yes` or `stop`; `stop` ends the round at the scheme's end node `stop` (without one: stopped by the owner). Disabling the ask node of a gated action does not remove the question.
+
 ## `daemon.python`
 
 The interpreter the engine's systemd unit (`vataga engine install`) runs, and the one each installed version's virtual
@@ -324,6 +340,38 @@ that sets only other keys of a role keeps the `effort` of the layers below. The 
 entry of a role in the journal records it as `effort`, beside `model`; `vataga engine role-probe` uses it unless `--effort`
 is given.
 
+## `roles.<r>.skills`: the working practices of a role
+
+The names of the skills a role is told to load before it starts, of the set `skills.adapter` chooses; `[]` adds no lines to the prompt. Shipped:
+`worker` `test-driven-development`, `systematic-debugging`, `verification-before-completion`; `fixer` the same and `receiving-code-review`;
+`triage` `systematic-debugging`, `verification-before-completion`; `qa` `verification-before-completion`; `reviewer`, `pr reviewer`,
+`orchestrator` and `splitter` `[]`. Why each pair is kept or dropped: [research/superpowers-by-role.md](research/superpowers-by-role.md).
+
+## `tiers`, `model_tiers` and `roles.<r>.tier_min`: a role's lowest model tier
+
+- `tiers`: the tiers, the strongest first. Shipped `["strongest", "standard", "local"]`. Every model of a provider of kind
+  `local` is of the last one.
+- `model_tiers`: model name to tier, whichever provider or account runs the model. Shipped: `opus` and `sol` `strongest`,
+  `sonnet` and `terra` `standard`. Every model a role lists, or a `replace`, `prepend` or `append` rule may add, needs a tier
+  (unless its provider is `local`), else the load stops.
+- `roles.<r>.tier_min`: one of `tiers`. No model below it is picked, whatever a model rule or the fallback order says.
+  Shipped: `local` for `worker` and `fixer`, `standard` for every other role. A role of your own without it has no floor. A
+  role that no model of its list or its rules can bring to the floor stops the load.
+
+A role with no model open waits (at its own step or at `stands up` before it), and one notice goes to the inbox. The `waiting` entry of the journal says for what:
+
+- `"waiting_for": "pool"` with `tier_min` and `pools`: the models at or above the floor are closed (limits, budget, an
+  endpoint that does not answer, `models.banned`). The daemon tries again at every poll. A list that model rules left empty
+  waits this way too, with no `pools`: a condition that reads live state may clear by itself. So does a role that a
+  `replace`, `prepend` or `append` rule not matched now may bring to the floor: the notice names those rules.
+- `"waiting_for": "settings"` with `rules`: the list left after those model rules has only models below the floor, and no
+  other rule may add one at or above it. The poll
+  does not try again; a settings change does. Anything else that steps the task (a change of its facts, the safety pass, a
+  restart of the daemon) evaluates the rules again, under the same floor.
+
+The start entry of a role records the model's tier as `tier`. The workflow facts `tier_min('<node>')` (the floor of the
+node's role) and `model_tier('<node>')` (the tier of the latest run started at the node) are `""` when there is none.
+
 ## Result checks and `walk`: what the QA role walks
 
 `roles.<r>.check` names the result check of a role: a key of the registry `CHECKS` (`vataga/engine/checks.py`; shipped: `walk`, set on `qa`; the
@@ -331,7 +379,7 @@ other roles have none). The check gives the `{qa}` part of the prompt, reads the
 and `invalid verdict` (the report fails the check); the role's `verdicts` list them. `roles.<r>.tail_lines` (`qa`: 40) is how many last lines of a
 check command's output the prompt shows. A name that is no key of `CHECKS` is refused.
 
-`roles.<r>.inputs` lists the input blocks the role is told at its start, after the description of the work, each as `## <name>` and its text: keys of the registry `INPUTS` (`vataga/engine/inputs.py`), in list order; an unknown name stops loading with the key path. Shipped: `[]`, except the `orchestrator` with `["open_cards", "finding_overlap", "similar_tasks", "epic_labels"]`: `open_cards` is the open cards of the epic of the task it is about, `#<number> <title> (<status>)`, or `(the task is in no epic)`; the other three are about a finding and add nothing to the prompt of a task: `finding_overlap` says whether the finding's lines are among the lines the origin task's epic branch changes (`git diff -U0`, both numberings), `similar_tasks` lists up to five open tasks of the queue that name the finding's file or share three of its longer words, `epic_labels` names the labels of the origin task's epic. They are facts for the role, no condition reads them. The blocks are read once per role start; when a read fails the role is not started and the step is tried again.
+`roles.<r>.inputs` lists the input blocks the role is told at its start, after the description of the work, each as `## <name>` and its text: keys of the registry `INPUTS` (`vataga/engine/inputs.py`), in list order; an unknown name stops loading with the key path. Shipped: `[]`, except the `orchestrator` with `["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]`: `question` is the question the role is run to answer, the asker's text and options (`- <id>: <label>`; of an ask node its name, text and options), and adds nothing for a finding; `open_cards` is the open cards of the epic of the task it is about, `#<number> <title> (<status>)`, or `(the task is in no epic)`; the last three are about a finding and add nothing to the prompt of a task: `finding_overlap` says whether the finding's lines are among the lines the origin task's epic branch changes (`git diff -U0`, both numberings), `similar_tasks` lists up to five open tasks of the queue that name the finding's file or share three of its longer words, `epic_labels` names the labels of the origin task's epic. They are facts for the role, no condition reads them. The blocks are read once per role start; when a read fails the role is not started and the step is tried again.
 
 `[walk]` is the table of the check `walk` (shipped values below; every layer may set any key, and `repositories.<r>.walk.<key>` wins for one repository):
 
@@ -442,21 +490,37 @@ epic` or `standalone after epic` for it is an owner item. A closed finding that 
 ## `questions`: who answers the questions of a task
 
 `repositories.<r>.questions` (also a table of `repository_defaults`) says who answers a question raised inside the work of a
-`task`: a role's `ask_owner` or `escalate`, or a round limit.
+delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `epic local`, `epic close`): a role's `ask_owner` or
+`escalate`, or a decision ask such as a round limit.
 
 - `answered_by` (shipped `owner`): `owner` keeps every question the owner's (the inbox and the notifications show it).
-  The name of a role of `roles.*` (say `orchestrator`; any other name stops the load) sends the question of the worker, the question of the reviewer and the reviewer's round limit to the
-  role first (shipped `roles.orchestrator`, instruction `roles/orchestrator.md`; the node `orchestrator` runs the role the setting names, which needs the verdicts `answer` and `escalate`). Nothing changes until it is switched.
+  The name of a role of `roles.*` (say `orchestrator`; any other name stops the load) sends role questions and decision asks to the
+  role first (shipped `roles.orchestrator`, instruction `roles/orchestrator.md`; the node `orchestrator` runs the role the setting
+  names, which needs the verdicts `answer` and `escalate`). Nothing changes until it is switched.
 - `always_owner` (shipped `["money", "keys", "infrastructure", "product"]`): the kinds a role marks on its question (`data.kind`)
-  that go to the owner whatever `answered_by` says.
+  that go to the owner whatever `answered_by` says. For a decision ask the kind is that of the latest result on the path, the one that led to it (at a round limit,
+  the one that used the last round).
+- `authorities` (shipped `"owner yes on cards" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
+  name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
+  `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask
+  is a decision. `engine settings show <repository>` lists each ask with its authority and who is asked first.
 
-The routes are edges of `[workflows.task]` that read the setting through the facts `role_answers(node)`, `limit_reached(node)` and
-`came_from(node, previous)`; the node `orchestrator` is a role node. Its `answer` goes back to the step that asked, which reads the
-answer's `data` ("Recorded since you last ran"): at the reviewer's round limit `data.option` is `one more round` (the default),
-`accept` or `stop`. Its `escalate` asks the owner with its analysis as the question; the owner's answer reaches the orchestrator,
-which passes it on. After `roles.orchestrator.rounds` answers the owner is asked. Its results are journalled with
-`source` set to the role's name; the report counts its `answer`s as `orchestrator_answers`. The worker's round limit and the base
-conflict's limit stay the owner's, as the workflow `task local`.
+The routes are edges that read the settings through the facts `role_answers(node)` and `came_from(node, previous)`; the node
+`orchestrator` is a role node. In a workflow that has such an edge, every decision ask needs one of its own
+(`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>')"`), and an ask of your own added to a shipped workflow
+needs it too; without it the load stops.
+
+- To a role's question, the role's `answer` goes back to the step that asked, which reads the answer's `data` ("Recorded since you
+  last ran").
+- To an ask, the role's `answer` must name one of the ask's options in `data.option`: it is recorded as the ask's result, with the
+  role's name as its `source`, and the run goes on by that option's edge. An answer naming no option of the ask goes to the owner.
+- `escalate` (its analysis in `data.reason`), a failed run, or a role that cannot start (no open model, a missing skill) puts the
+  same question with the same options in the owner's inbox, shown with the reason. While the role has not answered, the first
+  answer counts: the owner's discards the role's run, the role's makes the owner's stale (`already answered`).
+
+After `roles.orchestrator.rounds` answers the owner is asked. Its results are journalled with `source` set to the role's name; the
+report counts its `answer`s to role questions and asks as `orchestrator_answers`. Approvals (the yes on a merge, a push, a split, a
+published review or reply) are never sent to a role.
 
 ### The role `qa` in the schemes `task` and `task local`
 
@@ -568,6 +632,16 @@ it runs inside the isolation boundary where the repository's other commands do. 
 taken down, then ends `failed`. Secrets are `***` in outputs and tails; they are withheld whole when the values the run was given
 can no longer be verified.
 
+`stands down` moves every claim of the round to `stopping` and waits until each is released (result `ok`) or `dirty` (`failed`); for a
+role not in `live_check.roles` it does nothing. The `down`s are run by the daemon's reconcile, on every tick. It also takes down
+the claims of a round that is over or whose journal is gone, so a stop, a crash or a restart frees the slot too. For each claim it
+first stops whatever of `up` still runs, then starts `down` as recorded when the slot was taken, in the worktree, or in the
+repository's main checkout when the worktree is gone. `down` runs inside the isolation boundary where the repository's settings,
+its own layer included, require it; while they cannot be read or the boundary may not be used, it waits. A `down` that exits 0
+frees the slot and wakes the tasks waiting for the stand. A `down` that fails, outlives `timeout` or cannot be started leaves the
+claim `dirty`: the slot stays taken and the reconcile does not touch it again. While it cannot be confirmed that the processes of
+`up` or `down` stopped, the slot stays taken as well.
+
 ## Stopping a task: what the engine can see
 
 A Stop finds the processes of a run by a token, `VATAGA_RUN=<run_token>`, that every launch puts in its environment and
@@ -618,6 +692,12 @@ that it can change nothing any more (`vataga/engine/writes/verify.py`). The daem
 `writes.recheck_after` seconds (fleet; at least 60, shipped 600), once per that interval. `vataga engine writes` lists the open
 ones; `vataga engine writes recheck [--id ID] [--evidence OBJ]` reads now (`OBJ`: the id of the review, comment, PR or issue the
 write made). What no read proves stays open: a read that finds nothing never closes an operation.
+
+## `repositories.<r>.writer`: the machine that admits a repository's writes
+
+A machine name (fleet; unset as shipped). The hub reads it when it first needs the repository's writer, and keeps the answer; a
+later change does not move the writer. Unset: the repository's only allowed machine, else the hub ([fleet.md](fleet.md), "One
+writer per repository"). A single machine without `hub.port` and `hub.url` does not read it.
 
 ## Check by hand
 

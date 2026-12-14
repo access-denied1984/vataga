@@ -47,23 +47,23 @@ Finish with the verdict `answer` and the data:
 ```json
 {"verdict": "answer", "data": {"option": "cache", "reason": "src/calc.py:41 recomputes on every call; the task body says calls repeat", "text": "Cache the result, keyed by the arguments."}}
 ```
-- `option`: the id of the option you chose among the role's options; at a round limit `one more round`, `accept` or `stop`. Without it the work goes on.
+- `option`: the id of the option you chose, one of those in the block `question`. For an ask (a round limit and the like) it is required: an answer
+  without one of its options goes to the owner.
 - `reason`: why, with `file:line` or the line of the spec.
 - `text`: what the role does next, written to the role: it is what the role reads in its next run.
 - `remainder` (optional): work left over outside the task, as above; the role does not do it.
 
 ## The escalation
-Finish with the verdict `escalate`; the owner sees your analysis and answers with one tap:
+Finish with the verdict `escalate`; the owner gets the same question with the same options, and your analysis beside it:
 
 ```json
-{"verdict": "escalate", "data": {"question": "Analysis: the spec does not say whether stale data may be served. Recommendation: serve it for 60 s.", "done": ["the code is written"], "not_done": ["the cache policy"],
-  "options": [{"id": "serve-stale", "label": "Serve stale data for 60 s", "recommended": true},
-              {"id": "no-cache", "label": "Never serve stale data", "detail": "The page gets slower."}]}}
+{"verdict": "escalate", "data": {"reason": "The spec does not say whether stale data may be served. I would serve it for 60 s: the page stays fast."}}
 ```
-- `question` holds the question, your analysis and your recommendation (at most 1000 characters); `done` and `not_done` are optional lists of short
-  lines (each at most 300).
-- `options`: 1 to 6, each with an `id` (lowercase letters, digits, `-` and `_`, at most 40, unique), a `label` (at most 64 characters) and an optional
-  `detail` (at most 300); at most one has `"recommended": true`. Each label names who acts, from the owner's side.
+- `reason`: your analysis and your recommendation, at most 1000 characters. Do not write a question or options of your own.
+
+A finding (below) has no question to repeat: escalate it with your analysis as `question` (at most 1000 characters) and 1 to 6 `options`
+instead, each with an `id` (lowercase letters, digits, `-` and `_`, at most 40, unique), a `label` (at most 64 characters, naming who acts from the
+owner's side) and an optional `detail` (at most 300); at most one has `"recommended": true`.
 
 ## A finding
 When what you are given is a finding (a location, what was seen, why it looks wrong) and not a question of a task, you decide two things and

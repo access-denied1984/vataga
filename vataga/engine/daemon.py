@@ -67,10 +67,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, stand_actions,
+from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, stand_actions, stands,
                store, take, watch, webhooks)
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
@@ -1319,6 +1320,27 @@ class Daemon:
                             "reason": orphans.REASON if gone else "stopped by the owner", "source": "engine" if gone else "owner"})
         self.wake(reference, orphans.REASON if gone else "stopped by the owner")
 
+    def reconcile_stands(self):
+        """Take down the stands no round needs any more (`stands.reconcile`); whoever waits for one that was freed is woken."""
+        if not (stands.folder(self.loaded) / stands.FILE).exists():
+            return
+
+        def journal_of(repository, reference):
+            journal = Journal(repository, reference.rpartition("#")[2], self.fleet.root_of(reference) or self.state)
+            return journal.read() if journal.path.exists() else None
+
+        def repository_of(repository):          # not `loaded_of`: it falls back to the settings without the repository layer
+            engine = self.engine(repository)
+            return None if engine is None else (engine.loaded, run.command_runner(engine))
+        try:
+            # every engine runs commands in the same folder; with none connected, the runner of the settings does
+            engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded))
+            for reference in stands.reconcile(self.loaded, journal_of, run.command_runner(engine), self.clock(), log=self.log,
+                                              repository_of=repository_of):
+                wake(self.state, reference)
+        except Exception as error:      # a claims file that cannot be read must not stop the daemon
+            self.log(f"engine: the stands were not reconciled: {error}")
+
     # the steps
 
     def repository_queue(self, repository, key):
@@ -1579,7 +1601,7 @@ class Daemon:
             return
         self.flying.pop(reference, None)
         if isinstance(decision, (Ask, Wait)):
-            known.retry = isinstance(decision, Wait) and bool(outcome.note)      # a wait for a model, or for a busy lock
+            known.retry = isinstance(decision, Wait) and bool(outcome.note) and outcome.retry      # a wait for a pool, or for a busy lock
         elif outcome.result is None or (outcome.result == FAILED and "retries" in run.workflow_of(engine, known.ref).tags(decision.name)):
             self.fail(reference, decision.name, outcome.note or outcome.result or "refused")      # refused, or a step the registry has tried again: counted
         else:
@@ -1648,6 +1670,7 @@ class Daemon:
             self.recheck_writes(now)
         self.fleet.tick(self)
         self.watch_agents()
+        self.reconcile_stands()
         for _ in range(STEPS_AT_MOST):
             self.harvest()
             if not self.dispatch():

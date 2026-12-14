@@ -50,7 +50,7 @@ def limited(tmp_path, rounds, verdicts):
 # ---- roles
 
 def test_a_role_node_records_role_and_the_model_of_its_role(tmp_path):
-    text = renamed("worker", "build") + '\n[roles.worker]\neffort = "high"\n'
+    text = renamed("worker", "build") + '\n[roles.worker]\neffort = "high"\n[model_tiers]\nworker-model = "standard"\n'
     world, agent, engine = probe(tmp_path, text)
     chosen = []
     engine.choose = lambda role, loaded, now: chosen.append(role) or providers.Pick(f"claude:{role}-model")
@@ -118,7 +118,7 @@ def test_an_ask_records_text_options_and_recommended_once(tmp_path):
     head = world.remote[world.branch]
     assert [{k: v for k, v in e.items() if k != "at"} for e in asked] == [
         {"asked": MERGE_ASK, "options": ["yes", "no", "stop"], "text": "Merge it?", "recommended": "yes", "head": head,
-         "commit": "c1", "per": asked[0]["per"], "source": "engine"}]
+         "commit": "c1", "payload": head, "per": asked[0]["per"], "source": "engine"}]
     item = inbox.find(engine, REF)
     assert item.recommended == "yes" and item.options[:3] == ["yes", "no", "stop"]
 
@@ -129,7 +129,7 @@ def test_an_answer_to_an_ask_node_is_shape_c_and_the_next_step_follows(tmp_path)
     asked = inbox.open_ask(journal(engine))
     inbox.record(engine, REF, "yes", "go on")
     entry = {k: v for k, v in journal(engine)[-1].items() if k != "at"}
-    assert entry == {"step": MERGE_ASK, "result": "yes", "head": asked["head"], "commit": asked["commit"], "per": asked["per"],
+    assert entry == {"step": MERGE_ASK, "result": "yes", "head": asked["head"], "commit": asked["commit"], "per": asked["per"], "payload": asked["payload"],
                      "data": {"text": "go on"}, "source": "owner"}
     assert steps(engine, 1) == [("merge", "ok")]
 
@@ -207,7 +207,7 @@ STANDS_IN = '[roles.orchestrator]\nverdicts = ["answer", "done", "split", "ask_o
 
 
 def test_a_role_node_runs_the_role_its_setting_names(tmp_path):
-    world, agent, engine = probe(tmp_path, BY_SETTING + STANDS_IN, {"orchestrator": [("done", {})], "reviewer": [("go", {})]}, ANSWERED_BY)
+    world, agent, engine = probe(tmp_path, BY_SETTING + STANDS_IN + '[model_tiers]\norchestrator-model = "standard"\n', {"orchestrator": [("done", {})], "reviewer": [("go", {})]}, ANSWERED_BY)
     chosen = []
     engine.choose = lambda role, loaded, now: chosen.append(role) or providers.Pick(f"claude:{role}-model")
     until(engine, lambda e: e.get("step") == "worker")

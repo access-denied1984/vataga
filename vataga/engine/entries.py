@@ -45,6 +45,12 @@ def token_of(entry: dict) -> str:
     return entry["token"] if isinstance(entry.get("token"), str) else ""
 
 
+def keeps_question(entry: dict) -> bool:
+    """Whether a `step` or `started` entry leaves the open question open: a run of the answering role for it (`answers`) that has not
+    answered it, so the owner may still answer first."""
+    return "answers" in entry and ("started" in entry or entry.get("result") != "answer")
+
+
 def closing_token(entry: dict) -> str:
     """The token whose question a `step` or `started` entry closes: its own, or `of`, which an owner's retry (it has no token) names."""
     return entry["of"] if isinstance(entry.get("of"), str) else token_of(entry)

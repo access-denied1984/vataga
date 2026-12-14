@@ -1,6 +1,7 @@
 """Replay of a round onto a scheme: the path the journal walked, from the journal alone.
 
-An entry whose node is a node of the scheme is a visit; a node visited again cuts the path back to it. The owner's `stop` ends the replay,
+An entry whose node is a node of the scheme is a visit; a node visited again cuts the path back to it (a run of the answering role, an entry
+with `answers`, drops only its own earlier visit). The owner's `stop` ends the replay,
 `retry` cuts the path back to its node and zeroes its visits.
 An entry with a `token` belongs to that branch of a fork; the replay of the main token ignores it, and `view(token)` is the replay of one branch. An entry with `via` is an excursion for an interrupt: no visit, no cut, it
 only counts for `fired`. The owner's answer at the `on_limit` ask of a node zeroes that node's visits. Every other entry (torn, unknown, `started`, `asked`, `scheme`, ...) is ignored.
@@ -9,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .vocabulary import RETRY, STOP
+from .vocabulary import APPROVAL, RETRY, STOP
 
 STOPPED = "stopped by the owner"
 NOT_A_STEP = ("started", "asked", "ended", "aborted")      # entries that carry a `step` key but are not a result of a node
@@ -22,6 +23,7 @@ class Live(Protocol):
     def setting_known(self, key: str) -> bool: ...
     def verdicts(self, role: str) -> tuple: ...             # the results a role may return (the scheme check)
     def writes_code(self, role: str) -> bool: ...           # whether the role writes the worktree (the scheme check)
+    def tier_min(self, role: str) -> str: ...               # live roles.<r>.tier_min, "" without one
 
 
 ROLE_SETTING = re.compile(r"\{setting:([^{}]+)\}")      # a role node's `role` may be `{setting:KEY}`: the role is the repository's value of KEY
@@ -95,6 +97,9 @@ class Replay:
             if entry.get("action") == STOP:
                 self.ended = STOPPED
                 return
+            if self._stops_a_write(entry):          # ends the round, whichever branch asked
+                self.ended = self._stop_reason()
+                return
             if self._owners[index] not in ("", self.token):
                 continue
             if isinstance(entry.get("aborted"), str):
@@ -117,11 +122,24 @@ class Replay:
                 self._fired[via] = self._fired.get(via, 0) + 1
                 continue
             seen = self._normal(entry)
-            self._cut(node)
+            if "answers" in seen:      # the answering role ran for one question: what was walked since its last one stays
+                self.path = [visit for visit in self.path if visit.node != node]
+            else:
+                self._cut(node)
             self.path.append(Visit(node, seen, index, after_abort))
             self._history.setdefault(node, []).append(seen)
             self._visits[node] = self._visits.get(node, 0) + 1
             self._answered(node)
+
+    @staticmethod
+    def _stops_a_write(entry) -> bool:
+        """Whether `entry` is the owner's `stop` at the approval of a gated write."""
+        return str(entry.get("step", "")).endswith(APPROVAL) and entry.get("result") == STOP and entry.get("source") == "owner"
+
+    def _stop_reason(self) -> str:
+        """The reason of the scheme's end node `stop`, where its `stop` options lead; a scheme with none ends as by the owner's stop."""
+        found = self.scheme.nodes.get(STOP)
+        return (found.reason or STOP) if found is not None and found.kind == "end" else STOPPED
 
     def _via(self, entry, node) -> str:
         """The interrupt an entry ran for: its `via`, or (journals are never rewritten) that of a role result right after an `aborted`
@@ -220,7 +238,7 @@ def valid_under(scheme, entries) -> str | None:
             name = entry["step"]
             if "answer" in entry and entry.get("result"):
                 name = f"{name}: {entry['result']}"
-            if name not in scheme.nodes and entry["step"] not in scheme.nodes:
+            if name not in scheme.nodes and entry["step"].removesuffix(APPROVAL) not in scheme.nodes:
                 return f"the node {entry['step']!r} was visited and the scheme no longer has it"
             started.pop(entry["step"], None)
     for name in started:

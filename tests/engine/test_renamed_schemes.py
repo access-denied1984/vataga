@@ -51,6 +51,9 @@ def _renamed_workflow(raw, ids, roles):
         flow["start"] = nodes.get(flow["start"], flow["start"])
     flow = _conditions(flow, nodes, interrupts)
     flow["nodes"] = {nodes[i]: _renamed_node(n, nodes, interrupts, roles) for i, n in raw.get("nodes", {}).items()}
+    for i, node in raw.get("nodes", {}).items():      # the registry names the shipped ask of a merge: a renamed one is named by `requires`
+        if node.get("do", i) in ("merge", "merge locally") and "owner yes on merge" in raw["nodes"]:
+            flow["nodes"][nodes[i]]["requires"] = nodes["owner yes on merge"]
     flow["edges"] = {}
     for i, edge in raw.get("edges", {}).items():
         edge = _conditions(edge, nodes, interrupts)
@@ -88,9 +91,14 @@ def rename(table):
     """The table with every workflow, node, edge, interrupt and role name generated, and `names` mapping each shipped name to its new one."""
     workflows = {name: f"flow-{n}" for n, name in enumerate(table["workflows"])}
     roles = {name: f"role-{n}" for n, name in enumerate(table["roles"])}
-    ids = {name: {part: {i: f"{part[:-1]}-{n}" for n, i in enumerate(raw.get(part, {}))} for part in ("nodes", "edges", "interrupts")}
-           for name, raw in table["workflows"].items()}
+    ids = {name: {part: {i: f"{part[:-1]}-{w}-{n}" for n, i in enumerate(raw.get(part, {}))} for part in ("nodes", "edges", "interrupts")}
+           for w, (name, raw) in enumerate(table["workflows"].items())}
     outside = _outside({key: value for key, value in table.items() if key not in ("workflows", "roles")}, {**roles, **workflows})
+    # an ask the registry knows as an approval by its shipped name, or `questions.authorities` lists: said by its new name
+    gated = {action.approved_by for action in run.ACTIONS.values() if action.approved_by}
+    listed = table["repository_defaults"]["questions"]["authorities"]
+    outside["repository_defaults"]["questions"]["authorities"] = {
+        ids[name]["nodes"][ask]: "approval" for name, raw in table["workflows"].items() for ask in raw.get("nodes", {}) if ask in gated or ask in listed}
     out = {**outside, "roles": {roles[name]: role for name, role in table["roles"].items()},
            "workflows": {workflows[name]: _renamed_workflow(raw, ids[name], roles) for name, raw in table["workflows"].items()}}
     return out, {"workflows": workflows, "roles": roles, "ids": ids}
@@ -231,7 +239,8 @@ def engine_journal(tmp_path, monkeypatch, renamed):
         if isinstance(decision, End):
             break
         if isinstance(decision, Wait) and decision.step == ids["owner yes on merge"]:
-            journal.append({"step": decision.step, "result": "yes", "head": world.remote[world.branch], "source": "owner"})
+            journal.append({"step": decision.step, "result": "yes", "head": world.remote[world.branch], "source": "owner",
+                            "payload": world.remote[world.branch]})
     else:
         pytest.fail("no end in 40 steps")
     inverse = {new: old for old, new in ids.items()}

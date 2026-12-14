@@ -42,7 +42,7 @@ import json
 import types
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, field
 from functools import partial
 from pathlib import Path
 
@@ -55,6 +55,7 @@ from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
 from . import pin, vocabulary, surfaces, take
+from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
 from .writes import context, gate
@@ -94,6 +95,7 @@ class Outcome:
     note: str = ""
     more: bool = False          # another Step stays launchable (a fork's other branch)
     tokens: int = 1             # how many tokens are active
+    retry: bool = True          # a wait with a note: the daemon tries it again at its next poll
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,8 @@ class Done:
 class Pending:
     note: str
     started: bool = False       # the step has just begun and goes on without the engine (an agent)
+    wait: dict = field(default_factory=dict)        # more keys of the `waiting` entry
+    retry: bool = True          # False: the poll does not try it again, a settings change does
 
 
 @dataclass(frozen=True)
@@ -190,6 +194,7 @@ class Ctx:
         self.do = ""        # the action of the node being run or recovered: its name, unless a scheme's node names another by `do`
         self.via = ""       # the interrupt the step being run is an excursion for
         self.token = ""     # the token the step being run is for ("" = main): its entries carry it
+        self.answers = ""   # the node whose question the answering role is being run for
 
     def source(self):
         """`(base_from, fetch)` of this reference's workflow: passed to every git call that reads the base."""
@@ -642,12 +647,104 @@ def changed(ctx, folder, remote):
     return {"commit": ctx.git.commit(ctx.branch), "remote": remote, "folder": str(folder)}
 
 
+def act_of(ctx, step):
+    """The `ACTIONS` entry of the action node `step`, None when it runs none."""
+    found = action_of(ctx.flow, step)
+    return ACTIONS.get(found[0] if found else step)
+
+
+def owner_yes(ctx, step):
+    """The owner's latest answer to the asks that approve `step`'s write (its ask node, `<step>: approval`) of the round, when it is `yes`."""
+    asks = {ask for ask in (ctx.flow.approver_of(step), step + APPROVAL) if ask}
+    found = next((e for e in reversed(ctx.round) if e.get("step") in asks and e.get("source") == "owner" and "action" not in e), None)
+    return found if found is not None and found.get("result") == "yes" else None
+
+
+def standing_yes(ctx, act):
+    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `cards.confirm = "none"`), else ""."""
+    held = act.standing and ctx.loaded.repository_value(ctx.engine.repository, act.standing)
+    return act.standing if held is True or held == "none" else ""
+
+
 def approval(ctx, step):
-    """The answer of the ask step that approves `step`'s write, when the workflow lists it: its latest entry of the round, else None."""
-    ask = ctx.flow.approver_of(step)
-    if not ask:
+    """What authorizes `step`'s write now: `{"standing": key}`, else the owner's `yes` (never a role's or a setting's entry) to exactly the
+    payload the write would publish, else None."""
+    act = act_of(ctx, step)
+    if act is not None and (key := standing_yes(ctx, act)):
+        return {"standing": key}
+    found = owner_yes(ctx, step)
+    if found is None or act is None:
+        return found
+    if act.on_head and found.get("step") == step + APPROVAL and found.get("head") != ctx.facts.head:
+        return None             # the same texts over another head: the write would end `stale`, no ask of the scheme comes again
+    return found if act.payload is None or found.get("payload") == act.payload(ctx) else None
+
+
+def says_stale(ctx, step):
+    """Whether `step` runs on the yes to `<step>: approval` of another head only to say `stale`: its payload is still the approved one and it has not
+    said so since that answer. Afterwards the yes is spent."""
+    act, found = act_of(ctx, step), owner_yes(ctx, step)
+    if not act.on_head or found is None or found.get("step") != step + APPROVAL or found.get("payload") != act.payload(ctx):
+        return False
+    return next(e for e in reversed(ctx.round) if e is found or (e.get("step"), e.get("result")) == (step, "stale")) is found
+
+
+def held_write(ctx, step):
+    """The `Outcome` of a gated write that may not run yet (the owner is asked at it, once per payload), else None. A write is gated when its
+    action is `gated` or the workflow holds the ask that approves it."""
+    act = act_of(ctx, step) if ctx.flow.node_kind(step) == "action" else None
+    if act is None or not (act.gated or ctx.flow.approver_of(step)) or approval(ctx, step) is not None or says_stale(ctx, step):
         return None
-    return next((e for e in reversed(ctx.round) if e.get("step") == ask and e.get("result") == "yes"), None)
+    payload = act.payload(ctx) if act.payload else None
+    if act.payload and not payload:
+        return None             # there is no head to write: the action says so itself
+    found = owner_yes(ctx, step) if act.refuses_moved else None
+    if found and found.get("step") != step + APPROVAL and found.get("commit") not in (None, payload):
+        return None             # the yes of the scheme's ask is for another commit: the action writes nothing and says `changed`, back to the ask
+    asked = step + APPROVAL
+    question(ctx, asked, ["yes", "stop"], text=f"Approve the write of `{step}`?", **preview(ctx, act.consumes))
+    return Outcome(Wait(asked), None, "options: yes, stop")
+
+
+def approved_payload(ctx, ask):
+    """`{"payload": digest}` of what the write approved by the question `ask` would publish now, `{}` when it approves none."""
+    if not isinstance(ctx.flow, SchemeFlow):
+        return {}
+    nodes = [ask[:-len(APPROVAL)]] if ask.endswith(APPROVAL) else [n for n in ctx.flow.scheme.nodes if ctx.flow.approver_of(n) == ask]
+    for node in nodes:
+        act = act_of(ctx, node)
+        if act is not None and act.payload and (found := act.payload(ctx)):
+            return {"payload": found}
+    return {}
+
+
+def digest_of(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def head_payload(ctx):
+    return ctx.facts.head
+
+
+def commit_payload(ctx):
+    return ctx.git.commit(ctx.branch)
+
+
+def target_payload(ctx):
+    return ctx.git.branch_head(ctx.facts.wanted or ctx.facts.target, "local")
+
+
+def split_payload(ctx):
+    return digest_of(split_tasks(ctx.entries))
+
+
+def replies_payload(ctx):
+    found = generation(ctx, "replies")
+    return digest_of(found[1]["data"]["replies"] if found else None)
+
+
+def draft_payload(ctx):
+    return digest_of(consumed(ctx, "draft"))
 
 
 def expected_remote(ctx):
@@ -662,7 +759,7 @@ def expected_remote(ctx):
 def git_push(ctx, step):
     folder = workspace(ctx)
     commit = ctx.git.commit(ctx.branch)
-    answer = approval(ctx, step)
+    answer = owner_yes(ctx, step)
     if answer is not None and answer.get("commit") is not None and answer["commit"] != commit:
         return Done("changed", {"approved": answer["commit"], "commit": commit}, head=ctx.facts.head)
     remote = ctx.host.branch_head(ctx.branch)
@@ -846,7 +943,7 @@ def git_push_target(ctx, step):
     in it (else `diverged`: a question); a remote that moved meanwhile is `moved`."""
     target = ctx.facts.wanted or ctx.facts.target
     local = ctx.git.branch_head(target, "local")
-    answer = approval(ctx, step)
+    answer = owner_yes(ctx, step)
     approved = answer["commit"] if answer is not None and answer.get("commit") else local
     if not local or approved != local:
         return Done("changed", {"approved": approved, "local": local}, head=ctx.facts.head)
@@ -1133,7 +1230,7 @@ def generation(ctx, field):
 def target_head(ctx, step):
     """The head a write of `step` is bound to: the one its listed ask approved, else the head the round's last `push: ok` published
     (`pr comments`) or its checkout read (`pr review`)."""
-    answer = approval(ctx, step)
+    answer = owner_yes(ctx, step)
     if answer is not None:
         return answer.get("head")
     made = next(iter(reversed(flow_module.tagged(ctx.flow, ctx.round, "head_made", "ok"))), None)
@@ -1266,15 +1363,17 @@ def merge_recover(ctx, step, started):
 def approved_commit(flow, engine, facts, step):
     """The commit a question of `step` records and its answer counts for: the local commit of the task, or for a step that approves the target
     (`approves = "target"`) the local head of the target."""
-    if flow.approves(step) == "target":
+    name = step.removesuffix(APPROVAL)
+    pushes_target = name != step and isinstance(flow, SchemeFlow) and (found := action_of(flow, name)) is not None and found[0] == "push target"
+    if pushes_target or flow.approves(step) == "target":
         return engine.git.branch_head(facts.wanted or facts.target, "local")
     return facts.commit
 
 
 def question(ctx, step, options, source="engine", **more):
     """Record a question for the owner once: not again while its token has taken no step since the same one."""
-    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **more}
-    if per := {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}:
+    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
+    if per := asked_per(ctx):
         entry["per"] = per
     own = [e for e in ctx.entries if entries_module.closing_token(e) == getattr(ctx, "token", "")]
     asked = [i for i, e in enumerate(own) if "asked" in e]
@@ -1285,24 +1384,44 @@ def question(ctx, step, options, source="engine", **more):
     ctx.journal.append({**entry, "source": source})
 
 
+def asked_per(ctx):
+    """`{fact: value}` of the workflow's `per` facts except `head`, as a question asked now is answered for."""
+    return {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}
+
+
 def shown(ctx, step):
-    """What the owner is shown with the question of `step`: the draft it approves (its event, body and number of comments), or the parts of a split."""
-    field = ctx.flow.consumes(step)
+    """What the owner is shown with the question of `step`: the draft it approves (its event, body and number of comments), the parts of a split
+    or the replies to the threads."""
+    return preview(ctx, ctx.flow.consumes(step))
+
+
+def preview(ctx, field):
+    """`{"shows": text}` of the result field `field` as it would be published, `{}` when there is none."""
+    if field == "replies":
+        found = generation(ctx, field)
+        return {"shows": "\n".join(f"- {thread}: {text}" for thread, text in found[1]["data"][field].items())} if found else {}
     draft = consumed(ctx, field) if field else None
     if isinstance(draft, list):       # the parts of a card cut in several: one line each
-        return {"shows": "\n".join(f"- {t['title']}" + (f" — {t['result']}" if t.get("result") else "") for t in draft if isinstance(t, dict))}
+        return {"shows": "\n".join(f"- {t['title']}" + (f" — {t['result']}" if t.get("result") else "") if isinstance(t, dict) else f"- {t}" for t in draft)}
     if not isinstance(draft, dict):
         return {}
     count = len(draft.get("comments") or ())
     return {"shows": f"{draft.get('event')}: {draft.get('body')} ({count} comment{'' if count == 1 else 's'})"}
 
 
-def ask_run(ctx, step):
-    """The question of an ask node: a scheme's records the node's options (a list), text and recommended option."""
+def ask_run(ctx, step, reason=""):
+    """The question of an ask node: a scheme's records the node's options (a list), text and recommended option. `reason` is why the
+    answering role left it to the owner: the owner is shown it."""
     node = ctx.flow.scheme.nodes.get(step) if isinstance(ctx.flow, SchemeFlow) else None
     more = {"text": node.text, "recommended": node.recommended} if node else {}
-    question(ctx, step, list(node.options) if node else {}, **more, **shown(ctx, step))
+    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step), **({"shows": reason} if reason else {})})
     return Pending("waiting for the owner")
+
+
+def owner_answered(ctx, asker, started):
+    """Whether the owner has answered the question of `asker` since the answering role was started for it."""
+    at = next((i for i, e in enumerate(ctx.entries) if e == started), len(ctx.entries))
+    return any(e.get("source") == "owner" and e.get("step") == asker for e in ctx.entries[at + 1:])
 
 
 # ---- roles
@@ -1333,12 +1452,16 @@ def marks_token(ctx):
 
 
 def marks(ctx, step):
-    """What the entries of a scheme's step say besides its node: the `role` of a role node, the `via` of an excursion."""
+    """What the entries of a scheme's step say besides its node: the `role` of a role node, the `via` of an excursion, and for the answering role of an ask the `per` values
+    its answer counts for (`record_answer`)."""
     token = marks_token(ctx)
     if not isinstance(ctx.flow, SchemeFlow):
         return token
     role = ctx.flow.role_of_node(step)
-    return {**({"role": role} if role else {}), **({"via": ctx.via} if ctx.via else {}), **token}
+    per = asked_per(ctx) if ctx.answers and ctx.flow.node_kind(ctx.answers) == "ask" else {}
+    return {**({"role": role} if role else {}), **({"via": ctx.via} if ctx.via else {}),
+            **({"answers": ctx.answers} if ctx.answers else {}),
+            **({"per": per} if per else {}), **token}
 
 
 ANSWERED_HEADING = "Recorded since the run whose question you are deciding (your later questions to the owner and the owner's answers included):"
@@ -1574,10 +1697,29 @@ def role_ready(ctx, step):
     else:
         pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now())
     if isinstance(pick, providers.Wait):
-        until = f"; reopens {providers.when(pick.until)}" if pick.until else ""
-        return Pending("no model is open: " + "; ".join(pick.reasons) + until)
+        return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
     return skills_missing(ctx, step)
+
+
+def model_wait(ctx, role, step, pick, hide=lambda value: value):
+    """The wait of a role with no model: `waiting_for` a pool or the settings, and one notice for the inbox; `hide` masks the texts."""
+    until = f"; reopens {providers.when(pick.until)}" if pick.until else ""
+    reason = "no model is open: " + "; ".join(pick.reasons) + until
+    floor = ctx.loaded.value(f"roles.{role}.tier_min") or ctx.loaded.value("tiers")[-1]
+    if pick.cause == "settings":
+        rules = ", ".join(pick.rules)
+        notice(ctx, hide(f"{role} waits for a settings change: the model rules {rules} leave no model of tier {floor} or higher"))
+        return Pending(hide(reason), wait={"waiting_for": "settings", "rules": list(pick.rules)}, retry=False)
+    if pick.adds:       # a rule whose condition does not hold now may add a model high enough
+        pools, why = [], f"no model of tier {floor} or higher until a model rule adds one ({', '.join(pick.adds)})"
+    elif pick.rules:    # the rules emptied the list: no pool is closed
+        pools, why = [], f"the model rules {', '.join(pick.rules)} leave no model for now"
+    else:
+        pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
+        why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
+    notice(ctx, hide(f"{role} waits for a pool: {why}"))
+    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
 
 
 def skills_missing(ctx, step):
@@ -1590,6 +1732,8 @@ def skills_missing(ctx, step):
         return None
     how = port.install(adapter)
     reason = f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." + (f" Install: {how}" if how else "")
+    if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)
+        return Pending(reason)
     question(ctx, f"{step}: missing skills", {}, source="skills", reason=reason)
     return Pending(reason)
 
@@ -1679,6 +1823,7 @@ def role_run(ctx, step):
         ctx.rules, ctx.commits = pick.rules, pick.commits
         entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
                             "effort": ctx.loaded.value(f"roles.{role}.effort"),
+                            "tier": providers.tier_of(ctx.loaded, ctx.model),
                             **({"rules": list(ctx.rules)} if ctx.rules else {}),
                             "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
                             **untouched_start(ctx, role, folder),
@@ -1753,10 +1898,12 @@ def role_recover(ctx, step, started):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
     state = ctx.agent.poll(info["handle"])
+    if state not in (UNKNOWN, FINISHED):
+        return Pending(f"agent {info['handle']} is running")
+    if info.get("answers") and owner_answered(ctx, info["answers"], info):
+        return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
-    if state != FINISHED:
-        return Pending(f"agent {info['handle']} is running")
     try:
         values = live_check_env(ctx, role)        # read again on every read of the result, also after a restart
     except LiveCheckError:
@@ -1887,24 +2034,32 @@ class Action:
     run: object                 # (ctx, node) -> Done | Pending | Aborted; reads ctx.args
     recover: object = None      # (ctx, node, started) -> Done | Pending | None
     needs_host: tuple = ()      # the `CodeHost` methods it calls: a workflow listing it cannot be enabled for a host that lacks one
-    approved_by: str = ""       # the ask node that approves this write when the workflow lists it
+    approved_by: str = ""       # the ask node that approves this write when the workflow lists it (a node's `requires` names another)
     consumes: str = ""          # the result field this action uses from the round's last role entry that has it
     results: frozenset = frozenset()
+    gated: bool = False         # the write runs only on the owner's yes or its standing one, whether or not the workflow lists an ask
+    standing: str = ""          # the setting that is a standing yes ("" none)
+    payload: object = None      # (ctx) -> str: what the write would publish, which the owner's yes is bound to
+    refuses_moved: bool = False     # the action itself writes nothing for a yes of another commit
+    on_head: bool = False       # the write lands on the PR's head, which its payload does not carry: a `<step>: approval` yes is for one head
 
 
-def action(kind, run, *results, recover=None, needs_host=(), approved_by="", consumes=""):
+def action(kind, run, *results, **more):
     """An entry of `ACTIONS`; `results` are the literals of every `Done` the function (and its helpers) can return."""
-    return Action(kind, run, recover, needs_host, approved_by, consumes, frozenset(results))
+    return Action(kind, run, results=frozenset(results), **more)
 
 
 _MERGE_BEHIND = ("behind", "changed")       # `epic_delivery` stops a delivering step with `changed`
 from . import stand_actions
 
+STAND_ACTIONS = ("stands up", "stands down")
 ACTIONS = {      # the actions a node's `do` names
     "stands up": action("command", stand_actions.up_run, "ok", "none", "no scenario", "no tool", "failed", recover=stand_actions.up_recover),
+    "stands down": action("command", stand_actions.down_run, "ok", "failed", recover=stand_actions.down_recover),
     "set status": action("tracker", run_set_status, "ok"),
     "close task": action("tracker", run_close, "ok"),
-    "split task": action("tracker", run_split, "ok"),
+    "split task": action("tracker", run_split, "ok", approved_by="worker: split", consumes="tasks", gated=True,
+                         standing="cards.confirm", payload=split_payload),
     SETUP: action("command", setup_run, "ok", "failed", recover=setup_recover),
     "members": action("tracker", run_members, "ok", "partial"),
     "add tasks": action("tracker", run_add_tasks, "ok", "partial", "none"),
@@ -1915,20 +2070,24 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", approved_by="owner yes on push"),
-    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target"),
-    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover),
+    "push": action("git", git_push, "ok", "changed", "moved", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target",
+                          gated=True, payload=target_payload, refuses_moved=True),
+    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
+                            approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
-    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",)),
+    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
+                    approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
-                          approved_by="owner yes on review", consumes="draft"),
-    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies"),
+                          approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
+    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
+                               gated=True, payload=replies_payload, on_head=True),
     "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), approved_by="owner yes on resolve",
-                              consumes="replies"),
+                              consumes="replies", gated=True, payload=replies_payload, on_head=True),
 }
 
 
@@ -2031,8 +2190,14 @@ def redacted(ctx, role, data):
     return settings_view.redact_all(data, values) if values else data
 
 
+def stand_action(ctx):
+    """Whether the node run now is a stand action whose records pass the stands' mask (`stand_actions.mask`)."""
+    return bool(ctx.do in STAND_ACTIONS and ctx.args["role"] in live_check_roles(ctx)
+                and surfaces.configured(ctx.loaded, ctx.engine.repository))
+
+
 def record(ctx, step, done):
-    stand_action = ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository)
+    masked = stand_action(ctx)
     head = done.head if done.head is not None else ctx.fresh_head()
     entry = {"step": step, "result": done.result, "head": head, "source": done.source}
     if done.commit is not None:
@@ -2040,7 +2205,7 @@ def record(ctx, step, done):
     journal = ctx.journal.read()
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
-    entry.update({key: last[key] for key in ("role", "via") if key in last})
+    entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
     if "role" in entry:         # started before a migration renamed the role
         entry["role"] = entries_module.role_of(entry, (), entries_module.renames(journal))
     if token := getattr(ctx, "token", ""):
@@ -2049,23 +2214,38 @@ def record(ctx, step, done):
     if per := {**ctx.per(head), **bound}:        # what a role was started with, read from the journal: it survives a restart
         entry["per"] = per
     if done.data:
-        entry["data"] = done.data if stand_action else redacted(ctx, entry.get("role", step), done.data)
+        entry["data"] = done.data if masked else redacted(ctx, entry.get("role", step), done.data)
     if done.session:
         entry["session"] = done.session
     if done.usage:
         entry["usage"] = done.usage
     if done.model:
         entry["model"] = done.model
-    if stand_action:
+    if masked:
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     ctx.journal.append(entry)
+    record_answer(ctx, entry, last)
     return Outcome(Step(step), done.result, done.note)
+
+
+def record_answer(ctx, entry, started):
+    """The answering role's `answer` to an ask, naming one of its options, is the ask's own result, with the role's name as its source. It
+    counts for the head and the `per` values the role was `started` at."""
+    asker = entry.get("answers")
+    node = ctx.flow.scheme.nodes.get(asker) if asker and isinstance(ctx.flow, SchemeFlow) else None
+    data = entry.get("data")
+    option = data.get("option") if isinstance(data, dict) else None
+    if node is None or node.kind != "ask" or entry["result"] != "answer" or option not in node.options:
+        return
+    ctx.journal.append({"step": asker, "result": option, "head": started.get("head", entry["head"]), "source": entry["role"],
+                        **{key: started[key] for key in ("per",) if key in started},
+                        **({"token": entry["token"]} if "token" in entry else {})})
 
 
 def settle(ctx, step, found):
     """The outcome of a step's `Done`, `Pending` or `Aborted`, journalled."""
     if isinstance(found, Done):
-        if ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository):
+        if stand_action(ctx):
             hide = stand_actions.mask(ctx, ctx.args["role"])
             try:
                 stand_actions.validate_words(ctx, step, hide)
@@ -2077,18 +2257,16 @@ def settle(ctx, step, found):
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
-    journal_waiting(ctx, step, found.note)
-    return Outcome(Wait(step), None, found.note)
+    journal_waiting(ctx, step, found.note, found.wait)
+    return Outcome(Wait(step), None, found.note, retry=found.retry)
 
 
-def journal_waiting(ctx, step, note):
+def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
-    hide = (stand_actions.mask(ctx, ctx.args["role"])
-            if ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx)
-            and surfaces.configured(ctx.loaded, ctx.engine.repository) else lambda value: value)
-    entry = stand_actions.mask_record(hide, {"waiting": step, "reason": note, "source": "engine"})
+    hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
+    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine"})
     last = next((e for e in reversed(ctx.journal.read()) if e.get("waiting") == step), None)
-    if note and (last is None or last["reason"] != entry["reason"]):
+    if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
         ctx.journal.append(entry)
 
 
@@ -2120,19 +2298,31 @@ def executor(ctx, node):
     return KINDS[kind] if kind else None
 
 
+def only_waited(entries, start):
+    """Whether `start` is the journal's last start again, with only waits and notices after it. Such a retry is not journalled: a new start
+    would hide the open notice of the wait (`inbox.open_notice`), which `note_once` does not write twice."""
+    last = next((e for e in reversed(entries) if not {"waiting", "notice"} & e.keys()), {})
+    return {key: value for key, value in last.items() if key != "at"} == start
+
+
 def run_step(ctx, step):
     kind = executor(ctx, step)
     if kind is None:
         raise ValueError(f"engine: no step kind for {step!r}")
     if kind.ready and (stop := kind.ready(ctx, step)):
-        journal_waiting(ctx, step, stop.note)
-        return Outcome(Wait(step), None, stop.note)
-    stand_action = ctx.do == "stands up" and ctx.args["role"] in live_check_roles(ctx) and surfaces.configured(ctx.loaded, ctx.engine.repository)
+        journal_waiting(ctx, step, stop.note, stop.wait)
+        if ctx.answers:         # the answering role cannot start: the owner is asked too, whoever answers first
+            if ctx.flow.node_kind(ctx.answers) == "ask":
+                ask_run(ctx, ctx.answers)
+            else:
+                question(ctx, ctx.answers, {}, **shown(ctx, ctx.answers))
+        return Outcome(Wait(step), None, stop.note, retry=stop.retry)
+    masked = stand_action(ctx)
     role = ctx.flow.role_of_node(step) if kind is KINDS['role'] else None
     role_hide = stand_actions.mask(ctx, role) if role and protect_stand_role(ctx, role) else None
-    hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action else lambda value: value
+    hide = stand_actions.mask(ctx, ctx.args["role"]) if masked else lambda value: value
     try:
-        if stand_action:
+        if masked:
             stand_actions.validate_words(ctx, step, hide)
         entry = {"started": step, "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **marks(ctx, step)}
         if role_hide:
@@ -2140,10 +2330,12 @@ def run_step(ctx, step):
             if role_hide(identity) != identity:
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
-        ctx.journal.append(stand_actions.mask_record(hide, entry))
+        entry = stand_actions.mask_record(hide, entry)
+        if not (ctx.do == "stands up" and only_waited(ctx.journal.read(), entry)):
+            ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:
-        if not stand_action:
+        if not masked:
             raise
         return Outcome(Wait(hide("configuration")), None, hide(str(error)))
     except guard.Forbidden as error:
@@ -2172,7 +2364,7 @@ def recover(ctx):
         except guard.Forbidden as error:
             return Recovery(refuse(ctx, node, error), pending, tuple(running))
         except LiveCheckError as error:
-            if ctx.do != "stands up":
+            if ctx.do not in STAND_ACTIONS:
                 raise
             hide = stand_actions.mask(ctx, ctx.args["role"])
             found = Pending(hide(str(error)))
@@ -2390,6 +2582,13 @@ def advance(ctx):
     if engine.hold:
         begun_before = unfinished(entries)
         launchable = [d for d in launchable if (d.name, d.token) in begun_before]
+    held = None
+    while launchable:           # a write the owner has not approved is not started: its question is recorded instead
+        ctx.token = launchable[0].token
+        if (waits := held_write(ctx, launchable[0].name)) is None:
+            break
+        held = held or waits
+        launchable = launchable[1:]
     for ask in decisions:       # a question of one branch is recorded while another branch launches
         if isinstance(ask, Ask) and launchable:
             ctx.token = ask.token
@@ -2401,7 +2600,7 @@ def advance(ctx):
             return replace(busy, tokens=tokens)
         if kind_of(ctx, decision.name) == "role":
             wait_for_chat(engine, ref)
-        ctx.via, ctx.token = decision.via, decision.token
+        ctx.via, ctx.token, ctx.answers = decision.via, decision.token, decision.answers
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)
@@ -2414,6 +2613,9 @@ def advance(ctx):
             ctx.token = decision.token
             outcomes.append(idle(ctx, decision))
     ctx.token = ""
+    if held is not None:        # after the other branches' waits: one that passed by itself is the step's progress
+        release_branch(ctx)
+        return replace(next((o for o in outcomes if o.result is not None), held), tokens=tokens)
     if found.pending is not None:
         return Outcome(Wait(found.running[0][0]), None, found.pending.note, tokens=tokens)
     if outcomes:
@@ -2439,9 +2641,9 @@ def idle(ctx, decision, record_only=False):
     workflow, facts = ctx.flow, ctx.facts
     if record_only:
         if workflow.node_kind(decision.step) == "ask" and isinstance(workflow, SchemeFlow):
-            ask_run(ctx, decision.step)
+            ask_run(ctx, decision.step, decision.reason)
         else:
-            question(ctx, decision.step, decision.options, **shown(ctx, decision.step))
+            question(ctx, decision.step, decision.options, **shown(ctx, decision.step), **({"shows": decision.reason} if decision.reason else {}))
         return None
     if isinstance(decision, Wait) and (auto := workflow.auto_yes(decision.step)) \
             and ctx.engine.loaded.repository_value(ctx.engine.repository, auto):
@@ -2451,10 +2653,11 @@ def idle(ctx, decision, record_only=False):
         release_branch(ctx)
         return Outcome(decision)
     options = decision.options if isinstance(decision, Ask) else {}
+    reason = decision.reason if isinstance(decision, Ask) else ""
     if isinstance(workflow, SchemeFlow) and workflow.node_kind(decision.step) == "ask":
-        ask_run(ctx, decision.step)
+        ask_run(ctx, decision.step, reason)
     elif isinstance(decision, Ask) or workflow.node_kind(decision.step) == "ask":
-        question(ctx, decision.step, options, **shown(ctx, decision.step))
+        question(ctx, decision.step, options, **{**shown(ctx, decision.step), **({"shows": reason} if reason else {})})
     if isinstance(decision, Ask) or workflow.node_kind(decision.step) == "ask" or workflow.waiting(decision):
         release_branch(ctx)
     note = "options: " + ", ".join(options) if options else (facts.wait_note if workflow.waiting(decision) else "")
@@ -2514,6 +2717,24 @@ def render(outcome):
     return f"end: {decision.reason}"
 
 
+def writer_for(loaded, repository, state):
+    """Who admits the writes of this machine's engine of `repository` (T1): a runner asks its hub, at the generations of its own
+    leases; Solo, and a hub that is the writer, use the local ledger."""
+    from . import fleet
+    from .fleet import remote_writer, writers
+    kind = fleet.kind(loaded)
+    if kind == "runner":
+        link = remote_writer.Link(loaded, state)
+        context.set_generation_source(link.generation)
+        return remote_writer.HubWriter(link)
+    if kind == "hub":
+        name = settings.machine_name(loaded)
+        writer = writers.writer_of(state if state is not None else state_root(), loaded, repository, name)
+        if writer != name:
+            return writers.Away(writer)
+    return gate.LocalWriter(state)
+
+
 def connect(loaded, repository):
     """The engine of `repository` on its real adapters, all built from the settings."""
     from . import trackers
@@ -2522,5 +2743,5 @@ def connect(loaded, repository):
     settings.require_handed_over(loaded, repository)
     tracker, host = trackers.connect(loaded, repository)
     engine = Engine(loaded, repository, tracker, host, git.connect(loaded, repository, host), agents.connect(loaded))
-    gate.protect(engine, gate.LocalWriter(engine.state))       # every outside write; the forbidden-words guard is outside it
+    gate.protect(engine, writer_for(loaded, repository, engine.state))     # every outside write; the forbidden-words guard is outside it
     return guard.protect(engine) if loaded.value(f"repositories.{repository}.public", False) else engine
