@@ -30,6 +30,9 @@ class Resolve:
     def head_of(self, folder):
         return self._answer("head_of", folder, "sha-head")
 
+    def commit_of(self, ref):
+        return self._answer("commit_of", ref, f"commit-of-{ref}")
+
     def pr_branches(self, pr):
         return self._answer("pr_branches", pr, ("topic", "main"))
 
@@ -58,7 +61,7 @@ ROWS = [
     ("tracker", "comment", {"number": 3, "text": "hello"}, ("issue:3",), {"number": 3, "marker": MARK}, "text"),
     ("tracker", "add_blocker", {"number": 3, "blocker": 4}, ("issue:3", "issue:4"), {"number": 3, "before_event": "event-3"}, None),
     ("tracker", "attach", {"parent": "5", "child": 4}, ("issue:5", "issue:4"), {"child": 4, "before_event": "event-4"}, None),
-    ("tracker", "split", {"number": 3, "tasks": TASKS}, ("issue:3", "new-issues"), {"number": 3, "marker": MARK}, "tasks"),
+    ("tracker", "split", {"number": 3, "tasks": TASKS}, ("issue:3", "new-issues"), {"number": 3, "marker": MARK, "count": 1}, "tasks"),
     ("tracker", "create_task", {"title": "a title", "body": "a text", "labels": ("bug",)}, ("new-issues",), {"marker": MARK}, "body"),
     ("host", "open_pr", {"branch": "topic", "base": "main", "title": "a title", "body": "a text"}, ("branch:topic",),
      {"branch": "topic", "marker": MARK}, "body"),
@@ -74,7 +77,7 @@ ROWS = [
     ("git", "push_branch", {"name": "epic-5", "source": "sha-s", "expected": None}, ("branch:epic-5",),
      {"branch": "epic-5", "sha": "sha-s"}, None),
     ("git", "ensure_branch", {"name": "epic-5", "start": "sha-s", "publish": True}, ("branch:epic-5",),
-     {"branch": "epic-5", "sha": "sha-s"}, None),
+     {"branch": "epic-5", "sha": "commit-of-sha-s"}, None),
     ("git", "push_merge", {"target": "main", "expected": "sha-o", "new": "sha-n"}, ("branch:main", "merges"),
      {"branch": "main", "sha": "sha-n"}, None),
 ]
@@ -125,6 +128,11 @@ def test_a_tracker_without_an_event_read_leaves_before_event_none():
             return None
 
     assert op("tracker", "close", {"number": 3, "reason": "completed"}, Silent()).detail == {"number": 3, "before_event": None}
+
+
+def test_a_start_that_cannot_be_resolved_stays_as_given_and_narrows_nothing():
+    found = op("git", "ensure_branch", {"name": "epic-5", "start": "origin/main", "publish": True}, Resolve(failing=("commit_of",)))
+    assert (found.scopes, found.detail) == (("branch:epic-5",), {"branch": "epic-5", "sha": "origin/main"})
 
 
 def test_retarget_onto_the_base_it_has_names_the_branch_once():

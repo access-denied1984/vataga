@@ -311,6 +311,9 @@ SPEC = Table({
         "relay_wait": Leaf("int", minimum=1, machine=True, own=True),
         "replica_batch": Leaf("int", minimum=4096),
     }),
+    "writes": Table({
+        "recheck_after": Leaf("int", minimum=60, description="Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."),
+    }),
     "skills": Table({
         "adapter": Leaf("str", enum=tuple(SKILL_SETS), description="The skill set the roles use: one of the registry's (vataga/engine/skills.py); none = no practices."),
         "superpowers": Table({name: SKILL_PLACES for name in AGENTS}),

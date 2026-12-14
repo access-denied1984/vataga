@@ -1,0 +1,2758 @@
+{
+ "repository": "access-denied1984/harness-sandbox",
+ "calls": [
+  {
+   "method": "GET",
+   "url": "https://api.github.com/user",
+   "status": 200,
+   "body": {
+    "login": "access-denied1984"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/pulls/20",
+   "status": 200,
+   "body": {
+    "number": 20,
+    "state": "closed",
+    "merged": true,
+    "merged_at": "2026-12-04T20:58:49Z",
+    "title": "calc: add a square function with a test",
+    "body": "calc: add a square function with a test\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/19\nCloses #19",
+    "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/20",
+    "user": {
+     "login": "access-denied1984",
+     "id": 95548413,
+     "type": "User"
+    },
+    "draft": false,
+    "updated_at": "2026-12-04T20:58:50Z",
+    "merge_commit_sha": "9a92438fc3faeb45227cbe3f0c26ddde772a7fa7",
+    "commits": 1,
+    "requested_reviewers": [],
+    "head": {
+     "sha": "3eb242fa173cde525ec882f2dc3c9d2758d162d7",
+     "ref": "feat/sp-19/calc-add-a-square-function-with-a-test",
+     "repo": {
+      "full_name": "access-denied1984/harness-sandbox"
+     }
+    },
+    "base": {
+     "ref": "main"
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/pulls/21",
+   "status": 200,
+   "body": {
+    "number": 21,
+    "state": "open",
+    "merged": false,
+    "merged_at": null,
+    "title": "probe: comment threads (SP-229)",
+    "body": "Recorded fixtures for SP-229. Safe to close.",
+    "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21",
+    "user": {
+     "login": "access-denied1984",
+     "id": 95548413,
+     "type": "User"
+    },
+    "draft": false,
+    "updated_at": "2026-12-06T19:12:07Z",
+    "merge_commit_sha": "86a4e975b7916e58745e170222d0c80ff6c00758",
+    "commits": 1,
+    "requested_reviewers": [],
+    "head": {
+     "sha": "1dd13025be37784f43863e4a518b9298f800481b",
+     "ref": "sp-229/threads-probe",
+     "repo": {
+      "full_name": "access-denied1984/harness-sandbox"
+     }
+    },
+    "base": {
+     "ref": "main"
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/branches/main",
+   "status": 200,
+   "body": {
+    "name": "main",
+    "commit": {
+     "sha": "0b197f0e79ca8fd8b790f7008f8f094eca04bac1"
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/branches/sp-229/threads-probe",
+   "status": 200,
+   "body": {
+    "name": "sp-229/threads-probe",
+    "commit": {
+     "sha": "1dd13025be37784f43863e4a518b9298f800481b"
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/branches/no-such-branch",
+   "status": 404,
+   "body": {
+    "message": "Branch not found",
+    "status": "404"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/pulls/21/reviews?per_page=100",
+   "status": 200,
+   "body": [
+    {
+     "id": 6203682986,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "body": "",
+     "state": "COMMENTED",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#pullrequestreview-6203682986",
+     "author_association": "OWNER",
+     "is_copilot_code_review": false,
+     "copilot_code_review_effort": null,
+     "submitted_at": "2026-12-05T14:44:05Z",
+     "commit_id": "1dd13025be37784f43863e4a518b9298f800481b"
+    },
+    {
+     "id": 6203683129,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "body": "",
+     "state": "COMMENTED",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#pullrequestreview-6203683129",
+     "author_association": "OWNER",
+     "is_copilot_code_review": false,
+     "copilot_code_review_effort": null,
+     "submitted_at": "2026-12-05T14:44:06Z",
+     "commit_id": "1dd13025be37784f43863e4a518b9298f800481b"
+    },
+    {
+     "id": 6203683245,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "body": "",
+     "state": "COMMENTED",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#pullrequestreview-6203683245",
+     "author_association": "OWNER",
+     "is_copilot_code_review": false,
+     "copilot_code_review_effort": null,
+     "submitted_at": "2026-12-05T14:44:07Z",
+     "commit_id": "1dd13025be37784f43863e4a518b9298f800481b"
+    },
+    {
+     "id": 6203822032,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "body": "",
+     "state": "COMMENTED",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#pullrequestreview-6203822032",
+     "author_association": "OWNER",
+     "is_copilot_code_review": false,
+     "copilot_code_review_effort": null,
+     "submitted_at": "2026-12-05T15:09:41Z",
+     "commit_id": "1dd13025be37784f43863e4a518b9298f800481b"
+    },
+    {
+     "id": 6203979021,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "body": "recorded for SP-231 (fixture review_post)\n\n<!-- singlepane access-denied1984/harness-sandbox#review-21 pr reviewer 1 0 -->",
+     "state": "COMMENTED",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#pullrequestreview-6203979021",
+     "author_association": "OWNER",
+     "is_copilot_code_review": false,
+     "copilot_code_review_effort": null,
+     "submitted_at": "2026-12-05T15:36:03Z",
+     "commit_id": "1dd13025be37784f43863e4a518b9298f800481b"
+    },
+    {
+     "id": 6203981300,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "body": "first look\n\n<!-- singlepane access-denied1984/harness-sandbox#review-21 pr reviewer 2 0 -->",
+     "state": "COMMENTED",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#pullrequestreview-6203981300",
+     "author_association": "OWNER",
+     "is_copilot_code_review": false,
+     "copilot_code_review_effort": null,
+     "submitted_at": "2026-12-05T15:36:21Z",
+     "commit_id": "1dd13025be37784f43863e4a518b9298f800481b"
+    }
+   ]
+  },
+  {
+   "method": "POST",
+   "url": "https://api.github.com/graphql",
+   "sent": {
+    "owner": "access-denied1984",
+    "name": "harness-sandbox",
+    "pr": 21,
+    "first": 50,
+    "after": null,
+    "comments": 50
+   },
+   "status": 200,
+   "body": {
+    "data": {
+     "repository": {
+      "pullRequest": {
+       "reviewThreads": {
+        "pageInfo": {
+         "hasNextPage": false,
+         "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0wNVQxNDo0NDowNlrOwBzteg=="
+        },
+        "nodes": [
+         {
+          "id": "PRRT_kwDOV0xIv87AHO09",
+          "isResolved": true,
+          "path": "probe_229.py",
+          "line": 2,
+          "comments": {
+           "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0wNVQxNTowOTo0MVrPAAAAAR7LLJE="
+           },
+           "nodes": [
+            {
+             "databaseId": 4811483217,
+             "author": {
+              "login": "access-denied1984",
+              "__typename": "User"
+             },
+             "body": "first thread",
+             "updatedAt": "2026-12-05T14:44:05Z"
+            },
+            {
+             "databaseId": 4811483414,
+             "author": {
+              "login": "access-denied1984",
+              "__typename": "User"
+             },
+             "body": "reply in first thread",
+             "updatedAt": "2026-12-05T14:44:07Z"
+            },
+            {
+             "databaseId": 4811598993,
+             "author": {
+              "login": "access-denied1984",
+              "__typename": "User"
+             },
+             "body": "probe reply <!-- singlepane probe review 1 1 -->",
+             "updatedAt": "2026-12-05T15:09:42Z"
+            }
+           ]
+          }
+         },
+         {
+          "id": "PRRT_kwDOV0xIv87AHO16",
+          "isResolved": true,
+          "path": "probe_229.py",
+          "line": 3,
+          "comments": {
+           "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0wNVQxNDo0NDowNlrPAAAAAR7JaLQ="
+           },
+           "nodes": [
+            {
+             "databaseId": 4811483316,
+             "author": {
+              "login": "access-denied1984",
+              "__typename": "User"
+             },
+             "body": "second thread (to resolve)",
+             "updatedAt": "2026-12-05T14:44:06Z"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/issues/21/comments?per_page=100",
+   "status": 200,
+   "body": [
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#issuecomment-7439819334",
+     "id": 7439819334,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "created_at": "2026-12-05T14:44:08Z",
+     "updated_at": "2026-12-05T14:44:08Z",
+     "body": "conversation comment",
+     "author_association": "OWNER",
+     "performed_via_github_app": null,
+     "minimized": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#issuecomment-7440178704",
+     "id": 7440178704,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "created_at": "2026-12-05T15:09:43Z",
+     "updated_at": "2026-12-05T15:09:43Z",
+     "body": "probe conversation reply <!-- singlepane probe conv 1 1 -->",
+     "author_association": "OWNER",
+     "performed_via_github_app": null,
+     "minimized": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21#issuecomment-7463153097",
+     "id": 7463153097,
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "created_at": "2026-12-06T19:12:07Z",
+     "updated_at": "2026-12-06T19:12:07Z",
+     "body": "SP-287 live check 20:12:06",
+     "author_association": "OWNER",
+     "performed_via_github_app": null,
+     "minimized": null
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/pulls?head=access-denied1984%3Asp-229%2Fthreads-probe&state=all&per_page=100",
+   "status": 200,
+   "body": [
+    {
+     "number": 21,
+     "state": "open",
+     "merged_at": null,
+     "title": "probe: comment threads (SP-229)",
+     "body": "Recorded fixtures for SP-229. Safe to close.",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "draft": false,
+     "updated_at": "2026-12-06T19:12:07Z",
+     "merge_commit_sha": "86a4e975b7916e58745e170222d0c80ff6c00758",
+     "requested_reviewers": [],
+     "head": {
+      "sha": "1dd13025be37784f43863e4a518b9298f800481b",
+      "ref": "sp-229/threads-probe",
+      "repo": {
+       "full_name": "access-denied1984/harness-sandbox"
+      }
+     },
+     "base": {
+      "ref": "main"
+     }
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/pulls?head=access-denied1984%3Afeat%2Fsp-19%2Fcalc-add-a-square-function-with-a-test&state=all&per_page=100",
+   "status": 200,
+   "body": [
+    {
+     "number": 20,
+     "state": "closed",
+     "merged_at": "2026-12-04T20:58:49Z",
+     "title": "calc: add a square function with a test",
+     "body": "calc: add a square function with a test\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/19\nCloses #19",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/20",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "draft": false,
+     "updated_at": "2026-12-04T20:58:50Z",
+     "merge_commit_sha": "9a92438fc3faeb45227cbe3f0c26ddde772a7fa7",
+     "requested_reviewers": [],
+     "head": {
+      "sha": "3eb242fa173cde525ec882f2dc3c9d2758d162d7",
+      "ref": "feat/sp-19/calc-add-a-square-function-with-a-test",
+      "repo": {
+       "full_name": "access-denied1984/harness-sandbox"
+      }
+     },
+     "base": {
+      "ref": "main"
+     }
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/issues?creator=access-denied1984&state=all&per_page=100",
+   "status": 200,
+   "body": [
+    {
+     "number": 133,
+     "title": "find_marked recording (temporary)",
+     "state": "closed",
+     "body": "marker: sp525-find-marked-1796742151",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/133",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "updated_at": "2026-12-08T15:02:35Z",
+     "created_at": "2026-12-08T15:02:32Z",
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     }
+    },
+    {
+     "number": 143,
+     "title": "unlabelled recording (temporary)",
+     "state": "closed",
+     "body": "Location: singlepane/engine/run.py:120\nSeen: the retry loop never stops\nWhy it looks wrong: the counter is reset on every pass\n",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/143",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "updated_at": "2026-12-09T15:44:03Z",
+     "created_at": "2026-12-09T15:43:51Z",
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     }
+    },
+    {
+     "number": 142,
+     "title": "labelled recording (temporary)",
+     "state": "closed",
+     "body": "Location: singlepane/engine/run.py:120\nSeen: the retry loop never stops\nWhy it looks wrong: the counter is reset on every pass\n",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/142",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13408745712,
+       "name": "finding",
+       "color": "d93f0b",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "updated_at": "2026-12-09T15:44:01Z",
+     "created_at": "2026-12-09T15:43:50Z",
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     }
+    },
+    {
+     "number": 141,
+     "title": "unlabelled recording (temporary)",
+     "state": "closed",
+     "body": "Location: singlepane/engine/run.py:120\nSeen: the retry loop never stops\nWhy it looks wrong: the counter is reset on every pass\n",
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/141",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "updated_at": "2026-12-09T15:43:44Z",
+     "created_at": "2026-12-09T15:43:39Z",
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     }
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repositories/1464617151/issues?creator=access-denied1984&state=all&per_page=100&after=Y3Vyc29yOnYyOpLPAAABolKAwyDPAAAAAZi1Y8k%3D&page=2",
+   "status": 200,
+   "body": [
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/43",
+     "id": 6856877636,
+     "number": 43,
+     "title": "probe blocked",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T21:48:09Z",
+     "updated_at": "2026-12-07T21:48:24Z",
+     "closed_at": "2026-12-07T21:48:24Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 1,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "probe",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/42",
+     "id": 6856877295,
+     "number": 42,
+     "title": "probe blocker",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T21:48:07Z",
+     "updated_at": "2026-12-07T21:48:22Z",
+     "closed_at": "2026-12-07T21:48:22Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 1
+     },
+     "body": "probe",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/41",
+     "id": 6839911340,
+     "number": 41,
+     "title": "SP-269 live: release target",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:40:59Z",
+     "updated_at": "2026-12-07T06:41:39Z",
+     "closed_at": "2026-12-07T06:41:39Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "date-named release branch",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/40",
+     "id": 6839760298,
+     "number": 40,
+     "title": "SP-269 live: epic B task three",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:31:04Z",
+     "updated_at": "2026-12-07T06:40:30Z",
+     "closed_at": "2026-12-07T06:40:30Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "scripted three",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/39",
+     "id": 6839759369,
+     "number": 39,
+     "title": "SP-269 live: epic B task two",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:31:01Z",
+     "updated_at": "2026-12-07T06:40:27Z",
+     "closed_at": "2026-12-07T06:40:27Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "scripted two",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/38",
+     "id": 6839758391,
+     "number": 38,
+     "title": "SP-269 live: epic B task one",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:30:57Z",
+     "updated_at": "2026-12-07T06:40:25Z",
+     "closed_at": "2026-12-07T06:40:25Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "scripted one",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/37",
+     "id": 6839757725,
+     "number": 37,
+     "title": "SP-269 live: epic B",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:30:55Z",
+     "updated_at": "2026-12-07T06:40:42Z",
+     "closed_at": "2026-12-07T06:40:42Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 3,
+      "completed": 3,
+      "percent_completed": 100
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "epic of three tasks",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/36",
+     "id": 6839716100,
+     "number": 36,
+     "title": "SP-269 live: epic task three",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:28:16Z",
+     "updated_at": "2026-12-07T06:30:48Z",
+     "closed_at": "2026-12-07T06:30:48Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 6,
+      "name": "Not planned",
+      "category": "not_planned"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "scripted three",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "not_planned",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/35",
+     "id": 6839715159,
+     "number": 35,
+     "title": "SP-269 live: epic task two",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:28:13Z",
+     "updated_at": "2026-12-07T06:30:47Z",
+     "closed_at": "2026-12-07T06:30:47Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 6,
+      "name": "Not planned",
+      "category": "not_planned"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "scripted two",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "not_planned",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/34",
+     "id": 6839714131,
+     "number": 34,
+     "title": "SP-269 live: epic task one",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:28:08Z",
+     "updated_at": "2026-12-07T06:30:45Z",
+     "closed_at": "2026-12-07T06:30:45Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 6,
+      "name": "Not planned",
+      "category": "not_planned"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "scripted one",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "not_planned",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/33",
+     "id": 6839713615,
+     "number": 33,
+     "title": "SP-269 live: epic",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:28:07Z",
+     "updated_at": "2026-12-07T06:30:44Z",
+     "closed_at": "2026-12-07T06:30:43Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 6,
+      "name": "Not planned",
+      "category": "not_planned"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 3,
+      "completed": 3,
+      "percent_completed": 100
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "epic of three tasks",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "not_planned",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/32",
+     "id": 6839697415,
+     "number": 32,
+     "title": "SP-269 live: local task",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [
+      {
+       "login": "access-denied1984",
+       "id": 95548413,
+       "type": "User"
+      }
+     ],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-07T06:27:07Z",
+     "updated_at": "2026-12-07T06:27:56Z",
+     "closed_at": "2026-12-07T06:27:56Z",
+     "assignee": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "scripted local delivery check",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/31",
+     "id": 6831648590,
+     "number": 31,
+     "title": "SP-287 recorded: plain issue",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-06T19:19:41Z",
+     "updated_at": "2026-12-06T19:21:34Z",
+     "closed_at": "2026-12-06T19:21:34Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "fixture",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/30",
+     "id": 6831590846,
+     "number": 30,
+     "title": "SP-287 live check: webhook wakes",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 4,
+     "created_at": "2026-12-06T19:15:15Z",
+     "updated_at": "2026-12-06T19:21:32Z",
+     "closed_at": "2026-12-06T19:21:30Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/30",
+      "merged_at": null
+     },
+     "body": "Fixture for SP-287. Safe to close.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/29",
+     "id": 6831569001,
+     "number": 29,
+     "title": "SP-287 live check (webhook)",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-06T19:13:35Z",
+     "updated_at": "2026-12-06T19:15:14Z",
+     "closed_at": "2026-12-06T19:15:11Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/29",
+      "merged_at": null
+     },
+     "body": "Fixture for SP-287. Safe to close.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/28",
+     "id": 6831560923,
+     "number": 28,
+     "title": "SP-287 live check: webhook wakes",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 2,
+     "created_at": "2026-12-06T19:13:00Z",
+     "updated_at": "2026-12-06T19:21:36Z",
+     "closed_at": "2026-12-06T19:21:32Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Fixture for SP-287; safe to close.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/27",
+     "id": 6817432079,
+     "number": 27,
+     "title": "sp265 rebase (recorded fixture)",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-05T20:54:45Z",
+     "updated_at": "2026-12-05T20:55:09Z",
+     "closed_at": "2026-12-05T20:55:07Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/27",
+      "merged_at": "2026-12-05T20:55:07Z"
+     },
+     "body": "recording GET /commits for first_parents; safe to ignore",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/26",
+     "id": 6817431296,
+     "number": 26,
+     "title": "sp265 squash (recorded fixture)",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-05T20:54:40Z",
+     "updated_at": "2026-12-05T20:55:03Z",
+     "closed_at": "2026-12-05T20:55:01Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/26",
+      "merged_at": "2026-12-05T20:55:01Z"
+     },
+     "body": "recording GET /commits for first_parents; safe to ignore",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/25",
+     "id": 6817430563,
+     "number": 25,
+     "title": "sp265 merge (recorded fixture)",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-05T20:54:36Z",
+     "updated_at": "2026-12-05T20:54:57Z",
+     "closed_at": "2026-12-05T20:54:55Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/25",
+      "merged_at": "2026-12-05T20:54:55Z"
+     },
+     "body": "recording GET /commits for first_parents; safe to ignore",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/24",
+     "id": 6817042349,
+     "number": 24,
+     "title": "plain task fixture for SP-264",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-05T20:19:12Z",
+     "updated_at": "2026-12-05T20:19:12Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 2,
+      "name": "Backlog",
+      "category": "backlog"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "sandbox",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null,
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/23",
+     "id": 6817042155,
+     "number": 23,
+     "title": "sub-task fixture for SP-264",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-05T20:19:11Z",
+     "updated_at": "2026-12-05T20:19:11Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 2,
+      "name": "Backlog",
+      "category": "backlog"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "sandbox",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null,
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/22",
+     "id": 6817042003,
+     "number": 22,
+     "title": "epic fixture for SP-264 (epic_of)",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-05T20:19:10Z",
+     "updated_at": "2026-12-05T20:19:10Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 2,
+      "name": "Backlog",
+      "category": "backlog"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 3,
+      "completed": 2,
+      "percent_completed": 66
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "sandbox: parent for the GraphQL issue.parent recording",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null,
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21",
+     "id": 6813044665,
+     "number": 21,
+     "title": "probe: comment threads (SP-229)",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 3,
+     "created_at": "2026-12-05T14:44:03Z",
+     "updated_at": "2026-12-06T19:12:07Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/21",
+      "merged_at": null
+     },
+     "body": "Recorded fixtures for SP-229. Safe to close.",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/20",
+     "id": 6801250331,
+     "number": 20,
+     "title": "calc: add a square function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:58:02Z",
+     "updated_at": "2026-12-04T20:58:50Z",
+     "closed_at": "2026-12-04T20:58:50Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/20",
+      "merged_at": "2026-12-04T20:58:49Z"
+     },
+     "body": "calc: add a square function with a test\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/19\nCloses #19",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/19",
+     "id": 6801218937,
+     "number": 19,
+     "title": "calc: add a square function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:56:00Z",
+     "updated_at": "2026-12-04T20:58:51Z",
+     "closed_at": "2026-12-04T20:58:51Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add the function square to calc/__init__.py and one unit test for it to tests/test_calc.py (unittest). Make ONE commit with exactly the message \"calc: add square\". Change nothing else.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/18",
+     "id": 6801020540,
+     "number": 18,
+     "title": "calc: add a double function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:44:06Z",
+     "updated_at": "2026-12-04T20:46:19Z",
+     "closed_at": "2026-12-04T20:46:19Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/18",
+      "merged_at": "2026-12-04T20:46:19Z"
+     },
+     "body": "calc: add a double function with a test\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/16",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/17",
+     "id": 6801013235,
+     "number": 17,
+     "title": "calc: add a triple function with a test (zorblax rehearsal)",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:43:39Z",
+     "updated_at": "2026-12-04T20:43:54Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 2,
+      "name": "Backlog",
+      "category": "backlog"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add the function triple to calc/__init__.py and one unit test for it to tests/test_calc.py (unittest). Make ONE commit with exactly the message \"calc: add triple\". Change nothing else.",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null,
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/16",
+     "id": 6800968112,
+     "number": 16,
+     "title": "calc: add a double function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:40:52Z",
+     "updated_at": "2026-12-04T20:56:39Z",
+     "closed_at": "2026-12-04T20:56:39Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add the function double to calc/__init__.py and one unit test for it to tests/test_calc.py (unittest). Make ONE commit with exactly the message \"calc: add double\". Change nothing else.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/15",
+     "id": 6800946328,
+     "number": 15,
+     "title": "calc: add a abs_diff function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:39:35Z",
+     "updated_at": "2026-12-04T20:42:48Z",
+     "closed_at": "2026-12-04T20:42:48Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/15",
+      "merged_at": "2026-12-04T20:42:48Z"
+     },
+     "body": "calc: add a abs_diff function with a test\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/14",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/14",
+     "id": 6800910464,
+     "number": 14,
+     "title": "calc: add a abs_diff function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:37:32Z",
+     "updated_at": "2026-12-04T20:56:19Z",
+     "closed_at": "2026-12-04T20:56:19Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add the function abs_diff to calc/__init__.py and one unit test for it to tests/test_calc.py (unittest). Make ONE commit with exactly the message \"calc: add abs_diff\". Change nothing else.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/13",
+     "id": 6800867216,
+     "number": 13,
+     "title": "calc: add a negate function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:35:04Z",
+     "updated_at": "2026-12-04T20:37:06Z",
+     "closed_at": "2026-12-04T20:37:06Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/13",
+      "merged_at": "2026-12-04T20:37:06Z"
+     },
+     "body": "calc: add a negate function with a test\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/12",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/12",
+     "id": 6800822474,
+     "number": 12,
+     "title": "calc: add a negate function with a test",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13346430397,
+       "name": "status/done",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:32:29Z",
+     "updated_at": "2026-12-04T20:56:19Z",
+     "closed_at": "2026-12-04T20:56:19Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add the function negate to calc/__init__.py and one unit test for it to tests/test_calc.py (unittest). Make ONE commit with exactly the message \"calc: add negate\". Change nothing else.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/11",
+     "id": 6800750685,
+     "number": 11,
+     "title": "CI: run the unit tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:28:17Z",
+     "updated_at": "2026-12-04T20:29:23Z",
+     "closed_at": "2026-12-04T20:29:23Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/11",
+      "merged_at": "2026-12-04T20:29:23Z"
+     },
+     "body": "The checks the engine reads.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/10",
+     "id": 6800489935,
+     "number": 10,
+     "title": "calc: add a subtract function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:12:28Z",
+     "updated_at": "2026-12-04T20:12:28Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/10",
+      "merged_at": null
+     },
+     "body": "calc: add a subtract function with tests\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/9",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/9",
+     "id": 6800460228,
+     "number": 9,
+     "title": "calc: add a subtract function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T20:10:38Z",
+     "updated_at": "2026-12-04T20:11:01Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 2,
+      "name": "Backlog",
+      "category": "backlog"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add subtract(a, b) to calc/__init__.py (returns a - b) and tests for it in tests/test_calc.py: positive numbers, negatives and zero. Keep the change small.",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null,
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/8",
+     "id": 6799861466,
+     "number": 8,
+     "title": "calc: add a clamp function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T19:34:47Z",
+     "updated_at": "2026-12-04T19:34:47Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/8",
+      "merged_at": null
+     },
+     "body": "calc: add a clamp function with tests\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/7",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/7",
+     "id": 6799836292,
+     "number": 7,
+     "title": "calc: add a clamp function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T19:33:22Z",
+     "updated_at": "2026-12-04T19:33:26Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 2,
+      "name": "Backlog",
+      "category": "backlog"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add clamp(value, low, high) to calc with tests; low > high raises ValueError.",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null,
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/6",
+     "id": 6799830721,
+     "number": 6,
+     "title": "calc: add a mean function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T19:33:03Z",
+     "updated_at": "2026-12-04T19:33:03Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/6",
+      "merged_at": null
+     },
+     "body": "calc: add a mean function with tests\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/5",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/5",
+     "id": 6799797457,
+     "number": 5,
+     "title": "calc: add a mean function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T19:31:09Z",
+     "updated_at": "2026-12-04T19:31:31Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 2,
+      "name": "Backlog",
+      "category": "backlog"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add mean(values) to the calc package, with tests in tests/. An empty list raises ValueError.",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null,
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/4",
+     "id": 6799674464,
+     "number": 4,
+     "title": "calc: add a power function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T19:24:13Z",
+     "updated_at": "2026-12-04T19:24:13Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/4",
+      "merged_at": null
+     },
+     "body": "calc: add a power function with tests\n\nTask: https://github.com/access-denied1984/harness-sandbox/issues/3",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/3",
+     "id": 6799645352,
+     "number": 3,
+     "title": "calc: add a power function with tests",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [
+      {
+       "id": 13345750550,
+       "name": "status/in-progress",
+       "color": "ededed",
+       "default": false,
+       "description": null,
+       "archived_at": null,
+       "archived_by": null
+      }
+     ],
+     "state": "closed",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-12-04T19:22:35Z",
+     "updated_at": "2026-12-04T19:34:53Z",
+     "closed_at": "2026-12-04T19:34:53Z",
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "status": {
+      "id": 5,
+      "name": "Done",
+      "category": "completed"
+     },
+     "active_lock_reason": null,
+     "sub_issues_summary": {
+      "total": 0,
+      "completed": 0,
+      "percent_completed": 0
+     },
+     "issue_dependencies_summary": {
+      "blocked_by": 0,
+      "total_blocked_by": 0,
+      "blocking": 0,
+      "total_blocking": 0
+     },
+     "body": "Add power(base, exponent) to the calc package, next to the existing functions, with tests in tests/. Integer exponents >= 0 are enough; negative exponent raises ValueError.",
+     "closed_by": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "performed_via_github_app": null,
+     "state_reason": "completed",
+     "pinned_comment": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/2",
+     "id": 6498421081,
+     "number": 2,
+     "title": "feat: add multiplication [HSBX-2]",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-11-19T20:27:46Z",
+     "updated_at": "2026-11-19T20:27:46Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/2",
+      "merged_at": null
+     },
+     "body": "[HSBX-2](https://tracker.ctrln.tech/nootools/task/HSBX-2)\n\n## What changed\n- Implemented calc.mul with usual, zero, negative and unsupported-operand tests; commit d846a9a (range a927679..d846a9a). Before implementation, `python3 -m unittest discover -s tests -v` failed all four new tests with `AttributeError: module 'calc' has no attribute 'mul'`; after the commit, `python3 -m unittest discover -s tests` passed all 8 tests and `git diff --check a927679..HEAD` passed.\n\n## Checks\n- `python3 -m unittest discover -s tests` \u2014 passed (exit 0).\n\n## Notes\n- Stacked on https://github.com/access-denied1984/harness-sandbox/pull/1: merge that PR first.",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null
+    },
+    {
+     "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/1",
+     "id": 6498333250,
+     "number": 1,
+     "title": "feat: add subtraction [HSBX-1]",
+     "user": {
+      "login": "access-denied1984",
+      "id": 95548413,
+      "type": "User"
+     },
+     "labels": [],
+     "state": "open",
+     "locked": false,
+     "assignees": [],
+     "milestone": null,
+     "comments": 0,
+     "created_at": "2026-11-19T20:22:53Z",
+     "updated_at": "2026-11-19T20:22:53Z",
+     "closed_at": null,
+     "assignee": null,
+     "author_association": "OWNER",
+     "issue_field_values": [],
+     "type": null,
+     "active_lock_reason": null,
+     "draft": false,
+     "pull_request": {
+      "html_url": "https://github.com/access-denied1984/harness-sandbox/pull/1",
+      "merged_at": null
+     },
+     "body": "[HSBX-1](https://tracker.ctrln.tech/nootools/task/HSBX-1)\n\n## What changed\n- Implemented calc.sub(a, b) and tests for positive, negative, and zero results. Before implementation, `python3 -m unittest discover -s tests -v` failed all three new tests with `AttributeError: module 'calc' has no attribute 'sub'`; after commit, `python3 -m unittest discover -s tests` passed all 4 tests, and `git diff --check` passed.\n\n## Checks\n- `python3 -m unittest discover -s tests` \u2014 passed (exit 0).",
+     "closed_by": null,
+     "performed_via_github_app": null,
+     "state_reason": null
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/issues/133",
+   "status": 200,
+   "body": {
+    "number": 133,
+    "title": "find_marked recording (temporary)",
+    "state": "closed",
+    "body": "marker: sp525-find-marked-1796742151",
+    "html_url": "https://github.com/access-denied1984/harness-sandbox/issues/133",
+    "user": {
+     "login": "access-denied1984",
+     "id": 95548413,
+     "type": "User"
+    },
+    "labels": [],
+    "updated_at": "2026-12-08T15:02:35Z",
+    "created_at": "2026-12-08T15:02:32Z",
+    "sub_issues_summary": {
+     "total": 0,
+     "completed": 0,
+     "percent_completed": 0
+    },
+    "issue_dependencies_summary": {
+     "blocked_by": 0,
+     "total_blocked_by": 0,
+     "blocking": 0,
+     "total_blocking": 0
+    }
+   }
+  },
+  {
+   "method": "PUT",
+   "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/pulls/20/merge",
+   "status": 200,
+   "body": {
+    "sha": "9a92438fc3faeb45227cbe3f0c26ddde772a7fa7",
+    "merged": true,
+    "message": "Pull Request successfully merged"
+   }
+  }
+ ],
+ "note": "Recorded in access-denied1984/harness-sandbox. The PUT is a merge request of PR 20, merged before: GitHub answers 200 with the merge commit it made then and writes nothing (branches/main answered the same commit before and after)."
+}
