@@ -38,7 +38,7 @@ def env_of(loaded, tmp_path, records=(), role="worker", now_=NOW, record=True):
     state = tmp_path / "state"
     for provider, reading in records:
         providers.record_reading(state, provider, reading, NOW)
-    stored = providers.stored_readings(state, now_) if record else None
+    stored = providers.stored_readings(state, now_, loaded) if record else None
     return choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, now_, stored), role, now_)
 
 

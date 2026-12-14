@@ -552,7 +552,7 @@ def get_providers(server, query, headers, body):
     status, found = get_settings(server, {"section": "providers"}, {":listener": LOCAL}, b"")
     if status != 200:
         return status, found
-    latest = providers.latest_readings(server.daemon.state)
+    latest = providers.latest_readings(server.daemon.state, server.loaded)
     stale_after = timedelta(seconds=2 * server.loaded.value("report.reading_interval"))
     answer = []
     for one in found["providers"]:
