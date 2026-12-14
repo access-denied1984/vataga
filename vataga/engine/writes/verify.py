@@ -10,7 +10,12 @@ The guarantees:
   forward) a plain push is not a fast-forward and a lease push finds its expected head gone;
 - a body holding the request's own marker shows the one execution of that request. In an issue or a PR body it is the operation's
   id, which is never sent twice (T10). A review and a reply carry the engine's marker of the step (`run.marker_of`), and the
-  adapter posts nothing when a comment of mine holds it already;
+  adapter posts nothing when a comment of mine holds it already. A comment of an issue holds the operation's id;
+- an event of the method's kind that the engine's account made on the issue after the last one read before the call is that
+  call's: every other write of the issue waited for this one (T10), and the gate reads the last event again once the write is
+  granted, so none slipped in between. A person or an integration acting with the engine's own
+  account is outside the guarantee. A limit: a timeline that lags may not yet hold an earlier write of the same kind when the
+  last event is read, and that event would then pass for the later call's;
 - a split creates each issue and then attaches it, so it is over only when every part is there and attached: its last write is
   the attaching of the last part.
 """
@@ -19,6 +24,11 @@ from dataclasses import asdict
 from . import ledger
 
 UNPROVEN = (False, None)
+# the event each method makes last, GitHub's name and Forgejo's (`adapters/forgejo.events_after`), from the recorded sandbox
+# answers `fixtures/<tracker>/write_events.json`
+EVENT_KINDS = {"set_status": frozenset({"labeled"}), "close": frozenset({"closed", "close"}),
+               "add_blocker": frozenset({"blocked_by_added", "add_dependency"}),
+               "attach": frozenset({"parent_issue_added", "add_dependency"})}
 
 
 def _merged(engine, op, evidence):
@@ -71,6 +81,23 @@ def _created(engine, op, evidence):
     return (True, min(found)) if found else UNPROVEN
 
 
+def _commented(engine, op, evidence):
+    find = getattr(engine.tracker, "find_comment", None)
+    found = None if find is None else find(op.detail["number"], op.detail["marker"])
+    return (True, found) if found is not None and evidence in (None, str(found)) else UNPROVEN
+
+
+def _evented(engine, op, evidence):
+    """The account is the tracker's (`me`); a plugin that does not say it has the code host's."""
+    read, before = getattr(engine.tracker, "events_after", None), op.detail["before_event"]
+    if read is None or before is None:
+        return UNPROVEN
+    events = read(op.detail["child" if op.method == "attach" else "number"], before)
+    me = (getattr(engine.tracker, "me", None) or engine.host.me)()
+    made = any(event["actor"] == me and event["kind"] in EVENT_KINDS[op.method] for event in events)
+    return (True, True) if made else UNPROVEN
+
+
 def _linked(engine, number):
     """The sub-tasks of `number` that are attached to it. A tracker whose attaching takes more than `epic_tasks` shows has its
     own read, `linked_parts` (Forgejo: the parent line, then the dependency edge)."""
@@ -101,12 +128,14 @@ VERIFY = {
     ("host", "edit_pr"): _edited,
     ("tracker", "create_task"): _created,
     ("tracker", "split"): _split,
+    ("tracker", "comment"): _commented,
+    **{("tracker", method): _evented for method in EVENT_KINDS},
 }
 
 
 def verifiable(op) -> bool:
     """Whether a read can ever prove `op`: its method has one, and the reads of its admission left something to look for."""
-    return (op.port, op.method) in VERIFY and bool(op.detail)
+    return (op.port, op.method) in VERIFY and bool(op.detail) and op.detail.get("before_event", "") is not None
 
 
 def recheck(engine, state, repository, ids: list[str] | None = None, evidence: str | None = None,

@@ -133,6 +133,14 @@ def mention_of(where, row):
                    row.get("html_url") or "", row.get("updated_at") or "")
 
 
+def after(events, event_id):
+    """The events that follow the one of id `event_id`, all for None; none when it is not in the list: what came after is unknown."""
+    if event_id is None:
+        return events
+    ids = [event["id"] for event in events]
+    return events[ids.index(event_id) + 1:] if event_id in ids else []
+
+
 def epic_of_task(task):
     """The epic an issue with sub-issues is: its id is the number as text."""
     return Epic(str(task.number), task.title, task.state, task.status, task.url, task.body, task.updated, task.labels)
@@ -233,6 +241,27 @@ class GitHubTracker:
             raise GitHubError(f"GitHub: the comment on #{number} was accepted but is not there", reason="invalid")
         return row["id"]
 
+    def find_comment(self, number, marker):
+        """The id of the engine account's comment of the issue that holds `marker` (all pages); None when there is none."""
+        me = self.me()
+        for row in self.http.pages(f"/repos/{self.repo}/issues/{number}/comments"):
+            if (row.get("user") or {}).get("login") == me and marker in (row.get("body") or ""):
+                return row["id"]
+        return None
+
+    def events_after(self, number, event_id):
+        """The events of the issue's timeline after `event_id`, oldest first, as `{"id", "kind", "actor"}`. Comments are left
+        out (a deleted one could not be found again), and rows without a numeric id (a reference, a commit)."""
+        # a row without an id gets a stand-in, else a later page of only such rows looks like the page before it
+        rows = self.http.pages(f"/repos/{self.repo}/issues/{number}/timeline",
+                               check=lambda row: row.setdefault("id", f"{row.get('event')} {row.get('created_at')} {row.get('url')}"))
+        return after([{"id": str(row["id"]), "kind": row.get("event"), "actor": (row.get("actor") or {}).get("login") or "ghost"}
+                      for row in rows if isinstance(row["id"], int) and row.get("event") != "commented"], event_id)
+
+    def last_event(self, number):
+        events = self.events_after(number, None)
+        return events[-1]["id"] if events else None
+
     def closing_reference(self, number):
         return f"Closes #{number}"
 
@@ -288,7 +317,8 @@ class GitHubTracker:
         self.http.send("POST", f"/repos/{self.repo}/issues/{parent}/sub_issues", {"sub_issue_id": wanted})
         return True
 
-    def _me(self):
+    def me(self):
+        """The login of the engine's account on this tracker."""
         login = (self.http.get("/user") or {}).get("login")
         if not login:
             raise GitHubError("GitHub: /user has no login", reason="invalid")
@@ -296,7 +326,7 @@ class GitHubTracker:
 
     def find_marked(self, marker):
         """The numbers of the issues (open or closed, no PR) created by the engine's account whose body holds `marker`."""
-        rows = self.http.pages(f"/repos/{self.repo}/issues", {"creator": self._me(), "state": "all"})
+        rows = self.http.pages(f"/repos/{self.repo}/issues", {"creator": self.me(), "state": "all"})
         return [row["number"] for row in rows if "pull_request" not in row and marker in (row.get("body") or "")]
 
     def mentions(self, me, since):

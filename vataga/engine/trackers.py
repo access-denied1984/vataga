@@ -16,6 +16,7 @@ TRACKERS = {"github": lambda settings, repository: github.connect(settings, repo
             "forgejo": forgejo.connect_tracker}      # the trackers the engine ships, by the name before the colon of `tracker`
 HOSTS = {"github": github.connect_host, "forgejo": forgejo.connect_host}      # the code hosts the engine ships, by the value of `code_host` (`process:<name>` is the bridge's)
 METHODS = ("task", "queue", "set_status", "blockers", "add_blocker", "blocking", "close", "closing_reference", "epic", "epic_tasks", "epic_of", "set_epic_status", "close_epic", "split")      # the `ports.Tracker` port
+OPTIONAL = ("find_comment", "events_after")      # reads a tracker may add: without them its open comment and issue writes are not rechecked
 
 
 class TrackerPluginError(TrackerError):
