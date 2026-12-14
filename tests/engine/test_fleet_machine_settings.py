@@ -3,9 +3,9 @@ import json
 
 import pytest
 
-from tests.engine.test_fleet_relay import heard, serve, world                                   # noqa: F401 (a fixture)
+from tests.engine.test_fleet_relay import command_status, heard, serve, world                                   # noqa: F401 (a fixture)
 from vataga.engine import api, events, machine_file, settings
-from vataga.engine.fleet import store
+from vataga.engine.fleet import channel, store
 
 ROUTE = "/api/machines/{m}/settings"
 SECRET = "synthetic-literal-secret"
@@ -141,3 +141,33 @@ def test_the_runner_answers_a_bad_command_as_the_local_route(world, kind, args, 
     daemon.fleet.apply(daemon, {"commands": [{"id": "c1", "kind": kind, "args": args}]})
     result, = daemon.fleet.results
     assert result["outcome"] == "ok" and result["detail"]["status"] == status
+
+
+def late(world, daemon, call):
+    """What `GET /api/commands/{id}` says of the command `call()` left at 202, once the runner `daemon` has run it."""
+    heard(world)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(channel, "await_result", lambda state, id, wait: None)
+        status, sent = call()
+    assert status == 202 and sent["state"] == "sent"
+    serve(world, daemon).join()
+    status, body = command_status(world, sent["command"])
+    assert status == 200 and body["state"] == "done"
+    return body["status"], body["body"]
+
+
+@pytest.mark.parametrize("query, status", [({}, 200), ({"section": "queue"}, 200), ({"section": "providers"}, 200),
+                                           ({"section": "roles"}, 200), ({"section": "nope"}, 404)])
+def test_a_late_view_is_read_from_the_command(world, query, status):
+    daemon = world.runner.daemon()
+    assert late(world, daemon, lambda: get(world, "beta", query))[0] == status
+
+
+@pytest.mark.parametrize("change, status", [({"set": {"queue.parallel": 4}}, 200),
+                                            ({"set": {"daemon.poll_interval": 7}}, 400),
+                                            ({"set": {"queue.parallel": "many"}}, 400),
+                                            ({"version": "old", "set": {"queue.parallel": 4}}, 409)])
+def test_a_late_write_is_read_from_the_command(world, change, status):
+    daemon = world.runner.daemon()
+    body = {"version": version_of(runner_file(world)), **change}
+    assert late(world, daemon, lambda: put(world, "beta", body))[0] == status
