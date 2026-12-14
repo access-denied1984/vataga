@@ -340,6 +340,13 @@ that sets only other keys of a role keeps the `effort` of the layers below. The 
 entry of a role in the journal records it as `effort`, beside `model`; `vataga engine role-probe` uses it unless `--effort`
 is given.
 
+## `roles.<r>.skills`: the working practices of a role
+
+The names of the skills a role is told to load before it starts, of the set `skills.adapter` chooses; `[]` adds no lines to the prompt. Shipped:
+`worker` `test-driven-development`, `systematic-debugging`, `verification-before-completion`; `fixer` the same and `receiving-code-review`;
+`triage` `systematic-debugging`, `verification-before-completion`; `qa` `verification-before-completion`; `reviewer`, `pr reviewer`,
+`orchestrator` and `splitter` `[]`. Why each pair is kept or dropped: [research/superpowers-by-role.md](research/superpowers-by-role.md).
+
 ## `tiers`, `model_tiers` and `roles.<r>.tier_min`: a role's lowest model tier
 
 - `tiers`: the tiers, the strongest first. Shipped `["strongest", "standard", "local"]`. Every model of a provider of kind
