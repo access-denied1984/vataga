@@ -80,7 +80,7 @@ export function register(PAGES, { el, guard, notice, refresh, show, back, footer
       const row = await rowOf(item), choices = choicesOf(item), asked = item.question, seen = item.kind === "notice";
       if (stale(root)) return;
       if (picked.qid !== qid) firstPick(qid, choices);
-      if (seen) picked.key = choices[0].key;
+      if (seen) picked.key = "e:seen";
 
       const ready = () => !!picked.key && (picked.key !== OWN || !!picked.text.trim());
       const label = seen ? t("button.seen") : t("button.send");
