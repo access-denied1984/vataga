@@ -185,6 +185,40 @@ const open = async (items, qid, options) => { const w = await world(items, optio
     out.held_post = posts(w);
   }
 
+  // a notice that takes a text: the option buttons and a text box with its own send, beside the footer's Seen
+  {
+    const step = "write held: merge of o/r#1 waits for abc (outcome unknown)";
+    const held = Object.assign({}, NOTICE, { step, output: "Outside writes of people are not covered.", answer_text: true,
+      options: ["recheck", "seen"], choices: [choice("e:recheck", "recheck"), choice("e:seen", "seen")] });
+    const buttons = (root) => tagged(root, "ion-button");
+    const named = (root, label) => buttons(root).find((n) => text(n) === label);
+    const first = await open([held], held.qid);
+    out.t_text = text(first.root);
+    out.t_buttons = buttons(first.root).map(text);
+    out.t_boxes = tagged(first.root, "ion-textarea").length;
+    out.t_footer = text(send(first.w));
+    await named(first.root, "Recheck").listeners.click();
+    await settle();
+    out.t_recheck_post = posts(first.w);
+    out.t_after = { backs: first.w.backs.length, refreshed: first.w.calls.some((c) => c[0] === "refresh") };
+    const { w, root } = await open([held], held.qid);
+    const box = tagged(root, "ion-textarea")[0], own = named(root, "Send");
+    out.t_empty_disabled = "disabled" in own.attrs;
+    await own.listeners.click();
+    box.listeners.ionInput({ target: { value: "   " } });
+    out.t_blank_disabled = "disabled" in own.attrs;
+    box.listeners.ionInput({ target: { value: " it is merged " } });
+    out.t_filled_enabled = !("disabled" in own.attrs);
+    const again = await render(w, "question", held.qid);
+    out.t_kept = tagged(again, "ion-textarea")[0].attrs.value;
+    out.t_posted_before_send = posts(w).length;
+    await named(again, "Send").listeners.click();
+    await settle();
+    out.t_text_post = posts(w);
+    const plain = await open([Object.assign({}, NOTICE, { answer_text: false })], NOTICE.qid);
+    out.t_plain = { boxes: tagged(plain.root, "ion-textarea").length, buttons: buttons(plain.root).length };
+  }
+
   // the epic line
   {
     const { root } = await open([QUESTION], QUESTION.qid);
