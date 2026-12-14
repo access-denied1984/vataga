@@ -1,7 +1,7 @@
 {
   "route": "GET /api/inbox",
   "status": 200,
-  "schema": "3f204ff0260e9efe09e037db9602f8eda4cf6cebc9198c6922110666c506392a",
+  "schema": "20f2296c9bc5c1a3ec769bbdce6e4d577f794f304049658a65c8c7700c69470d",
   "body": [
     {
       "qid": "q-21-1",
@@ -64,7 +64,8 @@
         "all": 4,
         "read": true
       },
-      "position": 2
+      "position": 2,
+      "machine": ""
     },
     {
       "qid": "q-22-1",
@@ -102,7 +103,8 @@
         "ref": "demo/app#e-4",
         "read": false
       },
-      "position": null
+      "position": null,
+      "machine": ""
     },
     {
       "qid": "q-23-1",
@@ -134,7 +136,8 @@
       "recommended": null,
       "reason": "the answer file was empty",
       "epic": null,
-      "position": null
+      "position": null,
+      "machine": ""
     }
   ]
 }
