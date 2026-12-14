@@ -552,6 +552,13 @@ All keys here are machine-layer keys and the machine's own: a settings-repositor
 - `roles.<r>.tools` (shipped `[]`): keys of `tools.TOOLS`. `agents.<a>.tools.<t>` (`args`, `check`, `install`) says how an adapter
   starts and checks a tool; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
 
+`stands up` starts each claimed stand's `up`, one at a time in name order, in the worktree, without a shell; the words `{folder}`,
+`{head}`, `{branch}`, `{ref}`, `{stand}`, `{slot}`, `{file:PATH}` and `{env:NAME}` are replaced, the process gets only `RUN_DIR`, and
+it runs inside the isolation boundary where the repository's other commands do. A line `name=value` it prints is an output. An
+`up` that fails or outlives `timeout` fails the stand: the other stands still come up, the step waits until the failed one is
+taken down, then ends `failed`. Secrets are `***` in outputs and tails; they are withheld whole when the values the run was given
+can no longer be verified.
+
 ## Stopping a task: what the engine can see
 
 A Stop finds the processes of a run by a token, `VATAGA_RUN=<run_token>`, that every launch puts in its environment and

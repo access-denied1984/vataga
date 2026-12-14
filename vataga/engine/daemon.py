@@ -70,7 +70,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, store, take, watch, webhooks
+from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, stand_actions,
+               store, take, watch, webhooks)
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -653,9 +654,12 @@ class Daemon:
 
     def kill_overdue(self, engine, name, entries, step, handle):
         """Kill the command run of `step` when it is older than its timeout: `daemon.setup_timeout`, or the `timeout` of the
-        command node in the round's pin (no pin: in the current scheme). Its result is recorded by the step's recover."""
+        command node in the round's pin (no pin: in the current scheme); a stand's `up`: `stands.<s>.timeout`. Its result is recorded
+        by the step's recover."""
         try:
-            if step == run.SETUP:
+            if (stand_timeout := stand_actions.up_timeout(engine.loaded, handle)) is not None:
+                timeout = stand_timeout
+            elif step == run.SETUP:
                 timeout = engine.loaded.value("daemon.setup_timeout")
             else:
                 if (pinned := pin.pin_of(entries)) is not None:

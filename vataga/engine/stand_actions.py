@@ -1,11 +1,21 @@
-"""Selection and acquisition of stands for a live-check role."""
+"""Selection, acquisition and start of the stands for a live-check role."""
+import re
+import shlex
+import uuid
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import journal, providers, rounds, settings_view, stands, surfaces, tools, walk
+from . import journal, processes, providers, rounds, settings_view, stands, surfaces, tools, walk
+from .adapters.command_check import FINISHED, RUNNING, TAIL, UNKNOWN
 from .per import PER, recorded_value
 
+OUTPUT_LINE = re.compile(r"^([a-z][a-z0-9_]*)=(.*)$")
+TAKEN_BACK = "the stand was taken back"
 
-def mask(ctx, role):
+
+def mask(ctx, role, given=()):
+    """The one mask of what the stand actions record; `given`: the values a stand's process got, hidden too."""
     from .command_node import _settings_secrets
     hidden = set(_settings_secrets(ctx.loaded))
     tables = [ctx.loaded.table('repository_defaults.live_check.env'),
@@ -19,6 +29,9 @@ def mask(ctx, role):
                     hidden.add(value)
             except (OSError, UnicodeDecodeError):
                 pass
+    hidden.update(form for value in given for form in (value, value.strip()) if form.strip())
+    # a file's last newline is no part of its value: masked with it, a line of output would run into the next one
+    hidden = {value.rstrip("\n") for value in hidden if value.strip()}
     def hide(value, output_keys=False):
         if isinstance(value, str):
             return settings_view.redact_all(value, list(hidden))
@@ -50,27 +63,149 @@ def validate_words(ctx, step, hide):
         raise run.LiveCheckError(hide("Sensitive configuration collision"))
 
 
-def finish(ctx, data, claims, hide):
+def _timeout(loaded, stand):
+    return loaded.value(f"stands.{stand}.timeout", loaded.value("stand_defaults.timeout"))
+
+
+def up_timeout(loaded, handle):
+    """The timeout of the stand whose `up` runs under `handle`, None when no claim holds it (the daemon's kill of an overdue run)."""
+    where = stands.folder(loaded)
+    if not (where / stands.FILE).exists():
+        return None
+    return next((_timeout(loaded, claim.stand) for claim in stands.read(where) if claim.up == handle), None)
+
+
+def _command(ctx, claim):
+    """`(argv, given)` of the `up` of `claim` (C7); `given` are the values its words hold that must not be shown."""
+    from . import command_node
+    words = shlex.split(ctx.loaded.value(f"stands.{claim.stand}.up"))
+    folder = claim.context["folder"]
+    given = command_node._given(SimpleNamespace(run=words, env=[]), folder)
+    values = {key: claim.context[key] or "" for key in ("folder", "head", "branch", "ref")}
+    values.update(stand=claim.stand, slot=str(claim.slot), **given)
+    argv = [settings_view.REFERENCE.sub(lambda m: values.get(m[1], m[0]), word) for word in words]
+    return argv, given
+
+
+def _output(ctx, claim):
+    """`(outputs, tail)` of the `up` run of `claim`, masked; both withheld when the values the run was given cannot be verified."""
+    from .command_node import Unresolved
+    fixed = ctx.loaded.table(f"stands.{claim.stand}.outputs")
+    if claim.up is None:
+        return dict(fixed), ""
+    home = run_state(ctx) / claim.up
+    out = home / "out.txt"
+    try:
+        given = _command(ctx, claim)[1]
+    except (Unresolved, ValueError):
+        given = None
+    if (given is None or not out.exists() or not (home / processes.HIDDEN_FILE).exists()
+            or not processes.hidden_unchanged(home, given)):
+        processes.scrub_file(out, None)
+        return {name: settings_view.MASK for name in fixed}, settings_view.MASK
+    text = out.read_text(errors="replace")
+    shown = mask(ctx, ctx.args["role"], given.values())(text)      # the whole text first: a cut could leave a part of a value
+    if shown != text:
+        out.write_text(shown)
+    printed = dict(found.groups() for line in shown.split("\n") if (found := OUTPUT_LINE.match(line)))
+    return {**fixed, **printed}, shown[-TAIL:]
+
+
+def run_state(ctx):
+    from . import run
+    return run.command_check(ctx).state
+
+
+def _launch(ctx, step, record, claim, owner):
+    """Start the `up` of `claim`: the journal holds the handle before the process exists. `(result, reason)`: a result that ends or holds
+    the step, else the reason the command could not be started."""
+    from . import run
+    from .command_node import Unresolved
+    folder = claim.context["folder"]
+    if stop := run.boundary_wait(ctx, folder):
+        return stop, None
+    try:
+        argv, given = _command(ctx, claim)
+    except (Unresolved, ValueError) as error:
+        return None, f"the command was not started: {error}"
+    if stop := run.values_wait(ctx, {}, given):
+        return stop, None
+    handle, runner = uuid.uuid4().hex, run.command_check(ctx)
+    ctx.journal.append({**record, "handle": handle, **run.isolation_mark(ctx)})
+
+    def begin(name):
+        runner.start_argv(name, folder, argv, {}, given, **run.isolated(ctx))
+    try:
+        launched = stands.launch(stands.folder(ctx.loaded), claim.stand, claim.slot, "up", begin, handle=handle, owner=owner)
+    except (OSError, ValueError) as error:         # its text may quote a word of the command
+        return None, f"the command was not started: {error.__class__.__name__}"
+    if launched is None:
+        return run.Done("failed", {"failed": [], "reason": TAKEN_BACK}), None
+    return run.Pending(f"command {handle}", started=True), None
+
+
+def _advance(ctx, step, record, started, data):
+    """Bring the recorded stands up one at a time, in name order, as far as they go now: a `Pending` while an `up` runs or a failed stand
+    is taken down, else the result. `started`: the entries of this unfinished start."""
     from . import run
     where = stands.folder(ctx.loaded)
     owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
-    failed = []
-    changed = False
-    for claim in claims:
-        if ctx.loaded.value(f"stands.{claim.stand}.up"):
-            if not stands.update(where, claim.stand, claim.slot, owner=owner, states=('starting',), state='stopping'):
-                changed = True
-            failed.append({'stand': claim.stand, 'slot': claim.slot, 'exit': None, 'tail': ''})
+    mine = {entry.get("handle") for entry in started} - {None}
+    failed = {item["stand"]: item for entry in started for item in entry.get("failed", [])}
+    head = record.get("head")
+
+    def done(result, extra):
+        return run.Done(result, mask(ctx, ctx.args["role"])({**data, **extra}), head)
+
+    def fail(claim, code, tail):
+        item = mask(ctx, ctx.args["role"])({"stand": claim.stand, "slot": claim.slot, "exit": code, "tail": tail})
+        failed[claim.stand] = item
+        ctx.journal.append({**record, "handle": None, "failed": list(failed.values())})      # before the claim says so
+        stands.update(where, claim.stand, claim.slot, owner=owner, states=("starting",), state="stopping")
+
+    for expected in sorted(record["stands"], key=lambda item: item["stand"]):
+        name, slot = expected["stand"], expected["slot"]
+        claim = next((c for c in stands.claims_of(where, owner) if (c.stand, c.slot) == (name, slot)), None)
+        if name in failed:
+            if claim is not None:
+                stands.update(where, name, slot, owner=owner, states=("starting",), state="stopping")
             continue
-        if not stands.update(where, claim.stand, claim.slot, owner=owner, states=('starting', 'held'), state="held"):
-            changed = True
-            continue
-        outputs = ctx.loaded.table(f"stands.{claim.stand}.outputs")
-        data["stands"].append({"stand": claim.stand, "slot": claim.slot, "outputs": outputs})
-    if failed or changed:
-        reason = 'stand claims changed during acquisition' if changed else 'stand commands arrive with #765'
-        return run.Done('failed', hide({**data, 'failed': failed, 'reason': reason}))
-    return run.Done("ok", hide(data))
+        if claim is None or claim.state not in ("starting", "held"):
+            return done("failed", {"failed": list(failed.values()), "reason": TAKEN_BACK})
+        if claim.state == "starting" and ctx.loaded.value(f"stands.{name}.up"):
+            runner = run.command_check(ctx)
+            handle = claim.up if claim.up in mine else None
+            state = runner.poll(handle) if handle else UNKNOWN
+            if state == UNKNOWN:            # not started, or the engine died before the process was
+                stop, reason = _launch(ctx, step, record, claim, owner)
+                if isinstance(stop, run.Done):
+                    return done(stop.result, stop.data)
+                if stop is not None:
+                    return stop
+                fail(claim, None, reason)
+                continue
+            if state != FINISHED:
+                if state == RUNNING and runner.age(handle) > _timeout(ctx.loaded, name):
+                    runner.kill(handle)
+                return run.Pending(f"command {handle} is running")
+            found = runner.result(handle)
+            if (found["exit"] is None or found.get("timeout")) and runner.stop(handle, force=True) != "gone":
+                return run.Pending(f"command {handle} is being killed")
+            outputs, tail = _output(ctx, claim)
+            if found["exit"] != 0 or found.get("timeout"):
+                fail(claim, found["exit"], tail)
+                continue
+        else:
+            outputs = _output(ctx, claim)[0]
+        if not stands.update(where, name, slot, owner=owner, states=("starting", "held"), state="held"):
+            return done("failed", {"failed": list(failed.values()), "reason": TAKEN_BACK})
+        data["stands"].append({"stand": name, "slot": slot, "outputs": outputs})
+    if not failed:
+        return done("ok", {})
+    for claim in stands.claims_of(where, owner):
+        if claim.stand in failed and claim.state != "dirty":
+            return run.Pending(mask(ctx, ctx.args["role"])(f"waiting for stand {claim.stand} to be taken down"))
+    return done("failed", {"failed": [failed[name] for name in sorted(failed)]})
 
 
 def up_run(ctx, step):
@@ -158,12 +293,16 @@ def up_run(ctx, step):
             return run.Pending('waiting for stand')
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(step)
              if fact != 'head' and not PER[fact].at_end and PER[fact].applies(ctx.facts)}
-    ctx.journal.append(mask_record(hide, {'started': step, 'handle': None, 'runs': 'command',
+    record = mask_record(hide, {'started': step, 'handle': None, 'runs': 'command',
                         'stands': [{'stand': c.stand, 'slot': c.slot} for c in claims],
                         'surfaces': data['surfaces'], 'check': check, 'folder': str(folder),
                         'head': ctx.facts.head, 'source': 'engine', **run.marks(ctx, step),
-                        **({'per': bound} if bound else {})}))
-    return finish(ctx, data, claims, hide)
+                        **({'per': bound} if bound else {})})
+    record.update(started=step, runs='command')       # the engine's own words: recovery and Stop read them
+    if not any(c.state == 'starting' and ctx.loaded.value(f'stands.{c.stand}.up') for c in claims):
+        ctx.journal.append(record)                    # nothing to launch: each launch journals its own entry
+    found = _advance(ctx, step, record, [], data)
+    return replace(found, head=None) if isinstance(found, run.Done) else found
 
 
 def up_recover(ctx, step, started):
@@ -182,6 +321,8 @@ def up_recover(ctx, step, started):
         raise run.LiveCheckError(hide("Sensitive configuration collision"))
     data = {"surfaces": record["surfaces"], "check": record["check"], "stands": [], "unavailable": []}
     actual = sorted((c.stand, c.slot) for c in claims)
-    if expected is None or actual != sorted((item["stand"], item["slot"]) for item in expected):
-        return run.Done("failed", mask(ctx, ctx.args["role"])({**data, "failed": [], "reason": "stand claims changed during recovery"}))
-    return finish(ctx, data, claims, mask(ctx, ctx.args["role"]))
+    failed = {item["stand"] for entry in started for item in entry.get("failed", [])}
+    if expected is None or any((item["stand"], item["slot"]) not in actual and item["stand"] not in failed for item in expected):
+        return run.Done("failed", hide({**data, "failed": [], "reason": TAKEN_BACK}))
+    base = {key: value for key, value in record.items() if key not in ("handle", "failed", "isolation")}
+    return _advance(ctx, step, base, started, data)
