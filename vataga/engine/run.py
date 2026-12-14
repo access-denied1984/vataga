@@ -669,22 +669,34 @@ def approval(ctx, step):
     if act is not None and (key := standing_yes(ctx, act)):
         return {"standing": key}
     found = owner_yes(ctx, step)
-    if found is None or act is None or act.payload is None or found.get("payload") == act.payload(ctx):
+    if found is None or act is None:
         return found
-    return None
+    if act.on_head and found.get("step") == step + APPROVAL and found.get("head") != ctx.facts.head:
+        return None             # the same texts over another head: the write would end `stale`, no ask of the scheme comes again
+    return found if act.payload is None or found.get("payload") == act.payload(ctx) else None
+
+
+def says_stale(ctx, step):
+    """Whether `step` runs on the yes to `<step>: approval` of another head only to say `stale`: its payload is still the approved one and it has not
+    said so since that answer. Afterwards the yes is spent."""
+    act, found = act_of(ctx, step), owner_yes(ctx, step)
+    if not act.on_head or found is None or found.get("step") != step + APPROVAL or found.get("payload") != act.payload(ctx):
+        return False
+    return next(e for e in reversed(ctx.round) if e is found or (e.get("step"), e.get("result")) == (step, "stale")) is found
 
 
 def held_write(ctx, step):
     """The `Outcome` of a gated write that may not run yet (the owner is asked at it, once per payload), else None. A write is gated when its
     action is `gated` or the workflow holds the ask that approves it."""
     act = act_of(ctx, step) if ctx.flow.node_kind(step) == "action" else None
-    if act is None or not (act.gated or ctx.flow.approver_of(step)) or approval(ctx, step) is not None:
+    if act is None or not (act.gated or ctx.flow.approver_of(step)) or approval(ctx, step) is not None or says_stale(ctx, step):
         return None
     payload = act.payload(ctx) if act.payload else None
     if act.payload and not payload:
         return None             # there is no head to write: the action says so itself
-    if act.refuses_moved and (found := owner_yes(ctx, step)) and found.get("commit") not in (None, payload):
-        return None             # the owner's yes is for another commit: the action writes nothing and says `changed`
+    found = owner_yes(ctx, step) if act.refuses_moved else None
+    if found and found.get("step") != step + APPROVAL and found.get("commit") not in (None, payload):
+        return None             # the yes of the scheme's ask is for another commit: the action writes nothing and says `changed`, back to the ask
     asked = step + APPROVAL
     question(ctx, asked, ["yes", "stop"], text=f"Approve the write of `{step}`?", **preview(ctx, act.consumes))
     return Outcome(Wait(asked), None, "options: yes, stop")
@@ -1985,6 +1997,7 @@ class Action:
     standing: str = ""          # the setting that is a standing yes ("" none)
     payload: object = None      # (ctx) -> str: what the write would publish, which the owner's yes is bound to
     refuses_moved: bool = False     # the action itself writes nothing for a yes of another commit
+    on_head: bool = False       # the write lands on the PR's head, which its payload does not carry: a `<step>: approval` yes is for one head
 
 
 def action(kind, run, *results, **more):
@@ -2024,11 +2037,11 @@ ACTIONS = {      # the actions a node's `do` names
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
-                          approved_by="owner yes on review", consumes="draft", payload=draft_payload),
+                          approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
     "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
-                               gated=True, payload=replies_payload),
+                               gated=True, payload=replies_payload, on_head=True),
     "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), approved_by="owner yes on resolve",
-                              consumes="replies", gated=True, payload=replies_payload),
+                              consumes="replies", gated=True, payload=replies_payload, on_head=True),
 }
 
 

@@ -392,3 +392,31 @@ def test_the_approval_of_a_target_push_records_the_target_head(tmp_path):
 def test_an_answered_approval_keeps_the_recorded_path_valid(tmp_path):
     ctx = gate_ctx(tmp_path, "merge")
     assert valid_under(ctx.flow.scheme, [{"asked": "write: approval"}, {"step": "write: approval", "result": "yes", "source": "owner"}]) is None
+
+
+@pytest.mark.parametrize("do, ask", [("push target", ""), ("push", "owner yes on push")])
+def test_a_stale_approval_yes_of_a_push_asks_again(tmp_path, do, ask):
+    ctx = gate_ctx(tmp_path, do, ask)
+    assert run.held_write(ctx, "write") is not None
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.facts.head = ctx.facts.commit = HEAD_B
+    assert run.held_write(ctx, "write") is not None and asked(ctx) == ["write: approval"] * 2
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+
+
+@pytest.mark.parametrize("do, ask, data", [("reply in threads", "", {"replies": {"t1": "done"}}), ("resolve threads", "", {"replies": {"t1": "done"}}),
+                                           ("post review", "owner yes on review", {"draft": {"event": "APPROVE", "body": "ok"}})])
+def test_an_approval_yes_does_not_survive_a_moved_head(tmp_path, do, ask, data):
+    ctx = gate_ctx(tmp_path, do, ask, entries=[{"step": "fixer", "role": "fixer", "result": "done", "source": "fixer", "data": data}])
+    assert run.held_write(ctx, "write") is not None
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.facts.head = HEAD_B          # the same texts over another head
+    assert run.approval(ctx, "write") is None
+    assert run.held_write(ctx, "write") is None and asked(ctx) == ["write: approval"]      # the write runs once, to say `stale`
+    ctx.journal.append({"step": "write", "result": "stale", "head": HEAD_B})
+    assert run.held_write(ctx, "write") is not None and asked(ctx) == ["write: approval"] * 2
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None

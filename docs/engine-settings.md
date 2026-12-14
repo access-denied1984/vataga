@@ -65,10 +65,11 @@ ask that approves them (`push` of `task` is not).
 
 - The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
   e.g. `owner yes on merge`, `worker: split`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
-  node may have `requires`; the ask must be passed on every path to the node, unless the action has a standing yes.
+  node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
 - Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`).
 - The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
-  the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing.
+  the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing. A `yes` to
+  `<node>: approval` of the replies, resolving or a review also counts for one head only.
 - With no such `yes` (no ask before the node, a changed payload, an older answer) the owner is asked at the write itself:
   `<node>: approval`, `yes` or `stop`; `stop` ends the round at the scheme's end node `stop` (without one: stopped by the owner). Disabling the ask node of a gated action does not remove the question.
 
