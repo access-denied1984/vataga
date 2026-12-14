@@ -376,17 +376,23 @@ def running_refs(loaded, state, engines):
 
 
 def owner_action(engine, ref, path, direct, doing):
-    """An owner's action on a task: `POST path` to the running daemon's local listener, else `direct(engine, ref)` on the state."""
+    """An owner's action on a task: `POST path` to the running daemon's local listener, else `direct(engine, ref)` on the state.
+    Whether it only went to the task's machine, which has not answered yet."""
     from .engine import api, daemon
     if daemon.running(engine.state):
         try:
-            api.ask_local(engine.loaded, path, {"ref": ref.text()})
-            return
+            answer = api.ask_local(engine.loaded, path, {"ref": ref.text()})
+            return bool(answer) and answer.get("state") == "sent"
         except api.LocalRefused:
             raise
         except OSError as error:
             print(f"engine: the daemon is running but does not answer ({error}): {doing} {ref.text()} on the state", file=sys.stderr)
     direct(engine, ref)
+    return False
+
+
+def not_answered(action, ref):
+    return f"{action} of {ref.text()} sent: its machine has not answered yet"
 
 
 def run_engine_restart(args):
@@ -399,14 +405,14 @@ def run_engine_restart(args):
         if engine is None:
             return 2
         try:
-            owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting")
+            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting")
         except (inbox.AnswerError, api.LocalRefused) as error:
             print(f"engine: {ref.text()}: {error}", file=sys.stderr)
             return 1
     except (settings.SettingsError, TrackerError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"engine: {error}", file=sys.stderr)
         return 1
-    print(f"restarted {ref.text()}")
+    print(not_answered("restart", ref) if sent else f"restarted {ref.text()}")
     return 0
 
 
@@ -430,12 +436,12 @@ def run_engine_stop(args):
             wanted = [(engine, ref)]
         for engine, ref in wanted:
             try:
-                owner_action(engine, ref, "/api/task/stop", inbox.stop_task, "stopping")
+                sent = owner_action(engine, ref, "/api/task/stop", inbox.stop_task, "stopping")
             except (inbox.AnswerError, api.LocalRefused) as error:
                 print(f"engine: {ref.text()}: {error}", file=sys.stderr)
                 code = 1
                 continue
-            print(f"stopped {ref.text()}")
+            print(not_answered("stop", ref) if sent else f"stopped {ref.text()}")
     except (settings.SettingsError, TrackerError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"engine: {error}", file=sys.stderr)
         return 1

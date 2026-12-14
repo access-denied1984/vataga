@@ -141,6 +141,10 @@
           "type": "integer",
           "minimum": 10
         },
+        "relay_wait": {
+          "type": "integer",
+          "minimum": 1
+        },
         "replica_batch": {
           "type": "integer",
           "minimum": 4096

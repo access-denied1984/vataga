@@ -104,7 +104,43 @@ def handle_release(daemon, args):
     return "ok", {}
 
 
-HANDLERS = {"start": handle_start, "wake": handle_wake, "release": handle_release}
+def owner_action(daemon, args, act, refused):
+    """An owner's action relayed by the hub: the result's detail is `{status, body}`, what the local route answers (C7)."""
+    from .. import inbox
+    reference = args.get("reference")
+    repository = reference.rpartition("#")[0] if isinstance(reference, str) else ""
+    engine = daemon.engine(repository) if repository in daemon.served() else None
+    if engine is None:
+        return "ok", {"status": 404, "body": {"error": f"unknown repository {repository!r}"}}
+    try:
+        ref = refs.parse(engine.loaded, reference)
+    except ValueError as error:
+        return "ok", {"status": 400, "body": {"error": str(error)}}
+    try:
+        body = act(engine, ref)
+    except inbox.AnswerError as error:
+        return "ok", {"status": refused, "body": {"error": str(error)}}
+    daemon.kick.set()
+    return "ok", {"status": 200, "body": body}
+
+
+def handle_stop(daemon, args):
+    from .. import inbox
+    return owner_action(daemon, args, lambda engine, ref: inbox.stop_task(engine, ref) or {"ok": True}, 409)
+
+
+def handle_restart(daemon, args):
+    from .. import inbox
+    return owner_action(daemon, args, lambda engine, ref: inbox.restart_task(engine, ref) or {"ok": True}, 409)
+
+
+def handle_repin(daemon, args):
+    from .. import repin
+    return owner_action(daemon, args, repin.repin, 422)
+
+
+HANDLERS = {"start": handle_start, "wake": handle_wake, "release": handle_release,
+            "stop": handle_stop, "restart": handle_restart, "repin": handle_repin}
 
 
 class Runner:

@@ -14,7 +14,7 @@ def load(tmp_path, text="", repository=None):
 
 def test_h1_keys_shipped_values(tmp_path):
     loaded = load(tmp_path)
-    expected = {"machine.name": "", "hub.url": "", "hub.port": 0, "hub.token_file": "hub-token", "hub.poll_wait": 25, "hub.retry_wait": 5, "hub.lease_ttl": 120, "hub.on_lost": "ask", "hub.fallback": "own", "hub.follow": False, "hub.join_code_ttl": 600, "hub.update_requires_checks": True, "hub.result_keep": 200}
+    expected = {"machine.name": "", "hub.url": "", "hub.port": 0, "hub.token_file": "hub-token", "hub.poll_wait": 25, "hub.retry_wait": 5, "hub.lease_ttl": 120, "hub.on_lost": "ask", "hub.fallback": "own", "hub.follow": False, "hub.join_code_ttl": 600, "hub.update_requires_checks": True, "hub.result_keep": 200, "hub.relay_wait": 20}
     for key, value in expected.items():
         assert loaded.value(key) == value
     for key in ("repositories.owner/app.machines", "repositories.owner/app.prefer", "repositories.owner/app.on", "repositories.owner/app.workflows.w.machines", "roles.worker.machines", "providers.p.account"):
@@ -112,7 +112,7 @@ def test_token_file_relative_to_machine_folder(tmp_path):
     assert settings.path_of(loaded, "hub.token_file", tmp_path / "machine.toml") == tmp_path / "hub-token"
 
 
-@pytest.mark.parametrize("text", ['[hub]\nlease_ttl=9', '[hub]\npoll_wait=0', '[hub]\njoin_code_ttl=59', '[hub]\nresult_keep=9', '[hub]\nport=65536', '[roles.worker]\nmachines=["Bad"]', '[repositories."owner/app"]\nprefer=["bad_name"]', '[repositories."owner/app".workflows.w]\nmachines=["bad_name"]'])
+@pytest.mark.parametrize("text", ['[hub]\nlease_ttl=9', '[hub]\npoll_wait=0', '[hub]\njoin_code_ttl=59', '[hub]\nresult_keep=9', '[hub]\nrelay_wait=0', '[hub]\nport=65536', '[roles.worker]\nmachines=["Bad"]', '[repositories."owner/app"]\nprefer=["bad_name"]', '[repositories."owner/app".workflows.w]\nmachines=["bad_name"]'])
 def test_invalid_fleet_values(tmp_path, text):
     with pytest.raises(settings.SettingsError):
         load(tmp_path, text)
