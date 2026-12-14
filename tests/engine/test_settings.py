@@ -751,3 +751,22 @@ def test_stack_in_epic_with_merge_is_accepted(home):
 def test_stack_in_epic_off_accepts_any_merge_method(home, method):
     home.machine_layer(f'[repositories.vataga]\nstack_in_epic = false\nmerge_method = "{method}"\n')
     assert home.load().repository_value("vataga", "stack_in_epic") is False
+
+
+BARE_ROLE = '[roles.helper]\nmodels = ["claude:sonnet"]\n'
+
+
+def test_role_without_effort_in_any_layer_is_refused(home):
+    file = home.machine_layer(BARE_ROLE)
+    with pytest.raises(settings.SettingsError) as error:
+        home.load()
+    assert "roles.helper.effort" in str(error.value) and str(file) in str(error.value)
+    assert error.value.path == error.value.key == "roles.helper.effort"
+
+
+def test_layer_setting_only_models_keeps_lower_effort(home):
+    home.repository_layer('[roles.helper]\neffort = "high"\n')
+    home.machine_layer(BARE_ROLE)
+    loaded = home.load()
+    loaded.check_role_effort()
+    assert loaded.value("roles.helper.effort") == "high"

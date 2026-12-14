@@ -1675,6 +1675,7 @@ def role_run(ctx, step):
             return Pending("model choice changed while preparing; chosen again")
         ctx.rules, ctx.commits = pick.rules, pick.commits
         entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
+                            "effort": ctx.loaded.value(f"roles.{role}.effort"),
                             **({"rules": list(ctx.rules)} if ctx.rules else {}),
                             "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
                             **untouched_start(ctx, role, folder),
@@ -1693,7 +1694,7 @@ def role_run(ctx, step):
         model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
     try:
         ctx.agent.start(role, ctx.model, folder, prompt,
-                        ctx.loaded.value(f"roles.{role}.effort", "medium"), handle=handle, **({"env": env} if env else {}),
+                        entry["effort"], handle=handle, **({"env": env} if env else {}),
                         **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx))
     except AgentError as error:
         return Done("failed", {"reason": str(error)})
