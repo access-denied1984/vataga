@@ -295,6 +295,12 @@ read only the changed files (`<state>/isolation/scan.json`, which holds paths an
 `vataga engine isolation probe` tries the boundary on this machine and prints one JSON object (`adapter`, `ok`,
 `reason`, `checks`); it exits 0 only when every check passes.
 
+## `token_file`: the key of the tracker
+
+`repositories.<r>.token_file` (machine layer) is the file with the key of the repository's tracker. It is the GitHub token
+only when `tracker` is `github:<owner>/<name>` or unset; with any other tracker, GitHub (pull requests, checks, merge) is
+read with the machine's login (`gh auth token` in the repository's `path`).
+
 ## `setup`: a command run in the new worktree
 
 `repositories.<r>.setup` (machine layer; shipped `""`, also a key of `repository_defaults`) is a shell command the step

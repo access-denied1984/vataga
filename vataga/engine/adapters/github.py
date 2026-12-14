@@ -75,7 +75,9 @@ def connect_host(settings, repository):
 
 def transport_of(settings, repository):
     path = settings.value(f"repositories.{repository}.path", ".")
-    token_file = settings.value(f"repositories.{repository}.token_file")
+    # `token_file` is the key of the repository's tracker: it is GitHub's only when that tracker is
+    tracker = settings.repository_value(repository, "tracker") or ""
+    token_file = settings.value(f"repositories.{repository}.token_file") if tracker.partition(":")[0] in ("", "github") else None
     token = (lambda: Path(token_file).expanduser().read_text().strip()) if token_file else kept(
         lambda: token_of(path), settings.value("daemon.token_lifetime", 300))
     return Transport(token, fetch_of(), cache_entries=settings.value("daemon.http_cache_entries", 2000), stats=STATS)
