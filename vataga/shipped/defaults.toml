@@ -1,12 +1,3 @@
-# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below
-# holding its command lines as data. One argument per word; the words {model} {effort} {folder} {prompt} {role} {provider}
-# are replaced in each argument, so a prompt needs no quoting. `{permission_mode}` is the role's `write_args` (a role that
-# writes code) or `read_args` as one word, the argument `{sandbox_args}` those arguments split into words. `command` runs in
-# `{folder}`. `--` ends the options: a role's text starts with `---` and would be read as one. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`), `chat_send` sends {text}
-# to it. `env` is added to the command's environment ({config_dir}: the provider's). `models` maps the settings' model name
-# to the CLI's where they differ. `write_args` / `read_args` are recorded from each CLI's --help (claude 2.1.306, codex-cli
-# 0.169.0); a role that must write `.vataga/result.json` cannot be given a sandbox that forbids it, so `read_args` is the
-# narrowest that still lets it.
 # The model tiers, the strongest first; every model of a `local` provider is of the last one.
 tiers = ["strongest", "standard", "local"]
 
@@ -16,6 +7,15 @@ sol = "strongest"
 sonnet = "standard"
 terra = "standard"
 
+# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below
+# holding its command lines as data. One argument per word; the words {model} {effort} {folder} {prompt} {role} {provider}
+# are replaced in each argument, so a prompt needs no quoting. `{permission_mode}` is the role's `write_args` (a role that
+# writes code) or `read_args` as one word, the argument `{sandbox_args}` those arguments split into words. `command` runs in
+# `{folder}`. `--` ends the options: a role's text starts with `---` and would be read as one. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`), `chat_send` sends {text}
+# to it. `env` is added to the command's environment ({config_dir}: the provider's). `models` maps the settings' model name
+# to the CLI's where they differ. `write_args` / `read_args` are recorded from each CLI's --help (claude 2.1.306, codex-cli
+# 0.169.0); a role that must write `.vataga/result.json` cannot be given a sandbox that forbids it, so `read_args` is the
+# narrowest that still lets it.
 [agent]
 adapter = "claude"                       # the adapter for every provider that has no `[providers.<p>] agent` of its own
 
