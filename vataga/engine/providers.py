@@ -103,16 +103,33 @@ def _taken(line):
     return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
 
 
+def account_key(line):
+    """The account of a line: one without `account` is its provider's."""
+    return line.get("account") or line.get("provider")
+
+
+def newest(lines, key):
+    """`{key(line): line}` with the newest `at` per key; of equal `at` the later line."""
+    found = {}
+    for line in lines:
+        name = key(line)
+        if name not in found or _taken(line) >= _taken(found[name]):
+            found[name] = line
+    return found
+
+
 def latest_readings(state, loaded):
-    """`{provider: line}` for each provider of `loaded` whose account has a reading: the line of providers.jsonl with the newest `at`
-    among those of its account, whichever provider wrote it; of equal `at` the later line. A line without `account` is its provider's."""
-    newest = {}
-    for line in _recorded(state):
-        account = line.get("account") or line.get("provider")
-        if account not in newest or _taken(line) >= _taken(newest[account]):
-            newest[account] = line
-    return {provider: newest[account] for provider in loaded.names("providers")
-            if (account := account_of(loaded, provider)) in newest}
+    """`{provider: line}` for each provider of `loaded` whose account has a reading: the line with the newest `at` among those of
+    its account, whichever provider or machine wrote it. Read are providers.jsonl, on a hub what its runners sent
+    (`fleet/readings.jsonl`) and on a runner the hub's last ledger (`fleet/ledger.json`)."""
+    from .fleet import ledger       # ledger imports this module
+    root = Path(state) if state is not None else state_root()
+    shared = ledger.received(root)
+    if loaded.value("hub.url"):
+        shared += ledger.held(root)
+    found = newest(shared + _recorded(root), account_key)      # of equal `at` this machine's own line counts
+    return {provider: found[account] for provider in loaded.names("providers")
+            if (account := account_of(loaded, provider)) in found}
 
 
 def _checks(state):

@@ -3,7 +3,7 @@ import threading
 
 from .. import settings
 from . import claims as claim_store
-from . import clock, keys, replica, store
+from . import clock, keys, ledger, replica, store
 
 NOTIFY: dict[str, threading.Event] = {}     # a machine's poll waits on its event; `store.enqueue` sets it
 SEEN: dict[str, float] = {}                 # machine -> elapsed() at the receipt of its latest poll
@@ -98,10 +98,12 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
     hubs = [one for one in store.machines(state).values() if one.hub]
     row = term_row(state)
     sent = sent_keys(loaded)
+    newest = ledger.ingest(state, machine.name, body.get("readings"), loaded.value("report.readings_keep"))
     return {"term": None if row is None else [row["number"], row["name"]],
             "hub_url": (row or {}).get("hub_url") or loaded.value("hub.listen_url"),
             "hub_commit": hubs[0].commit if hubs else "",
             "commands": [vars(command) for command in commands],
             "keys": sent, "keys_sha": keys.sha(sent),
             "tokens": sorted(one.token_sha256 for one in store.machines(state).values()),
-            "acks": {"journal": replica.append(state, machine.name, body.get("journal")), "readings": None}, "ledger": {}}
+            "acks": {"journal": replica.append(state, machine.name, body.get("journal")), "readings": newest},
+            "ledger": {"latest": ledger.latest(state, loaded), "running": {}, "at": now.isoformat()}}
