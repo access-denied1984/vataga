@@ -290,6 +290,14 @@ or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) rec
 then the inbox says `setup: gave up`. A Stop during `setup` stops its process group before anything is cleaned up. The
 public listener shows `setup` and does not write it.
 
+## `roles.<r>.effort`: the reasoning effort of a role
+
+`low`, `medium`, `high` or `xhigh`; the words `{effort}` of an agent's command. Every role needs it in some layer: a role
+with no `effort` in any layer stops the load, naming `roles.<r>.effort`, and the engine has no default of its own. A layer
+that sets only other keys of a role keeps the `effort` of the layers below. The shipped roles have `medium`. The start
+entry of a role in the journal records it as `effort`, beside `model`; `vataga engine role-probe` uses it unless `--effort`
+is given.
+
 ## Result checks and `walk`: what the QA role walks
 
 `roles.<r>.check` names the result check of a role: a key of the registry `CHECKS` (`vataga/engine/checks.py`; shipped: `walk`, set on `qa`; the

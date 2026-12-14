@@ -353,7 +353,7 @@ def test_a_copy_named_by_a_settings_repository_file_survives(server, roled, monk
     (repo / "engine" / "o").mkdir(parents=True)
     _, one = save(server, roled, "one\n")
     copy = roled / "roles" / copies(roled)[0]
-    (repo / "engine" / "o" / "r.toml").write_text(f'[roles.other]\ninstruction = "{copy}"\n')
+    (repo / "engine" / "o" / "r.toml").write_text(f'[roles.other]\ninstruction = "{copy}"\neffort = "medium"\n')
     (folder / "machine.toml").write_text(f'config_repo = "{repo}"\n')
     (folder / "engine.toml").write_text(engine_text(folder) + '\n[repositories."o/r"]\nengine = "new"\n')
     version = ask(server, "GET", instruction_url())[1]["version"]

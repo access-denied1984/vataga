@@ -3,7 +3,8 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 
-from vataga.engine import run
+from vataga.engine import providers, run
+from tests.engine import test_live_check as live_check, test_run as base
 
 ASK_ONLY = {"yes"}      # `pass_owner_yes` records an ask step's yes by setting: an ask is no action of the registry
 
@@ -240,3 +241,15 @@ def test_cleanup_removes_that_worktree():
     calls = []
     assert run.git_cleanup(detached_ctx(calls), "cleanup") == run.Done("ok")
     assert calls == [("remove", None, "remainder-abc")]
+
+
+def test_start_entry_records_model_and_effort(tmp_path):
+    world = base.World(tmp_path)
+    agent = live_check.EnvAgent(world, base.SCRIPT)
+    engine = run.Engine(live_check.machine(tmp_path, '[roles.worker]\neffort = "high"\n'), base.REPOSITORY, base.Tracker(world),
+                        base.Host(world), base.Git(world), agent, state=tmp_path / "state",
+                        choose=lambda role, loaded, now, lacks=None: providers.Pick("claude:sonnet"))
+    live_check.until_started(engine, "worker")
+    entry = next(e for e in base.journal(tmp_path).read() if e.get("started") == "worker" and e.get("runs") == "agent")
+    assert (entry["model"], entry["effort"]) == ("claude:sonnet", "high")
+    assert agent.started[0]["effort"] == "high" and "tier" not in entry

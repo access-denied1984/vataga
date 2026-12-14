@@ -1195,6 +1195,7 @@ class Settings:
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_role_effort()
         self.check_live_check()
         self.check_surfaces()
         self.check_tools()
@@ -1313,6 +1314,15 @@ class Settings:
                     if name != OWNER and name not in roles:
                         self.fail(path, f"names {name!r}, which is `{OWNER}` or a role of roles.* (known: {', '.join(roles)})", repository or None)
                     break
+
+    def check_role_effort(self):
+        """Every role of `roles.*` has an `effort` in some layer: there is no default the engine would fill in."""
+        for role in self.names("roles"):
+            path = f"roles.{role}.effort"
+            if path not in self.values:
+                held = next(p for p in self.values if self.segments[p][:2] == ("roles", role))
+                key = toml_key(("roles", role, "effort"))
+                raise SettingsError(f"{self.where(held)}: {path} is not set in any layer; every role needs one", key, key)
 
     def check_question_bounds(self):
         """The inbox's structured question: `inbox.option_id` is a regular expression, and the largest message a question can make
