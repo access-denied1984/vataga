@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .. import processes
+from .. import isolation, processes
 from ..processes import LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, launching, new_launch, stop_run, wrapper, write_json
 
 FINISHED, RUNNING, UNKNOWN = "finished", "running", "unknown"
@@ -37,38 +37,48 @@ HEAD, TAIL = 500, 3000         # characters of the output a result keeps: the st
 
 
 class CommandCheck:
-    def __init__(self, state=None, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE, clock=time.time):
+    def __init__(self, state=None, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE, clock=time.time, loaded=None):
+        self.loaded = loaded          # the settings an isolated start reads its boundary from
         self.state = Path(state) if state else STATE
         self.launch_wait, self.launch_grace, self.clock = launch_wait, launch_grace, clock
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
-    def start_argv(self, handle, folder, argv, env, given=None):
+    def start_argv(self, handle, folder, argv, env, given=None, isolate=False):
         """As `start`, for a program and its arguments: no shell parses them and the process gets `env` and `RUN_DIR` only. `RUN_DIR`
         is also what marks its processes (`stop`, `kill`). The words and `env` may hold secrets: `run.json` keeps neither. `hidden.json`
-        records `given`, the values not to be shown, before there is a run to recover (processes.write_hidden)."""
+        records `given`, the values not to be shown, before there is a run to recover (processes.write_hidden). With `isolate` the program
+        runs inside the boundary, which writes its folder and the run's home."""
         home = self.state / handle
         home.mkdir(parents=True)
         processes.write_hidden(home, given or {})
         info = {"pid": None, "started": None, "folder": str(folder), **new_launch(self.launch_wait, self.launch_grace, self.clock),
                 "run_token": str(home), "token_env": "RUN_DIR"}
         write_json(home / "run.json", info)
+        script, environment = argv_command_for(self.launch_wait, env), {**env, "RUN_DIR": str(home)}
+        if isolate:        # what the outer shell would take out of the environment is not there: the boundary sets it
+            argv, environment = isolation.launch(self.loaded, ["/usr/bin/nice", "-n", "0", "--", *argv], environment, [folder, home], daemon={})
+            script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:
-            process = subprocess.Popen(["sh", "-c", argv_command_for(self.launch_wait, env), "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,
-                                       stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env={**env, "RUN_DIR": str(home)})
+            process = subprocess.Popen(["sh", "-c", script, "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,
+                                       stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=environment)
         processes.record_started(home, info, process, "run.json")
         self.children[handle] = process
         return handle
 
-    def start(self, handle, folder, command):
+    def start(self, handle, folder, command, isolate=False):
         home = self.state / handle
         home.mkdir(parents=True)                # FileExistsError: the handle is used
         info = {"pid": None, "started": None, "folder": str(folder), "command": command,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "run.json", info)
+        own = {**processes.task_tmpdir(folder), "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]}
+        script, words, environment = command_for(self.launch_wait), [command], {**os.environ, **own}
+        if isolate:
+            words, environment = isolation.launch(self.loaded, ["sh", "-c", command], own, [folder, home])
+            script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:
-            process = subprocess.Popen(["sh", "-c", command_for(self.launch_wait), "sh", command], cwd=folder, stdin=subprocess.DEVNULL,
-                                       stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-                                       env={**os.environ, **processes.task_tmpdir(folder), "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]})
+            process = subprocess.Popen(["sh", "-c", script, "sh", *words], cwd=folder, stdin=subprocess.DEVNULL,
+                                       stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=environment)
         processes.record_started(home, info, process, "run.json")
         self.children[handle] = process
         return handle

@@ -22,7 +22,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import agents, api_json, events, inbox, processes
+from . import agents, api_json, events, inbox, isolation, processes
 from .journal import Journal, state_root
 
 QUEUED, SENDING, REPLIED, FAILED = "queued", "sending", "replied", "failed"
@@ -126,12 +126,17 @@ def flushing(box):
         yield
 
 
-def run_command(engine, model, session, folder, text):
-    """`(reply, error)` of one message sent through the chosen adapter's `chat_send`."""
+def run_command(engine, model, session, folder, text, isolate=False):
+    """`(reply, error)` of one message sent through the chosen adapter's `chat_send`; with `isolate` it runs inside the
+    boundary, which writes the folder only."""
     argv = agents.chat_argv(engine.loaded, model, session, text)
     cwd = folder if folder and Path(folder).is_dir() else None
-    env = {**os.environ, **(processes.task_tmpdir(cwd) if cwd else {}), **agents.agent_env(engine.loaded, model)}
+    own = {**(processes.task_tmpdir(cwd) if cwd else {}), **agents.agent_env(engine.loaded, model)}
     try:
+        if isolate:
+            argv, env = isolation.launch(engine.loaded, argv, own, [cwd] if cwd else [])
+        else:
+            env = {**os.environ, **own}
         done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd=cwd)
     except OSError as error:
         return None, f"{argv[0]}: {error}"
@@ -169,7 +174,12 @@ def flush(engine, ref):
             except inbox.AnswerError as error:
                 record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": str(error)})
             else:
-                answer, error = run_command(engine, model, session, folder, message["text"])
+                isolate = isolation.required(engine.loaded, engine.repository)
+                reason = isolation.check(engine.loaded, folder if folder and Path(folder).is_dir() else None) if isolate else None
+                if reason:
+                    answer, error = None, f"isolation required for {engine.repository}: {reason}"
+                else:
+                    answer, error = run_command(engine, model, session, folder, message["text"], **({"isolate": True} if isolate else {}))
                 record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
                        {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))
