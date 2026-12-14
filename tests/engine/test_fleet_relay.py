@@ -12,7 +12,7 @@ import pytest
 from tests.engine.test_daemon import Machine, REPOSITORY as HUB_REPOSITORY
 from tests.engine.test_fleet_runner import REPOSITORY as RUNNER_REPOSITORY, World, lease
 from vataga.engine import api, application, inbox, repin
-from vataga.engine.fleet import channel, relay, store
+from vataga.engine.fleet import channel, relay, replica, store
 from vataga.engine.journal import Journal
 
 HUB = '[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n'
@@ -264,3 +264,147 @@ def test_a_single_machine_still_falls_back_on_those(monkeypatch, code):
     with pytest.raises(OSError) as found:
         asked(monkeypatch, 0, code)
     assert not isinstance(found.value, api.LocalRefused)
+
+
+# R3: answers to a question another machine holds.
+
+ASK = {"asked": "owner yes on merge", "options": {}, "head": "h1", "source": "engine"}
+REMOTE = f"{RUNNER_REPOSITORY}#1@0~beta"
+
+
+def runner_question(world, ask=ASK):
+    """The runner daemon with an open question on its task 1, and the hub's replica of that journal."""
+    daemon, _ = runner_task(world)
+    journal = Journal(RUNNER_REPOSITORY, "1", daemon.engine(RUNNER_REPOSITORY).state)
+    journal.append(ask)
+    copy = Journal(RUNNER_REPOSITORY, "1", replica.root_of(world.hub.state, "beta"))
+    copy.path.parent.mkdir(parents=True, exist_ok=True)
+    copy.path.write_bytes(journal.path.read_bytes())
+    return daemon, journal, copy
+
+
+def answered(journal):
+    return [entry for entry in journal.read() if entry.get("source") == "owner"]
+
+
+def answer_post(world, body):
+    return api.ROUTES[("POST", "/api/answer")](world.server, {}, {}, json.dumps(body).encode())
+
+
+def deliver(world, daemon):
+    """A poll pair of the runner: the hub's pending commands run and their results are recorded."""
+    commands = store.pending(world.hub.state, "beta")
+    daemon.fleet.apply(daemon, {"commands": [vars(one) for one in commands]})
+    channel.record(world.hub.state, world.server.loaded, store.machines(world.hub.state)["beta"], daemon.fleet.results)
+
+
+def test_an_offline_answer_is_queued_and_recorded_once_after_a_hub_restart(world):
+    daemon, journal, copy = runner_question(world)
+    before = copy.path.read_bytes()
+    status, first = answer_post(world, {"qid": REMOTE, "option": "yes"})
+    assert status == 202 and first["queued"] is True
+    status, second = answer_post(world, {"qid": REMOTE, "option": "yes"})       # a second delivery
+    command, other = store.pending(world.hub.state, "beta")
+    assert (command.id, other.id) == (first["command"], second["command"])
+    assert (command.kind, command.args) == ("answer", {"qid": f"{RUNNER_REPOSITORY}#1@0", "option": "yes", "text": None})
+    world.server.daemon = world.hub.daemon()                                     # the hub restarts
+    channel.SEEN.clear()
+    deliver(world, daemon)
+    assert [entry["result"] for entry in answered(journal)] == ["yes"]
+    assert command_status(world, first["command"]) == (200, {"state": "done", "status": 200, "body": {"ok": True}})
+    assert command_status(world, second["command"]) == (200, {"state": "done", "status": 409, "body": {"error": "already answered"}})
+    assert copy.path.read_bytes() == before                                      # the hub never appends to a replica
+    assert not Journal(RUNNER_REPOSITORY, "1", world.hub.state).path.exists()
+
+
+def online_post(world, daemon, body):
+    heard(world)
+    thread = serve(world, daemon)
+    try:
+        return answer_post(world, body)
+    finally:
+        thread.join()
+
+
+def test_an_online_answer_is_the_runners_result(world):
+    daemon, journal, _ = runner_question(world)
+    assert online_post(world, daemon, {"qid": REMOTE, "option": "yes"}) == (200, {"ok": True})
+    assert online_post(world, daemon, {"qid": REMOTE, "option": "yes"}) == (409, {"error": "already answered"})
+    assert len(answered(journal)) == 1
+
+
+def test_a_bad_option_of_a_remote_question_names_the_options(world):
+    daemon, journal, _ = runner_question(world)
+    status, body = online_post(world, daemon, {"qid": REMOTE, "option": "bogus"})
+    assert status == 409 and "bogus" in body["error"] and "yes" in body["options"]
+    assert answered(journal) == []
+
+
+def test_a_local_qid_leased_to_a_machine_goes_to_it(world):
+    status, body = answer_post(world, {"qid": f"{REF}@0", "option": "yes", "text": "go"})
+    command, = store.pending(world.hub.state, "beta")
+    assert (status, body) == (202, {"queued": True, "command": command.id})
+    assert command.args == {"qid": f"{REF}@0", "option": "yes", "text": "go"}
+    assert not Journal(HUB_REPOSITORY, "1", world.hub.state).path.exists()
+
+
+def test_a_choice_is_sent_as_a_choice(world):
+    assert answer_post(world, {"qid": REMOTE, "choice": {"text": "my words"}})[0] == 202
+    command, = store.pending(world.hub.state, "beta")
+    assert command.args == {"qid": f"{RUNNER_REPOSITORY}#1@0", "choice": None, "text": "my words"}
+
+
+def test_an_answer_for_a_machine_the_hub_does_not_know_is_not_queued(world):
+    qid = f"{RUNNER_REPOSITORY}#1@0~gamma"
+    assert answer_post(world, {"qid": qid, "option": "yes"}) == (409, {"error": "gamma offline"})
+    assert store.pending(world.hub.state, "gamma") == []
+
+
+@pytest.mark.parametrize("key, args", [("a:one", {"choice": "one", "text": None}), ("c:0", {"custom": "c:0"}),
+                                       ("e:yes", {"option": "yes", "text": None}), ("yes", {"option": "yes", "text": None})])
+def test_a_bot_tap_on_a_remote_question_is_queued_the_same_way(world, key, args):
+    assert world.server.daemon.answer_tap(REMOTE, key, 42) == "queued"
+    command, = store.pending(world.hub.state, "beta")
+    assert (command.kind, command.args) == ("answer", {"qid": f"{RUNNER_REPOSITORY}#1@0", **args})
+
+
+def test_a_bot_tap_gets_the_runners_ok_and_refusal(world):
+    daemon, journal, _ = runner_question(world)
+    heard(world)
+    for key, expected in (("e:bogus", "is not an option"), ("e:yes", "ok"), ("e:yes", "already answered")):
+        thread = serve(world, daemon)
+        assert expected in world.server.daemon.answer_tap(REMOTE, key, 42)
+        thread.join()
+    assert len(answered(journal)) == 1
+
+
+@pytest.mark.parametrize("act", [lambda ctx: application.answer_option(ctx, REMOTE, "yes", None),
+                                 lambda ctx: application.answer_choice(ctx, REMOTE, None, "text")])
+def test_the_application_layer_relays_an_answer(world, act):
+    found = act(world.server)
+    command, = store.pending(world.hub.state, "beta")
+    assert command.kind == "answer" and found == {"queued": True, "command": command.id}
+
+
+def test_a_busy_task_keeps_the_answer_for_the_next_tick(world):
+    daemon, journal, _ = runner_question(world)
+    answer_post(world, {"qid": REMOTE, "option": "yes"})
+    with inbox.step_lock(journal, 1):
+        world.monkeypatch.setattr(daemon.engine(RUNNER_REPOSITORY).loaded, "value", _answer_wait(daemon.engine(RUNNER_REPOSITORY).loaded))
+        deliver(world, daemon)
+        assert daemon.fleet.results == [] and len(store.pending(world.hub.state, "beta")) == 1
+    daemon.fleet.tick(daemon)
+    assert len(answered(journal)) == 1 and daemon.fleet.results[-1]["detail"]["status"] == 200
+
+
+def _answer_wait(loaded):
+    original = loaded.value
+    return lambda path, *rest: 0 if path == "inbox.answer_wait" else original(path, *rest)
+
+
+@pytest.mark.parametrize("qid, status", [("other/repo#1@0", 404), ("nonsense", 400), (None, 400)])
+def test_runner_refuses_an_answer_it_cannot_place(world, qid, status):
+    daemon = world.runner.daemon()
+    daemon.fleet.apply(daemon, {"commands": [{"id": "c1", "kind": "answer", "args": {"qid": qid, "option": "yes"}}]})
+    result, = daemon.fleet.results
+    assert result["outcome"] == "ok" and result["detail"]["status"] == status

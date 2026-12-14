@@ -747,6 +747,16 @@ def record_custom(engine, qid, key):
     under_question(engine, qid, write)
 
 
+def apply_answer(engine, qid, args):
+    """The answer `args` to `qid`: `{custom}` a `Custom` button, `{choice, text}` a role's question, else `{option, text}`."""
+    if "custom" in args:
+        record_custom(engine, qid, args["custom"])
+    elif "choice" in args:
+        record_choice(engine, qid, args["choice"], args.get("text"))
+    else:
+        answer_qid(engine, qid, args["option"], args.get("text"))
+
+
 def stop_task(engine, ref):
     """The owner's Stop of a running task (C5), under the step lock: one `stopping` entry listing every unfinished process handle,
     durable before anything is signalled (the daemon then signals and finishes it); with no process the terminal stop at once.
