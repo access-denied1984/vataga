@@ -38,7 +38,7 @@ class HermesAgent(processes.ProcessAgent):
 def connect(loaded, state=None):
     profiles = loaded.table("agents.hermes.profiles")
     return HermesAgent(profile_of=lambda provider: profiles.get(provider, provider),
-                       command=loaded.value("agents.hermes.command"), state=state,
+                       command=loaded.value("agents.hermes.command"), state=state, loaded=loaded,
                        writes_code=lambda role: bool(loaded.value(f"roles.{role}.writes_code", False)),
                        launch_wait=loaded.value("daemon.launch_wait", processes.LAUNCH_WAIT),
                        launch_grace=loaded.value("daemon.launch_grace", processes.LAUNCH_GRACE))

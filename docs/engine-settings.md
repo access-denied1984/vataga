@@ -197,8 +197,16 @@ holds one on this machine, and an edit of a role instruction. Nothing is written
 
 `vataga/engine/isolation.py` builds the command of a role that runs isolated: inside it only the existing paths of
 `isolation.expose` (read-only) and the writable paths of the launch (with a private `/tmp`) exist, the paths of
-`isolation.hide` are masked, and the environment holds only what is kept. Nothing launches roles through it yet. The
-network is not restricted.
+`isolation.hide` are masked, and the environment holds only what is kept. The network is not restricted.
+
+In a repository that `isolation.require` names, roles, the `check` and `setup` commands, `command` nodes and chat start
+inside it; while it may not be used, the step waits `isolation required for <repository>: <reason>` and a chat message
+fails with that text. A role or `command` node also waits when what it would be given (a live-check value, a variable of
+`env`, a `{env:}` or `{file:}` word) holds a protected credential value. Process adapters and tool checks run outside: they are the engine's own channels. The `started` entry of a run
+records `isolation`: the adapter, or `none`.
+
+Known limit: a run inside cannot use git in its worktree, whose git directory lies in the main checkout, outside the
+boundary. Do not enable an adapter for a repository that must be isolated yet.
 
 | Key | Meaning | Whose |
 |---|---|---|

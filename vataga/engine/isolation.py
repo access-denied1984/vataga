@@ -190,6 +190,13 @@ def wrap(loaded, argv: list[str], env: dict[str, str], writable: list[str]) -> t
     return ADAPTERS[adapter](loaded, argv, env, writable), env
 
 
+def launch(loaded, argv, own, writable, daemon=None):
+    """`(argv, env)` of a launch inside the boundary: `own` are the launch's variables; of the daemon's (`daemon`, this
+    process's by default) only the ones `isolation.env` names get in."""
+    env = kept_env(loaded, os.environ if daemon is None else daemon, own)
+    return wrap(loaded, argv, env, [str(path) for path in writable])
+
+
 def _timeout(loaded):
     return loaded.value("isolation.timeout")
 
@@ -244,6 +251,15 @@ def credential_values(loaded) -> list[str]:
     for protocol, host in _code_hosts(loaded):
         found.append(_password(_outside(loaded, ["git", "credential", "fill"], _fill(protocol, host)) or ""))
     return sorted({value.strip() for value in found if value and len(value.strip()) >= SHORTEST})
+
+
+def holding(loaded, values: dict[str, str]) -> str | None:
+    """The first name of `values` whose value holds a protected credential value, else None: for what a single launch is
+    given, which `check` does not see."""
+    if not values:
+        return None
+    credentials = credential_values(loaded)
+    return next((name for name, content in values.items() if any(value in content for value in credentials)), None)
 
 
 def _holds(path, needles) -> bool:
