@@ -28,7 +28,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
-from .fleet import store
+from .fleet import roots as fleet_roots, store
 from .journal import Journal
 
 LOCAL, PUBLIC, HUB = "local", "public", "hub"
@@ -391,10 +391,11 @@ def day_of(text, tz):
 
 def weekly(loaded, state, facts, week=None, since=None, until=None, epics=None, tasks=None):
     """`(status, ReportJson)` of `[since, until)` (`YYYY-MM-DD`, local days; `until` exclusive) or of ISO week `week` (default: this one)
-    from the journals under `state`; the PR of a merge that did not journal its URL, and a title, are the ones in `facts`
+    from the journals under `state`, this machine's and every replica, each a stream of its own (`ref`, a replica's `ref~machine`); the PR of a merge that did not journal its URL, and a title, are the ones in `facts`
     (`{reference: store.Entry}`), never asked of the code host. `epics` and `tasks`: the store's snapshots and listed tasks."""
     tz = datetime.now().astimezone().tzinfo
-    by_ref = {f"{repository}#{name}": Journal(repository, name, state).read() for repository, name in Journal.all(state)}
+    by_ref = {f"{one.reference}~{one.machine}" if one.machine else one.reference: fleet_roots.journal_of(one).read()
+              for one in fleet_roots.physical(state)}
 
     def entry_of(reference):
         return facts.get(reference)

@@ -211,7 +211,8 @@ def test_old_keys_kept(tmp_path):
                           {"at": at(3), "step": "x", "result": "yes", "source": "owner"}, {"at": at(3), "asked": "worker: gave up", "options": {}}]}
     found = get(world(tmp_path, journals), week="2026-W49")
     assert found["week"] == "2026-W49"
-    assert found["merged"] == [{"ref": "a/b#1", "pr": "u", "at": at(2)}] and found["ended"] == [{"ref": "a/b#1", "reason": "done", "at": at(3)}]
+    assert found["merged"] == [{"ref": "a/b#1", "machine": "", "pr": "u", "at": at(2)}]
+    assert found["ended"] == [{"ref": "a/b#1", "machine": "", "reason": "done", "at": at(3)}]
     assert found["rounds"] == {"worker": 1} and found["owner_answers"] == 1 and found["gave_up"] == ["a/b#1"]
 
 
@@ -240,7 +241,7 @@ def test_took_minutes_and_median(tmp_path):
     server = world(tmp_path, {"a/b#1": task(52), "a/b#2": task(100), "a/b#3": task(190)})
     done = get(server, week="2026-W49")["done"]
     assert sorted(m["took_minutes"] for m in done["merged"]) == [52, 100, 190]
-    assert done["median_minutes"] == 100 and done["longest"] == {"ref": "a/b#3", "minutes": 190}
+    assert done["median_minutes"] == 100 and done["longest"] == {"ref": "a/b#3", "machine": "", "minutes": 190}
     server = world(tmp_path / "even", {"a/b#1": task(10), "a/b#2": task(20), "a/b#3": task(30), "a/b#4": task(40)})
     assert get(server, week="2026-W49")["done"]["median_minutes"] == 20
 
@@ -489,3 +490,80 @@ def test_api_report_on_an_empty_default_state(tmp_path, monkeypatch):
 def test_latest_readings_of_the_default_state(tmp_path, monkeypatch):
     default_state(tmp_path, monkeypatch, readings=[reading(2, 9, 12.0), reading(2, 11, 15.0)])
     assert providers.latest_readings(None, settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR))["claude"]["week"] == 15.0
+
+
+# ---- every machine's journal is its own stream
+
+def replica(tmp_path, machine, reference, entries):
+    repository, _, name = reference.partition("#")
+    lines(tmp_path / "fleet" / "replica" / machine / "journal" / repository / f"{name}.jsonl", entries)
+
+
+def fleet_server(tmp_path, journals):
+    """`journals`: {machine ("": this one): {reference: entries}}; a host, tracker or git that is asked fails the test."""
+    server = world(tmp_path, journals.get("", {}))
+    for machine, found in journals.items():
+        for reference, entries in found.items():
+            if machine:
+                replica(tmp_path, machine, reference, entries)
+
+    def asked(*args):
+        raise AssertionError("the report asked the host")
+    engine = SimpleNamespace(repository="a/b", state=tmp_path, tracker=SimpleNamespace(task=asked), git=SimpleNamespace(branch=asked),
+                             host=SimpleNamespace(pr_for_branch=asked))
+    server.daemon.engines = lambda: {"a/b": engine}
+    return server
+
+
+def one_round(pr, minutes, output=100):
+    """A delivered round; every machine writes the same handles and question."""
+    return [take(2, 9),
+            {"at": at(2, 9), "started": "worker", "handle": "h1", "model": "claude:sonnet"},
+            {**run_of(2, 9, output), "handle": "h1"},
+            {"at": at(2, 9), "asked": "owner yes on merge", "options": {}},
+            {"at": at(2, 9, minutes), "step": "owner yes on merge", "result": "yes", "source": "owner"},
+            {"at": at(2, 9, minutes), "step": "reviewer", "result": "go"},
+            merge(2, 10, pr), {"at": at(2, 10), "ended": "done"}]
+
+
+def test_each_machine_is_counted_once(tmp_path):
+    server = fleet_server(tmp_path, {"alpha": {"a/b#1": one_round("pa", 10, 100)}, "beta": {"a/b#1": one_round("pb", 30, 300)}})
+    found = get(server, week="2026-W49")
+    rows = [("a/b#1", "alpha"), ("a/b#1", "beta")]
+
+    def of(items):
+        return [(item["ref"], item["machine"]) for item in items]
+    assert of(found["merged"]) == of(found["ended"]) == of(found["done"]["merged"]) == of(found["limits"]["by_task"]) == rows
+    assert [row["title"] for row in found["limits"]["by_task"]] == ["1", "1"]
+    assert [row["tokens"]["output"] for row in found["limits"]["by_task"]] == [100, 300]
+    assert found["rounds"] == {"worker": 2} and found["owner_answers"] == 2
+    assert found["stuck"]["asked"] == 2 and found["stuck"]["waited_minutes"] == 40
+    assert found["stuck"]["first_review"] == {"accepted": 2, "reviewed": 2}
+    assert found["done"]["longest"] == {"ref": "a/b#1", "machine": "alpha", "minutes": 60}
+
+
+def test_local_and_replica_of_one_ref(tmp_path):
+    server = fleet_server(tmp_path, {"": {"a/b#1": [merge(2, ref_pr="here")], "a/b#10": [merge(2, ref_pr="ten")]},
+                                     "alpha": {"a/b#1": [merge(3, ref_pr="there")]}})
+    found = get(server, week="2026-W49")
+    assert [(m["ref"], m["machine"], m["pr"]) for m in found["merged"]] == [("a/b#1", "", "here"), ("a/b#1", "alpha", "there"), ("a/b#10", "", "ten")]
+
+
+def test_an_answer_never_closes_another_machines_question(tmp_path):
+    asked = {"at": at(2, 10), "asked": "owner yes on merge", "options": {}}
+    answer = {"at": at(2, 11), "step": "owner yes on merge", "result": "yes", "source": "owner"}
+    server = fleet_server(tmp_path, {"alpha": {"a/b#1": [asked]}, "beta": {"a/b#1": [answer]}})
+    stuck = get(server, week="2026-W49")["stuck"]
+    assert stuck["asked"] == 0 and stuck["waited_minutes"] is None
+
+
+def test_a_ref_is_listed_once_in_the_stuck_lists(tmp_path):
+    entries = [{"at": at(2, 10), "asked": "reviewer: round limit", "options": {}}, {"at": at(2, 10), "asked": "worker: gave up", "options": {}}]
+    found = get(fleet_server(tmp_path, {"alpha": {"a/b#1": entries}, "beta": {"a/b#1": entries}}), week="2026-W49")
+    assert found["gave_up"] == found["stuck"]["gave_up"] == found["stuck"]["round_limit"] == ["a/b#1"]
+
+
+def test_epic_of_a_replica_delivery(tmp_path):
+    server = fleet_server(tmp_path, {"alpha": {"a/b#1": [merge(2)]}})
+    server.daemon.epics_stored = lambda: {"a/b#epic-10": epic()}
+    assert [row["ref"] for row in get(server, week="2026-W49")["done"]["epics"]] == ["a/b#epic-10"]
