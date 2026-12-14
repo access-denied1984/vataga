@@ -32,3 +32,10 @@ Only the machine's own keys are written this way: a fleet key is refused with 40
 ## Chat with a session on another machine
 
 `POST /api/chat` takes an optional `machine`; without it the message goes to the machine of the journal the task is read from. A session is opened only where it was recorded, so another machine's message is relayed there: its outbox and reply stay on that machine, and the hub never writes to the replica. An offline machine answers `409 "<machine> offline"` and nothing is queued for it. A machine counts as online for a while after its last poll: a message sent to one that just died waits and is delivered when it returns. A message delivered again after the machine restarted is not sent as a second one. A reply that takes longer than `hub.relay_wait` gives `202 {"command": id, "state": "sent"}`, and `GET /api/commands/{id}` returns the message once the machine has it. `GET /api/chat` takes the same `machine`. `GET /api/task` lists the sessions of every machine's journal; the `open` command of another machine's session is to be run on that machine.
+
+## One writer per repository
+
+One machine admits every protected outside write of a repository, on its own write ledger. The hub resolves it at first use and keeps it in `<state>/fleet/writers.json`: `repositories.<r>.writer` when set, else the repository's only allowed machine, else the hub. A later change of the setting does not move it. Each poll answer carries the resolved table as `writers`, and a runner keeps it in `runner.json`.
+
+A runner asks the hub before each write (`POST /api/hub/write`) and reports how it ended (`POST /api/hub/write-outcome`), each waiting `hub.request_timeout`. The hub admits only an operation of the lease the runner holds now (else `refused`, `superseded`). When the hub cannot be reached or its answer cannot be read, the write is held and nothing is sent. When another machine than the hub is the writer, the write is held: the hub does not ask it yet.
+

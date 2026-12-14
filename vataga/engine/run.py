@@ -2711,6 +2711,24 @@ def render(outcome):
     return f"end: {decision.reason}"
 
 
+def writer_for(loaded, repository, state):
+    """Who admits the writes of this machine's engine of `repository` (T1): a runner asks its hub, at the generations of its own
+    leases; Solo, and a hub that is the writer, use the local ledger."""
+    from . import fleet
+    from .fleet import remote_writer, writers
+    kind = fleet.kind(loaded)
+    if kind == "runner":
+        link = remote_writer.Link(loaded, state)
+        context.set_generation_source(link.generation)
+        return remote_writer.HubWriter(link)
+    if kind == "hub":
+        name = settings.machine_name(loaded)
+        writer = writers.writer_of(state if state is not None else state_root(), loaded, repository, name)
+        if writer != name:
+            return writers.Away(writer)
+    return gate.LocalWriter(state)
+
+
 def connect(loaded, repository):
     """The engine of `repository` on its real adapters, all built from the settings."""
     from . import trackers
@@ -2719,5 +2737,5 @@ def connect(loaded, repository):
     settings.require_handed_over(loaded, repository)
     tracker, host = trackers.connect(loaded, repository)
     engine = Engine(loaded, repository, tracker, host, git.connect(loaded, repository, host), agents.connect(loaded))
-    gate.protect(engine, gate.LocalWriter(engine.state))       # every outside write; the forbidden-words guard is outside it
+    gate.protect(engine, writer_for(loaded, repository, engine.state))     # every outside write; the forbidden-words guard is outside it
     return guard.protect(engine) if loaded.value(f"repositories.{repository}.public", False) else engine
