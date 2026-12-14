@@ -4,7 +4,6 @@ The hub resolves it once, on first use, and keeps it in `<state>/fleet/writers.j
 `repositories.<r>.writer` when set, else the repository's only allowed machine, else the hub. A later change of the
 setting does not move it. A file that cannot be read raises: it is never resolved anew over what is there.
 """
-from ..writes import ledger
 from . import placement, store
 
 NAME = "writers.json"
@@ -26,16 +25,3 @@ def table(state) -> dict[str, str]:
     """The writers resolved so far."""
     with store.locked(state) as root:
         return store.read(root, NAME, {})
-
-
-class Away:
-    """What the hub's own engine writes through when another machine is the writer: nothing is admitted."""
-
-    def __init__(self, machine):
-        self.machine = machine
-
-    def admit(self, op, reference):
-        return ledger.Held(f"the writer is {self.machine}, which the hub cannot ask yet", ())
-
-    def settle(self, repository, id, outcome, result):
-        pass        # nothing was granted

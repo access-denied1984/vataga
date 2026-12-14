@@ -329,6 +329,15 @@ def record_result(state, result: Result, keep: int) -> Result:
     return result
 
 
+def withdraw(state, id) -> None:
+    """Drop a command nobody waits for any more: a machine that has not taken it never does."""
+    with locked(state) as root:
+        rows = read(root, "commands.json", [])
+        left = [row for row in rows if row["id"] != id]
+        if len(left) != len(rows):
+            write(root, "commands.json", left)
+
+
 def command_state(state, id) -> tuple[bool, Result | None]:
     """Whether the command `id` waits, and its result once there is one, read in one step."""
     with locked(state) as root:

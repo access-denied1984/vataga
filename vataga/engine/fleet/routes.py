@@ -17,7 +17,7 @@ from ... import shipped
 from .. import api, machine_file, settings, settings_view
 from ..writes import context, scopes
 from ..writes import ledger as write_ledger
-from . import channel, claims, clock, ledger, placement, relay, store, writers
+from . import channel, claims, clock, hub, ledger, placement, relay, remote_writer, store, writers
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -151,7 +151,7 @@ def holds(server, machine, op, reference):
 
 def write(server, query, headers, body):
     """`POST /api/hub/write {op, reference}` (C12): whether a runner may make the write. The hub's ledger admits it when the hub
-    is the repository's writer; another writer is not asked yet: `pending`."""
+    is the repository's writer; another writer is asked by a command, `pending` when it does not answer in time."""
     given = asked(body) or {}
     op, reference = op_of(given.get("op")), given.get("reference")
     if op is None or not (reference is None or isinstance(reference, str)):
@@ -163,16 +163,14 @@ def write(server, query, headers, body):
     with claims.admission(server.state):        # the lease is the same at the grant as at its check
         if not holds(server, headers[":machine"], op, reference):
             return 200, {"result": "refused", "reason": "superseded"}
-        if writers.writer_of(server.state, loaded, op.repository, hub_name) != hub_name:
+        writer = writers.writer_of(server.state, loaded, op.repository, hub_name)
+        if writer == hub_name:
+            answer = write_ledger.admit(server.state, op, reference)
+    if writer != hub_name:      # outside the admission: the writer's poll, which brings the answer, takes it
+        answer = hub.RelayWriter(server.state, writer, server.loaded).admit(op, reference)
+        if isinstance(answer, hub.Unanswered):
             return 200, {"result": "pending"}
-        answer = write_ledger.admit(server.state, op, reference)
-    if isinstance(answer, write_ledger.Granted):
-        return 200, {"result": "granted"}
-    if isinstance(answer, write_ledger.Done):
-        return 200, {"result": "done", "value": answer.result}
-    if isinstance(answer, write_ledger.Held):
-        return 200, {"result": "held", "reason": answer.reason, "blocking": list(answer.blocking)}
-    return 200, {"result": "refused", "reason": answer.reason}
+    return 200, remote_writer.wire(answer)
 
 
 def write_outcome(server, query, headers, body):
@@ -182,7 +180,11 @@ def write_outcome(server, query, headers, body):
     repository, id, outcome = (given.get(key) for key in ("repository", "id", "outcome"))
     if not (isinstance(repository, str) and isinstance(id, str) and outcome in ("done", "failed")):
         return 400, {"error": "expected {repository, id, outcome, result}"}
-    write_ledger.settle(server.state, repository, id, outcome, given.get("result"))
+    writer = writers.table(server.state).get(repository)
+    if writer in (None, settings.machine_name(server.loaded)):
+        write_ledger.settle(server.state, repository, id, outcome, given.get("result"))
+    else:
+        hub.RelayWriter(server.state, writer, server.loaded).settle(repository, id, outcome, given.get("result"))
     return 200, {"ok": True}
 
 
