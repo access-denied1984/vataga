@@ -889,6 +889,19 @@ def boundary_wait(ctx, folder):
     return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
 
 
+def values_wait(ctx, env, words=None):
+    """The wait of a step whose run inside the boundary would be given a protected credential value, else None. `env`: the
+    variables of this launch (a protected name does not get in); `words`: `{name: value}` put into its command."""
+    if not isolated(ctx):
+        return None
+    try:
+        name = isolation.holding(ctx.loaded, {**isolation.kept_env(ctx.loaded, {}, env), **(words or {})})
+        reason = f"credential value in variable {name}" if name else None
+    except (isolation.IsolationUnavailable, settings.SettingsError) as error:
+        reason = str(error)
+    return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
+
+
 def host_checks(ctx, step):
     """`checks_from`: the code host's result (`codehost`); the repository's `check` command run in the task's worktree
     (`command`); both: the host first, a failed or pending host result ends the step, else the command decides."""
@@ -1629,6 +1642,8 @@ def role_run(ctx, step):
         return Pending(str(error))
     except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
         return Done("failed", {"reason": str(error)})
+    if stop := values_wait(ctx, env):
+        return stop
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(step)      # what its result counts for,
              if fact != "head" and not PER[fact].at_end and PER[fact].applies(ctx.facts)}             # however long it runs
     root = ctx.engine.state if ctx.engine.state is not None else state_root()

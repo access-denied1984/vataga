@@ -253,6 +253,15 @@ def credential_values(loaded) -> list[str]:
     return sorted({value.strip() for value in found if value and len(value.strip()) >= SHORTEST})
 
 
+def holding(loaded, values: dict[str, str]) -> str | None:
+    """The first name of `values` whose value holds a protected credential value, else None: for what a single launch is
+    given, which `check` does not see."""
+    if not values:
+        return None
+    credentials = credential_values(loaded)
+    return next((name for name, content in values.items() if any(value in content for value in credentials)), None)
+
+
 def _holds(path, needles) -> bool:
     """Whether the bytes of the file hold one of `needles`; read in chunks that overlap by the longest of them."""
     keep, tail = max(map(len, needles)) - 1, b""

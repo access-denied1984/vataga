@@ -3,16 +3,18 @@ import copy
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from tests.engine import test_run
+from tests.engine import test_command_node, test_run
 from tests.engine.test_isolation import available
 from tests.engine.test_isolation_check import load, program, world   # noqa: F401  (fixture)
 from vataga.engine import agents, chat, isolation, processes, run
+from vataga.engine.adapters import claude_agent, codex_agent, hermes_agent
 from vataga.engine.adapters import command_check
 
 SECRET = "synthetic-hidden-value-0004"
@@ -85,7 +87,7 @@ def test_a_role_outside_the_boundary_sees_them(secrets_of):
 @needs_boundary
 def test_the_capture_runs_inside_and_gives_the_values(secrets_of):
     home, seen = run_agent(secrets_of, ADAPTER, True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own"})
-    assert seen["given"] == "[redacted]" or seen["given"] == "synthetic-live-value"
+    assert seen["given"] == "synthetic-live-value"
     assert seen["hidden"] is None and seen["outside"] is None and seen["token"] is None
     assert seen["own"] is None      # a live-check value under a protected name does not get in
     assert (home / "out.jsonl").read_text() == "given is [redacted]\n"      # the capture redacts it
@@ -157,14 +159,14 @@ def test_an_isolated_chat(secrets_of, monkeypatch):
 
 @pytest.fixture
 def launched(monkeypatch, tmp_path):
-    """Every command `Popen` and `run` get, instead of starting it."""
+    """Every command and environment `Popen` and `run` get, instead of starting it."""
     seen = []
 
     class Done:
         returncode, stdout, stderr, pid = 0, "", "", 1
 
-        def __init__(self, argv, **keys):
-            seen.append(argv)
+        def __init__(self, argv, env=None, **keys):
+            seen.append((argv, env))
 
     monkeypatch.setattr(subprocess, "Popen", Done)
     monkeypatch.setattr(subprocess, "run", Done)
@@ -172,24 +174,50 @@ def launched(monkeypatch, tmp_path):
     return seen
 
 
+def waits(directory):
+    """The first lines of every wrapper, as they were before the boundary (launch wait 30)."""
+    return (f't=$(($(date +%s)+30)); until [ -e "${directory}/go" ]; do '
+            '[ "$(date +%s)" -lt "$t" ] || exit 125; sleep 0.05; done; ')
+
+
+def exits(directory, command):
+    return (waits(directory) + f'rc=0; {command} || rc=$?; printf %s "$rc" > "${directory}/exit.tmp" && '
+            f'mv "${directory}/exit.tmp" "${directory}/exit"')
+
+
 def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
+    for name in ("PYTHONPATH", "AGENT_DIR", "RUN_DIR", "VATAGA_RUN", "TMPDIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
     agent = processes.ProcessAgent("agent {prompt}", lambda lines: None, state=tmp_path / "agents")
     agent.start("worker", "p:m", str(tmp_path), "go", handle="plain")
     agent.start("worker", "p:m", str(tmp_path), "go", handle="captured", env={"LIVE_VALUE": "synthetic-live-value"})
     runner = command_check.CommandCheck(state=tmp_path / "checks")
     runner.start("check", str(tmp_path), "true")
-    runner.start_argv("argv", str(tmp_path), ["prog", "a"], {})
+    runner.start_argv("argv", str(tmp_path), ["prog", "a"], {"OWN": "x"})
     monkeypatch.setattr(chat.agents, "chat_argv", lambda *args: ["chat", "a"])
-    monkeypatch.setattr(chat.agents, "agent_env", lambda *args: {})
+    monkeypatch.setattr(chat.agents, "agent_env", lambda *args: {"CHAT": "y"})
     chat.run_command(SimpleNamespace(loaded=None), "p:m", "s", None, "hi")
-    import sys
-    assert launched == [
-        ["sh", "-c", processes.command_for(30), "sh", "agent", "go"],
-        ["sh", "-c", processes.capture_command_for(30), "sh", sys.executable, "-m", "vataga.engine.capture",
-         "--dir", str(tmp_path / "agents" / "captured"), "--values-fd", launched[1][10], "--", "agent", "go"],
-        ["sh", "-c", command_check.command_for(30), "sh", "true"],
-        ["sh", "-c", command_check.argv_command_for(30, {}), "sh", "prog", "a"],
+
+    def token(path):
+        return json.loads(path.read_text())["run_token"]
+
+    tmp = str(tmp_path / ".vataga" / "tmp")
+    plain, captured, checked = tmp_path / "agents" / "plain", tmp_path / "agents" / "captured", tmp_path / "checks" / "check"
+    root = str(Path(processes.__file__).resolve().parents[2])
+    assert [argv for argv, _ in launched] == [
+        ["sh", "-c", exits("AGENT_DIR", '"$@"'), "sh", "agent", "go"],
+        ["sh", "-c", waits("AGENT_DIR") + 'exec "$@"', "sh", sys.executable, "-m", "vataga.engine.capture",
+         "--dir", str(captured), "--values-fd", launched[1][0][10], "--", "agent", "go"],
+        ["sh", "-c", exits("RUN_DIR", 'sh -c "$1"'), "sh", "true"],
+        ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"],
         ["chat", "a"]]
+    assert [env for _, env in launched] == [
+        {**os.environ, "TMPDIR": tmp, "AGENT_DIR": str(plain), "VATAGA_RUN": token(plain / "agent.json")},
+        {**os.environ, "TMPDIR": tmp, "PYTHONPATH": root, "AGENT_DIR": str(captured), "VATAGA_RUN": token(captured / "agent.json")},
+        {**os.environ, "TMPDIR": tmp, "RUN_DIR": str(checked), "VATAGA_RUN": token(checked / "run.json")},
+        {"OWN": "x", "RUN_DIR": str(tmp_path / "checks" / "argv")},
+        {**os.environ, "CHAT": "y"}]
 
 
 def test_the_routing_agent_passes_isolate(monkeypatch, tmp_path):
@@ -304,3 +332,85 @@ def test_chat_of_a_required_repository_fails_without_an_adapter(tmp_path, monkey
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: None)
     assert chat.send(engine, test_run.TASK, "again")["state"] == "replied"
     assert ran == [{"isolate": True}]
+
+
+@pytest.mark.parametrize("module", [claude_agent, codex_agent, hermes_agent])
+def test_an_adapter_built_from_the_settings_starts_isolated(launched, tmp_path, module):
+    loaded = copy.copy(test_run.LOADED)
+    loaded.values = {**loaded.values, "isolation.adapter": ("none", "test")}
+    agent = module.connect(loaded, state=tmp_path / "agents")
+    agent.start("worker", "p:m", str(tmp_path), "go", handle="plain", isolate=True)
+    agent.start("worker", "p:m", str(tmp_path), "go", handle="captured", isolate=True, env={"LIVE_VALUE": "synthetic-live-value"})
+    assert len(launched) == 2
+
+
+# ---- values a start is given that are protected credentials
+CREDENTIAL = "synthetic-credential-value-0006"
+
+
+@pytest.fixture
+def usable(monkeypatch):
+    """A boundary that passes its check, with one protected credential."""
+    monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: None)
+    monkeypatch.setattr(isolation, "credential_values", lambda loaded: [CREDENTIAL])
+
+
+@pytest.mark.parametrize("require, waits_for", [("all", True), ("shared", False)])
+def test_a_role_is_not_given_a_credential_inside_the_boundary(tmp_path, monkeypatch, usable, require, waits_for):
+    monkeypatch.setattr(run, "live_check_env", lambda ctx, role: {"LIVE_VALUE": f"Bearer {CREDENTIAL}"})
+    world, agent, engine, _ = bounded(tmp_path, require, "bwrap")
+    agent.start = lambda *args, **keys: agent.started.append(args)
+    outcome = test_run.drive(engine, 4)[-1]
+    if waits_for:
+        assert outcome.note == "isolation required for demo: credential value in variable LIVE_VALUE"
+        assert agent.started == [] and starts(tmp_path) == []
+    else:
+        assert agent.started
+
+
+# ---- `command` nodes
+class Argv(Runner):
+    def start_argv(self, handle, folder, argv, env, given=None, isolate=False):
+        self.started.append((argv, isolate))
+
+
+def command_starts(engine):
+    return [e for e in test_command_node.journal(engine) if e.get("started") == test_command_node.NODE and e.get("handle")]
+
+
+def engine_of_commands(tmp_path, require, adapter, **kwargs):
+    world, engine = test_command_node.command(tmp_path, ["prog"], **kwargs)
+    engine.loaded.values = {**engine.loaded.values, "isolation.require": (require, "test"), "isolation.adapter": (adapter, "test")}
+    engine.command = Argv()
+    return engine
+
+
+def test_a_required_command_node_waits_without_an_adapter(tmp_path):
+    engine = engine_of_commands(tmp_path, "all", "none")
+    outcome = run.step(engine, test_command_node.REF)
+    assert outcome.note == f"isolation required for {test_command_node.REPOSITORY}: isolation.adapter is none"
+    assert engine.command.started == [] and command_starts(engine) == []
+
+
+@pytest.mark.parametrize("require, recorded, isolate", [("shared", "none", False), ("all", "bwrap", True)])
+def test_a_command_node_starts_inside_the_boundary(tmp_path, usable, require, recorded, isolate):
+    engine = engine_of_commands(tmp_path, require, "bwrap")
+    run.step(engine, test_command_node.REF)
+    assert engine.command.started == [(["prog"], isolate)]
+    assert [entry["isolation"] for entry in command_starts(engine)] == [recorded]
+
+
+@pytest.mark.parametrize("extra, argv, name", [('env = ["LIVE_VALUE"]\n', ["prog"], "LIVE_VALUE"),
+                                               ('env = ["OWN_TOKEN"]\n', ["prog", "{env:OWN_TOKEN}"], "env:OWN_TOKEN"),
+                                               ("", ["prog", "{file:given}"], "file:given")])
+def test_a_command_node_is_not_given_a_credential_inside_the_boundary(tmp_path, monkeypatch, usable, extra, argv, name):
+    monkeypatch.setenv("LIVE_VALUE", CREDENTIAL)
+    monkeypatch.setenv("OWN_TOKEN", CREDENTIAL)         # a protected name: not in the environment, but in the command
+    (tmp_path / "sp-7").mkdir(exist_ok=True)
+    (tmp_path / "sp-7" / "given").write_text(CREDENTIAL)
+    world, engine = test_command_node.command(tmp_path, argv, extra=extra)
+    engine.loaded.values = {**engine.loaded.values, "isolation.require": ("all", "test"), "isolation.adapter": ("bwrap", "test")}
+    engine.command = Argv()
+    outcome = run.step(engine, test_command_node.REF)
+    assert outcome.note == f"isolation required for {test_command_node.REPOSITORY}: credential value in variable {name}"
+    assert engine.command.started == [] and command_starts(engine) == []

@@ -2,6 +2,7 @@
 
 The words `{folder}`, `{branch}`, `{head}`, `{ref}`, `{file:PATH}` (the file's content, a relative PATH from the worktree) and
 `{env:NAME}` are replaced in each argument; the process gets the daemon's variables its `env` names and `RUN_DIR`, nothing else.
+In a repository that needs the boundary it runs inside it (isolation.py), which keeps protected names out of the environment.
 The result is `ok` (exit 0), `failed` or `timeout` with `data: {exit, tail}`. Nothing secret reaches the journal: an output that holds
 a secret is `***`. A run that left no result is run again (the node has `repeat = "safe"` or a `done_when`, which is asked first).
 """
@@ -13,7 +14,8 @@ from . import interpret, processes, settings_view
 from .adapters.command_check import FINISHED, TAIL, UNKNOWN
 from .per import PER, recorded_value
 from .rounds import stopping_of
-from .run import Done, Pending, command_check, keep_result_out_of_git, marks_token, workspace
+from .run import (Done, Pending, boundary_wait, command_check, isolated, isolation_mark, keep_result_out_of_git, marks_token,
+                  values_wait, workspace)
 
 
 class Unresolved(Exception):
@@ -63,6 +65,8 @@ def run(ctx, node):
         return Done("ok", note="already done")
     folder = workspace(ctx)
     keep_result_out_of_git(folder)
+    if stop := boundary_wait(ctx, folder):
+        return stop
     words = {"folder": str(folder), "branch": ctx.branch or "", "head": ctx.facts.head or "", "ref": ctx.ref.text()}
     try:
         given = _given(node, folder)
@@ -71,13 +75,15 @@ def run(ctx, node):
     values = {**words, **given}
     argv = [settings_view.REFERENCE.sub(lambda m: values[m[1]], word) for word in node.run]
     env = {name: os.environ[name] for name in node.env if name in os.environ}
+    if stop := values_wait(ctx, env, given):
+        return stop
     handle, runner = uuid.uuid4().hex, command_check(ctx)
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(node.id)      # what its result counts for
              if fact != "head" and not PER[fact].at_end and PER[fact].applies(ctx.facts)}
     ctx.journal.append({"started": node.id, "handle": handle, "runs": "command", "folder": str(folder), "head": ctx.facts.head,
-                        "branch": ctx.branch, "source": "engine", **marks_token(ctx), **({"per": bound} if bound else {})})      # known before the process exists
+                        "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks_token(ctx), **({"per": bound} if bound else {})})      # known before the process exists
     try:
-        runner.start_argv(handle, folder, argv, env, given)
+        runner.start_argv(handle, folder, argv, env, given, **isolated(ctx))
     except (OSError, ValueError) as error:         # its text may quote a word of the command
         return Done("failed", {"exit": None, "tail": "", "reason": f"the command was not started: {error.__class__.__name__}"})
     return Pending(f"command {handle}", started=True)
