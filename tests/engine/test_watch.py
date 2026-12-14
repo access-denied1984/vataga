@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import api, events, settings, watch
+from vataga.engine.fleet import replica
 from vataga.engine.journal import Journal
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -212,3 +213,106 @@ def test_event_stream_over_http_shows_a_cli_write_within_two_seconds(tmp_path, m
         stop.set()
         server.stop()
         publisher.join()
+
+
+def replica_journal(state, machine="box", task=1):
+    """A journal of another machine as the hub holds it (written here the way `replica.append` leaves it)."""
+    return Journal("acme/app", task, replica.root_of(state, machine))
+
+
+def journal_events(state):
+    return [(e["ref"], e.get("machine"), e.get("source"), e["index"], e["entry"]["step"])
+            for e in lines(state) if e["kind"] == "journal"]
+
+
+def test_local_and_replica_lines_of_one_ref_are_two_events(tmp_path):
+    log, watcher = events.Log(tmp_path, 100), watch.Watcher(tmp_path)
+    replica_journal(tmp_path).path.parent.mkdir(parents=True)
+    replica_journal(tmp_path).path.touch()
+    assert watcher.publish(log) == []               # the replica is first seen empty
+    journal(tmp_path).append({"step": "here"})
+    replica_journal(tmp_path).append({"step": "there"})
+    watcher.publish(log)
+    assert watcher.publish(log) == []
+    assert sorted(journal_events(tmp_path), key=str) == sorted([
+        ("acme/app#1", None, None, 0, "here"),
+        ("acme/app#1", "box", "acme/app#1~box", 0, "there")], key=str)
+    [local] = [e for e in lines(tmp_path) if "source" not in e]
+    assert set(local) == {"seq", "kind", "ref", "index", "entry"}
+    assert events.Log(tmp_path, 100).next_indexes() == {"acme/app#1": 1, "acme/app#1~box": 1}
+    assert events.Log(tmp_path, 100).positions() == {"acme/app#1": 1, "acme/app#1~box": 1}
+
+
+def test_restart_between_append_and_checkpoint_repeats_neither_local_nor_replica(tmp_path):
+    journal(tmp_path).append({"step": "old"})
+    replica_journal(tmp_path).append({"step": "old"})
+    log, watcher = events.Log(tmp_path, 100), watch.Watcher(tmp_path)
+    journal(tmp_path).append({"step": "here"})
+    replica_journal(tmp_path).append({"step": "there"})
+    watcher.done = lambda batch: None               # the process dies after the log append, before the checkpoint
+    assert len(watcher.publish(log)) == 2
+    restarted = watch.Watcher(tmp_path)
+    assert restarted.publish(events.Log(tmp_path, 100)) == []
+    assert len(journal_events(tmp_path)) == 2
+
+
+def test_compaction_keeps_an_uncheckpointed_replica_event(tmp_path):
+    log, watcher = events.Log(tmp_path, 100), watch.Watcher(tmp_path)
+    replica_journal(tmp_path).path.parent.mkdir(parents=True)
+    replica_journal(tmp_path).path.touch()
+    for number in range(3):
+        journal(tmp_path).append({"step": f"here{number}"})
+    watcher.publish(log)                            # the local position of this ref is past the replica's index
+    replica_journal(tmp_path).append({"step": "there"})
+    watcher.done = lambda batch: None
+    watcher.publish(log)
+    for number in range(150):
+        log.append("queue", {"queue": {}})
+    assert [event[4] for event in journal_events(tmp_path)] == ["there"]
+    log.save_positions({**log.positions(), "acme/app#1~box": 1})
+    for number in range(150):
+        log.append("queue", {"queue": {}})
+    assert journal_events(tmp_path) == []
+
+
+@pytest.mark.parametrize("before", [0, 2])
+def test_replica_first_seen_later_publishes_only_lines_appended_after(tmp_path, before):
+    log, watcher = events.Log(tmp_path, 100), watch.Watcher(tmp_path)
+    journal(tmp_path).append({"step": "here"})
+    watcher.publish(log)
+    replica_journal(tmp_path).path.parent.mkdir(parents=True)
+    replica_journal(tmp_path).path.touch()
+    for number in range(before):
+        replica_journal(tmp_path).append({"step": f"old{number}"})
+    assert watcher.publish(log) == []
+    replica_journal(tmp_path).append({"step": "new"})       # appended while the daemon is down
+    restarted = watch.Watcher(tmp_path)
+    assert [(source, index, entry["step"]) for source, index, entry in restarted.publish(log)] == [
+        ("acme/app#1~box", before, "new")]
+
+
+def test_replica_present_at_a_start_without_its_checkpoint_starts_at_its_end(tmp_path):
+    log = events.Log(tmp_path, 100)
+    log.append("queue", {"queue": {}})              # not the very first start
+    replica_journal(tmp_path).append({"step": "old"})
+    watcher = watch.Watcher(tmp_path)
+    assert watcher.publish(log) == []
+    replica_journal(tmp_path).append({"step": "new"})
+    assert [index for _, index, _ in watcher.publish(log)] == [1]
+
+
+def test_first_start_that_dies_midway_leaves_no_checkpoint(tmp_path, monkeypatch):
+    journal(tmp_path).append({"step": "old"})
+    replica_journal(tmp_path).append({"step": "old"})
+    read = watch.Watcher.read
+
+    def failing(watcher, source, path, floor):
+        if "~" not in source:
+            raise OSError("unreadable")
+        return read(watcher, source, path, floor)
+
+    monkeypatch.setattr(watch.Watcher, "read", failing)
+    with pytest.raises(OSError):
+        watch.Watcher(tmp_path)
+    monkeypatch.undo()
+    assert watch.Watcher(tmp_path).publish(events.Log(tmp_path, 100)) == []
