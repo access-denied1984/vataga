@@ -1862,6 +1862,14 @@
         "code_repository": {
           "type": "string",
           "minLength": 1
+        },
+        "code_ref": {
+          "type": "string",
+          "description": "The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."
+        },
+        "runtime_path": {
+          "type": "string",
+          "description": "The clone the daemon runs from and updates, created by `engine install`; empty: the checkout the package is in."
         }
       }
     },

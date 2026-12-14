@@ -478,8 +478,10 @@ SPEC = Table({
         "launch_grace": Leaf("int", minimum=0, description="Seconds after `daemon.launch_wait` that a run whose process was never recorded still counts as running."),
         "setup_timeout": Leaf("int", minimum=1, description="Seconds the step `setup` may run; after that its process group is killed and the step fails."),
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
-        "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the base of `code_repository` moved
-        "code_repository": Leaf("str", machine=True),   # the repository whose base the daemon's own code runs from (unset: never restarts)
+        "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
+        "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
+        "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
+        "runtime_path": Leaf("str", machine=True, empty=True, description="The clone the daemon runs from and updates, created by `engine install`; empty: the checkout the package is in."),
     }),
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
