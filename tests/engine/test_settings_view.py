@@ -172,7 +172,7 @@ def test_provider_layers_and_removable(tmp_path, monkeypatch):
     (repo / "engine" / "o" / "r.toml").write_text('[roles.worker]\nmodels = ["mine:m"]\n')
     monkeypatch.setenv("VATAGA_CONFIG", str(repo))
     machine = ('[providers.claude.limits]\nweekly_max = 80\n[providers.mine]\nkind = "api_key"\nbudget = 5\nspent = 1\n'
-               '[providers.free]\nkind = "api_key"\nbudget = 5\nspent = 1\n[repositories."o/r"]\npublic = true\n')
+               '[providers.free]\nkind = "api_key"\nbudget = 5\nspent = 1\n[repositories."o/r"]\npublic = true\n[model_tiers]\nm = "standard"\n')
     found = make(tmp_path, machine)
     assert provider(found, "claude")["layers"] == ["shipped", "machine"] and provider(found, "claude")["removable"] is False
     assert provider(found, "free")["removable"] is True and provider(found, "free")["layers"] == ["machine"]

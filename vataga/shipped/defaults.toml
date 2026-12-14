@@ -7,6 +7,15 @@
 # to the CLI's where they differ. `write_args` / `read_args` are recorded from each CLI's --help (claude 2.1.306, codex-cli
 # 0.169.0); a role that must write `.vataga/result.json` cannot be given a sandbox that forbids it, so `read_args` is the
 # narrowest that still lets it.
+# The model tiers, the strongest first; every model of a `local` provider is of the last one.
+tiers = ["strongest", "standard", "local"]
+
+[model_tiers]                    # model name -> its tier, whichever provider or account runs it
+opus = "strongest"
+sol = "strongest"
+sonnet = "standard"
+terra = "standard"
+
 [agent]
 adapter = "claude"                       # the adapter for every provider that has no `[providers.<p>] agent` of its own
 
@@ -204,6 +213,7 @@ install = "codex plugin add superpowers"
 instruction = "roles/worker.md"  # a file of the settings repository, else the shipped one of that name
 models = ["claude:sonnet", "codex:terra"]   # the first one within its limits
 effort = "medium"
+tier_min = "local"
 writes_code = true
 verdicts = ["done", "split", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
@@ -214,6 +224,7 @@ rounds = 3
 instruction = "roles/reviewer.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
+tier_min = "standard"
 writes_code = false
 verdicts = ["go", "no_go", "escalate"]
 skills = ["receiving-code-review", "verification-before-completion"]
@@ -226,6 +237,7 @@ rounds = 3
 instruction = "roles/orchestrator.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
+tier_min = "standard"
 writes_code = false
 verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are for a finding (`[workflows.finding]`): look into it with an outcome, or drop it
 skills = []
@@ -239,6 +251,7 @@ rounds = 5                       # answers a task takes before the owner is aske
 instruction = "roles/triage.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
+tier_min = "standard"
 writes_code = false
 verdicts = ["confirmed", "disproved", "escalate"]
 skills = ["systematic-debugging", "verification-before-completion"]
@@ -249,6 +262,7 @@ rounds = 3
 instruction = "roles/fixer.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
+tier_min = "local"
 writes_code = true
 verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
@@ -259,6 +273,7 @@ rounds = 3
 instruction = "roles/qa.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
+tier_min = "standard"
 writes_code = false
 verdicts = ["pass", "fail", "no scenario", "invalid verdict"]   # the last two are the check's: a walk not started, a report that does not cover the scenarios
 skills = ["verification-before-completion"]
@@ -273,6 +288,7 @@ rounds = 3
 instruction = "roles/splitter.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
+tier_min = "standard"
 writes_code = false
 verdicts = ["split", "remainder", "refuse", "invalid result"]   # `remainder` is for `[workflows.remainder]`; the last is the check's: an answer that does not keep to the shape of the parts
 skills = []
@@ -285,6 +301,7 @@ rounds = 3                                       # answers a card takes before t
 instruction = "roles/pr-reviewer.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
+tier_min = "standard"
 writes_code = false
 verdicts = ["draft", "skip"]
 skills = ["receiving-code-review", "verification-before-completion"]

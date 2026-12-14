@@ -98,4 +98,6 @@ class Hub:
         if not isinstance(flow, SchemeFlow):
             return {}
         roles = dict.fromkeys(flow.role_of_node(node) for node in flow.scheme.nodes)
-        return {role: providers.plan(role, engine.loaded, engine.now(), self.state).models for role in roles if role in engine.loaded.names("roles")}
+        found = {role: providers.plan(role, engine.loaded, engine.now(), self.state).models for role in roles if role in engine.loaded.names("roles")}
+        # A list with nothing at or above the floor stays whole: the machine that takes it records the wait for the settings.
+        return {role: [model for model in models if providers.meets(engine.loaded, role, model)] or models for role, models in found.items()}

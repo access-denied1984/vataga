@@ -5,6 +5,23 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "tiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The model tiers, the strongest first; the last one is the tier of every model of a `local` provider."
+    },
+    "model_tiers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The tier (one of `tiers`) of the model of this name, whichever provider or account runs it."
+      }
+    },
     "machine": {
       "type": "object",
       "additionalProperties": false,
@@ -1411,6 +1428,11 @@
               "high",
               "xhigh"
             ]
+          },
+          "tier_min": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lowest tier (one of `tiers`) a model of the role may have: no rule or fallback picks below it, the role waits; unset: no floor."
           },
           "writes_code": {
             "type": "boolean"

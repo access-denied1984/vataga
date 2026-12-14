@@ -1,11 +1,13 @@
 """Settings of provider groups and model rules: refused at load, read as `Rule`s, and the group facts."""
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from vataga import shipped
 from vataga.accounts.usage import Window, Windows
-from vataga.engine import cel, choice_facts, model_rules, providers, settings
+from vataga.engine import cel, choice_facts, journal_facts, model_rules, providers, settings  # noqa: F401
+from vataga.engine.fact_registry import FACTS
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 MACHINE = """
@@ -17,6 +19,12 @@ config_dir = "~/.claude-a"
 kind = "local"
 url = "http://127.0.0.1:1/v1"
 timeout = 2
+[model_tiers]
+x = "standard"
+y = "standard"
+a = "standard"
+b = "standard"
+c = "standard"
 [providers.gamma]
 kind = "subscription"
 client = "claude"
@@ -119,3 +127,24 @@ def test_order_and_share_rules_load(tmp_path):
     assert (found["o"].by, found["o"].direction) == ("running", "desc")
     assert dict(found["s"].weights) == {"alpha": 3, "gamma": 1} and found["s"].window_hours == 6
     assert found["o"].window_hours == 24 and found["o"].direction == "desc" and found["s"].direction == "asc"
+
+
+def test_reachable_is_the_roles_models_and_what_its_rules_may_add(tmp_path):
+    loaded = load(tmp_path, rule('action = "append"\nmodels = ["beta:a"]\nroles = ["qa"]', "a")
+                  + rule('action = "replace"\nmodels = ["beta:b"]\nwhen = "false"', "b")
+                  + rule('action = "remove"\nmodels = ["beta:c"]', "c"))
+    assert model_rules.reachable(loaded, "qa") == ["claude:sonnet", "codex:terra", "beta:a", "beta:b"]
+    assert model_rules.reachable(loaded, "worker") == ["claude:sonnet", "codex:terra", "beta:b"]
+
+
+def test_the_tier_facts_read_the_nodes_role_and_its_latest_start(tmp_path):
+    loaded = load(tmp_path)
+    flow = settings.SettingsLive(loaded, "demo")
+    scheme = SimpleNamespace(nodes={"reviewer": SimpleNamespace(role="reviewer")})
+    entries = [{"started": "reviewer", "tier": "standard"}, {"started": "reviewer", "tier": "strongest"}]
+    replayed = SimpleNamespace(scheme=scheme, live=flow, entries=entries)
+    assert FACTS["tier_min"].type == FACTS["model_tier"].type == "string"
+    assert FACTS["tier_min"].read(replayed, "reviewer") == "standard"
+    assert FACTS["model_tier"].read(replayed, "reviewer") == "strongest"
+    replayed.entries = []
+    assert FACTS["model_tier"].read(replayed, "reviewer") == ""

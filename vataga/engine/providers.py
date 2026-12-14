@@ -6,8 +6,9 @@ What each kind of provider is checked by (all of it settings, `[providers.<name>
                 account past its plan goes on only if `credits` is "allow" (shipped: deny)
   local         its `url` answers (`accounts/endpoint.py`)
   api_key       `spent` is under `budget`; `spent` is entered by hand until a spend reader exists: nothing measures it
-`[models] banned` lists models that are never used. When no model is open the result is a `Wait` until the earliest
-moment a closed provider reopens.
+`[models] banned` lists models that are never used. A model has a tier (`tier_of`) and a role a floor (`roles.<r>.tier_min`):
+a model below it is never used. When no model is open the result is a `Wait`: for a pool, until the earliest moment a closed
+provider reopens, or for the settings, when the list left after the model rules has no model at or above the floor.
 """
 import fcntl
 import json
@@ -50,6 +51,24 @@ def _lines(path):
         except ValueError:
             continue
     return found
+
+
+def tier_of(loaded, model):
+    """The tier of `model` (`provider:name`): the last of `tiers` for a `local` provider, else `model_tiers.<name>`."""
+    provider, _, name = model.partition(":")
+    if loaded.value(f"providers.{provider}.kind") == "local":
+        return loaded.value("tiers")[-1]
+    found = loaded.table("model_tiers").get(name)
+    if found is None:
+        raise SettingsError(f"{model!r} has no tier: set model_tiers.{name}")
+    return found
+
+
+def meets(loaded, role, model):
+    """Whether `model` is at or above the floor of `role`; a role without `tier_min` has none."""
+    floor = loaded.value(f"roles.{role}.tier_min")
+    tiers = loaded.value("tiers")
+    return floor is None or tiers.index(tier_of(loaded, model)) <= tiers.index(floor)
 
 
 def account_of(loaded, provider):
@@ -242,6 +261,8 @@ class Pick:
 class Wait:
     until: datetime | None       # the earliest reopening of a closed provider; None when none is known
     reasons: tuple               # one line per model: why it is closed
+    cause: str = "pool"          # "pool": an eligible model is closed; "settings": none is left at or above the floor
+    rules: tuple = ()            # cause "settings": the model rules that edited the role's list
 
 
 def _need(loaded, provider, key, what):
@@ -404,6 +425,9 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
         kind = loaded.value(f"providers.{provider}.kind")
         if kind is None:
             raise SettingsError(f"no provider {provider!r} in the settings (known: {', '.join(loaded.names('providers'))})")
+        if not meets(loaded, role, model):
+            found.append(Verdict(model, False, f"tier {tier_of(loaded, model)} is below tier_min {loaded.value(f'roles.{role}.tier_min')}"))
+            continue
         found.append(_verdict(model, loaded, provider, kind, now_, read, record, reuse))
     return found
 
@@ -418,11 +442,14 @@ def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
     for verdict in verdicts:
         if verdict.open:
             return Pick(verdict.model, edited.matched, edited.commits)
-    known = [v.reopens for v in verdicts if v.reopens is not None]
-    reasons = tuple(f"{v.model}: {v.reason}" for v in verdicts)
+    eligible = [v for v in verdicts if meets(loaded, role, v.model)]
+    known = [v.reopens for v in eligible if v.reopens is not None]
+    reasons = tuple(f"{v.model}: {v.reason}" for v in eligible or verdicts)
     if not verdicts and edited.matched:
         reasons = (f"no model left after the model rules {', '.join(edited.matched)}",)
-    return Wait(min(known) if known else None, reasons)
+    if eligible:
+        return Wait(min(known) if known else None, reasons)
+    return Wait(None, reasons, "settings", edited.matched)
 
 
 def when(moment):
