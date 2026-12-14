@@ -158,6 +158,18 @@ def test_a_done_operation_returns_its_result_without_a_call(tmp_path):
     assert len(posted(calls, "comment")) == len(posted(calls, "open_pr")) == 1
 
 
+def test_a_merge_of_a_stale_head_goes_through_at_the_new_head_in_the_same_visit(tmp_path):
+    engine, calls = wrapped(gate.LocalWriter(tmp_path), merge=ports.StaleHead("moved"))
+    with context.using("owner/app#3", (0, "", 0), "merge::0"):
+        with pytest.raises(ports.StaleHead):
+            engine.host.merge(4, "h1")
+    engine.host.inner.results["merge"] = None
+    with context.using("owner/app#3", (0, "", 0), "merge::0"):
+        engine.host.merge(4, "h2")
+    assert [args for args in posted(calls, "merge")] == [(4, "h1"), (4, "h2")]
+    assert ledger.open_ops(tmp_path, "owner/app") == []
+
+
 @pytest.mark.parametrize("answer, error", [(ledger.Held("x is open", ("a",)), gate.WriteHeld), (ledger.Refused("superseded"), gate.WriteRefused)])
 def test_a_held_or_refused_write_is_not_called(answer, error):
     engine, calls = wrapped(Writer(answer))

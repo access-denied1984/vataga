@@ -177,7 +177,8 @@ def _admit(ledger, op, reference):
             return Refused(f"superseded by {fence}")
         ledger.raise_fence(reference, op.generation)
     known = ledger.ops.get(op.id)
-    if known is not None and known.digest != op.digest:
+    # an id that settled `failed` wrote nothing: it may come back with other arguments (a merge at the new head)
+    if (op.id in ledger.open or op.id in ledger.done) and known.digest != op.digest:
         return Refused("operation id reused with other content")
     if op.id in ledger.done:
         return Done(op.id, ledger.done[op.id])
