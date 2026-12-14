@@ -292,6 +292,16 @@ def children_of(server, parent):
     return sorted(n for n, r in server.issues.items() if f"Part of #{parent}" in r["body"].splitlines())
 
 
+def test_linked_parts_are_the_children_with_the_line_and_the_edge():
+    """`split` writes the edge last: a child with the parent line alone is not linked yet."""
+    tracker, server = served()
+    made = tracker.split(N["plain"], [{"title": "One"}, {"title": "Two"}])
+    assert tracker.linked_parts(N["plain"]) == sorted(made)
+    server.edges.remove((N["plain"], made[1]))
+    assert made[1] in tracker.epic_tasks(str(N["plain"]))
+    assert tracker.linked_parts(N["plain"]) == [made[0]]
+
+
 def test_split_creates_a_child_with_its_line_and_its_edge():
     tracker, server = served()
     made = tracker.split(N["plain"], [{"title": "New child", "body": "Do it."}])

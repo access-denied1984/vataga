@@ -61,7 +61,7 @@ ROWS = [
     ("tracker", "comment", {"number": 3, "text": "hello"}, ("issue:3",), {"number": 3, "marker": MARK}, "text"),
     ("tracker", "add_blocker", {"number": 3, "blocker": 4}, ("issue:3", "issue:4"), {"number": 3, "before_event": "event-3"}, None),
     ("tracker", "attach", {"parent": "5", "child": 4}, ("issue:5", "issue:4"), {"child": 4, "before_event": "event-4"}, None),
-    ("tracker", "split", {"number": 3, "tasks": TASKS}, ("issue:3", "new-issues"), {"number": 3, "marker": MARK, "count": 1}, "tasks"),
+    ("tracker", "split", {"number": 3, "tasks": TASKS}, ("issue:3", "new-issues"), {"number": 3, "marker": MARK, "parts": [0]}, "tasks"),
     ("tracker", "create_task", {"title": "a title", "body": "a text", "labels": ("bug",)}, ("new-issues",), {"marker": MARK}, "body"),
     ("host", "open_pr", {"branch": "topic", "base": "main", "title": "a title", "body": "a text"}, ("branch:topic",),
      {"branch": "topic", "marker": MARK}, "body"),
@@ -114,6 +114,11 @@ def test_detail_holds_no_text(port, method, args):
     assert not set(detail) & {"body", "text", "title", "draft"}
     for text in ("hello", "a text", "its text", "a title", "a part", "the review text"):
         assert text not in json.dumps(detail)
+
+
+def test_the_parts_of_a_split_with_a_repeated_title_name_the_same_issue():
+    tasks = [{"title": title, "body": ""} for title in ("a", "b", "a", "c")]
+    assert op("tracker", "split", {"number": 3, "tasks": tasks}).detail["parts"] == [0, 1, 0, 2]
 
 
 def test_attach_reads_the_childs_last_event():

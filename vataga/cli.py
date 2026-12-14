@@ -774,15 +774,16 @@ def run_engine_writes(args):
             if not any(found.values()):
                 print(f"engine: {args.id} is not an open operation", file=sys.stderr)
                 return 1
-        lines = []
         for name, opened in found.items():
             if not opened:
                 continue
             engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR), name)
             done = verify.recheck(engine, engine.state, name, [o.op.id for o in opened], args.evidence,
                                   log=lambda text: print(text, file=sys.stderr))
-            lines += [f"{id}: {'settled done' if proven else 'still open'}" for id, proven in done.items()]
-        print("\n".join(lines) or "no open operations")
+            for id, proven in done.items():     # said at once: a later repository may fail
+                print(f"{id}: {'settled done' if proven else 'still open'}")
+        if not any(found.values()):
+            print("no open operations")
     except (settings.SettingsError, ledger.LedgerError, TrackerError, OSError, ValueError) as error:
         print(f"engine: {error}", file=sys.stderr)
         return 1

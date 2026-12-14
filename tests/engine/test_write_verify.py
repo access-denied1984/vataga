@@ -28,6 +28,7 @@ THREAD, REPLY, REPLY_MARK = "PRRT_kwDOV0xIv87AHO09", "4811598993", "<!-- singlep
 PR_MARK = "Recorded fixtures for SP-229."
 ISSUE, ISSUE_MARK = 133, "sp525-find-marked-1796742151"
 OTHER = "vataga-op:ffffffffffffffffffffffffffffffff"
+PARENT, PARTS, PARTS_MARK = 37, [38, 39, 40], "scripted"          # the sandbox issue with three sub-issues
 
 
 class Replay:
@@ -47,7 +48,8 @@ class Replay:
         assert method == "GET" or url == f"{API}/graphql" and sent["query"].lstrip().startswith("query"), f"a write: {method} {url}"
         key = (method, url, json.dumps(sent and sent["variables"], sort_keys=True))
         status, payload = self.answers.get(key) or (404, {"message": f"not recorded: {method} {url}"})
-        return status, {}, json.dumps(payload).encode()
+        following = next((c["url"] for c in RECORDED["calls"] if "/issues?creator=" in url and c["url"].endswith("&page=2")), None)
+        return status, {"link": f'<{following}>; rel="next"'} if following and following != url else {}, json.dumps(payload).encode()
 
 
 @pytest.fixture
@@ -128,30 +130,59 @@ def test_the_marked_issue_of_a_created_task(engine):
     assert check(engine, "tracker", "create_task", {"marker": OTHER}) == (False, None)
 
 
-def test_a_split_is_proven_only_when_every_part_is_there(engine):
-    detail = {"number": 1, "marker": ISSUE_MARK, "count": 1}
-    assert check(engine, "tracker", "split", detail) == (True, [ISSUE])
-    assert check(engine, "tracker", "split", detail, str(ISSUE)) == (True, [ISSUE])
-    assert check(engine, "tracker", "split", {**detail, "count": 2}) == (False, None)
-    assert check(engine, "tracker", "split", {**detail, "count": 2}, str(ISSUE)) == (False, None)
-    assert check(engine, "tracker", "split", {**detail, "marker": OTHER}) == (False, None)
+def split(**changes):
+    return {"number": PARENT, "marker": PARTS_MARK, "parts": [0, 1, 2], **changes}
+
+
+def test_a_split_is_proven_when_every_part_is_there_and_attached(engine):
+    assert check(engine, "tracker", "split", split()) == (True, PARTS)
+    assert check(engine, "tracker", "split", split(), "39") == (True, PARTS)
+    assert check(engine, "tracker", "split", split(parts=[0, 1, 2, 3])) == (False, None)
+    assert check(engine, "tracker", "split", split(marker=OTHER)) == (False, None)
+
+
+def test_a_split_whose_last_part_is_not_attached_is_not_proven(engine):
+    """All issues exist, the last `POST sub_issues` has not been made (or is still under way)."""
+    engine.tracker.epic_tasks = lambda id: PARTS[:-1]
+    assert check(engine, "tracker", "split", split()) == (False, None)
+    assert check(engine, "tracker", "split", split(), "39") == (False, None)
+
+
+def test_a_marked_issue_attached_elsewhere_is_no_part(engine):
+    assert check(engine, "tracker", "split", {"number": PARENT, "marker": ISSUE_MARK, "parts": [0]}) == (False, None)
+
+
+def test_the_result_of_a_split_with_a_repeated_title_has_a_number_per_task(engine):
+    """Tasks of one title are one issue (both adapters), and `split` answers its number for each of them."""
+    assert check(engine, "tracker", "split", split(parts=[0, 1, 0, 2])) == (True, [38, 39, 38, 40])
+
+
+def test_a_tracker_with_its_own_read_of_the_linked_parts_is_asked_it(engine):
+    asked = []
+    engine.tracker.linked_parts = lambda number: asked.append(number) or PARTS[:-1]
+    assert check(engine, "tracker", "split", split()) == (False, None)
+    assert asked == [PARENT]
 
 
 @pytest.mark.parametrize("port,method,detail,evidence", [
     ("host", "post_review", {"pr": 21, "marker": REVIEW_MARK}, "6203682986"),          # a review without it
     ("host", "reply", {"pr": 21, "thread": THREAD, "marker": REPLY_MARK}, "4811483217"),
-    ("host", "open_pr", {"branch": PROBE, "marker": PR_MARK}, "20"),
-    ("host", "edit_pr", {"pr": 21, "marker": PR_MARK}, "20"),
+    ("host", "open_pr", {"branch": PROBE, "marker": OTHER}, "21"),                     # the branch's own PR
+    ("host", "edit_pr", {"pr": 21, "marker": OTHER}, "21"),
     ("tracker", "create_task", {"marker": ISSUE_MARK}, "143"),
-    ("tracker", "split", {"number": 1, "marker": ISSUE_MARK, "count": 1}, "143"),
+    ("tracker", "split", {"number": PARENT, "marker": PARTS_MARK, "parts": [0, 1, 2]}, "143"),
 ])
 def test_evidence_that_does_not_hold_the_marker_is_refused(engine, port, method, detail, evidence):
     if method == "create_task" or method == "split":
-        http = engine.tracker.http
         issue = next(row for call in RECORDED["calls"] if "issues?creator=" in call["url"] for row in call["body"] if row["number"] == 143)
         engine.tracker.task = lambda number: SimpleNamespace(number=number, body=issue["body"])
-        assert ISSUE_MARK not in issue["body"] and http
+        assert ISSUE_MARK not in issue["body"] and PARTS_MARK not in issue["body"]
     assert check(engine, port, method, detail, evidence) == (False, None)
+
+
+def test_evidence_of_a_reply_by_another_account_is_refused(engine):
+    engine.host.me = lambda: "someone-else"
+    assert check(engine, "host", "reply", {"pr": 21, "thread": THREAD, "marker": REPLY_MARK}, REPLY) == (False, None)
 
 
 # ---- recheck
@@ -264,6 +295,36 @@ def test_writes_with_nothing_open_and_of_one_repository(command, capsys):
     machine, state, run = command
     assert run("--repository", machine_tests.REPOSITORY) == 0
     assert capsys.readouterr().out == "no open operations\n"
+
+
+def test_writes_recheck_reports_what_it_settled_before_a_later_repository_fails(command, capsys, monkeypatch, engine):
+    machine, state, run = command
+    repository, second = machine_tests.REPOSITORY, "owner/second"
+    admit(state, scopes.Op("1" * 32, repository, "host", "merge", ("pr:20",), (0, "", 0), "d", {"pr": 20, "head": "h"}))
+    admit(state, scopes.Op("2" * 32, second, "host", "merge", ("pr:20",), (0, "", 0), "d", {"pr": 20, "head": "h"}))
+    engine.state = None
+    load = settings.load
+    monkeypatch.setattr(settings, "load", lambda name, *args, **kwargs: Both(load(None, *args, **kwargs)) if name is None else None)
+
+    def connect(loaded, name):
+        if name == second:
+            raise ValueError("no token")
+        return engine
+    monkeypatch.setattr("vataga.engine.run.connect", connect)
+    assert run("recheck") == 1
+    out = capsys.readouterr()
+    assert out.out.splitlines() == ["1" * 32 + ": settled done"]
+    assert "no token" in out.err
+
+
+class Both:
+    """Loaded settings that name two repositories."""
+
+    def __init__(self, loaded):
+        self.loaded = loaded
+
+    def names(self, table):
+        return [machine_tests.REPOSITORY, "owner/second"]
 
 
 def test_writes_recheck_settles_by_the_owners_command(command, capsys, monkeypatch, engine):

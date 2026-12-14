@@ -98,7 +98,10 @@ def _made(args, resolve):
 
 
 def _split(args, resolve):
-    return {"number": args["number"], "marker": args["marker"], "count": len(args["tasks"])}
+    """`parts`: for each task the index of its issue among those the call makes: tasks of one title are one issue."""
+    titles = [task.get("title") for task in args["tasks"]]
+    distinct = list(dict.fromkeys(titles))
+    return {"number": args["number"], "marker": args["marker"], "parts": [distinct.index(title) for title in titles]}
 
 
 def _event(subject, name):
