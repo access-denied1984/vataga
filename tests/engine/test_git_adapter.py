@@ -423,3 +423,48 @@ def test_changed_lines_of_a_pure_insertion_are_its_lines_in_the_head_only(world)
     run(repo, "checkout", "-b", "feat")
     commit(repo, "a.txt", "one\ntwo\nthree\n")
     assert git.changed_lines("master", "feat", "a.txt") == [(2, 3)]
+
+
+def test_commits_ahead_of_the_remote_branch(world):
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    branch = git.branch(TASK)
+    commit(folder, "pushed.txt")
+    git.push(folder, None)
+    assert git.commits_ahead(branch) == 0
+    commit(folder, "one.txt")
+    commit(folder, "two.txt")
+    assert git.commits_ahead(branch) == 2
+
+
+def test_commits_ahead_without_a_remote_branch_counts_since_the_base(world):
+    repo, origin, git = world
+    move_base(repo, "base.txt")
+    folder = git.prepare(TASK)
+    commit(folder, "mine.txt")
+    assert git.commits_ahead(git.branch(TASK)) == 1
+    assert git.commits_ahead(git.branch(TASK), "master") == 1
+
+
+def test_commits_ahead_without_a_remote_branch_counts_from_a_local_base(world):
+    repo, origin, git = world
+    commit(repo, "local-only.txt")           # the local master is one past the remote one
+    folder = git.worktree(git.branch(TASK), str(git.folder(TASK)), "master", fetch=False)
+    commit(folder, "mine.txt")
+    assert git.commits_ahead(git.branch(TASK), "master", "local") == 1
+
+
+def test_commits_ahead_leaves_out_what_another_remote_branch_holds(world):
+    repo, origin, git = world
+    blocker = git.worktree("blocker", "blocker", "origin/master")
+    commit(blocker, "theirs.txt")
+    git.push(blocker, None)
+    folder = git.worktree(git.branch(TASK), str(git.folder(TASK)), "blocker")
+    commit(folder, "mine.txt")
+    assert git.commits_ahead(git.branch(TASK), "master") == 1
+
+
+def test_commits_ahead_without_a_worktree_is_none(world):
+    repo, origin, git = world
+    run(repo, "branch", "loose")
+    assert git.commits_ahead("loose") is None and git.commits_ahead("no-such-branch") is None

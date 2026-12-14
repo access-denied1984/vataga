@@ -50,13 +50,16 @@ def heartbeat(state, name: str, token_sha256: str, body: dict, now) -> store.Mac
     """Record a poll: the snapshot the runner reported, the time, and the renewal of the leases it lists.
     None, recording nothing, when the machine of this token is revoked."""
     at = now.isoformat()
+    counts = body.get("commits_ahead")
+    ahead = {reference: {"count": count, "at": at} for reference, count in (counts if isinstance(counts, dict) else {}).items()
+             if type(count) is int and count >= 0}
     row = store.touch_machine(state, name, token_sha256, {
         "last_seen": at, "poll_sent_at": body.get("sent_at") or None,
         "version": str(body.get("version") or ""), "commit": str(body.get("commit") or ""),
         "api_url": str(body.get("api_url") or ""), "listen_url": str(body.get("listen_url") or ""),
         "slots_free": int(body.get("slots_free") or 0), "slots_total": int(body.get("slots_total") or 0),
         "capabilities": body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {},
-        "running": ledger.reported(body.get("running"), body.get("capabilities"))})
+        "running": ledger.reported(body.get("running"), body.get("capabilities")), "ahead": ahead})
     if row is None:
         return None
     SEEN[name] = clock.elapsed()
