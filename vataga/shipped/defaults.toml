@@ -227,7 +227,7 @@ effort = "medium"
 tier_min = "standard"
 writes_code = false
 verdicts = ["go", "no_go", "escalate"]
-skills = ["receiving-code-review", "verification-before-completion"]
+skills = []
 passes = ["go"]
 rounds = 3
 
@@ -265,7 +265,7 @@ effort = "medium"
 tier_min = "local"
 writes_code = true
 verdicts = ["done", "ask_owner"]
-skills = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
+skills = ["test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]
 passes = ["done"]
 rounds = 3
 
@@ -304,7 +304,7 @@ effort = "medium"
 tier_min = "standard"
 writes_code = false
 verdicts = ["draft", "skip"]
-skills = ["receiving-code-review", "verification-before-completion"]
+skills = []
 passes = ["draft"]
 rounds = 3
 
