@@ -290,6 +290,38 @@ def test_journal_deleted_while_up_launch_paused(context, tmp_path, monkeypatch):
     assert log_of(tmp_path, "runs") == ["down"] and released == [("app", 1)]
 
 
+@pytest.mark.parametrize("with_down", [True, False])
+def test_up_launched_between_the_read_and_the_move_to_stopping(context, tmp_path, monkeypatch, with_down):
+    runs = tmp_path / "runs"
+    up = python("import sys, time; open(sys.argv[1], 'a').write('up\\n'); time.sleep(60)", str(runs))
+    ctx = context(up=up, down=noting(runs, "down") if with_down else "")
+    launch, paused = stands.launch, []
+
+    class Paused(BaseException):
+        pass
+
+    def pause(*args, **kw):
+        paused.append((args, kw))
+        raise Paused
+    monkeypatch.setattr(stands, "launch", pause)
+    with pytest.raises(Paused):
+        start(ctx)
+    monkeypatch.setattr(stands, "launch", launch)
+    handles = []
+
+    def journal_of(repository, ref):        # the paused action resumes after the reconcile has read the claims
+        [(args, kw)] = paused
+        handles.append(launch(*args, **kw))
+        until(lambda: log_of(tmp_path, "runs") == ["up"])
+        end_round(ctx)
+        return ctx.journal.read()
+    stands.reconcile(ctx.loaded, journal_of, run.command_runner(ctx.engine), time.time(), log=lambda text: None)
+    assert handles[0] and claims(ctx) == {"app": "stopping"} and claim(ctx).down is None
+    until(lambda: claims(ctx) == {}, lambda: reconcile(ctx))
+    assert ctx.engine.command.stop(handles[0]) == "gone"
+    assert log_of(tmp_path, "runs") == (["up", "down"] if with_down else ["up"])
+
+
 def test_one_runner_folder(context, tmp_path, monkeypatch):
     monkeypatch.setattr(command_check, "STATE", tmp_path / "default-checks")
     ctx = context(up=python("pass"), down=python("pass"), state=False)

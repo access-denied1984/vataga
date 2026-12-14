@@ -238,6 +238,10 @@ def _reconcile(loaded, journal_of, runner, now, where, claim, log) -> list[str]:
         # before anything else: an `up` not launched yet is now refused
         if not update(where, claim.stand, claim.slot, owner=owner, states=("starting", "held"), state="stopping"):
             return []
+    # read again: the snapshot may be from before an `up` was launched; a `stopping` claim takes no new one
+    claim = next((c for c in claims_of(where, owner) if (c.stand, c.slot) == (claim.stand, claim.slot)), None)
+    if claim is None or claim.state != "stopping":
+        return []
 
     def once(what, text):
         key = (where, claim.stand, claim.slot, owner, what)
