@@ -277,7 +277,7 @@ def test_a_task_goes_from_take_to_done_through_a_no_go_review(tmp_path):
     assert asked.decision == Wait("owner yes on merge")
     assert world.created == 1 and world.opened[0] == "calc: add power"
     head = world.remote[world.branch]
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner"})
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
     assert label(engine_step(engine)) == ("merge", "ok") and world.merged
     assert label(engine_step(engine)) == ("task status: done", "ok") and world.status == "done"
     assert label(engine_step(engine)) == ("close task", "ok") and world.closed and world.close_reasons == ["completed"]
@@ -334,7 +334,7 @@ def test_a_crash_after_open_pr_before_the_journal_write_opens_no_second_pr(tmp_p
 def test_a_crash_after_merge_is_checked_against_the_pr_not_merged_again(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     drive(engine, 15)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner"})
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
     world.crash = "merge"
     with pytest.raises(Crash):
         engine_step(engine)
@@ -406,7 +406,7 @@ def test_a_new_head_after_the_owner_yes_sends_the_task_back_to_the_review(tmp_pa
     world, agent, engine = build(tmp_path, {**SCRIPT, "reviewer": SCRIPT["reviewer"] + [("go", {})]})
     drive(engine, 15)
     head = world.remote[world.branch]
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner"})
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
     world.remote[world.branch] = "newer"
     assert engine_step(engine).decision == Step("reviewer") and world.merges == 0
 
@@ -415,7 +415,7 @@ def test_a_stale_head_at_merge_merges_nothing_and_records_no_merge(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     drive(engine, 15)
     head = world.remote[world.branch]
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner"})
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
     world.crash = "stale"
     outcome = engine_step(engine)
     entries = journal(tmp_path).read()
@@ -476,7 +476,7 @@ def test_the_cli_refuses_a_reference_without_a_task(capsys):
 def test_a_finished_task_has_its_worktree_cleaned_up_once(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     drive(engine, 15)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner"})
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
     drive(engine, 3)
     assert world.cleanups == 0
     ended = engine_step(engine)
@@ -495,7 +495,7 @@ def test_the_closing_reason_is_a_setting(tmp_path, monkeypatch):
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
     drive(engine, 15)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner"})
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
     drive(engine, 3)
     assert world.close_reasons == ["not_planned"]
 
@@ -900,7 +900,7 @@ APPROVED = ("take task", "branch", "worker", "owner yes on push", "push")
 
 
 def answer(tmp_path, **more):
-    journal(tmp_path).append({"step": "owner yes on push", "result": "yes", "head": None, "source": "owner", **more})
+    journal(tmp_path).append({"step": "owner yes on push", "result": "yes", "head": None, "source": "owner", "payload": more.get("commit"), **more})
 
 
 def test_a_push_waits_for_the_ask_that_approves_it_and_goes_on_the_commit_it_approved(tmp_path):
@@ -962,7 +962,7 @@ def at_merge(tmp_path, toml="", script=SCRIPT):
     world, agent, engine = build(tmp_path, script)
     engine.loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
     drive(engine, 15)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner"})
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
     return world, agent, engine
 
 

@@ -495,10 +495,13 @@ def check_semantic(scheme, live, host_supports=None):
             ends = any(e.from_ == ask.id and nodes.get(e.to) is not None and nodes[e.to].kind == "end" for e in scheme.edges)
             if "stop" not in ask.options and not ends:
                 err(path, "on_limit", f"the ask {ask.id} lists no stop and has no edge to an end")
-        if node.kind == "action" and _do(node) in actions:
-            ask = actions[_do(node)].approved_by
+        if node.requires and (node.kind != "action" or getattr(nodes.get(node.requires), "kind", "") != "ask"):
+            err(path, "requires", "only an action node has requires, and it names an ask node")
+        elif node.kind == "action" and _do(node) in actions:
+            found = actions[_do(node)]      # one with a standing yes may be reached without its ask: the write itself asks then
+            ask = node.requires or ("" if found.standing else found.approved_by)
             if ask in nodes and not _dominated(scheme, ask, id):
-                err(path, "approved_by", f"{id} is reachable from start without passing the ask {ask!r} that approves it")
+                err(path, "requires" if node.requires else "approved_by", f"{id} is reachable from start without passing the ask {ask!r} that approves it")
         for fact in node.per:
             found = FACTS.get(fact)
             if found is None or found.per is None:

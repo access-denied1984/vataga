@@ -263,7 +263,9 @@ question naming `base`. With `base` unset, a remote workflow uses the code host'
 Every write the new workflows make on your behalf stands behind its own ask step: `owner yes on push` before `push`,
 `owner yes on reply` before `reply in threads`, `owner yes on review` before `post review`. The yes counts for the head and the
 commit it was asked about: if the branch moved, the answer is refused as stale and the workflow asks again for the new one.
-Remove an ask step from `steps` and the write goes without asking; that is the whole setting. A reply, a review or a push is
+Removing an ask step does not make a gated write silent: `reply in threads`, `resolve threads`, `merge`, `merge locally`, `split task`
+and `push target` then ask `<node>: approval` at the write itself (see "Gated writes" in [engine-settings.md](engine-settings.md)).
+`push` and `post review` are gated only by their ask step: remove it and they go without asking. A reply, a review or a push is
 never made for another commit than the one approved, and a PR closed or merged meanwhile ends the round with nothing posted.
 The `task` scheme keeps its shipped nodes: it pushes only the branch and PR it created itself and asks before `merge`.
 

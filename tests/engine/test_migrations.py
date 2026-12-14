@@ -56,7 +56,8 @@ def test_pinned_round_waiting_for_answer_resumes(tmp_path):
     migrations.run(engine)
 
     assert qids and inbox.qids_of(base.TASK.text(), base.journal(tmp_path).read()) == qids
-    base.journal(tmp_path).append({"step": "worker: split", "result": "yes", "head": None, "source": "owner"})
+    payload = inbox.open_ask(base.journal(tmp_path).read())["payload"]        # the inbox copies it into the answer
+    base.journal(tmp_path).append({"step": "worker: split", "result": "yes", "head": None, "source": "owner", "payload": payload})
     assert split_of(world, engine) == [[part["title"] for part in PARTS]]
 
 

@@ -1165,6 +1165,7 @@ next = "stopped"
 [workflows."task local".nodes."worker: split"]
 kind = "ask"
 options = ["yes", "no"]
+shows = "tasks"                  # the parts the worker proposed, one line each
 max_visits = 2
 on_limit = "worker: round limit"
 
@@ -3086,8 +3087,9 @@ when = "conflict"
 to = "base conflict"
 
 # The workflow "PR with comments -> every thread answered": its references are `pr-<PR number>`. A scheme (see `pr review`). Every write on the
-# user's behalf stands behind its own ask node (`owner yes on push` before `push`, `owner yes on reply` before `reply in threads`): to write
-# without asking, disable the node and its edge `...: no`, and point the node before it at the write. The first node under `per = ["threads"]`
+# user's behalf stands behind its own ask node (`owner yes on push` before `push`, `owner yes on reply` before `reply in threads`). To push
+# without asking, disable the node and its edge `...: no`, and point the node before it at the write; a reply is a gated write and is then
+# asked at the write itself (`reply in threads: approval`). The first node under `per = ["threads"]`
 # (`fixer`) is a role and takes the snapshot of the comments that need work, the ones `reply in threads` answers.
 [workflows."pr comments"]
 prefix = "pr-"
@@ -3162,6 +3164,7 @@ next = "owner yes on reply"
 [workflows."pr comments".nodes."owner yes on reply"]
 kind = "ask"
 options = ["yes", "no"]
+shows = "replies"                # the replies the owner's yes publishes, one line per thread
 passes = ["yes"]
 per = ["threads"]
 next = "reply in threads"

@@ -51,6 +51,9 @@ def _renamed_workflow(raw, ids, roles):
         flow["start"] = nodes.get(flow["start"], flow["start"])
     flow = _conditions(flow, nodes, interrupts)
     flow["nodes"] = {nodes[i]: _renamed_node(n, nodes, interrupts, roles) for i, n in raw.get("nodes", {}).items()}
+    for i, node in raw.get("nodes", {}).items():      # the registry names the shipped ask of a merge: a renamed one is named by `requires`
+        if node.get("do", i) in ("merge", "merge locally") and "owner yes on merge" in raw["nodes"]:
+            flow["nodes"][nodes[i]]["requires"] = nodes["owner yes on merge"]
     flow["edges"] = {}
     for i, edge in raw.get("edges", {}).items():
         edge = _conditions(edge, nodes, interrupts)
@@ -231,7 +234,8 @@ def engine_journal(tmp_path, monkeypatch, renamed):
         if isinstance(decision, End):
             break
         if isinstance(decision, Wait) and decision.step == ids["owner yes on merge"]:
-            journal.append({"step": decision.step, "result": "yes", "head": world.remote[world.branch], "source": "owner"})
+            journal.append({"step": decision.step, "result": "yes", "head": world.remote[world.branch], "source": "owner",
+                            "payload": world.remote[world.branch]})
     else:
         pytest.fail("no end in 40 steps")
     inverse = {new: old for old, new in ids.items()}

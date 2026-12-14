@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import run
+from tests.engine.test_git_adapter import run as sh, world  # noqa: F401  (fixture)
 from vataga.engine.writes import gate
 
 SETTINGS = {"merge_via": "host", "require_up_to_date": True, "merge_method": "merge"}

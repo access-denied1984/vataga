@@ -868,6 +868,8 @@ def record(engine, ref, option, text=None, asked=None):
         entry["commit"] = asked["commit"]
     if asked.get("per"):                                     # and for the values of the workflow's `per` facts it was asked at
         entry["per"] = asked["per"]
+    if asked.get("payload"):                                 # and for exactly what the write would publish
+        entry["payload"] = asked["payload"]
     if data:
         entry["data"] = data
     journal.append(entry)

@@ -627,6 +627,8 @@ def test_with_the_ask_removed_a_head_change_just_before_the_reply_is_stale(tmp_p
         flow.step()
         if "push" in flow.steps("ok"):
             break
+    assert flow.drive().decision == Wait("reply in threads: approval")      # no ask in the graph: asked at the write
+    flow.answer_only("yes")
     flow.remote = "other"
     flow.step()
     assert flow.steps("stale") == ["reply in threads"] and flow.posted == []
@@ -688,15 +690,19 @@ def test_both_ask_steps_removed_the_workflow_runs_without_a_question(tmp_path):
     flow = Flow(tmp_path, BOTH_ASKS_REMOVED)
     flow.script = {"fixer": [("done", answers())], "reviewer": [("go", {})]}
     flow.say("t1")
+    assert flow.drive().decision == Wait("reply in threads: approval") and flow.posted == []
+    flow.answer("yes")
     outcome = flow.drive()
     assert isinstance(outcome.decision, End) and flow.remote == "c1" and len(flow.posted) == 1
-    assert not [e for e in flow.entries() if "asked" in e]
+    assert [e["asked"] for e in flow.entries() if "asked" in e] == ["reply in threads: approval"]      # the push stays ungated
 
 
 def test_a_worker_in_place_of_the_fixer_replies_and_records_handled_the_same_way(tmp_path):
     flow = Flow(tmp_path, WORKER_ONLY)
     flow.script = {"worker": [("done", answers())]}
     flow.say("t1")
+    assert flow.drive().decision == Wait("reply in threads: approval")
+    flow.answer("yes")
     outcome = flow.drive()
     assert isinstance(outcome.decision, End) and len(flow.posted) == 1
     done = next(e for e in flow.entries() if e.get("step") == "reply in threads")
