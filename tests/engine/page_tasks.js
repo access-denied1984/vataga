@@ -54,6 +54,7 @@ function world(options) {
       if (p.split("?")[0] === "/api/queue") return { mode: "schedule", parallel: 2, order: state.tasks.filter((t) => t.kind !== "done").map((t) => t.ref), tasks: [], ...(options.picked || {}) };
       if (p.startsWith("/api/settings")) return { sections: [{ path: "queue.schedule", value: ["22:00-07:00"] }] };
       if (p.startsWith("/api/task?")) return state.detail;
+      if (p.startsWith("/api/commands/")) return options.command;
       if (p.startsWith("/api/chat")) return { id: "m1", ref: "x", text: "hi", state: "replied", reply: "hello", session: null, error: null };
       return [];
     },
@@ -62,7 +63,7 @@ function world(options) {
       if (body.parallel !== undefined && !(Number.isInteger(body.parallel) && body.parallel >= 1)) throw Object.assign(new Error("parallel must be an integer of at least 1"), { status: 400 });
       return {};
     },
-    post: async (p, body) => { calls.push(["POST", p, body]); return p === "/api/chat" ? { id: "m1", ref: body.ref, text: body.text, state: "queued", reply: null, session: null, error: null } : {}; },
+    post: async (p, body) => { calls.push(["POST", p, body]); if (p === "/api/chat" && options.command) return { command: "c1", state: "sent" }; return p === "/api/chat" ? { id: "m1", ref: body.ref, text: body.text, state: "queued", reply: null, session: null, error: null } : {}; },
     del: async (p) => { calls.push(["DELETE", p]); return {}; },
   };
   globalThis.SP = SP;
@@ -205,5 +206,24 @@ const DETAIL = (state, over) => Object.assign({ ref: `${R}#1`, title: "task 1", 
   box.value = "hello agent";
   await withText(root, "button", en["button.send"])[0].listeners.click(); await settle();
   out.chat_post = w.calls.filter((c) => c[0] === "POST")[0];
+
+  // --- a message relayed to another machine whose reply is late is read as its command
+  const say = async (command) => {
+    w = await start({ detail: DETAIL("running"), command });
+    root = await render(w, "task", `${R}#2`);
+    await choose(root, "chat");
+    root = await render(w, "task", `${R}#2`);
+    await choose(root, "chat");
+    const input = all(root, (n) => n.tag === "input" && n.attrs["data-chat"] !== undefined)[0];
+    input.value = "far away";
+    await withText(root, "button", en["button.send"])[0].listeners.click(); await settle();
+    const before = text(root);
+    root = await render(w, "task", `${R}#2`);
+    await choose(root, "chat");
+    return [before, text(root)];
+  };
+  out.relayed_waiting = await say({ state: "sent" });
+  out.relayed_replied = await say({ state: "done", status: 200, body: { id: "m9", ref: "x", text: "far away", state: "replied", reply: "from beta", session: null, error: null } });
+  out.relayed_refused = await say({ state: "done", status: 409, body: { error: "beta: no session" } });
   console.log(JSON.stringify(out));
 })();

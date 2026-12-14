@@ -126,10 +126,20 @@ export function register(PAGES, { el, button, guard, notice, refresh, show, foot
       : el("div", { class: "msg muted" }, message.state + "…")));
 
   const messagesOf = (ref) => (state.messages[ref] = state.messages[ref] || []);
+  // A message as it is now. One relayed to another machine that has not answered yet has only the hub's `command`.
+  async function readAgain(ref, message) {
+    if (!message.command) {
+      const found = await SP.get("/api/chat" + SP.ref(ref) + "&id=" + encodeURIComponent(message.id));
+      return found.id ? found : message;
+    }
+    const found = await SP.get("/api/commands/" + encodeURIComponent(message.command));
+    if (found.state !== "done") return message;
+    return found.body.id ? found.body : { ...message, state: "failed", error: found.body.error };
+  }
   // The messages still on their way are read again.
   const reread = (ref) => Promise.all(messagesOf(ref).map(async (message, index) => {
     if (message.state === "queued" || message.state === "sent") {
-      try { messagesOf(ref)[index] = await SP.get("/api/chat" + SP.ref(ref) + "&id=" + encodeURIComponent(message.id)); } catch (error) { /* shown on send */ }
+      try { messagesOf(ref)[index] = await readAgain(ref, message); } catch (error) { /* shown on send */ }
     }
   }));
 
@@ -138,7 +148,8 @@ export function register(PAGES, { el, button, guard, notice, refresh, show, foot
     const text = el("input", { placeholder: t("chat.placeholder"), "data-chat": "" });
     const send = () => guard(async () => {
       if (!text.value.trim()) return;
-      list.push(await SP.post("/api/chat", { ref, text: text.value }));
+      const sent = await SP.post("/api/chat", { ref, text: text.value });
+      list.push(sent.command ? { ...sent, text: text.value } : sent);
       text.value = "";
       await PAGES.task.render(root, ref);
     });

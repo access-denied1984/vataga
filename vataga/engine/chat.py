@@ -90,6 +90,11 @@ def get(engine, ref, id):
     return chat_json(engine, ref, fold(outbox(engine, ref).read())[id])
 
 
+def status_of(message):
+    """The HTTP status of an admitted message: 202 while it is on its way."""
+    return 202 if message["state"] in ("queued", "sent") else 200
+
+
 def running(engine, ref):
     """Whether a role step of the task is started and unfinished: its agent runs, or ended and `run.recover` has not yet
     recorded its session. Either way nothing is sent: the session is chosen after recovery."""

@@ -141,7 +141,8 @@ def listed_rows(server):
 
 def get_task(server, query, headers, body):
     """`GET /api/task`: the reference read from one journal of those every machine holds (`fleet.roots.selected`), and `runs`, one for each.
-    `sessions`: the role sessions `POST /api/chat` can name; none for a replica, whose journal indices are not this machine's.
+    `sessions`: the role sessions `POST /api/chat` can name, of every physical journal; `entry` is an index in its machine's journal
+    and `open` is the command to run on that machine.
     A replica's page is built from its entries and the daemon's stored facts: its machine may be offline, so nothing is read outside."""
     from . import daemon
     try:
@@ -150,10 +151,7 @@ def get_task(server, query, headers, body):
         return 404, {"error": str(error)}
     except ValueError as error:
         return 400, {"error": str(error)}
-    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
-    found = [one for one in daemon.fleet_roots.physical(state) if one.reference == ref.text()]
-    lease = store.leases(state).get(ref.text())
-    source = daemon.fleet_roots.selected(state, ref.text(), found, lease, settings.machine_name(server.loaded))
+    found, lease, source = journals_of(server, ref.text())
     if source is not None and source.machine:
         replica = daemon.fleet_roots.journal_of(source)
         entries = replica.read()
@@ -170,11 +168,20 @@ def get_task(server, query, headers, body):
     row = next((one for one in listed_rows(server) if one.reference == ref.text()), None)
     differs, actions = inbox.task_actions(engine, ref, entries)
     machine = lease.machine if lease else source.machine if source else ""      # as the task's row names it
-    local = source is None or not source.machine
-    sessions = [api_json.session("", *one) for one in inbox.sessions(engine, entries)] if local else []
+    sessions = [api_json.session(one.machine, *held) for one in found
+                for held in inbox.sessions(engine, daemon.fleet_roots.journal_of(one).listed())]
     return 200, {**api_json.detail(engine, ref, entries, step, pr, facts), "row": api_json.task(row) if row is not None else None,
                  "sessions": sessions,
                  "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source)}
+
+
+def journals_of(server, reference):
+    """`(found, lease, source)`: the physical journals of `reference`, its lease and the journal it is read from (None: none)."""
+    from . import daemon
+    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
+    found = [one for one in daemon.fleet_roots.physical(state) if one.reference == reference]
+    lease = store.leases(state).get(reference)
+    return found, lease, daemon.fleet_roots.selected(state, reference, found, lease, settings.machine_name(server.loaded))
 
 
 def replica_facts(server, engine, ref, entries, replica):
@@ -361,41 +368,65 @@ def post_answer_tap(server, query, headers, body):
         return 200, {"text": str(error)[:150] or "failed"}
 
 
+def chat_machine(server, reference, machine):
+    """The other machine a chat request goes to, "" for this one: the named `machine` ("" is this one too), else (None) the one
+    of the journal `reference` is read from; with no journal anywhere, the one the lease names."""
+    if machine is None:
+        if getattr(getattr(server.daemon, "fleet", None), "holder", None) is None:
+            return ""           # only a hub holds other machines' journals
+        source = journals_of(server, reference)[2]
+        machine = relay.owner_of(server.daemon, reference) if source is None else source.machine
+    return "" if machine == settings.machine_name(server.loaded) else machine
+
+
 def post_chat(server, query, headers, body):
-    """`POST /api/chat {ref, text, entry?}`: the owner's message to the task's agent, `entry` the journal index of the role result
-    whose session is meant (default: the last). 200 with the reply, 202 while it is queued behind a running role step; 409 when
-    there is no agent session and no role about to record one, or none is recorded at `entry`."""
+    """`POST /api/chat {ref, text, entry?, machine?}`: the owner's message to the task's agent, `entry` the journal index of the role
+    result whose session is meant (default: the last). 200 with the reply, 202 while it is queued behind a running role step; 409
+    when there is no agent session and no role about to record one, or none is recorded at `entry`.
+    For another `machine` (default: the one of the task's selected journal) it is relayed there: its answer, 409 `<m> offline`
+    (never queued), or 202 `{command, state}` when the reply takes longer than `hub.relay_wait`."""
     try:
         given = json.loads(body or b"{}")
-        reference, text, entry = given["ref"], given["text"], given.get("entry")
-        if not (isinstance(reference, str) and isinstance(text, str) and text.strip() and (entry is None or type(entry) is int)):
+        reference, text, entry, machine = given["ref"], given["text"], given.get("entry"), given.get("machine")
+        if not (isinstance(reference, str) and isinstance(text, str) and text.strip() and (entry is None or type(entry) is int)
+                and (machine is None or isinstance(machine, str))):
             raise TypeError
         engine, ref = locate(server, reference)
     except UnknownRepository as error:
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
-        return 400, {"error": "expected {ref, text, entry?}"}
+        return 400, {"error": "expected {ref, text, entry?, machine?}"}
+    if machine := chat_machine(server, ref.text(), machine):
+        return relay.call(server, machine, "chat", {"reference": ref.text(), "entry": entry, "text": text})
     try:
         found = chat.send(engine, ref, text, entry)
     except chat.NoSessionYet as error:
         return 409, {"error": str(error)}
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
-    return (202 if found["state"] in ("queued", "sent") else 200), found
+    return chat.status_of(found), found
 
 
 def get_chat(server, query, headers, body):
-    """`GET /api/chat?ref=&id=`: one message and its state."""
+    """`GET /api/chat?ref=&id=&machine=`: one message and its state. The outbox is on the machine that got the message: without
+    `machine`, this one's is read first, then the machine of the task's selected journal is asked."""
     try:
         engine, ref = locate(server, query.get("ref", ""))
     except UnknownRepository as error:
         return 404, {"error": str(error)}
     except ValueError as error:
         return 400, {"error": str(error)}
-    try:
-        return 200, chat.get(engine, ref, query.get("id", ""))
-    except KeyError:
-        return 404, {"error": "no such message"}
+    id, machine = query.get("id", ""), query.get("machine")
+    other = "" if machine is None else chat_machine(server, ref.text(), machine)
+    if not other:
+        try:
+            return 200, chat.get(engine, ref, id)
+        except KeyError:
+            if machine is None:
+                other = chat_machine(server, ref.text(), None)
+    if other:
+        return relay.call(server, other, "chat", {"reference": ref.text(), "id": id})
+    return 404, {"error": "no such message"}
 
 
 def day_of(text, tz):

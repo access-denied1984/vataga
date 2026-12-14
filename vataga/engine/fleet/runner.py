@@ -139,6 +139,41 @@ def handle_repin(daemon, args):
     return owner_action(daemon, args, repin.repin, 422)
 
 
+def handle_chat(daemon, args):
+    """The owner's chat relayed by the hub: `{reference, entry, text}` is sent here (`chat.send`), `{reference, id}` reads one message
+    of this machine's outbox. An agent may take long to reply, so it is sent in the pool and the command waits for it."""
+    from .. import chat
+    sending = args.get("sending")           # set below: the command is tried again with the same `args`
+    if sending is None:
+        reference, text, entry, id = (args.get(key) for key in ("reference", "text", "entry", "id"))
+        repository = reference.rpartition("#")[0] if isinstance(reference, str) else ""
+        engine = daemon.engine(repository) if repository in daemon.served() else None
+        if engine is None:
+            return "ok", {"status": 404, "body": {"error": f"unknown repository {repository!r}"}}
+        sends = isinstance(text, str) and text.strip() and (entry is None or type(entry) is int)
+        try:
+            if not (sends or isinstance(id, str)):
+                raise ValueError("expected {reference, entry, text} or {reference, id}")
+            ref = refs.parse(engine.loaded, reference)
+        except ValueError as error:
+            return "ok", {"status": 400, "body": {"error": str(error)}}
+        if isinstance(id, str):
+            try:
+                return "ok", {"status": 200, "body": chat.get(engine, ref, id)}
+            except KeyError:
+                return "ok", {"status": 404, "body": {"error": "no such message"}}
+        sending = args["sending"] = daemon.pool.submit(chat.send, engine, ref, text, entry)
+        sending.add_done_callback(lambda _: daemon.kick.set())
+    if not sending.done():
+        raise Pending()
+    from .. import inbox
+    try:
+        found = sending.result()
+    except inbox.AnswerError as error:
+        return "ok", {"status": 409, "body": {"error": str(error)}}
+    return "ok", {"status": chat.status_of(found), "body": found}
+
+
 def handle_answer(daemon, args):
     """An owner's answer relayed by the hub, recorded in this machine's journal; a busy task keeps it for the next tick."""
     from .. import inbox
@@ -165,7 +200,8 @@ def handle_answer(daemon, args):
 
 
 HANDLERS = {"answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
-            "stop": handle_stop, "restart": handle_restart, "repin": handle_repin}
+            "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
+            "chat": handle_chat}
 
 
 class Runner:
