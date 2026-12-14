@@ -1,11 +1,15 @@
 """Merges into one target run one at a time (`run.merge_lock`): the read of the target, the up-to-date check, the merge and the check of its
-result are one span. A fake host and git record the order; two threads merge into the same target."""
+result are one span. A fake host and git record the order; two threads merge into the same target. A push merge the gate held or refused is
+journalled not sent, so recovery runs it again instead of settling it against a target that moved while the write waited."""
 import threading
 import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+import pytest
+
 from vataga.engine import run
+from vataga.engine.writes import gate
 
 SETTINGS = {"merge_via": "host", "require_up_to_date": True, "merge_method": "merge"}
 
@@ -137,3 +141,74 @@ def test_host_push_merge_takes_the_same_lock(tmp_path, monkeypatch):
     ctx = context(tmp_path, Host(), PushGit(), merge_via="push")
     assert run.host_merge_now(ctx, "merge").result == "behind"
     assert seen == [("in", "master"), ("read", None), ("out", "master")]
+
+
+class RemoteGit:
+    """The target of a push merge, at `t1` until moved; `push_merge` raises the `errors` in order, then pushes."""
+
+    def __init__(self, *errors):
+        self.target, self.errors, self.merges = "t1", list(errors), []
+
+    def branch_head(self, target, where): return self.target
+
+    def contains(self, ancestor, head, fetch): return True
+
+    def build_merge(self, base, head, text):
+        self.merges.append((base, head))
+        return f"m{len(self.merges)}"
+
+    def push_merge(self, target, base, new):
+        if self.errors:
+            raise self.errors.pop(0)
+
+
+def push_world(tmp_path, *errors):
+    """A push merge against a journal that records: the PR is open at the approved head, and `push_merge` raises the `errors` in order."""
+    entries = []
+    return SimpleNamespace(
+        engine=SimpleNamespace(repository="demo", state=tmp_path), host=SimpleNamespace(
+            pr=lambda number: SimpleNamespace(state="open", head="h", base="master", merge_commit="mc", commits=1),
+            pr_for_branch=lambda branch: SimpleNamespace(number=7, state="open", head="h", base="master", url="https://pr")),
+        git=RemoteGit(*errors), branch="feat/x", entries=entries,
+        subject=SimpleNamespace(id=7, number=7, title="calc: add power"),
+        facts=SimpleNamespace(base="master", head="h", pr=7, wanted=None, target="master", in_epic_branch=False, epic=None),
+        source=lambda: ("local", False), journal=SimpleNamespace(append=entries.append),
+        loaded=SimpleNamespace(repository_value=lambda repository, key: {"merge_via": "push", "require_up_to_date": True,
+                                                                        "merge_message": "merge {number}: {title}"}.get(key),
+                               value=lambda key, default=None: 1))
+
+
+@pytest.mark.parametrize("error", [gate.WriteHeld("outcome of m1 is open", ("m1",)), gate.WriteRefused("superseded by 2")])
+def test_a_held_push_merge_is_not_unchecked_when_the_target_moves(tmp_path, error):
+    """The push the gate held or refused never left: while the merge waits the target may move, and the next step must not settle that
+    attempt as `unchecked` — recovery reads its start as not sent, runs the merge again, and the start stays unfinished (no start is closed
+    by the mark), so an earlier start that may have been sent is still there to be settled."""
+    ctx = push_world(tmp_path, error)
+    with pytest.raises(type(error)):
+        run.host_push_merge(ctx, "merge", None, "master", "h", False)
+    [start] = [e for e in ctx.entries if "started" in e]
+    [marked] = [e for e in ctx.entries if "not_sent" in e]
+    assert marked["not_sent"] == start["attempt"]                    # the mark ties to that one start
+    assert not {"step", "started", "aborted"} & marked.keys()        # and closes no start: recovery still sees it
+    ctx.git.target = "t9"                                            # the target moves while the write waits
+    assert run.merge_recover(ctx, "merge", run.unfinished(ctx.entries)[("merge", "")]) is None
+
+
+def test_an_earlier_start_that_may_have_been_sent_is_still_settled_by_itself(tmp_path):
+    """A crash during the push leaves a start that may have been sent; the replay the gate held is marked not sent. The mark of the
+    replay must not hide the earlier start: it is still settled against its own base and new, not against the replay's."""
+    ctx = push_world(tmp_path, RuntimeError("the engine died during the push"), gate.WriteHeld("outcome of m1 is open", ("m1",)))
+    with pytest.raises(RuntimeError):
+        run.host_push_merge(ctx, "merge", None, "master", "h", False)
+    with pytest.raises(gate.WriteHeld):
+        run.host_push_merge(ctx, "merge", None, "master", "h", False)
+    started = run.unfinished(ctx.entries)[("merge", "")]
+    [first, second] = started
+    assert second["new"] != first["new"]                              # the replay builds its own merge commit
+    [marked] = [e for e in ctx.entries if "not_sent" in e]
+    assert marked["not_sent"] == second["attempt"]                    # only the replay is marked not sent
+    ctx.git.target = "t9"                                             # the target moves while the merge waits
+    found = run.merge_recover(ctx, "merge", started)
+    assert found is not None and found.result == "unchecked"
+    assert found.data["old"] == first["base"]
+    assert found.data["reason"] == f"the target is neither {first['base']} nor {first['new']}"

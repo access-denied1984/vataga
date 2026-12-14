@@ -104,7 +104,7 @@ def test_a_generation_above_the_fence_is_recorded(tmp_path):
     assert isinstance(admit(tmp_path, op("c", ("issue:3",))), ledger.Refused)
 
 
-def test_the_same_id_with_another_digest_is_refused(tmp_path):
+def test_the_same_id_open_or_done_with_another_digest_is_refused(tmp_path):
     admit(tmp_path, op())
     refused = ledger.Refused("operation id reused with other content")
     assert admit(tmp_path, op(digest="other")) == refused
@@ -112,6 +112,23 @@ def test_the_same_id_with_another_digest_is_refused(tmp_path):
     assert admit(tmp_path, op(digest="other")) == refused
     ledger.settle(tmp_path, REPOSITORY, "a", "failed")      # not open: changes nothing
     assert admit(tmp_path, op(digest="other")) == refused
+
+
+def test_the_same_id_settled_failed_is_granted_with_another_digest_which_is_then_the_recorded_one(tmp_path):
+    admit(tmp_path, op())
+    ledger.settle(tmp_path, REPOSITORY, "a", "failed")
+    assert admit(tmp_path, op(digest="other")) == ledger.Granted("a")
+    assert [found.op.digest for found in ledger.open_ops(tmp_path, REPOSITORY)] == ["other"]
+    assert admit(tmp_path, op()) == ledger.Refused("operation id reused with other content")
+    assert admit(tmp_path, op("b")) == ledger.Held(f"comment of {REFERENCE} (a) is open", ("a",))
+
+
+def test_a_failed_id_with_another_digest_is_held_by_an_overlapping_open_op(tmp_path):
+    admit(tmp_path, op())
+    ledger.settle(tmp_path, REPOSITORY, "a", "failed")
+    admit(tmp_path, op("b"))
+    assert admit(tmp_path, op(digest="other")) == ledger.Held(f"comment of {REFERENCE} (b) is open", ("b",))
+    assert kinds(tmp_path).count("grant") == 2
 
 
 def test_the_same_id_open_is_held_and_not_granted_again(tmp_path):
