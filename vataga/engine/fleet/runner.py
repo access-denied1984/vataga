@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from .. import events, model_use, providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
+from ..writes import ledger as write_ledger
 from . import begun as begun_, clock, keys, ledger, replica, store
 from .ports import Here, Hold
 
@@ -230,7 +231,35 @@ def handle_settings_put(daemon, args):
     return "ok", {"status": status, "body": found}
 
 
-HANDLERS = {"answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+def handle_admit(daemon, args):
+    """Another machine's write of a repository this one is the writer of: admitted by the ledger here (C11). The command
+    delivered again is answered from its stored result and not admitted twice."""
+    from . import remote_writer, routes       # both import this package's runner
+    op, reference = routes.op_of(args.get("op")), args.get("reference")
+    if op is None or not (reference is None or isinstance(reference, str)):
+        return "refused", {"reason": "expected {op, reference}"}
+    found = write_ledger.admit(daemon.fleet.state, op, reference)
+    return "ok", {"status": 200, "body": remote_writer.wire(found)}
+
+
+def handle_settle(daemon, args):
+    repository, id, outcome = (args.get(key) for key in ("repository", "id", "outcome"))
+    if not (isinstance(repository, str) and isinstance(id, str) and outcome in ("done", "failed")):
+        return "refused", {"reason": "expected {repository, id, outcome, result}"}
+    settled = write_ledger.settle(daemon.fleet.state, repository, id, outcome, args.get("result"))
+    return "ok", {"status": 200, "body": {"result": "settled" if settled else "not open"}}
+
+
+def handle_fence(daemon, args):
+    repository, reference, generation = (args.get(key) for key in ("repository", "reference", "generation"))
+    if not (isinstance(repository, str) and isinstance(reference, str)
+            and isinstance(generation, list) and [type(part) for part in generation] == [int, str, int]):
+        return "refused", {"reason": "expected {repository, reference, generation}"}
+    write_ledger.fence(daemon.fleet.state, repository, reference, generation)
+    return "ok", {"status": 200, "body": {"result": "fenced"}}
+
+
+HANDLERS = {"admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
             "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
 

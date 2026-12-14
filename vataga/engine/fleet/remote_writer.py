@@ -41,7 +41,7 @@ class HubWriter:
 
     def admit(self, op, reference):
         try:
-            return _answer(op.id, self._post("write", {"op": asdict(op), "reference": reference}))
+            return parsed(op.id, self._post("write", {"op": asdict(op), "reference": reference}))
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as error:
             return ledger.Held(f"writer unreachable: {self._clean(error)}", ())
 
@@ -70,7 +70,18 @@ class HubWriter:
         return text.replace(token, "<token>") if token else text
 
 
-def _answer(id, found):
+def wire(answer):
+    """The JSON a ledger's answer is sent as: of `/api/hub/write` and of an `admit` command's result."""
+    if isinstance(answer, ledger.Granted):
+        return {"result": "granted"}
+    if isinstance(answer, ledger.Done):
+        return {"result": "done", "value": answer.result}
+    if isinstance(answer, ledger.Held):
+        return {"result": "held", "reason": answer.reason, "blocking": list(answer.blocking)}
+    return {"result": "refused", "reason": answer.reason}
+
+
+def parsed(id, found):
     """The ledger's answer the hub's JSON stands for; ValueError when it is none."""
     result = found.get("result") if isinstance(found, dict) else None
     if result == "granted":

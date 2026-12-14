@@ -329,6 +329,39 @@ def record_result(state, result: Result, keep: int) -> Result:
     return result
 
 
+def withdraw(state, id, keep: int) -> Result | None:
+    """Stop waiting for a command: a machine that has not taken it never does. The last `keep` of them are remembered,
+    for one the machine took may still be answered (`take_withdrawn`). A result already there is returned instead."""
+    with locked(state) as root:
+        for row in read(root, "results.json", []):
+            if row["id"] == id:
+                return make(Result, row)
+        rows = read(root, "commands.json", [])
+        left = [row for row in rows if row["id"] != id]
+        if len(left) != len(rows):
+            gone = read(root, "withdrawn.json", []) + [row for row in rows if row["id"] == id]
+            write(root, "withdrawn.json", gone[-keep:])     # first: a crash leaves it waiting, never forgotten
+            write(root, "commands.json", left)
+    return None
+
+
+def withdrawn(state, machine) -> set[str]:
+    """The ids of the withdrawn commands of `machine` not answered yet."""
+    with locked(state) as root:
+        return {row["id"] for row in read(root, "withdrawn.json", []) if row["machine"] == machine}
+
+
+def take_withdrawn(state, machine, id) -> Command | None:
+    """The withdrawn command `id` of `machine`, forgotten: its late result is acted on once."""
+    with locked(state) as root:
+        rows = read(root, "withdrawn.json", [])
+        for row in rows:
+            if row["id"] == id and row["machine"] == machine:
+                write(root, "withdrawn.json", [other for other in rows if other is not row])
+                return make(Command, row)
+    return None
+
+
 def command_state(state, id) -> tuple[bool, Result | None]:
     """Whether the command `id` waits, and its result once there is one, read in one step."""
     with locked(state) as root:

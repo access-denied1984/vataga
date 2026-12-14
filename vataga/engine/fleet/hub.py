@@ -1,18 +1,73 @@
 """A machine that runners join: it places its own tasks through admission (C3) and keeps the leases of the fleet.
 
-It places nothing on another machine yet: the only candidate is itself.
+It places nothing on another machine yet: the only candidate is itself. A repository another machine writes to is asked of
+that machine by commands (`RelayWriter`).
 """
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 from .. import providers
 from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
-from . import admission, claims, lease_lifecycle, placement, replica, store
+from ..writes import ledger
+from . import admission, claims, lease_lifecycle, placement, remote_writer, replica, store
 from .ports import Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
 UNREADABLE = (claims.ClaimStoreError, OSError, ValueError)
+
+
+@dataclass(frozen=True)
+class Unanswered(ledger.Held):
+    """The writer gave no answer: `/api/hub/write` answers `pending`."""
+
+
+class RelayWriter:
+    """`gate.Writer` over the commands `admit`, `settle` and `fence` (C7) to the writer `machine`, each waited for up to
+    `hub.relay_wait`. An `admit` not answered in time is withdrawn: one the machine has not taken yet grants nothing later;
+    one it took may be granted, and that late grant is settled `failed` when
+    its result arrives (`channel.take`). `settle` and `fence` stay queued until the
+    machine takes them."""
+
+    def __init__(self, state, machine, loaded, *, log=print):
+        self.state, self.machine, self.loaded, self.log = state, machine, loaded, log
+
+    def admit(self, op, reference):
+        silent = f"writer {self.machine} has not answered"
+        from . import relay       # relay imports the inbox, which imports this package
+        try:
+            status, body = self._call("admit", {"op": asdict(op), "reference": reference})
+            if status == 202:
+                late = store.withdraw(self.state, body["command"], self.loaded.value("hub.result_keep"))
+                if late is None:
+                    return Unanswered(silent, ())
+                status, body = relay.answer_of(self.machine, late)
+            if status == 200:
+                return remote_writer.parsed(op.id, body)
+            return Unanswered(f"{silent}: {body.get('error')}", ())
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return Unanswered(f"{silent}: {type(error).__name__}: {error}", ())
+
+    def settle(self, repository, id, outcome, result):
+        """Never raises: the call it reports was made already."""
+        self._tell("settle", {"repository": repository, "id": id, "outcome": outcome, "result": result})
+
+    def fence(self, repository, reference, generation):
+        self._tell("fence", {"repository": repository, "reference": reference, "generation": list(generation)})
+
+    def _tell(self, kind, args):
+        try:
+            status, body = self._call(kind, args, queue=True)
+        except (OSError, ValueError, TypeError) as error:
+            status, body = None, {"error": f"{type(error).__name__}: {error}"}
+        if status not in (200, 202):
+            self.log(f"fleet: {kind} did not reach the writer {self.machine}: {body.get('error')}")
+
+    def _call(self, kind, args, queue=False):
+        from . import relay       # relay imports the inbox, which imports this package
+        return relay.call(SimpleNamespace(state=self.state, loaded=self.loaded), self.machine, kind, args, queue=queue)
 
 
 class Hub:

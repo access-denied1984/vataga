@@ -2719,9 +2719,9 @@ def render(outcome):
 
 def writer_for(loaded, repository, state):
     """Who admits the writes of this machine's engine of `repository` (T1): a runner asks its hub, at the generations of its own
-    leases; Solo, and a hub that is the writer, use the local ledger."""
+    leases; Solo, and a hub that is the writer, use the local ledger; another hub asks the writer."""
     from . import fleet
-    from .fleet import remote_writer, writers
+    from .fleet import hub, remote_writer, writers
     kind = fleet.kind(loaded)
     if kind == "runner":
         link = remote_writer.Link(loaded, state)
@@ -2729,9 +2729,10 @@ def writer_for(loaded, repository, state):
         return remote_writer.HubWriter(link)
     if kind == "hub":
         name = settings.machine_name(loaded)
-        writer = writers.writer_of(state if state is not None else state_root(), loaded, repository, name)
+        root = state if state is not None else state_root()
+        writer = writers.writer_of(root, loaded, repository, name)
         if writer != name:
-            return writers.Away(writer)
+            return hub.RelayWriter(root, writer, loaded)
     return gate.LocalWriter(state)
 
 
