@@ -152,6 +152,12 @@ def rates_of(runs, lines, start, end, days):
     return found
 
 
+def stream(key):
+    """`(ref, machine)` of a journal's key: `ref` is this machine's ("" as machine), `ref~machine` a replica."""
+    ref, _, machine = key.partition("~")
+    return ref, machine
+
+
 def limits_block(entries_by_ref, start, end, tz, loaded, readings, roles, titles=lambda ref: ref.partition("#")[2]):
     lines = [{**line, "_at": moment(line.get("at"), tz)} for line in readings]
     runs = []                                   # (ref, role, moment, provider, model, usage | None)
@@ -183,7 +189,8 @@ def limits_block(entries_by_ref, start, end, tz, loaded, readings, roles, titles
         rate = rates.get(next(iter(models))) if len(models) == 1 else None
         return {name: key, "tokens": tokens, "percent_week": percent, "measured_runs": len(measured),
                 "unmeasured_runs": len(items) - len(measured), "rate": rate}
-    out = {"by_task": [{**total(items, "ref", ref), "title": titles(ref)} for ref, items in sorted(rows["ref"].items())],
+    by_task = sorted((stream(key), items) for key, items in rows["ref"].items())
+    out = {"by_task": [{**total(items, "ref", ref), "machine": machine, "title": titles(ref)} for (ref, machine), items in by_task],
            "by_role": [total(items, "role", role) for role, items in sorted(rows["role"].items())]}
     measured = sum(row["measured_runs"] for row in out["by_role"])
     in_window = any(line["_at"] is not None and end - timedelta(days=loaded.value("report.calibration_days", 14)) <= line["_at"] < end for line in lines)
@@ -201,11 +208,13 @@ def limits_block(entries_by_ref, start, end, tz, loaded, readings, roles, titles
 def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *, loaded, titles=lambda ref: ref.partition("#")[2],
            epics=None, tasks=None, readings=(), tags_of=lambda ref: (lambda node: frozenset())):
     """The `ReportJson` of `[start, end)` (aware datetimes in `tz`). `tags_of` as in `week`. `epics` and `tasks`:
-    the snapshots and the listed tasks of the store; `readings`: the lines of providers.jsonl."""
+    the snapshots and the listed tasks of the store; `readings`: the lines of providers.jsonl. A key of `entries_by_ref` is
+    one journal (`stream`): rounds and questions stay within it, and its rows carry its `ref` and `machine`."""
     one_week = start.weekday() == 0 and (end - start) == timedelta(days=7) and start.time() == datetime.min.time()
     out = {"week": week_of(start) if one_week else None, "from": start.isoformat(), "to": end.isoformat(), "merged": [], "ended": [],
            "rounds": {}, "owner_answers": 0, "orchestrator_answers": 0, "gave_up": []}
-    handles, entries_of = {}, {ref: [e for e in entries if isinstance(e, dict)] for ref, entries in sorted(entries_by_ref.items())}
+    handles, entries_of = {}, {key: [e for e in entries if isinstance(e, dict)]
+                               for key, entries in sorted(entries_by_ref.items(), key=lambda item: stream(item[0]))}
 
     def inside(entry):
         at = local(entry.get("at"), tz)
@@ -218,19 +227,20 @@ def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *
     causes = loaded.table("report.causes")
     stuck["causes"] = {name: 0 for name in causes}
     waited, taken, delivered = [], set(), set()
-    for ref, entries in entries_of.items():
+    for key, entries in entries_of.items():
+        ref, machine = stream(key)
         tags = tags_of(ref)
         for entry in entries:
             if not inside(entry):
                 continue
             if "delivers" in tags(entry.get("step")) and entry.get("result") == "ok":
                 url = (entry.get("data") or {}).get("pr_url") or pr_of(ref)
-                out["merged"].append({"ref": ref, "pr": url, "at": entry["at"]})
+                out["merged"].append({"ref": ref, "machine": machine, "pr": url, "at": entry["at"]})
             if "ended" in entry:
-                out["ended"].append({"ref": ref, "reason": entry["ended"], "at": entry["at"]})
+                out["ended"].append({"ref": ref, "machine": machine, "reason": entry["ended"], "at": entry["at"]})
             role = entry.get("role") or entry.get("started")
             if role and entry.get("started") and entry.get("handle") and (role in roles if roles is not None else entry.get("model")):
-                handles.setdefault(role, set()).add(entry["handle"])
+                handles.setdefault(role, set()).add((machine, entry["handle"]))
             if entry.get("source") == "owner" and entry.get("action") != REPIN:      # a repin moves the pin, it answers nothing
                 out["owner_answers"] += 1
             elif answered_by_role(entry):
@@ -263,15 +273,15 @@ def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *
                     finished = local(entry.get("at"), tz)
                     took = round((finished - began).total_seconds() / 60) if began and finished else None
                     url = (entry.get("data") or {}).get("pr_url") or pr_of(ref)
-                    done["merged"].append({"ref": ref, "title": titles(ref), "pr": url, "at": entry["at"], "took_minutes": took})
+                    done["merged"].append({"ref": ref, "machine": machine, "title": titles(ref), "pr": url, "at": entry["at"], "took_minutes": took})
                     delivered.add(ref)
     out["rounds"] = {role: len(found) for role, found in handles.items()}
     stuck["waited_minutes"] = round(sum(waited)) if waited else None
-    took = [(m["took_minutes"], m["ref"]) for m in done["merged"] if m["took_minutes"] is not None]
-    done["median_minutes"] = median([minutes for minutes, _ in took])
+    took = [(m["took_minutes"], m["ref"], m["machine"]) for m in done["merged"] if m["took_minutes"] is not None]
+    done["median_minutes"] = median([minutes for minutes, _, _ in took])
     if took:
         longest = max(took, key=lambda pair: pair[0])
-        done["longest"] = {"ref": longest[1], "minutes": longest[0]}
+        done["longest"] = {"ref": longest[1], "machine": longest[2], "minutes": longest[0]}
     for ref, epic in sorted((epics or {}).items()):
         repository = ref.rpartition("#")[0]
         members = {f"{repository}#{number}" for number in epic.members}

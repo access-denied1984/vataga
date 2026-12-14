@@ -1,7 +1,7 @@
 {
   "route": "GET /api/report",
   "status": 200,
-  "schema": "07cd2dd0246b6dc90b8f12eb3063c77998fb215ee1a820a90e5a22ca6f0353cf",
+  "schema": "ba63f920530942103bb38577dfb571865ccf8d7fe5746d70b080f5fca188caca",
   "body": {
     "week": "2026-W50",
     "from": "2026-12-07",
@@ -9,11 +9,13 @@
     "merged": [
       {
         "ref": "demo/app#11",
+        "machine": "",
         "pr": "https://example.test/demo/app/pull/11",
         "at": "2026-12-08T10:00:00Z"
       },
       {
         "ref": "demo/app#12",
+        "machine": "",
         "pr": null,
         "at": "2026-12-09T08:30:00Z"
       }
@@ -21,6 +23,7 @@
     "ended": [
       {
         "ref": "demo/app#13",
+        "machine": "",
         "reason": "stopped by the owner",
         "at": "2026-12-08T15:00:00Z"
       }
@@ -38,6 +41,7 @@
       "merged": [
         {
           "ref": "demo/app#11",
+          "machine": "",
           "title": "Add the export button",
           "pr": "https://example.test/demo/app/pull/11",
           "at": "2026-12-08T10:00:00Z",
@@ -45,6 +49,7 @@
         },
         {
           "ref": "demo/app#12",
+          "machine": "",
           "title": "Rename the settings group",
           "pr": null,
           "at": "2026-12-09T08:30:00Z",
@@ -54,6 +59,7 @@
       "median_minutes": 95,
       "longest": {
         "ref": "demo/app#11",
+        "machine": "",
         "minutes": 95
       },
       "epics": [
@@ -82,6 +88,7 @@
       "by_task": [
         {
           "ref": "demo/app#11",
+          "machine": "",
           "title": "Add the export button",
           "tokens": {
             "input": 1200,
