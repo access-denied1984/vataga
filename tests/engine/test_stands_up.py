@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from vataga.engine import providers, run, stands, surfaces, tools, walk
+from vataga.engine import command_node, providers, run, stands, surfaces, tools, walk  # noqa: F401 - command_node binds `run.workspace` before it is patched
 from vataga.accounts.usage import Window, Windows
 from vataga.engine.walk.scenarios import Scenario, Selection, Step
 from tests.engine.cases import facts
@@ -306,13 +306,6 @@ next = "reviewer"
     assert 'Scenario: changed' not in agent.started[-1]['prompt']
 
 
-def test_command_stand_fails_with_explanation(context):
-    ctx = context(CONFIG.replace('up = ""', 'up = "start"'))
-    result = action(ctx)
-    assert result.result == 'failed'
-    assert result.data['reason'] == 'stand commands arrive with #765'
-
-
 def test_no_chosen_surface_does_not_take(context, monkeypatch):
     ctx = context()
     monkeypatch.setattr(surfaces, 'choose', lambda *args: ([], []))
@@ -606,21 +599,6 @@ def test_engine_refuses_node_collision_before_started(context, tmp_path, monkeyp
     assert 'bring' not in outcome.note
     assert not ctx.journal.entries
     assert not (stands.folder(ctx.loaded) / 'stands.lock').exists()
-
-
-def test_multiple_command_stands_all_leave_starting(context):
-    config = CONFIG.replace('up = ""', 'up = "start"') + '''
-[stands.api]
-up = "start-api"
-down = ""
-[repositories."owner/app".live_check.surfaces.api]
-stand = "api"
-'''
-    ctx = context(config)
-    result = action(ctx)
-    assert result.result == 'failed'
-    assert {item['stand'] for item in result.data['failed']} == {'app', 'api'}
-    assert {claim.state for claim in stands.read(stands.folder(ctx.loaded))} == {'stopping'}
 
 
 @pytest.mark.parametrize('change', ['released', 'replaced', 'stopping'])
