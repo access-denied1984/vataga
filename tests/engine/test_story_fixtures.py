@@ -52,7 +52,7 @@ def states():
 
 
 def test_every_state_has_story_and_fixture():
-    assert set(states()["tasks"]) == {"Empty", "Running", "AgentQuestion", "NowWithoutEnded", "DoneThisWeek", "GroupedByEpic"}
+    assert set(states()["tasks"]) == {"Empty", "Running", "AgentQuestion", "NowWithoutEnded", "DoneThisWeek", "GroupedByEpic", "TwoRepositories"}
     for screen, listed in states().items():
         exported = set(re.findall(r"^export const (\w+)", (STORIES / f"{screen}.stories.js").read_text(), re.M))
         for state, files in listed.items():

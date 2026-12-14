@@ -29,6 +29,7 @@ from vataga.engine import api, chat, daemon, inbox, isolation, pin, queue_tree, 
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
+from vataga.engine.fleet import runner
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 from vataga.engine.ports import Facts, QueueEntry, Task
@@ -2792,3 +2793,163 @@ def test_chat_messages_held_at_start_are_sent_when_the_update_ends_without_a_res
     found.tick, found.pool.shutdown = ticking, lambda wait: None
     found.serve(stop)
     assert seen[0] == 0 and flushed == [True] and found.exit_code is None
+
+
+# ---- per repository: mode, schedule, slot cap
+
+OTHER = "other"
+
+
+class Two(Machine):
+    """`demo` and `other`, each with its own tracker. Numbers are unlike in the two, so `calls` tells them apart."""
+
+    def __init__(self, root, queue="parallel = 4", demo="", other=""):
+        super().__init__(root)
+        self.other = FakeTracker()
+        self.configure(queue, demo, other)
+
+    def configure(self, queue="parallel = 4", demo="", other=""):
+        self.set(f'{demo}\n[repositories.{OTHER}]\nengine = "new"\ntracker = "github:acme/other"\n{other}\n[queue]\n{queue}\n'
+                 '[daemon]\nsafety_interval = 100000000\n')
+
+    def connect(self, loaded, repository):
+        engine = super().connect(loaded, repository)
+        return replace(engine, tracker=self.other) if repository == OTHER else engine
+
+
+def running(found):
+    return found.slots_in_use(REPOSITORY), found.slots_in_use(OTHER)
+
+
+@pytest.fixture
+def two(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    return Two(tmp_path)
+
+
+def test_paused_repository_starts_nothing_other_starts(two):
+    two.configure(demo='mode = "pause"')
+    two.tracker.add(1)
+    two.other.add(11)
+    found = two.daemon()
+    found.tick()
+    assert two.calls == [11]
+    assert not found.may_start(REPOSITORY) and found.may_start(OTHER)
+
+
+def test_a_repositorys_own_mode_wins_over_the_queues(two):
+    two.configure(queue='parallel = 4\nmode = "pause"', demo='mode = "always"')
+    two.tracker.add(1)
+    two.other.add(11)
+    two.daemon().tick()
+    assert two.calls == [1]
+
+
+def test_paused_repository_finishes_running_step_holds_next(two):
+    two.tracker.add(1)
+    found = two.daemon()
+    found.tick()
+    two.configure(demo='mode = "pause"')
+    found.tick()
+    two.finish(1)
+    found.tick()
+    found.tick()
+    assert two.calls == [1, 1]
+    assert [e["step"] for e in two.journal(1).read() if "step" in e] == ["worker"]
+
+
+@pytest.mark.parametrize("hour, started", [(23, [1]), (12, [11]), (20, [])])
+def test_two_schedules_each_start_in_own_window(two, hour, started):
+    two.configure(demo='mode = "schedule"\nschedule = ["22:00-07:00"]', other='mode = "schedule"\nschedule = ["09:00-17:00"]')
+    two.clock_now = datetime(2026, 12, 4, hour, 30)
+    two.tracker.add(1)
+    two.other.add(11)
+    two.daemon().tick()
+    assert two.calls == started
+
+
+def test_a_repositorys_schedule_window_must_be_hours_and_minutes(two):
+    two.configure(demo='schedule = ["night"]')
+    with pytest.raises(settings.SettingsError, match="repositories.demo.schedule"):
+        settings.load(None, two.machine, shipped=shipped.DIR)
+
+
+def test_caps_3_and_2_under_4_never_exceeded_free_slot_shared(two):
+    two.configure(demo="parallel = 3", other="parallel = 2")
+    for number in (1, 2, 3, 4):
+        two.tracker.add(number)
+    for number in (11, 12, 13):
+        two.other.add(number)
+    found = two.daemon()
+    seen = []
+    found.tick()
+    for number in (1, 2, 3, 4, 11, 12, 13):
+        demo, other = running(found)
+        seen.append((demo, other))
+        assert demo <= 3 and other <= 2 and demo + other <= 4
+        two.finish(number)
+        found.tick()
+        found.tick()
+    assert seen[0] == (3, 1)
+    assert (2, 2) in seen or (1, 2) in seen             # what `demo` leaves free `other` takes, up to its cap
+
+
+def test_a_capped_repository_leaves_the_rest_to_the_other(two):
+    two.configure(demo="parallel = 1")
+    for number in (1, 2):
+        two.tracker.add(number)
+    for number in (11, 12, 13, 14):
+        two.other.add(number)
+    found = two.daemon()
+    found.tick()
+    assert running(found) == (1, 3)
+    assert found.free_for(REPOSITORY) == 0 and found.free_for(OTHER) == 0 and found.free_slots() == 0
+
+
+def test_fleet_heartbeat_free_slots_unchanged(two):
+    two.configure(demo="parallel = 1")
+    two.tracker.add(1)
+    found = two.daemon()
+    found.tick()
+    heartbeat = runner.Runner(found.loaded, found.state, two.engine_file)
+    heartbeat.publish(found)
+    assert (heartbeat.snapshot["slots_free"], heartbeat.snapshot["slots_total"]) == (3, 4)      # no repository cap in it
+    assert found.free_slots() == 3 and found.free_for(REPOSITORY) == 0 and found.free_for(OTHER) == 3
+
+
+def test_multi_agent_reference_counts_each_slot(machine):
+    fork, found = forked(machine, 4)
+    found.tick()
+    assert fork.started() == ["a", "b"]
+    assert found.slots_in_use(REPOSITORY) == 2 and found.free_slots() == 2
+
+
+def test_pending_launch_reserves_slot_against_other_reference(machine):
+    machine.set("[queue]\nparallel = 2\n[daemon]\nsafety_interval = 100000000\n")
+    machine.tracker.add(1)
+    Fork(machine)
+    pool = Held()
+    found = machine.daemon(pool=pool)
+    found.tick()
+    pool.release()
+    found.tick()                                        # `a` runs, the step that launches `b` is dispatched
+    assert found.flying == {f"{REPOSITORY}#1": 1} and len(pool.waiting) == 1
+    assert found.slots_in_use(REPOSITORY) == 2 and found.free_slots() == 0
+    machine.tracker.add(2)
+    poll_again(machine, found)
+    assert len(pool.waiting) == 1
+
+
+def test_the_queue_header_names_each_repository(two):
+    two.configure(demo='mode = "schedule"\nschedule = ["22:00-07:00"]\nparallel = 3', other="")
+    two.tracker.add(1)
+    two.other.add(11)
+    found = two.daemon()
+    found.tick()
+    rows = found.repository_rows()
+    assert rows == [{"name": "demo", "mode": "schedule", "schedule": ["22:00-07:00"], "parallel": 3, "in_use": 0},
+                    {"name": "other", "mode": "always", "schedule": [], "parallel": 4, "in_use": 1}]
+    lines = daemon.render_queue(found.loaded, [], {"repositories": rows})
+    assert lines[1:3] == ["demo  mode: schedule (22:00-07:00)  parallel: 3  in use: 0", "other  mode: always  parallel: 4  in use: 1"]
+    without = [{key: value for key, value in row.items() if key != "in_use"} for row in rows]      # no daemon answers
+    assert daemon.render_queue(found.loaded, [], {"repositories": without})[2] == "other  mode: always  parallel: 4"

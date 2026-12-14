@@ -332,8 +332,9 @@ def apply(text, changes):
 
 
 def edit(text, values, table_name=TABLE):
-    """`text` with the keys of `values` set in `[table_name]`; nothing else changes."""
-    return apply(text, [Change((table_name, name), value) for name, value in values.items()])
+    """`text` with the keys of `values` set in `[table_name]` (a tuple: the segments of a nested table); nothing else changes."""
+    head = table_name if isinstance(table_name, tuple) else (table_name,)
+    return apply(text, [Change((*head, name), value) for name, value in values.items()])
 
 
 def read(path):
