@@ -301,7 +301,7 @@
     },
     "detail": {
       "type": "object", "additionalProperties": false,
-      "required": ["ref", "workflow", "id", "number", "title", "closed", "pr", "step", "history", "row", "pin", "actions", "machine", "runs"],
+      "required": ["ref", "workflow", "id", "number", "title", "closed", "pr", "step", "history", "row", "pin", "actions", "machine", "runs", "sessions"],
       "properties": {
         "ref": {"type": "string"}, "workflow": {"type": "string"}, "id": {"type": "string"}, "number": {"type": ["integer", "null"]},
         "title": {"type": "string"}, "closed": {"type": "boolean"}, "pr": {"type": ["string", "null"]},
@@ -314,6 +314,16 @@
         "pin": {"type": "object", "additionalProperties": false, "required": ["differs"], "properties": {"differs": {"type": "boolean"}}},
         "actions": {"type": "array", "items": {"type": "string"}},
         "machine": {"type": "string"},
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["machine", "entry", "role", "session", "open"],
+            "properties": {
+              "machine": {"type": "string"}, "entry": {"type": "integer"}, "role": {"type": "string"}, "session": {"type": "string"},
+              "open": {"type": "string"}
+            }
+          }
+        },
         "runs": {
           "type": "array",
           "items": {
