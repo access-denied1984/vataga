@@ -625,6 +625,23 @@ def run_machine_list(args):
     return 0
 
 
+def run_machine_switch(args):
+    """`machine switch <m> <repository> on|off`: whether new tasks of the repository may be placed on the machine (the local daemon,
+    a hub, writes `repositories.<repository>.on`)."""
+    from urllib.parse import quote
+    from .engine import api, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        version = api.ask_local(loaded, "/api/settings")["version"]
+        path = f"/api/machines/{quote(args.name, safe='')}/repositories/{quote(args.repository, safe='')}"
+        api.ask_local(loaded, path, {"on": args.state == "on", "version": version}, method="PUT")
+    except (settings.SettingsError, OSError) as error:
+        print(f"machine: {error}", file=sys.stderr)
+        return 1
+    print(f"{args.repository} is {args.state} on {args.name}")
+    return 0
+
+
 def run_engine_open(args):
     """`engine open`: the standalone window, the default browser at the local listener with the token in the fragment."""
     from .engine import api, settings
@@ -990,20 +1007,24 @@ def run(argv=None):
                          help="allow installation from a worktree instead of the main clone")
     install.add_argument("--plugins-dir", default=None,
                          help="path to the plugins source directory (default: ../plugins in the harness clone)")
-    machine = commands.add_parser("machine", help="the fleet: join a hub, list the machines of this hub")
+    machine = commands.add_parser("machine", help="the fleet: join a hub, list and switch the machines of this hub")
     machine_actions = machine.add_subparsers(dest="machine_action", required=True)
     machine_join = machine_actions.add_parser("join", help="join a hub with its one-time code: the token, hub.url and machine.name are written here")
     machine_join.add_argument("hub_url")
     machine_join.add_argument("code")
     machine_join.add_argument("--name", default=None, help="this machine's name (default: machine.name, else the host name)")
     machine_actions.add_parser("list", help="the machines of this hub (the local daemon answers)")
+    machine_switch = machine_actions.add_parser("switch", help="let a machine take new tasks of a repository, or stop it (the local daemon, a hub, answers)")
+    machine_switch.add_argument("name", help="the machine")
+    machine_switch.add_argument("repository")
+    machine_switch.add_argument("state", choices=["on", "off"])
     update = commands.add_parser("update", help="install the clone's HEAD as a version of vataga beside the running ones and switch to it")
     update.add_argument("--clone", default=None, help="the clone to install from (default: the one the installed versions came from)")
     args = parser.parse_args(argv)
     if args.command == "engine":
         return run_engine_command(args)
     if args.command == "machine":
-        return run_machine_join(args) if args.machine_action == "join" else run_machine_list(args)
+        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch}[args.machine_action](args)
     if args.command == "hook":
         return run_hook(args)
     if args.command == "path":

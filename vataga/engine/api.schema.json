@@ -108,6 +108,11 @@
       "200": {"$ref": "#/$defs/ok"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "PUT /api/machines/{m}/repositories/{r}": {
+      "200": {"$ref": "#/$defs/machine"}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"},
+      "409": {"$ref": "#/$defs/refused"},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "GET /api/machines/{m}/settings": {
       "200": {
         "anyOf": [

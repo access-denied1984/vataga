@@ -494,22 +494,23 @@ def get_report(server, query, headers, body):
 
 
 class LocalRefused(OSError):
-    """The daemon refused a POST (409; a hub also relays another machine's 400 and 404), with its reason as the message."""
+    """The daemon refused the call (409, or the 403 of a listener outside `web.settings_edit`; a hub also relays another
+    machine's 400 and 404), with its reason as the message."""
 
 
-def ask_local(loaded, path, body=None):
+def ask_local(loaded, path, body=None, method=None):
     """The JSON the running daemon's local listener answers to `GET path` (the bearer token of this machine); OSError when it does not.
-    With `body` (a dict) it is `POST path` of that JSON; a refusal raises `LocalRefused` with the daemon's reason."""
+    With `body` (a dict) it is `POST path` (or `method path`) of that JSON; a refusal raises `LocalRefused` with the daemon's reason."""
     import urllib.error
     import urllib.request
     headers = {"Authorization": f"Bearer {token(loaded)}"}
     if body is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"http://{HOST}:{loaded.value('api.port')}{path}", headers=headers,
-                                     data=None if body is None else json.dumps(body).encode(), method="GET" if body is None else "POST")
+                                     data=None if body is None else json.dumps(body).encode(), method=method or ("GET" if body is None else "POST"))
     hub = body is not None and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
     wait = 30 + loaded.value("hub.relay_wait") if hub else 30
-    refusals = (400, 404, 409) if hub else (409,)
+    refusals = (400, 403, 404, 409) if hub else (403, 409)   # 403: a listener outside web.settings_edit is refused
     try:
         with urllib.request.urlopen(request, timeout=wait) as answer:
             return json.loads(answer.read())
@@ -681,8 +682,8 @@ def check_repository(server, repository):
 
 
 def commit(server, headers, expected, set_, reset, build, after=None):
-    """The write both settings routes make: `check_edit` for the listener, then `build(text) -> text` inside the transaction on
-    engine.toml, then the daemon reads its settings again and the `settings` event is appended. The new sha256 of the file."""
+    """The write the settings routes and the machine switch make: `check_edit` for the listener, then `build(text) -> text` inside the
+    transaction on engine.toml, then the daemon reads its settings again and the `settings` event is appended. The new sha256 of the file."""
     machine = server.daemon.machine_file
     path = settings.engine_file(machine)
     context = settings_view.Context(headers.get(":listener", LOCAL), settings.load(None, machine, machine_file.read(path)[0], shipped=shipped.DIR))
@@ -1036,7 +1037,8 @@ def hub_route(server, method, path, headers, body):
 
 
 NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction"),     # the routes with a name in the path:
-                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}")]                            # (path, the key ROUTES holds it under)
+                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}")]                            # (path, the key ROUTES holds it under);
+                                                                                                        # a second name is `headers[":repository"]`
 
 
 def dispatch(server, method, path, query, headers, body):
@@ -1046,6 +1048,8 @@ def dispatch(server, method, path, query, headers, body):
             named = pattern.fullmatch(path)
             if named and (found := ROUTES.get((method, template))):
                 handler, headers = found, {**headers, ":name": unquote(named.group(1))}
+                if pattern.groups > 1:
+                    headers[":repository"] = unquote(named.group(2))
                 break
     if handler is None:
         return reply(404, {"error": "not found"})

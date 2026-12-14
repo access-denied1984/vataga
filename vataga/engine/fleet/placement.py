@@ -19,11 +19,11 @@ def listed(loaded, path) -> list[str] | None:
     return None if value is None else list(value)
 
 
-def may(loaded, hub: str, repository: str, workflow: str) -> list[str]:
-    """The machines `machines` of the repository and of its workflow permit; unset: the hub machine only."""
+def may(loaded, hub: str, repository: str, workflow: str | None = None) -> list[str]:
+    """The machines `machines` of the repository and of its workflow (when given) permit; unset: the hub machine only."""
     names = listed(loaded, f"repositories.{repository}.machines")
     names = [hub] if names is None else names
-    narrow = listed(loaded, f"repositories.{repository}.workflows.{workflow}.machines")
+    narrow = None if workflow is None else listed(loaded, f"repositories.{repository}.workflows.{workflow}.machines")
     if narrow is not None:
         names = [name for name in names if name in narrow]
     return list(dict.fromkeys(names))
