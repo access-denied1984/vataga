@@ -13,8 +13,9 @@ import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from .. import api, settings
-from . import channel, claims, clock, ledger, store
+from ... import shipped
+from .. import api, machine_file, settings, settings_view
+from . import channel, claims, clock, ledger, placement, store
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -172,6 +173,46 @@ def delete_machine(server, query, headers, body):
     return 200, {"ok": True}
 
 
+def switch(server, query, headers, body):
+    """`PUT /api/machines/{m}/repositories/{r} {on, version}`: put the machine into `repositories.<r>.on` or take it out, in the
+    machine's engine.toml; the answer is the machine's row of `GET /api/machines`. Only new placements follow: a leased task stays."""
+    name, repository = headers[":name"], headers[":repository"]
+
+    def work():
+        given = api.asked(body, "{on: bool, version: str}")
+        wanted, version = given.get("on"), given.get("version")
+        if type(wanted) is not bool or not isinstance(version, str):
+            raise settings_view.Refused(400, None, "expected {on: bool, version: str}")
+        api.check_repository(server, repository)
+        file = server.daemon.machine_file
+
+        def read(text):
+            return settings.load(None, file, text, shipped=shipped.DIR)
+
+        current = read(machine_file.read(settings.engine_file(file))[0])
+        if name not in placement.may(current, settings.machine_name(current), repository):
+            return 409, {"error": f"{name} may not run {repository}"}
+        row = store.machines(server.state).get(name)
+        if row is None:
+            return 404, {"error": f"no machine {name}"}
+        path = ("repositories", repository, "on")
+
+        def build(text):
+            found = read(text)
+            hub_name = settings.machine_name(found)
+            on = placement.listed(found, f"repositories.{repository}.on")
+            if on is None:
+                on = placement.switched_on(found, hub_name, repository, placement.may(found, hub_name, repository))
+            on = [one for one in on if one != name] + ([name] if wanted else [])
+            new = api.apply_changes(text, [machine_file.Change(path, on)])
+            settings.validate(file, new)
+            return new
+
+        api.commit(server, headers, version, {settings.toml_key(path): [name]}, [], build)
+        return 200, listed(server, row, store.leases(server.state), settings.machine_name(server.loaded))
+    return api.guarded(server, {}, work)
+
+
 def ensure_self(loaded, state):
     """The hub's own row (`hub=True`) with a token in `hub.token_file` (0600), created when missing. Only the hash is stored;
     the token is for this machine when it later becomes a runner."""
@@ -195,5 +236,6 @@ def ensure_self(loaded, state):
 
 HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result})
 api.ROUTES.update({("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
-                   ("DELETE", "/api/machines/{m}"): delete_machine})
-api.NAMED_ROUTES.append((re.compile(r"/api/machines/([^/]+)"), "/api/machines/{m}"))
+                   ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch})
+api.NAMED_ROUTES.extend([(re.compile(r"/api/machines/([^/]+)"), "/api/machines/{m}"),
+                         (re.compile(r"/api/machines/([^/]+)/repositories/([^/]+)"), "/api/machines/{m}/repositories/{r}")])
