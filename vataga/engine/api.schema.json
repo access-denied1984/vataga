@@ -151,6 +151,7 @@
       "type": "object", "additionalProperties": false, "required": ["seq", "kind", "ref", "index", "entry"],
       "properties": {
         "seq": {"type": "integer"}, "kind": {"const": "journal"}, "ref": {"type": "string"}, "index": {"type": "integer"},
+        "machine": {"type": "string"}, "source": {"type": "string"},
         "entry": {"$ref": "#/$defs/entry"}
       }
     },

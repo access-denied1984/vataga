@@ -9,6 +9,7 @@ import jsonschema
 import pytest
 
 from vataga.engine import api, application, chat, daemon, events, inbox, machine_file, settings, watch
+from vataga.engine.fleet import replica
 from vataga.engine.journal import Journal
 from tests.engine.conftest import problems, schema, validator
 from tests.engine.test_inbox import CUSTOM, at_worker_question
@@ -181,6 +182,12 @@ def test_events_validate(loaded, tmp_path):
     watcher.publish(log)
     Journal("a/b", "3", tmp_path).append({"step": "worker", "result": "done"})
     watcher.publish(log)
+    other = replica.root_of(tmp_path, "box")
+    Journal("a/b", "3", other).path.parent.mkdir(parents=True)
+    Journal("a/b", "3", other).path.touch()
+    watcher.publish(log)                            # the replica is first seen empty
+    Journal("a/b", "3", other).append({"step": "worker", "result": "done"})
+    assert len(watcher.publish(log)) == 1
     chat.record(engine, ref, chat.outbox(engine, ref), {"id": "m1", "text": "hello", "state": chat.SENDING})
     daemon.Daemon.record_wake(SimpleNamespace(event_log=log), "a/b", None, "push", None, "poll")
     machine = tmp_path / "machine.toml"
