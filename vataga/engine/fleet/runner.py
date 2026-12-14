@@ -518,8 +518,10 @@ class Runner:
         branch = next((entry["branch"] for entry in reversed(entries) if entry.get("branch")), None)
         if branch is None:
             return None
-        base = next((data.get("epic_branch") or data["target"] for entry in reversed(entries)
-                     if entry.get("result") == "ok" and (data := entry.get("data") or {}).get("target")), None)
+        made = next((data for entry in reversed(entries)
+                     if entry.get("result") == "ok" and (data := entry.get("data") or {}).get("target")), {})
+        epic = made.get("epic_branch")      # a member's base; in the epic's own journal it is the counted branch itself
+        base = epic if epic and epic != branch else made.get("target")
         try:
             return engine.git.commits_ahead(branch, base, engine.loaded.workflow_value(ref.repository, ref.workflow, "base_from", "remote"))
         except (OSError, subprocess.CalledProcessError) as error:

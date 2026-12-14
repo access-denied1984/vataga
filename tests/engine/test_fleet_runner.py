@@ -895,6 +895,24 @@ def test_poll_reports_commits_ahead_of_leased_tasks_with_a_worktree(world, hub, 
     assert reported(daemon, hub) == {}
 
 
+def test_a_local_epic_counts_from_its_target_and_a_member_from_the_epic_branch(world, hub, tmp_path, monkeypatch):
+    git = world.machine.git = real_git(tmp_path / "git")
+    daemon = world.daemon()
+    epic, member = (lease(world, daemon, number) for number in (1, 2))
+    loaded = daemon.engine(REPOSITORY).loaded
+    value = loaded.workflow_value
+    monkeypatch.setattr(loaded, "workflow_value",
+                        lambda repository, workflow, key, default=None: "local" if key == "base_from" else value(repository, workflow, key, default))
+    folder = git.worktree("whole", "whole", "master")
+    git_commit(folder, "b.txt")
+    git_commit(folder, "c.txt")
+    on_branch(daemon, 1, "whole", target="master", epic_branch="whole")
+    folder = git.worktree("part", "part", "whole")
+    git_commit(folder, "d.txt")
+    on_branch(daemon, 2, "part", target="master", epic_branch="whole")
+    assert reported(daemon, hub) == {epic: 2, member: 1}
+
+
 def test_a_branch_git_cannot_count_is_left_out(world, hub, monkeypatch):
     daemon = world.daemon()
     lease(world, daemon, 1)
