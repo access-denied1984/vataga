@@ -12,7 +12,7 @@ calibration are settings.
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from .entries import answered_by_role, closing_token, renames, role_of, token_of
+from .entries import answered_by_role, closing_token, keeps_question, renames, role_of, token_of
 from .vocabulary import REPIN
 
 KINDS = ("input", "output", "cache_read", "cache_write")
@@ -109,7 +109,7 @@ def answers(entries, tz):
             if (open_ask := asked.pop(closing_token(entry), None)) is not None:
                 then, now = local(open_ask.get("at"), tz), local(entry.get("at"), tz)
                 found.append((entry, (now - then).total_seconds() / 60 if then and now else None))
-        elif "waiting" not in entry and "stopping" not in entry and "action" not in entry:
+        elif "waiting" not in entry and "stopping" not in entry and "action" not in entry and not keeps_question(entry):
             asked.pop(closing_token(entry), None)
     return found
 

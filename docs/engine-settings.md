@@ -491,7 +491,8 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
   role first (shipped `roles.orchestrator`, instruction `roles/orchestrator.md`; the node `orchestrator` runs the role the setting
   names, which needs the verdicts `answer` and `escalate`). Nothing changes until it is switched.
 - `always_owner` (shipped `["money", "keys", "infrastructure", "product"]`): the kinds a role marks on its question (`data.kind`)
-  that go to the owner whatever `answered_by` says. At a round limit the kind is that of the result that used the last round.
+  that go to the owner whatever `answered_by` says. For a decision ask the kind is that of the latest result on the path, the one that led to it (at a round limit,
+  the one that used the last round).
 - `authorities` (shipped `"owner yes on cards" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
   name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
   `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask

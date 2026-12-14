@@ -7,10 +7,12 @@ import pytest
 
 from datetime import timezone
 
-from vataga.engine import inbox, providers, report, run, settings
+from vataga.engine import inbox, per, providers, report, run, settings
 from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.decisions import Ask, Step
 from vataga.engine.replay import replay
+from vataga.engine import interpret
+from vataga.engine.ports import Epic, Facts
 from tests.engine.test_run import REPOSITORY, TASK, build, journal
 
 QUESTION = {"question": "Cache the result?", "options": [{"id": "cache", "label": "Cache it", "recommended": True}, {"id": "plain", "label": "Do not"}]}
@@ -432,3 +434,52 @@ def test_a_second_run_of_the_answering_role_keeps_the_path_walked_since_the_firs
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
     walked = replay(engine.loaded.scheme(REPOSITORY, "task"), entries(tmp_path), settings.SettingsLive(engine.loaded, REPOSITORY)).path_nodes()
     assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "checks"]
+
+
+def members_limit(tmp_path, monkeypatch, members):
+    """`reviewer: round limit` counted for the member set, as every ask of `epic close` is; `members` holds its value now."""
+    monkeypatch.setitem(vars(per.PER["members"]), "value", lambda facts, journal: members[0])       # the object the interpreter holds too
+    return orchestrated(tmp_path, at_the_limit(("answer", {"option": "accept"})),
+                        '[repositories.demo.questions]\nanswered_by = "orchestrator"\n'
+                        f'[repositories.demo.workflows.task.nodes."{LIMIT}"]\nper = ["members"]\n')
+
+
+def test_the_roles_answer_counts_for_the_per_values_of_its_ask(tmp_path, monkeypatch):
+    world, agent, engine = members_limit(tmp_path, monkeypatch, ["11:closed"])
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    found = [e for e in entries(tmp_path) if e.get("step") == LIMIT and "result" in e]
+    assert [(e["result"], e["per"]["members"]) for e in found] == [("accept", "11:closed")] and asked(tmp_path) == []
+
+
+def test_the_roles_answer_is_stale_when_a_per_value_changed_while_it_ran(tmp_path, monkeypatch):
+    members = ["11:closed"]
+    world, agent, engine = members_limit(tmp_path, monkeypatch, members)
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "orchestrator")
+    agent.running = 1
+    run.step(engine, TASK)                  # the orchestrator starts on the set as it is
+    members[0] = "11:closed,14:open"
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    assert [a["asked"] for a in asked(tmp_path)] == [LIMIT]
+
+
+def test_the_report_counts_an_owners_answer_given_while_the_role_runs():
+    at = "2026-01-01T10:{}:00+00:00"
+    answer = {"step": LIMIT, "result": "accept", "source": "owner", "at": at.format("20")}
+    log = [{"asked": LIMIT, "options": LIMIT_OPTIONS, "at": at.format("00")},
+           {"started": "orchestrator", "answers": LIMIT, "source": "engine"},
+           {"step": "orchestrator", "answers": LIMIT, "result": "escalate", "source": "role"}, answer]
+    assert report.answers(log, timezone.utc) == [(answer, 20)]
+
+
+@pytest.mark.parametrize("data, goes_to", [({}, "Step"), ({"kind": "money"}, "Ask")])
+def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
+    loaded = settings.load(None, machine_text='[repositories.demo]\npath = "/x"\n[repositories.demo.questions]\nanswered_by = "orchestrator"\n',
+                           shipped=shipped.DIR)
+    live = settings.SettingsLive(loaded, "demo")
+    facts = Facts(task=None, head="t1", base="master", pr=None, checks="none", closed=False, target="master", members_open=(),
+                  members_set="", subject=Epic("10", "an epic", "open", None, body="## QA\n\nScenario: s\n  Then t\n"))
+    log = [{"step": "checkout target", "result": "ok", "head": "t1", "source": "engine", "per": {"members": ""},
+            "data": {"head": "t1", "folder": "/w"}},
+           {"step": "qa", "result": "fail", "head": "t1", "source": "role", "per": {"members": ""}, "data": data}]
+    found = interpret.decide(loaded.scheme("demo", "epic close"), facts, log, live)[0]
+    assert type(found).__name__ == goes_to
