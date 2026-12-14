@@ -322,7 +322,7 @@ def test_a_bad_entry_is_409(tmp_path, hermes, entry):
 def test_an_entry_that_is_no_integer_is_400(tmp_path, hermes, entry):
     world, agent, engine = start(tmp_path)
     drive(engine, 5)
-    assert post(engine, entry=entry) == (400, {"error": "expected {ref, text, entry?}"})
+    assert post(engine, entry=entry) == (400, {"error": "expected {ref, text, entry?, machine?}"})
 
 
 def test_a_queued_message_keeps_its_entry(tmp_path, hermes):

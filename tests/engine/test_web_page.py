@@ -398,6 +398,12 @@ def test_log_marks_failures_and_chat_keeps_send_and_poll(tasks_screen):
     assert tasks_screen["chat_polled"] and tasks_screen["chat_post"] == ["POST", "/api/chat", {"ref": "o/r#1", "text": "hello agent"}]
 
 
+def test_a_relayed_chat_message_is_followed_until_the_machine_answers(tasks_screen):
+    assert "far away" in tasks_screen["relayed_waiting"][1] and "sent…" in tasks_screen["relayed_waiting"][1]
+    assert "far away" in tasks_screen["relayed_replied"][1] and "from beta" in tasks_screen["relayed_replied"][1]
+    assert "beta: no session" in tasks_screen["relayed_refused"][1]
+
+
 @pytest.fixture(scope="module")
 def report_screen():
     return node_json("page_report.js", WEB)
