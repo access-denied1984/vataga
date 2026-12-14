@@ -12,7 +12,7 @@ calibration are settings.
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from .entries import answered_by_role, closing_token, token_of
+from .entries import answered_by_role, closing_token, renames, role_of, token_of
 from .vocabulary import REPIN
 
 KINDS = ("input", "output", "cache_read", "cache_write")
@@ -53,6 +53,7 @@ def week(entries_by_ref, week, tz, pr_of=lambda ref: None, roles=None, tags_of=l
     handles = {}
     for ref, entries in sorted(entries_by_ref.items()):
         tags = tags_of(ref)
+        renamed = renames(entries)
         for entry in entries:
             moment = local(entry.get("at"), tz)
             if moment is None or week_of(moment) != out["week"]:
@@ -62,7 +63,7 @@ def week(entries_by_ref, week, tz, pr_of=lambda ref: None, roles=None, tags_of=l
                 out["merged"].append({"ref": ref, "pr": url, "at": entry["at"]})
             if "ended" in entry:
                 out["ended"].append({"ref": ref, "reason": entry["ended"], "at": entry["at"]})
-            role = entry.get("role") or entry.get("started")
+            role = role_of(entry, (), renamed) or renamed.get(entry.get("started"), entry.get("started"))
             if role and entry.get("started") and entry.get("handle") and (role in roles if roles is not None else entry.get("model")):
                 handles.setdefault(role, set()).add(entry["handle"])
             if entry.get("source") == "owner" and entry.get("action") != REPIN:      # a repin moves the pin, it answers nothing
@@ -162,11 +163,12 @@ def limits_block(entries_by_ref, start, end, tz, loaded, readings, roles, titles
     lines = [{**line, "_at": moment(line.get("at"), tz)} for line in readings]
     runs = []                                   # (ref, role, moment, provider, model, usage | None)
     for ref, entries in entries_by_ref.items():
+        renamed = renames(entries)
         for entry in entries:
             at = local(entry.get("at"), tz)
             if at is None or not entry.get("model") or "step" not in entry or entry.get("started"):
                 continue
-            runs.append((ref, entry["step"], at, provider_of(entry["model"]), entry["model"], entry.get("usage")))
+            runs.append((ref, renamed.get(entry["step"], entry["step"]), at, provider_of(entry["model"]), entry["model"], entry.get("usage")))
     calibration = {}
     for _, _, at, provider, model, usage in runs:
         if usage and provider and at < end:
@@ -230,6 +232,7 @@ def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *
     for key, entries in entries_of.items():
         ref, machine = stream(key)
         tags = tags_of(ref)
+        renamed = renames(entries)
         for entry in entries:
             if not inside(entry):
                 continue
@@ -238,7 +241,7 @@ def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *
                 out["merged"].append({"ref": ref, "machine": machine, "pr": url, "at": entry["at"]})
             if "ended" in entry:
                 out["ended"].append({"ref": ref, "machine": machine, "reason": entry["ended"], "at": entry["at"]})
-            role = entry.get("role") or entry.get("started")
+            role = role_of(entry, (), renamed) or renamed.get(entry.get("started"), entry.get("started"))
             if role and entry.get("started") and entry.get("handle") and (role in roles if roles is not None else entry.get("model")):
                 handles.setdefault(role, set()).add((machine, entry["handle"]))
             if entry.get("source") == "owner" and entry.get("action") != REPIN:      # a repin moves the pin, it answers nothing

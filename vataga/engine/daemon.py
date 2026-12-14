@@ -65,7 +65,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import api, api_json, bridge, chat, events, funnel, inbox, notify, orphans, queue_tree, refs, run, settings, store, take, watch, webhooks
+from . import api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, store, take, watch, webhooks
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -321,6 +321,7 @@ class Daemon:
         bridge.LOG = log
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
         self.cache, self.discovered = {}, count()
+        self.migrated = set()           # the repositories whose open journals are migrated
         self.orphaned = orphans.expired(folder(state), self.loaded.value("daemon.orphan_grace"), self.clock)    # the last daemon was gone longer than the grace (read before this one writes its heartbeat)
         self.orphans_todo = None        # reference -> the handles found at the first watch that are still to be stopped (None: not looked yet)
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
@@ -421,6 +422,20 @@ class Daemon:
 
     def value(self, key):
         return self.loaded.value(key)
+
+    def migrate(self):
+        """Migrate the open journals of each repository once, before its tasks are stepped; one that fails is tried again."""
+        for repository, engine in self.engines().items():
+            if repository in self.migrated:
+                continue
+            try:
+                changed = migrations.run(engine)
+            except Exception as error:
+                self.log(f"engine: {repository}: the journals are not migrated: {error}")
+                continue
+            self.migrated.add(repository)
+            for reference in changed:
+                self.log(f"engine: {reference}: journal migrated")
 
     # what is known
 
@@ -1396,6 +1411,7 @@ class Daemon:
     def tick(self):
         """Notice every change once and start the steps the queue lets start."""
         self.reload()
+        self.migrate()
         self.connect_notifier()
         now = self.clock()
         asked = self.read_adapter_events()
