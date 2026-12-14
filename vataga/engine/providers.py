@@ -8,7 +8,8 @@ What each kind of provider is checked by (all of it settings, `[providers.<name>
   api_key       `spent` is under `budget`; `spent` is entered by hand until a spend reader exists: nothing measures it
 `[models] banned` lists models that are never used. A model has a tier (`tier_of`) and a role a floor (`roles.<r>.tier_min`):
 a model below it is never used. When no model is open the result is a `Wait`: for a pool, until the earliest moment a closed
-provider reopens, or for the settings, when the list left after the model rules holds only models below the floor.
+provider reopens or a model rule may add a model that meets the floor; else for the settings, when the list left after the
+model rules holds only models below the floor.
 """
 import fcntl
 import json

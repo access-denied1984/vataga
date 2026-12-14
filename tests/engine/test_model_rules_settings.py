@@ -1,13 +1,14 @@
 """Settings of provider groups and model rules: refused at load, read as `Rule`s, and the group facts."""
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 
 import pytest
 
 from vataga import shipped
 from vataga.accounts.usage import Window, Windows
 from vataga.engine import cel, choice_facts, journal_facts, model_rules, providers, settings  # noqa: F401
-from vataga.engine.fact_registry import FACTS
+from vataga.engine.interpret import Env, replay
+from vataga.engine.ports import Facts, Task
+from vataga.engine.scheme import parse
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 MACHINE = """
@@ -138,13 +139,11 @@ def test_reachable_is_the_roles_models_and_what_its_rules_may_add(tmp_path):
 
 
 def test_the_tier_facts_read_the_nodes_role_and_its_latest_start(tmp_path):
-    loaded = load(tmp_path)
-    flow = settings.SettingsLive(loaded, "demo")
-    scheme = SimpleNamespace(nodes={"reviewer": SimpleNamespace(role="reviewer")})
-    entries = [{"started": "reviewer", "tier": "standard"}, {"started": "reviewer", "tier": "strongest"}]
-    replayed = SimpleNamespace(scheme=scheme, live=flow, entries=entries)
-    assert FACTS["tier_min"].type == FACTS["model_tier"].type == "string"
-    assert FACTS["tier_min"].read(replayed, "reviewer") == "standard"
-    assert FACTS["model_tier"].read(replayed, "reviewer") == "strongest"
-    replayed.entries = []
-    assert FACTS["model_tier"].read(replayed, "reviewer") == ""
+    live = settings.SettingsLive(load(tmp_path), "demo")
+    scheme = parse("task", {"start": "review", "nodes": {"review": {"kind": "role", "role": "reviewer", "next": "done"},
+                                                         "done": {"kind": "end", "reason": "done"}}})
+    facts = Facts(task=Task(1, "a task", "open", None), head="h1", base="master", pr=None, checks="none", closed=False)
+    condition = cel.parse("tier_min('review') == 'standard' && model_tier('review') == 'strongest'")
+    started = [{"started": "review", "tier": "standard"}, {"started": "review", "tier": "strongest"}]
+    assert cel.evaluate(condition, Env(facts, replay(scheme, started, live))) is True
+    assert Env(facts, replay(scheme, [], live)).call("model_tier", ("review",)) == ""
