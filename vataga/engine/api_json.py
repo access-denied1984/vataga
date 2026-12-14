@@ -65,6 +65,11 @@ def detail(engine, ref, entries, step=None, pr=None, facts=None):
             "step": None if closed else step, "history": [{**entry, "index": index} for index, entry in enumerate(entries)]}
 
 
+def physical_run(machine, entries, ended, selected):
+    """One machine's journal of a reference; `machine` "": this machine."""
+    return {"machine": machine, "entries": entries, "ended": ended, "selected": selected}
+
+
 def queue(loaded, rows, picked=None):
     """`picked`: `take.report`; none given: nothing is said of the take."""
     return {"mode": loaded.value("queue.mode"), "parallel": loaded.value("queue.parallel"),

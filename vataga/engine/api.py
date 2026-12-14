@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, settings, settings_view, take, telegram_auth, webhooks
@@ -139,6 +140,8 @@ def listed_rows(server):
 
 
 def get_task(server, query, headers, body):
+    """`GET /api/task`: the reference read from one journal of those every machine holds (`fleet.roots.selected`), and `runs`, one for each.
+    A replica's page is built from its entries and the daemon's stored facts: its machine may be offline, so nothing is read outside."""
     from . import daemon
     try:
         engine, ref = locate(server, query.get("ref", ""))
@@ -146,18 +149,53 @@ def get_task(server, query, headers, body):
         return 404, {"error": str(error)}
     except ValueError as error:
         return 400, {"error": str(error)}
-    entries = inbox.journal_of(engine, ref).read()
-    facts = run.read(engine, ref, entries)
-    step = pr = None
-    if not facts.closed:
-        step = daemon.step_of(engine, ref, entries, facts)
-        branch = run.works_on_of(engine, ref).branch(engine, facts)
-        pull = run.pr_of(engine, ref, branch)
-        pr = pull.url if pull else None
+    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
+    found = [one for one in daemon.fleet_roots.physical(state) if one.reference == ref.text()]
+    lease = store.leases(state).get(ref.text())
+    source = daemon.fleet_roots.selected(state, ref.text(), found, lease, settings.machine_name(server.loaded))
+    if source is not None and source.machine:
+        replica = daemon.fleet_roots.journal_of(source)
+        entries = replica.read()
+        facts, step, pr = replica_facts(server, engine, ref, entries, replica)
+    else:
+        entries = inbox.journal_of(engine, ref).read()
+        facts = run.read(engine, ref, entries)
+        step = pr = None
+        if not facts.closed:
+            step = daemon.step_of(engine, ref, entries, facts)
+            branch = run.works_on_of(engine, ref).branch(engine, facts)
+            pull = run.pr_of(engine, ref, branch)
+            pr = pull.url if pull else None
     row = next((one for one in listed_rows(server) if one.reference == ref.text()), None)
     differs, actions = inbox.task_actions(engine, ref, entries)
+    machine = lease.machine if lease else source.machine if source else ""      # as the task's row names it
     return 200, {**api_json.detail(engine, ref, entries, step, pr, facts), "row": api_json.task(row) if row is not None else None,
-                 "pin": {"differs": differs}, "actions": actions}
+                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source)}
+
+
+def replica_facts(server, engine, ref, entries, replica):
+    """`(facts, step, pr)` of a reference read from a replica: the daemon's stored ones, else what the stored lists say (as `task_rows`)."""
+    from . import daemon
+    held = server.daemon.facts().get(ref.text())
+    if held is None or held.facts is None:
+        stored = daemon.store.load(server.daemon.state)
+        node, title = daemon.tree_node(ref, stored), daemon.stored_title(ref, stored)
+        facts = SimpleNamespace(title=title or ref.name(), closed=node is not None and node.state == "closed")
+        return facts, "" if title else daemon.store.NOT_READ, None
+    if held.facts.closed:
+        return held.facts, None, None
+    return held.facts, daemon.step_of(engine, ref, entries, held.facts, replica), held.pr.url if held.pr else None
+
+
+def runs_of(engine, ref, found, source):
+    """One run for each physical journal of `ref`, this machine's first."""
+    from . import daemon
+    runs = []
+    for one in found:
+        entries, flow = daemon.fleet_roots.journal_of(one).listed(), run.workflow_of(engine, ref)
+        ended = daemon.journal_class(entries, flow.on_end(), flow.tags) == "ended"
+        runs.append(api_json.physical_run(one.machine, len(entries), ended, one == source))
+    return runs
 
 
 def get_inbox(server, query, headers, body):
