@@ -21,6 +21,7 @@ from . import begun as begun_, clock, keys, ledger, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
+RESULTS_FILE = "results.json"           # results the hub does not have yet
 REVOKED = "this hub refused the machine"
 UNKNOWN = "unknown command"
 EPOCH = re.compile("[0-9a-f]{32}")
@@ -120,6 +121,8 @@ class Runner:
         self.poll_seq = saved.get("poll_seq", 0)
         self.readings_ack = saved.get("readings_ack")       # the newest `at` of this machine's readings the hub holds
         self.state_lock = threading.RLock()
+        stored = saved.get("done_results") or {}    # acknowledged commands, oldest first: id -> result
+        self.done = {id: {"id": id, **stored[id]} for id in saved.get("done_ids") or [] if id in stored}
         epoch = saved.get("runner_epoch")   # names this runner state: `poll_seq` counts within it
         if isinstance(epoch, str) and EPOCH.fullmatch(epoch):
             self.epoch = epoch
@@ -134,7 +137,7 @@ class Runner:
         self.noticed = False
         self.waiting = {}                   # command id -> (kind, args): handled but not finished (a release)
         self.releasing = set()              # references a pending release is stopping: no step starts for them
-        self.results = []                   # results not yet reported: dicts of C5 `results`
+        self.results = store.read(store.folder(self.state), RESULTS_FILE, [])   # not yet reported: dicts of C5 `results`
         self.snapshot = {}
         self.cut = None                     # whether the last tick found the machine cut off (a change is logged once)
         self.answers = queue.Queue()
@@ -185,11 +188,22 @@ class Runner:
         with self.state_lock:
             root = store.folder(self.state)
             root.mkdir(parents=True, exist_ok=True)
-            saved = {"leases": dict(self.leases), "term": list(self.term) if self.term else None,
+            state = {"leases": dict(self.leases), "term": list(self.term) if self.term else None,
                      "keys_sha": self.keys_sha, "poll_seq": self.poll_seq, "runner_epoch": self.epoch}
+            if done := self.done:
+                state["done_ids"] = list(done)
+                state["done_results"] = {id: {"outcome": row["outcome"], "detail": row["detail"]} for id, row in done.items()}
             if self.readings_ack is not None:
-                saved["readings_ack"] = self.readings_ack
-            store.write(root, STATE_FILE, saved)
+                state["readings_ack"] = self.readings_ack
+            store.write(root, STATE_FILE, state)
+
+    def keep_results(self, rows):
+        """Store the unreported results, then take them as the ones to send: none is sent before it is on disk.
+        The caller holds `self.lock`."""
+        root = store.folder(self.state)
+        root.mkdir(parents=True, exist_ok=True)
+        store.write(root, RESULTS_FILE, rows)
+        self.results = rows
 
     def lease(self, reference, row=None):
         row = dict(row or self.leases.get(reference) or NO_LEASE)
@@ -269,7 +283,11 @@ class Runner:
             id = command.get("id") if isinstance(command, dict) else None
             with self.lock:
                 known = id in self.waiting or any(one["id"] == id for one in self.results)
-            if isinstance(id, str) and not known:
+                done = self.done.get(id) if isinstance(id, str) else None
+                if done is not None and not known:      # handled and acknowledged before: answer again, do not run
+                    self.keep_results(self.results + [done])
+                    self.fresh.set()
+            if isinstance(id, str) and not known and done is None:
                 args = command.get("args") if isinstance(command.get("args"), dict) else {}
                 self.run_command(daemon, id, str(command.get("kind")), args)
 
@@ -284,9 +302,9 @@ class Runner:
             return
         except Exception as error:      # a command that fails is refused; the daemon goes on
             outcome, detail = "refused", {"reason": f"{type(error).__name__}: {error}"}
-        self.waiting.pop(id, None)
         with self.lock:
-            self.results.append({"id": id, "outcome": outcome, "detail": detail})
+            self.keep_results(self.results + [{"id": id, "outcome": outcome, "detail": detail}])
+        self.waiting.pop(id, None)
         self.fresh.set()
 
     def revoke(self, daemon):
@@ -447,7 +465,12 @@ class Runner:
         if isinstance(merged, dict) and isinstance(merged.get("latest"), dict):
             with store.locked(self.state) as folder:
                 store.write(folder, ledger.LEDGER, merged)
-        with self.lock:
-            done = {one["id"] for one in sent}
-            self.results = [one for one in self.results if one["id"] not in done]
+        if sent:
+            with self.lock:
+                keep = loaded.value("hub.result_keep")
+                acknowledged = {one["id"]: one for one in sent}
+                older = {id: row for id, row in self.done.items() if id not in acknowledged}
+                self.done = dict(list({**older, **acknowledged}.items())[-keep:])    # replaced whole: `save` reads it
+                self.save()     # first: a crash before the next write sends a result twice, never runs a command twice
+                self.keep_results([one for one in self.results if one["id"] not in acknowledged])
         return answer, began
