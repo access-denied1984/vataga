@@ -39,6 +39,7 @@ class Machine:
     slots_total: int = 0
     capabilities: dict = field(default_factory=dict)
     poll_sent_at: str | None = None
+    running: dict = field(default_factory=dict)      # {account: runs in flight} of the latest poll
 
 
 @dataclass(frozen=True)
@@ -323,7 +324,17 @@ def record_result(state, result: Result, keep: int) -> Result:
         left = [row for row in commands if row["id"] != result.id]
         if len(left) != len(commands):
             write(root, "commands.json", left)
-        return result
+    from . import channel       # channel imports this module
+    channel.answered()
+    return result
+
+
+def command_state(state, id) -> tuple[bool, Result | None]:
+    """Whether the command `id` waits, and its result once there is one, read in one step."""
+    with locked(state) as root:
+        commands, results = read(root, "commands.json", []), read(root, "results.json", [])
+    return (any(row["id"] == id for row in commands),
+            next((make(Result, row) for row in results if row["id"] == id), None))
 
 
 def result_of(state, id) -> Result | None:

@@ -74,6 +74,7 @@ from . import fleet as fleet_
 from .fleet import roots as fleet_roots
 from .fleet.ports import Elsewhere, Hold
 from .fleet.solo import Solo
+from .fleet import relay
 from . import works_on
 from .works_on import SOURCES, Found
 from .ports import Epic, NotifyError, QueueEntry, blocked_reason
@@ -1432,9 +1433,7 @@ class Daemon:
         self.kick.set()
 
     def still_open(self, qid):
-        reference, _, _ = qid.rpartition("@")
-        repository, _, name = reference.rpartition("#")
-        return qid in inbox.qids_of(reference, Journal(repository, name, self.state).read())
+        return inbox.is_open(self.state, qid)
 
     def drop_notifier(self):
         """Forget the notifier (a new one is built on the next pass); a poll thread of the old one is told to stop."""
@@ -1462,18 +1461,24 @@ class Daemon:
 
     def answer_tap(self, qid, option, user):
         """What an adapter's tap does (C3, C4): `option` is a choice key (`a:<id>`: `inbox.record_choice`; `c:<n>`: `inbox.record_custom`; `e:<option>`: `inbox.answer_qid`) or
-        an engine option as it is (a bridge adapter); `ok`, or `already answered`."""
+        an engine option as it is (a bridge adapter); `ok`, or `already answered`. The question of another machine is relayed to it:
+        also `queued` (it has not answered yet) or its refusal."""
+        if option.startswith("a:"):
+            args = {"choice": option[2:], "text": None}
+        elif option.startswith("c:"):
+            args = {"custom": option}
+        else:
+            args = {"option": option[2:] if option.startswith("e:") else option, "text": None}
+        if relayed := relay.answer(self, qid, args):
+            status, body = relayed
+            # Telegram shows at most 200 characters of a tap's reply.
+            return "ok" if status == 200 else "queued" if status == 202 else body["error"][:150]
         repository = qid.rpartition("@")[0].rpartition("#")[0]
         engine = self.engine(repository)
         if engine is None:
             raise inbox.AnswerError(f"{repository} is not served")
         try:
-            if option.startswith("a:"):
-                inbox.record_choice(engine, qid, option[2:], None)
-            elif option.startswith("c:"):
-                inbox.record_custom(engine, qid, option)
-            else:
-                inbox.answer_qid(engine, qid, option[2:] if option.startswith("e:") else option)
+            inbox.apply_answer(engine, qid, args)
         except inbox.AnswerError as error:
             if str(error) == "already answered":
                 return str(error)

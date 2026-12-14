@@ -294,7 +294,7 @@ def test_reading_recorded_once_per_interval(tmp_path):
     providers.choose("worker", loaded, NOW + timedelta(seconds=400), found, state=state)
     lines = claude_readings(state)
     assert [r["at"] for r in lines] == [NOW.isoformat(), (NOW + timedelta(seconds=400)).isoformat()]
-    assert lines[0] == {"at": NOW.isoformat(), "provider": "claude", "five_hour": 10, "week": 20,
+    assert lines[0] == {"at": NOW.isoformat(), "provider": "claude", "account": "claude", "five_hour": 10, "week": 20,
                         "five_hour_resets": (NOW + timedelta(hours=2)).isoformat(), "week_resets": (NOW + timedelta(hours=48)).isoformat()}
 
 
@@ -400,6 +400,91 @@ def test_a_cached_codex_reading_keeps_its_credits_state(tmp_path):
     reader, calls = counting(lambda n: windows(0, 0))
     verdict = providers.status("worker", loaded, NOW + timedelta(seconds=30), readers(codex=reader), state=state)[0]
     assert calls == [] and verdict.open and verdict.reason == "on credits"
+
+
+# --- readings by account -------------------------------------------------------------------------------------------------------
+
+SHARED = ('[providers.claude]\naccount = "team"\n'
+          '[providers.claude2]\nkind = "subscription"\nclient = "claude"\naccount = "team"\n')
+
+
+def line(provider, five, at, **more):
+    return {"at": at.isoformat(), "provider": provider, "five_hour": five, "week": 0,
+            "five_hour_resets": None, "week_resets": None} | more
+
+
+def write_lines(state, *lines):
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "providers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines))
+
+
+def test_account_of_a_provider(tmp_path):
+    loaded = load(tmp_path, SHARED)
+    assert providers.account_of(loaded, "claude2") == "team"
+    assert providers.account_of(loaded, "codex") == "codex"
+
+
+def test_a_reading_is_written_with_its_account(tmp_path):
+    state = tmp_path / "state"
+    providers.record_reading(state, "claude", windows(1, 1), NOW, account="team")
+    providers.record_reading(state, "codex", windows(1, 1), NOW)
+    assert [r["account"] for r in readings_of(state)] == ["team", "codex"]
+
+
+def test_a_choice_records_the_account_of_its_provider(tmp_path):
+    loaded, state = load(tmp_path, SHARED), tmp_path / "state"
+    providers.choose("worker", loaded, NOW, readers(claude=windows(10, 20), codex=windows(0, 0)), state=state)
+    assert claude_readings(state)[0]["account"] == "team"
+
+
+def test_two_providers_on_one_account_see_one_newest_window(tmp_path):
+    loaded, state = load(tmp_path, SHARED), tmp_path / "state"
+    providers.record_reading(state, "claude", windows(10, 20), NOW - timedelta(seconds=60), account="team")
+    providers.record_reading(state, "claude2", windows(90, 20), NOW, account="team")
+    latest = providers.latest_readings(state, loaded)
+    assert latest["claude"] == latest["claude2"] and latest["claude"]["five_hour"] == 90
+    stored = providers.stored_readings(state, NOW, loaded)
+    assert stored("claude", "claude")[0].used_pct == stored("claude2", "claude")[0].used_pct == 90
+    assert providers.cached_reading(state, "claude", "claude", NOW, 300, loaded)[0].used_pct == 90
+    reader, calls = counting(lambda n: windows(0, 0))
+    verdicts = providers.status("worker", loaded, NOW, readers(claude=reader, codex=windows(0, 0)), state=state)
+    assert calls == [] and not verdicts[0].open
+
+
+def test_different_accounts_never_share_a_reading(tmp_path):
+    loaded, state = load(tmp_path, '[providers.claude]\naccount = "one"\n'
+                         '[providers.claude2]\nkind = "subscription"\nclient = "claude"\naccount = "two"\n'), tmp_path / "state"
+    providers.record_reading(state, "claude", windows(90, 20), NOW, account="one")
+    assert set(providers.latest_readings(state, loaded)) == {"claude"}
+    assert providers.stored_readings(state, NOW, loaded)("claude2", "claude") is None
+    assert providers.cached_reading(state, "claude2", "claude", NOW, 300, loaded) is None
+
+
+def test_a_line_of_another_account_is_not_the_providers(tmp_path):
+    loaded, state = load(tmp_path, SHARED), tmp_path / "state"
+    write_lines(state, line("claude", 10, NOW, account="former"))
+    assert providers.latest_readings(state, loaded) == {}
+
+
+def test_a_line_without_account_counts_as_its_providers(tmp_path):
+    state = tmp_path / "state"
+    write_lines(state, line("claude", 10, NOW))
+    assert providers.latest_readings(state, load(tmp_path))["claude"]["five_hour"] == 10
+    shared = load(tmp_path, '[providers.claude2]\nkind = "subscription"\nclient = "claude"\naccount = "claude"\n')
+    assert providers.latest_readings(state, shared)["claude2"]["five_hour"] == 10
+
+
+def test_the_newest_line_by_time_wins_over_a_later_one(tmp_path):
+    loaded, state = load(tmp_path, SHARED), tmp_path / "state"
+    write_lines(state, line("claude", 90, NOW, account="team"),
+                line("claude2", 10, NOW - timedelta(seconds=60), account="team"))
+    assert providers.latest_readings(state, loaded)["claude2"]["five_hour"] == 90
+
+
+def test_of_lines_with_one_time_the_later_one_wins(tmp_path):
+    loaded, state = load(tmp_path, SHARED), tmp_path / "state"
+    write_lines(state, line("claude", 90, NOW, account="team"), line("claude2", 10, NOW, account="team"))
+    assert providers.latest_readings(state, loaded)["claude"]["five_hour"] == 10
 
 
 # --- model rules named in the command and kept out of the way without them ------------------------------------------------------

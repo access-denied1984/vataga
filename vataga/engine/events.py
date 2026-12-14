@@ -1,8 +1,9 @@
 """The global event log: `~/.local/state/vataga/events.jsonl`, the only truth of what the live page is told.
 
 One JSON line per event, `{seq, kind, ...}`, appended by any thread or process through `Log.append` under `fcntl.flock`
-on `events.jsonl.lock` (seq = the last line's seq + 1, read under the lock). A journal event carries `(ref, index)`: with
-`key` an event already in the log is not appended again. `events.positions.json` (`{ref: next index}`, written by
+on `events.jsonl.lock` (seq = the last line's seq + 1, read under the lock). A journal event carries `(source, index)`: the
+source is its `source` field (`<ref>~<machine>`, a replica journal) or else its `ref`; with `key` an event already in the
+log is not appended again. `events.positions.json` (`{source: next index}`, written by
 watch.py after each batch is appended) is the checkpoint: compaction keeps every journal event not yet checkpointed.
 A reader asks `after(seq)`: the lines with a larger seq, or `RESET` when its id is older than the oldest kept (or newer than
 the log) and it must re-read everything. `stream` turns that into Server-Sent Events.
@@ -34,7 +35,7 @@ class Log:
     def forget(self):
         self.inode, self.offset, self.floor = None, 0, 0
         self.seqs, self.raws = [], []           # seq and the raw line of every line read, in file order
-        self.keys, self.next = set(), {}        # (ref, index) in the log; ref -> highest index + 1
+        self.keys, self.next = set(), {}        # (source, index) in the log; source -> highest index + 1
 
     def refresh(self):
         """Read what was appended since the last look (complete lines only); start over when the file was replaced."""
@@ -63,12 +64,13 @@ class Log:
             self.seqs.append(seq)
             self.raws.append(raw)
             if "ref" in event and "index" in event:
-                self.keys.add((event["ref"], event["index"]))
-                self.next[event["ref"]] = max(self.next.get(event["ref"], 0), event["index"] + 1)
+                source = event.get("source", event["ref"])
+                self.keys.add((source, event["index"]))
+                self.next[source] = max(self.next.get(source, 0), event["index"] + 1)
         self.offset += end
 
     def append(self, kind, data, key=None):
-        """Add one event; returns its seq, or None when `key` = (ref, index) is already in the log."""
+        """Add one event; returns its seq, or None when `key` = (source, index) is already in the log."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.mutex:
             lock = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -103,7 +105,7 @@ class Log:
         for number, raw in enumerate(self.raws):
             if number < len(self.raws) - self.keep:
                 event = json.loads(raw)
-                if "index" not in event or event["index"] < checkpoint.get(event["ref"], 0):
+                if "index" not in event or event["index"] < checkpoint.get(event.get("source", event["ref"]), 0):
                     continue
             kept.append(raw)
         if len(kept) == len(self.raws):
@@ -133,7 +135,7 @@ class Log:
             return [json.loads(raw) for raw in self.raws[bisect.bisect_right(self.seqs, seq):]]
 
     def next_indexes(self):
-        """`{ref: highest journal index in the log + 1}`."""
+        """`{source: highest journal index in the log + 1}`."""
         with self.mutex:
             self.refresh()
             return dict(self.next)

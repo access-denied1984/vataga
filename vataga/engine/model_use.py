@@ -7,6 +7,8 @@ import json
 from datetime import datetime, timedelta
 
 from . import entries as entries_module
+from .fleet import ledger
+from .providers import account_of
 from .journal import Journal
 
 
@@ -49,8 +51,13 @@ def entries(journal: Journal) -> list[dict]:
 
 
 def running(root, provider):
-    """Agent starts of `provider` neither finished nor aborted, over every journal; keyed by (step, token) as `run.unfinished` does."""
-    count = 0
+    """Agent starts of `provider` neither finished nor aborted, over every journal."""
+    return running_of(root, [provider])[provider]
+
+
+def running_of(root, providers):
+    """`{provider: running}` for each of `providers` in one pass over the journals; a run is keyed by (step, token) as `run.unfinished` does."""
+    counts = dict.fromkeys(providers, 0)
     for repository, name in Journal.all(root):
         open_ = {}
         for entry in entries(Journal(repository, name, root)):
@@ -65,5 +72,24 @@ def running(root, provider):
                     del open_[key]
             elif entry.get("step") or entry.get("aborted"):
                 open_.pop((entry.get("step") or entry.get("aborted"), token), None)
-        count += sum(1 for entry in open_.values() if _of(entry, provider))
-    return count
+        for entry in open_.values():
+            for provider in counts:
+                counts[provider] += _of(entry, provider)
+    return counts
+
+
+def running_by_account(root, loaded):
+    """`{account: running}` of this machine's journals over the configured providers; an account with no run is left out."""
+    found = {}
+    for provider, count in running_of(root, loaded.names("providers")).items():
+        if count:
+            account = account_of(loaded, provider)
+            found[account] = found.get(account, 0) + count
+    return found
+
+
+def running_fleet(root, provider, loaded):
+    """Runs on the account of `provider` across the fleet: this machine's journals now, plus what the other machines last
+    reported. Advisory: the provider enforces its limits."""
+    account = account_of(loaded, provider)
+    return running_by_account(root, loaded).get(account, 0) + ledger.running_elsewhere(root, loaded, account)

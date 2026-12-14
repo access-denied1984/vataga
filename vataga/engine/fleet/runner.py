@@ -14,13 +14,14 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import providers as provider_checks, refs, settings
+from .. import model_use, providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
-from . import begun as begun_, clock, keys, replica, store
+from . import begun as begun_, clock, keys, ledger, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
+RESULTS_FILE = "results.json"           # results the hub does not have yet
 REVOKED = "this hub refused the machine"
 UNKNOWN = "unknown command"
 EPOCH = re.compile("[0-9a-f]{32}")
@@ -103,7 +104,68 @@ def handle_release(daemon, args):
     return "ok", {}
 
 
-HANDLERS = {"start": handle_start, "wake": handle_wake, "release": handle_release}
+def owner_action(daemon, args, act, refused):
+    """An owner's action relayed by the hub: the result's detail is `{status, body}`, what the local route answers (C7)."""
+    from .. import inbox
+    reference = args.get("reference")
+    repository = reference.rpartition("#")[0] if isinstance(reference, str) else ""
+    engine = daemon.engine(repository) if repository in daemon.served() else None
+    if engine is None:
+        return "ok", {"status": 404, "body": {"error": f"unknown repository {repository!r}"}}
+    try:
+        ref = refs.parse(engine.loaded, reference)
+    except ValueError as error:
+        return "ok", {"status": 400, "body": {"error": str(error)}}
+    try:
+        body = act(engine, ref)
+    except inbox.AnswerError as error:
+        return "ok", {"status": refused, "body": {"error": str(error)}}
+    daemon.kick.set()
+    return "ok", {"status": 200, "body": body}
+
+
+def handle_stop(daemon, args):
+    from .. import inbox
+    return owner_action(daemon, args, lambda engine, ref: inbox.stop_task(engine, ref) or {"ok": True}, 409)
+
+
+def handle_restart(daemon, args):
+    from .. import inbox
+    return owner_action(daemon, args, lambda engine, ref: inbox.restart_task(engine, ref) or {"ok": True}, 409)
+
+
+def handle_repin(daemon, args):
+    from .. import repin
+    return owner_action(daemon, args, repin.repin, 422)
+
+
+def handle_answer(daemon, args):
+    """An owner's answer relayed by the hub, recorded in this machine's journal; a busy task keeps it for the next tick."""
+    from .. import inbox
+    qid = args.get("qid")
+    try:
+        repository = inbox.parse_qid(qid)[0]
+    except (ValueError, AttributeError):
+        return "ok", {"status": 400, "body": {"error": f"{qid!r} is not a question"}}
+    if repository not in daemon.served():
+        return "ok", {"status": 404, "body": {"error": f"unknown repository {repository!r}"}}
+    engine = daemon.engine(repository)
+    if engine is None:
+        raise Pending()
+    try:
+        inbox.apply_answer(engine, qid, args)
+    except inbox.BadOption as error:
+        return "ok", {"status": 409, "body": {"error": str(error), "options": error.options}}
+    except inbox.AnswerError as error:
+        if str(error) == "busy":
+            raise Pending() from None
+        return "ok", {"status": 409, "body": {"error": str(error)}}
+    daemon.kick.set()
+    return "ok", {"status": 200, "body": {"ok": True}}
+
+
+HANDLERS = {"answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+            "stop": handle_stop, "restart": handle_restart, "repin": handle_repin}
 
 
 class Runner:
@@ -118,7 +180,10 @@ class Runner:
         self.term = tuple(saved["term"]) if saved.get("term") else None
         self.keys_sha = saved.get("keys_sha")
         self.poll_seq = saved.get("poll_seq", 0)
+        self.readings_ack = saved.get("readings_ack")       # the newest `at` of this machine's readings the hub holds
         self.state_lock = threading.RLock()
+        stored = saved.get("done_results") or {}    # acknowledged commands, oldest first: id -> result
+        self.done = {id: {"id": id, **stored[id]} for id in saved.get("done_ids") or [] if id in stored}
         epoch = saved.get("runner_epoch")   # names this runner state: `poll_seq` counts within it
         if isinstance(epoch, str) and EPOCH.fullmatch(epoch):
             self.epoch = epoch
@@ -133,7 +198,7 @@ class Runner:
         self.noticed = False
         self.waiting = {}                   # command id -> (kind, args): handled but not finished (a release)
         self.releasing = set()              # references a pending release is stopping: no step starts for them
-        self.results = []                   # results not yet reported: dicts of C5 `results`
+        self.results = store.read(store.folder(self.state), RESULTS_FILE, [])   # not yet reported: dicts of C5 `results`
         self.snapshot = {}
         self.cut = None                     # whether the last tick found the machine cut off (a change is logged once)
         self.answers = queue.Queue()
@@ -184,9 +249,22 @@ class Runner:
         with self.state_lock:
             root = store.folder(self.state)
             root.mkdir(parents=True, exist_ok=True)
-            store.write(root, STATE_FILE, {"leases": dict(self.leases), "term": list(self.term) if self.term else None,
-                                           "keys_sha": self.keys_sha, "poll_seq": self.poll_seq,
-                                           "runner_epoch": self.epoch})
+            state = {"leases": dict(self.leases), "term": list(self.term) if self.term else None,
+                     "keys_sha": self.keys_sha, "poll_seq": self.poll_seq, "runner_epoch": self.epoch}
+            if done := self.done:
+                state["done_ids"] = list(done)
+                state["done_results"] = {id: {"outcome": row["outcome"], "detail": row["detail"]} for id, row in done.items()}
+            if self.readings_ack is not None:
+                state["readings_ack"] = self.readings_ack
+            store.write(root, STATE_FILE, state)
+
+    def keep_results(self, rows):
+        """Store the unreported results, then take them as the ones to send: none is sent before it is on disk.
+        The caller holds `self.lock`."""
+        root = store.folder(self.state)
+        root.mkdir(parents=True, exist_ok=True)
+        store.write(root, RESULTS_FILE, rows)
+        self.results = rows
 
     def lease(self, reference, row=None):
         row = dict(row or self.leases.get(reference) or NO_LEASE)
@@ -266,7 +344,11 @@ class Runner:
             id = command.get("id") if isinstance(command, dict) else None
             with self.lock:
                 known = id in self.waiting or any(one["id"] == id for one in self.results)
-            if isinstance(id, str) and not known:
+                done = self.done.get(id) if isinstance(id, str) else None
+                if done is not None and not known:      # handled and acknowledged before: answer again, do not run
+                    self.keep_results(self.results + [done])
+                    self.fresh.set()
+            if isinstance(id, str) and not known and done is None:
                 args = command.get("args") if isinstance(command.get("args"), dict) else {}
                 self.run_command(daemon, id, str(command.get("kind")), args)
 
@@ -281,9 +363,9 @@ class Runner:
             return
         except Exception as error:      # a command that fails is refused; the daemon goes on
             outcome, detail = "refused", {"reason": f"{type(error).__name__}: {error}"}
-        self.waiting.pop(id, None)
         with self.lock:
-            self.results.append({"id": id, "outcome": outcome, "detail": detail})
+            self.keep_results(self.results + [{"id": id, "outcome": outcome, "detail": detail}])
+        self.waiting.pop(id, None)
         self.fresh.set()
 
     def revoke(self, daemon):
@@ -326,7 +408,7 @@ class Runner:
                 if entries:
                     begun.append(reference)
         providers = {name: {"kind": loaded.value(f"providers.{name}.kind"), "models": list(loaded.value(f"providers.{name}.models") or []),
-                            "account": loaded.value(f"providers.{name}.account") or name}
+                            "account": provider_checks.account_of(loaded, name)}
                      for name in loaded.names("providers")}
         checks = provider_checks._checks(self.state)
         local = {name: {"up": check["up"], "at": check["at"]}
@@ -339,8 +421,7 @@ class Runner:
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
                  "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun,
                  "begun_offsets": self.begun_offsets(daemon),
-                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)},
-                 "running": {}}
+                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)}}
         with self.lock:
             self.snapshot = found
             self.snapshot["term"] = list(self.term) if self.term else None
@@ -382,13 +463,27 @@ class Runner:
             return text
         return text.replace(token, "<token>") if token else text
 
+    def unsent_readings(self):
+        """The lines of providers.jsonl from `readings_ack` on, each with its account. The ack is dropped when the line
+        written last is older than it: the clock moved back."""
+        lines = [line for line in provider_checks._recorded(self.state)
+                 if isinstance(line, dict) and ledger.moment(line.get("at")) is not None and isinstance(line.get("provider"), str)]
+        acked = ledger.moment(self.readings_ack)
+        if acked is not None and lines and ledger.moment(lines[-1]["at"]) < acked:
+            self.readings_ack, acked = None, None
+            self.save()
+        return [{**line, "account": line.get("account") or provider_checks.account_of(self.loaded, line["provider"])}
+                for line in lines if acked is None or ledger.moment(line["at"]) >= acked]
+
     def exchange(self):
         loaded = self.loaded
         token = self.token()
+        readings = self.unsent_readings()
+        running = model_use.running_of(self.state, loaded.names("providers"))     # counted here: once a poll, off the daemon's thread
         with self.lock:
             sent = list(self.results)
             body = {**self.snapshot, "machine": self.name, "sent_at": datetime.now(timezone.utc).isoformat(),
-                    "commits_ahead": {}, "readings": [], "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
+                    "commits_ahead": {}, "running": running, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
                     "wait": False}
         with self.state_lock:
             self.poll_seq += 1
@@ -422,7 +517,21 @@ class Runner:
                 offsets.update({key: value for key, value in journal_acks.items()
                                 if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool) and value >= 0})
                 store.write(folder, "offsets.json", offsets)
-        with self.lock:
-            done = {one["id"] for one in sent}
-            self.results = [one for one in self.results if one["id"] not in done]
+        if isinstance(acks, dict) and "readings" in acks:
+            acked = acks["readings"]
+            if (acked is None or ledger.moment(acked) is not None) and acked != self.readings_ack:
+                self.readings_ack = acked
+                self.save()
+        merged = answer.get("ledger")
+        if isinstance(merged, dict) and isinstance(merged.get("latest"), dict):
+            with store.locked(self.state) as folder:
+                store.write(folder, ledger.LEDGER, merged)
+        if sent:
+            with self.lock:
+                keep = loaded.value("hub.result_keep")
+                acknowledged = {one["id"]: one for one in sent}
+                older = {id: row for id, row in self.done.items() if id not in acknowledged}
+                self.done = dict(list({**older, **acknowledged}.items())[-keep:])    # replaced whole: `save` reads it
+                self.save()     # first: a crash before the next write sends a result twice, never runs a command twice
+                self.keep_results([one for one in self.results if one["id"] not in acknowledged])
         return answer, began

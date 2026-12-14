@@ -1,11 +1,15 @@
 """The read endpoints and serializers of the HTTP API: /api/tasks, /api/task, /api/inbox, /api/queue."""
 from vataga import shipped
 import json
+import shlex
 from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import api, api_json, daemon, inbox, run, settings
+from vataga.engine import agents, api, api_json, daemon, inbox, run, settings, store
+from vataga.engine.fleet import replica, store as fleet_store
+from vataga.engine.ports import Facts, Pr
+from tests.engine.conftest import problems
 from vataga.engine.refs import Ref
 from vataga.engine.inbox import Item, Option, Question
 from vataga.engine.journal import Journal
@@ -239,3 +243,140 @@ def test_stop_bad_body_is_400_and_unknown_repository_404(tmp_path):
     server, _ = stop_server(tmp_path, RUNNING_ROUND)
     assert api.ROUTES[("POST", "/api/task/stop")](server, {}, {}, b"{}")[0] == 400
     assert post_stop(server, "nope#3")[0] == 404
+
+
+# ---- GET /api/task over the journals of every machine
+
+def put(state, machine, *entries, name="12"):
+    journal = Journal("a/b", name, replica.root_of(state, machine) if machine else state)
+    for entry in entries:
+        journal.append(entry)
+
+
+class Offline:
+    """A port of an offline machine's task: any use of it fails."""
+    def __getattr__(self, name):
+        raise ConnectionError(f"asked the outside: {name}")
+
+
+def detail_server(engine, tmp_path, facts=None):
+    daemon_ = SimpleNamespace(engines=lambda: {"a/b": engine}, state=tmp_path, facts=lambda: facts or {})
+    return SimpleNamespace(daemon=daemon_, loaded=LOADED)
+
+
+def get_detail(server):
+    status, body = api.ROUTES[("GET", "/api/task")](server, {"ref": "a/b#12"}, {}, b"")
+    assert status == 200 and problems("GET /api/task", status, json.loads(json.dumps(body))) == []
+    return body
+
+
+ENDED = ({"step": "merge", "result": "ok"}, {"ended": "done"}, {"step": "cleanup", "result": "ok"})
+
+
+def offline_engine(tmp_path, monkeypatch):
+    """A task only another machine holds: the facts, the host, the tracker and git all fail."""
+    def fail(*args, **kwargs):
+        raise AssertionError("an outside read for a replica")
+    monkeypatch.setattr(run, "read", fail)
+    monkeypatch.setattr(run, "pr_of", fail)
+    return SimpleNamespace(repository="a/b", state=tmp_path, loaded=LOADED, workflow=None, tracker=Offline(), host=Offline(), git=Offline())
+
+
+def test_every_machine_s_journal_is_a_run_and_one_is_selected(tmp_path, monkeypatch):
+    engine = engine_of(tmp_path, monkeypatch)
+    put(tmp_path, "", {"step": "worker", "result": "done"})
+    put(tmp_path, "beta", *ENDED)
+    put(tmp_path, "alpha", {"step": "worker", "result": "done"}, {"step": "reviewer", "result": "go"})
+    put(tmp_path, "alpha", {"step": "worker", "result": "done"}, name="13")      # another reference's
+    body = get_detail(detail_server(engine, tmp_path))
+    assert body["machine"] == "" and [e["step"] for e in body["history"]] == ["worker"]
+    assert body["runs"] == [{"machine": "", "entries": 1, "ended": False, "selected": True},
+                            {"machine": "alpha", "entries": 2, "ended": False, "selected": False},
+                            {"machine": "beta", "entries": 3, "ended": True, "selected": False}]
+
+
+def test_an_offline_runner_s_task_answers_from_its_replica_and_the_stored_facts(tmp_path, monkeypatch):
+    engine = offline_engine(tmp_path, monkeypatch)
+    put(tmp_path, "alpha", {"step": "worker", "result": "done"})
+    held = store.Entry(Facts(None, "abc", "main", 7, "green", False, title="remote thing"), Pr(7, "open", "abc", "main", "br", "https://x/pr/7"), 1.0)
+    body = get_detail(detail_server(engine, tmp_path, {"a/b#12": held}))
+    assert (body["machine"], body["title"], body["closed"], body["pr"]) == ("alpha", "remote thing", False, "https://x/pr/7")
+    assert body["step"] == body["row"]["step"] and [e["index"] for e in body["history"]] == [0]
+    assert body["runs"] == [{"machine": "alpha", "entries": 1, "ended": False, "selected": True}]
+
+
+def test_a_closed_replica_task_has_no_step_and_no_pr(tmp_path, monkeypatch):
+    engine = offline_engine(tmp_path, monkeypatch)
+    put(tmp_path, "alpha", *ENDED)
+    held = store.Entry(Facts(None, None, "main", 7, "green", True, title="shipped"), Pr(7, "open", "abc", "main", "br", "https://x/pr/7"), 1.0)
+    body = get_detail(detail_server(engine, tmp_path, {"a/b#12": held}))
+    assert body["closed"] is True and body["step"] is None and body["pr"] is None and body["runs"][0]["ended"] is True
+
+
+def test_a_replica_task_never_read_is_named_without_a_read(tmp_path, monkeypatch):
+    engine = offline_engine(tmp_path, monkeypatch)
+    put(tmp_path, "alpha", {"step": "worker", "result": "done"})
+    body = get_detail(detail_server(engine, tmp_path))
+    assert (body["title"], body["closed"], body["pr"], body["step"]) == ("12", False, None, store.NOT_READ)
+
+
+def test_the_lease_picks_the_run_and_names_the_machine(tmp_path, monkeypatch):
+    engine = offline_engine(tmp_path, monkeypatch)
+    put(tmp_path, "", {"step": "worker", "result": "done"})
+    put(tmp_path, "alpha", {"step": "worker", "result": "done"}, {"step": "reviewer", "result": "go"})
+    fleet_store.grant(tmp_path, "a/b#12", "alpha", (1, "hub"))
+    body = get_detail(detail_server(engine, tmp_path))
+    assert body["machine"] == "alpha" and len(body["history"]) == 2
+    assert [(r["machine"], r["selected"]) for r in body["runs"]] == [("", False), ("alpha", True)]
+
+
+def test_a_local_task_answers_as_before_plus_machine_and_runs(tmp_path, monkeypatch):
+    engine = engine_of(tmp_path, monkeypatch, state="open")
+    monkeypatch.setattr(daemon, "step_of", lambda *a, **k: "worker")
+    monkeypatch.setattr(run, "pr_of", lambda *a, **k: SimpleNamespace(url="https://x/pr/1"))
+    monkeypatch.setattr(daemon, "task_rows", lambda *a: [row(reference="a/b#12")])
+    put(tmp_path, "", {"step": "worker", "result": "done"})
+    body = get_detail(detail_server(engine, tmp_path))
+    ref = Ref("a/b", "task", "12", "")
+    entries = Journal("a/b", "12", tmp_path).read()
+    differs, actions = inbox.task_actions(engine, ref, entries)
+    before = {**api_json.detail(engine, ref, entries, "worker", "https://x/pr/1", run.read(engine, ref, entries)),
+              "row": api_json.task(row(reference="a/b#12")), "pin": {"differs": differs}, "actions": actions}
+    assert body == {**before, "sessions": [], "machine": "", "runs": [{"machine": "", "entries": 1, "ended": False, "selected": True}]}
+
+
+# ---- GET /api/task: the sessions of the task's roles
+
+SESSIONS = ({"started": "worker", "model": "claude:opus", "folder": "/w", "prompt": "SECRET-PROMPT"},
+            {"step": "worker", "result": "done", "session": "s-1"},
+            {"started": "reviewer", "model": "codex:gpt"},
+            {"step": "reviewer", "result": "go", "session": "s 2;rm"},
+            {"step": "worker", "result": "done", "session": None},
+            {"step": "merge", "result": "ok", "session": "not-a-role"})
+
+
+def sessions_of(tmp_path, monkeypatch, *entries, machine=""):
+    engine = engine_of(tmp_path, monkeypatch, state="open") if not machine else offline_engine(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "step_of", lambda *a, **k: "worker")
+    monkeypatch.setattr(run, "pr_of", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "task_rows", lambda *a: [])
+    put(tmp_path, machine, *entries)
+    return get_detail(detail_server(engine, tmp_path))["sessions"]
+
+
+def test_the_detail_lists_the_role_sessions_with_their_open_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_TOKEN", "SECRET-TOKEN")
+    found = sessions_of(tmp_path, monkeypatch, *SESSIONS)
+    assert found == [{"machine": "", "entry": 1, "role": "worker", "session": "s-1", "open": "claude --resume s-1"},
+                     {"machine": "", "entry": 3, "role": "reviewer", "session": "s 2;rm",
+                      "open": shlex.join(agents.chat_argv(LOADED, "codex:gpt", "s 2;rm"))}]
+    assert found[1]["open"].endswith("'s 2;rm'") and "SECRET" not in json.dumps(found)
+
+
+def test_a_session_whose_model_is_not_recorded_is_not_listed(tmp_path, monkeypatch):
+    assert sessions_of(tmp_path, monkeypatch, {"step": "worker", "result": "done", "session": "s-1"}) == []
+
+
+def test_a_replica_s_sessions_are_not_listed(tmp_path, monkeypatch):
+    """`POST /api/chat` reads this machine's journal: an index of another machine's journal would name another entry."""
+    assert sessions_of(tmp_path, monkeypatch, *SESSIONS, machine="alpha") == []

@@ -308,6 +308,7 @@ SPEC = Table({
         "join_code_ttl": Leaf("int", minimum=60),
         "update_requires_checks": Leaf("bool"),
         "result_keep": Leaf("int", minimum=10),
+        "relay_wait": Leaf("int", minimum=1, machine=True, own=True),
         "replica_batch": Leaf("int", minimum=4096),
     }),
     "skills": Table({

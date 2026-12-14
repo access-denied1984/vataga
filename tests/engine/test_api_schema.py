@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import jsonschema
 import pytest
 
-from vataga.engine import api, chat, daemon, events, machine_file, settings, watch
+from vataga.engine import api, application, chat, daemon, events, inbox, machine_file, settings, watch
+from vataga.engine.fleet import replica
 from vataga.engine.journal import Journal
 from tests.engine.conftest import problems, schema, validator
 from tests.engine.test_inbox import CUSTOM, at_worker_question
@@ -181,6 +182,12 @@ def test_events_validate(loaded, tmp_path):
     watcher.publish(log)
     Journal("a/b", "3", tmp_path).append({"step": "worker", "result": "done"})
     watcher.publish(log)
+    other = replica.root_of(tmp_path, "box")
+    Journal("a/b", "3", other).path.parent.mkdir(parents=True)
+    Journal("a/b", "3", other).path.touch()
+    watcher.publish(log)                            # the replica is first seen empty
+    Journal("a/b", "3", other).append({"step": "worker", "result": "done"})
+    assert len(watcher.publish(log)) == 1
     chat.record(engine, ref, chat.outbox(engine, ref), {"id": "m1", "text": "hello", "state": chat.SENDING})
     daemon.Daemon.record_wake(SimpleNamespace(event_log=log), "a/b", None, "push", None, "poll")
     machine = tmp_path / "machine.toml"
@@ -235,3 +242,18 @@ def test_queue_page_view_validates(server, api_contract):
     assert problems("GET /api/queue", 200, {**full, "extra": 1})
     assert problems("PUT /api/queue", 200, page)
     assert problems("PUT /api/queue", 200, {key: value for key, value in full.items() if key != "mode"})
+
+
+def test_inbox_item_needs_its_machine_and_a_remote_answer_is_refused(tmp_path, api_contract):
+    engine = at_worker_question(tmp_path, CUSTOM)[2]
+    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict))
+    found = api.get_inbox(host, {}, {}, b"")[1][0]
+    assert found["machine"] == "" and api_contract == []
+    assert problems("GET /api/inbox", 200, [{key: value for key, value in found.items() if key != "machine"}])
+    remote = f"{found['qid']}~alpha"
+    for body in ({"qid": remote, "option": "stop"}, {"qid": remote, "choice": {"text": "x"}}):
+        status, answer = api.post_answer(host, {}, {}, json.dumps(body).encode())
+        assert (status, answer) == (409, {"error": "the question is on alpha"})
+        assert problems("POST /api/answer", status, answer) == []
+    with pytest.raises(inbox.AnswerError, match="the question is on alpha"):
+        application.answer_option(SimpleNamespace(daemon=host.daemon), remote, "stop", None)

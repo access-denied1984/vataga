@@ -23,11 +23,12 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
-from .fleet import store
+from .fleet import relay, roots as fleet_roots, store
 from .journal import Journal
 from .writes import gate
 
@@ -140,6 +141,9 @@ def listed_rows(server):
 
 
 def get_task(server, query, headers, body):
+    """`GET /api/task`: the reference read from one journal of those every machine holds (`fleet.roots.selected`), and `runs`, one for each.
+    `sessions`: the role sessions `POST /api/chat` can name; none for a replica, whose journal indices are not this machine's.
+    A replica's page is built from its entries and the daemon's stored facts: its machine may be offline, so nothing is read outside."""
     from . import daemon
     try:
         engine, ref = locate(server, query.get("ref", ""))
@@ -147,18 +151,56 @@ def get_task(server, query, headers, body):
         return 404, {"error": str(error)}
     except ValueError as error:
         return 400, {"error": str(error)}
-    entries = inbox.journal_of(engine, ref).read()
-    facts = run.read(engine, ref, entries)
-    step = pr = None
-    if not facts.closed:
-        step = daemon.step_of(engine, ref, entries, facts)
-        branch = run.works_on_of(engine, ref).branch(engine, facts)
-        pull = run.pr_of(engine, ref, branch)
-        pr = pull.url if pull else None
+    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
+    found = [one for one in daemon.fleet_roots.physical(state) if one.reference == ref.text()]
+    lease = store.leases(state).get(ref.text())
+    source = daemon.fleet_roots.selected(state, ref.text(), found, lease, settings.machine_name(server.loaded))
+    if source is not None and source.machine:
+        replica = daemon.fleet_roots.journal_of(source)
+        entries = replica.read()
+        facts, step, pr = replica_facts(server, engine, ref, entries, replica)
+    else:
+        entries = inbox.journal_of(engine, ref).read()
+        facts = run.read(engine, ref, entries)
+        step = pr = None
+        if not facts.closed:
+            step = daemon.step_of(engine, ref, entries, facts)
+            branch = run.works_on_of(engine, ref).branch(engine, facts)
+            pull = run.pr_of(engine, ref, branch)
+            pr = pull.url if pull else None
     row = next((one for one in listed_rows(server) if one.reference == ref.text()), None)
     differs, actions = inbox.task_actions(engine, ref, entries)
+    machine = lease.machine if lease else source.machine if source else ""      # as the task's row names it
+    local = source is None or not source.machine
+    sessions = [api_json.session("", *one) for one in inbox.sessions(engine, entries)] if local else []
     return 200, {**api_json.detail(engine, ref, entries, step, pr, facts), "row": api_json.task(row) if row is not None else None,
-                 "pin": {"differs": differs}, "actions": actions}
+                 "sessions": sessions,
+                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source)}
+
+
+def replica_facts(server, engine, ref, entries, replica):
+    """`(facts, step, pr)` of a reference read from a replica: the daemon's stored ones, else what the stored lists say (as `task_rows`)."""
+    from . import daemon
+    held = server.daemon.facts().get(ref.text())
+    if held is None or held.facts is None:
+        stored = daemon.store.load(server.daemon.state)
+        node, title = daemon.tree_node(ref, stored), daemon.stored_title(ref, stored)
+        facts = SimpleNamespace(title=title or ref.name(), closed=node is not None and node.state == "closed")
+        return facts, "" if title else daemon.store.NOT_READ, None
+    if held.facts.closed:
+        return held.facts, None, None
+    return held.facts, daemon.step_of(engine, ref, entries, held.facts, replica), held.pr.url if held.pr else None
+
+
+def runs_of(engine, ref, found, source):
+    """One run for each physical journal of `ref`, this machine's first."""
+    from . import daemon
+    runs = []
+    for one in found:
+        entries, flow = daemon.fleet_roots.journal_of(one).listed(), run.workflow_of(engine, ref)
+        ended = daemon.journal_class(entries, flow.on_end(), flow.tags) == "ended"
+        runs.append(api_json.physical_run(one.machine, len(entries), ended, one == source))
+    return runs
 
 
 def get_inbox(server, query, headers, body):
@@ -186,7 +228,8 @@ def get_queue(server, query, headers, body):
 def post_answer(server, query, headers, body):
     """`POST /api/answer {qid, option, text?}`: an option of the question (the settings', or an action); `{qid, choice: {option?, text?}}`:
     the choice of an option of a role's structured question, or the owner's own text. Exactly one of `option` and `choice`.
-    409 with the reason when it is refused (`already answered`, a bad option, stale)."""
+    409 with the reason when it is refused (`already answered`, a bad option, stale). The question of another machine is relayed
+    to it: its answer, or 202 `{queued, command}` while it is offline."""
     try:
         given = json.loads(body or b"{}")
         qid, text = given["qid"], given.get("text")
@@ -202,19 +245,22 @@ def post_answer(server, query, headers, body):
         if not (isinstance(qid, str) and (isinstance(option, str) or choice is not None and option is None)
                 and (text is None or isinstance(text, str))):
             raise TypeError
+        args = {"option": option, "text": text} if choice is None else {"choice": option, "text": text}
+        if relayed := relay.answer(server.daemon, qid, args):
+            return relayed
+        inbox.refuse_remote(qid)
         repository = inbox.parse_qid(qid)[0]       # not `locate`: journal 0 (notices) is no reference
         engine = server.daemon.engines().get(repository)
         if engine is None:
             raise UnknownRepository(f"unknown repository {repository!r}")
     except UnknownRepository as error:
         return 404, {"error": str(error)}
+    except inbox.AnswerError as error:
+        return 409, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {qid, option, text?} or {qid, choice: {option?, text?}}"}
     try:
-        if choice is not None:
-            inbox.record_choice(engine, qid, option, text)
-        else:
-            inbox.answer_qid(engine, qid, option, text)
+        inbox.apply_answer(engine, qid, args)
     except inbox.BadOption as error:
         return 409, {"error": str(error), "options": error.options}
     except inbox.AnswerError as error:
@@ -234,6 +280,8 @@ def post_stop(server, query, headers, body):
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {ref}"}
+    if machine := relay.owner_of(server.daemon, ref.text()):
+        return relay.call(server, machine, "stop", {"reference": ref.text()})
     try:
         inbox.stop_task(engine, ref)
     except inbox.AnswerError as error:
@@ -253,6 +301,8 @@ def post_restart(server, query, headers, body):
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {ref}"}
+    if machine := relay.owner_of(server.daemon, ref.text()):
+        return relay.call(server, machine, "restart", {"reference": ref.text()})
     try:
         inbox.restart_task(engine, ref)
     except inbox.AnswerError as error:
@@ -273,11 +323,18 @@ def post_repin(server, query, headers, body):
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {reference}"}
+    if machine := relay.owner_of(server.daemon, ref.text()):
+        return relay.call(server, machine, "repin", {"reference": ref.text()})
     try:
         found = repin.repin(engine, ref)
     except inbox.AnswerError as error:
         return 422, {"error": str(error)}
     return 200, found
+
+
+def get_command(server, query, headers, body):
+    """`GET /api/commands/{id}`: a command relayed to a machine after its 202: `{state: sent}` or `{state: done, status, body}`."""
+    return relay.state_of(server, headers[":name"])
 
 
 def post_answer_tap(server, query, headers, body):
@@ -306,20 +363,21 @@ def post_answer_tap(server, query, headers, body):
 
 
 def post_chat(server, query, headers, body):
-    """`POST /api/chat {ref, text}`: the owner's message to the task's agent. 200 with the reply, 202 while it is queued behind a
-    running role step; 409 when there is no agent session and no role about to record one."""
+    """`POST /api/chat {ref, text, entry?}`: the owner's message to the task's agent, `entry` the journal index of the role result
+    whose session is meant (default: the last). 200 with the reply, 202 while it is queued behind a running role step; 409 when
+    there is no agent session and no role about to record one, or none is recorded at `entry`."""
     try:
         given = json.loads(body or b"{}")
-        reference, text = given["ref"], given["text"]
-        if not (isinstance(reference, str) and isinstance(text, str) and text.strip()):
+        reference, text, entry = given["ref"], given["text"], given.get("entry")
+        if not (isinstance(reference, str) and isinstance(text, str) and text.strip() and (entry is None or type(entry) is int)):
             raise TypeError
         engine, ref = locate(server, reference)
     except UnknownRepository as error:
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
-        return 400, {"error": "expected {ref, text}"}
+        return 400, {"error": "expected {ref, text, entry?}"}
     try:
-        found = chat.send(engine, ref, text)
+        found = chat.send(engine, ref, text, entry)
     except chat.NoSessionYet as error:
         return 409, {"error": str(error)}
     except inbox.AnswerError as error:
@@ -351,10 +409,11 @@ def day_of(text, tz):
 
 def weekly(loaded, state, facts, week=None, since=None, until=None, epics=None, tasks=None):
     """`(status, ReportJson)` of `[since, until)` (`YYYY-MM-DD`, local days; `until` exclusive) or of ISO week `week` (default: this one)
-    from the journals under `state`; the PR of a merge that did not journal its URL, and a title, are the ones in `facts`
+    from the journals under `state`, this machine's and every replica, each a stream of its own (`ref`, a replica's `ref~machine`); the PR of a merge that did not journal its URL, and a title, are the ones in `facts`
     (`{reference: store.Entry}`), never asked of the code host. `epics` and `tasks`: the store's snapshots and listed tasks."""
     tz = datetime.now().astimezone().tzinfo
-    by_ref = {f"{repository}#{name}": Journal(repository, name, state).read() for repository, name in Journal.all(state)}
+    by_ref = {f"{one.reference}~{one.machine}" if one.machine else one.reference: fleet_roots.journal_of(one).read()
+              for one in fleet_roots.physical(state)}
 
     def entry_of(reference):
         return facts.get(reference)
@@ -403,12 +462,12 @@ def get_report(server, query, headers, body):
 
 
 class LocalRefused(OSError):
-    """The daemon answered 409 to a POST: it refused, with its reason as the message."""
+    """The daemon refused a POST (409; a hub also relays another machine's 400 and 404), with its reason as the message."""
 
 
 def ask_local(loaded, path, body=None):
     """The JSON the running daemon's local listener answers to `GET path` (the bearer token of this machine); OSError when it does not.
-    With `body` (a dict) it is `POST path` of that JSON; a 409 raises `LocalRefused` with the daemon's reason."""
+    With `body` (a dict) it is `POST path` of that JSON; a refusal raises `LocalRefused` with the daemon's reason."""
     import urllib.error
     import urllib.request
     headers = {"Authorization": f"Bearer {token(loaded)}"}
@@ -416,11 +475,14 @@ def ask_local(loaded, path, body=None):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"http://{HOST}:{loaded.value('api.port')}{path}", headers=headers,
                                      data=None if body is None else json.dumps(body).encode(), method="GET" if body is None else "POST")
+    hub = body is not None and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
+    wait = 30 + loaded.value("hub.relay_wait") if hub else 30
+    refusals = (400, 404, 409) if hub else (409,)
     try:
-        with urllib.request.urlopen(request, timeout=30) as answer:
+        with urllib.request.urlopen(request, timeout=wait) as answer:
             return json.loads(answer.read())
     except urllib.error.HTTPError as error:
-        if error.code == 409 and body is not None:
+        if error.code in refusals and body is not None:
             try:
                 reason = json.loads(error.read())["error"]
             except (ValueError, KeyError, TypeError):
@@ -512,7 +574,7 @@ def get_providers(server, query, headers, body):
     status, found = get_settings(server, {"section": "providers"}, {":listener": LOCAL}, b"")
     if status != 200:
         return status, found
-    latest = providers.latest_readings(server.daemon.state)
+    latest = providers.latest_readings(server.daemon.state, server.loaded)
     stale_after = timedelta(seconds=2 * server.loaded.value("report.reading_interval"))
     answer = []
     for one in found["providers"]:
@@ -876,6 +938,7 @@ def set_queue_status(server, query, headers, ref, event):
 
 
 ROUTES.update({("POST", "/api/queue/tasks"): queue_task, ("DELETE", "/api/queue/tasks"): unqueue_task})
+ROUTES[("GET", "/api/commands/{id}")] = get_command
 
 
 def static(path):
@@ -940,7 +1003,8 @@ def hub_route(server, method, path, headers, body):
     return reply(*handler(server, {}, headers, body))
 
 
-NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction")]   # the routes with a name in the path: (path, the key ROUTES holds it under)
+NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction"),     # the routes with a name in the path:
+                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}")]                            # (path, the key ROUTES holds it under)
 
 
 def dispatch(server, method, path, query, headers, body):

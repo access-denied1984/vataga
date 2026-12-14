@@ -125,11 +125,18 @@ transport's request counts of the last hour.
 ## `report.reading_reuse`: a recent limit reading is not read again
 
 Before a role starts the engine reads each subscription's limits (`claude -p /usage`, the Codex app-server). The readings are
-written to `<state>/providers.jsonl` (at most once per `report.reading_interval` per provider). A provider's latest line younger
+written to `<state>/providers.jsonl` (at most once per `report.reading_interval` per provider). Each line names the account
+(`providers.<name>.account`, else the provider's name; a line without one is its provider's), and providers of one account share
+their readings: the line with the newest `at` counts. A provider's latest line younger
 than `report.reading_reuse` seconds (shipped 300) is used for a model choice, and for the provider rows of the Settings screen,
 instead of running its reader; a line older, absent or unparsable runs the reader as before and records its reading. A line
 whose `five_hour_resets` or `week_resets` has passed is not used. A failed read is not recorded, so the next choice reads again.
 `0` reads at every choice. Callers without a state (`engine providers` on the command line) always read.
+
+In a fleet the readings of one account are one window across machines: each runner sends its new lines to the hub with its
+poll, the hub keeps them in `<state>/fleet/readings.jsonl` for `report.readings_keep` days and answers with the newest line
+of each account, which the runner keeps in `<state>/fleet/ledger.json`. The newest `at` counts, whichever machine took the
+reading; a runner cut off from the hub goes on with its own readings and the last ledger.
 
 ## Hand edits and `409`
 
@@ -197,8 +204,16 @@ holds one on this machine, and an edit of a role instruction. Nothing is written
 
 `vataga/engine/isolation.py` builds the command of a role that runs isolated: inside it only the existing paths of
 `isolation.expose` (read-only) and the writable paths of the launch (with a private `/tmp`) exist, the paths of
-`isolation.hide` are masked, and the environment holds only what is kept. Nothing launches roles through it yet. The
-network is not restricted.
+`isolation.hide` are masked, and the environment holds only what is kept. The network is not restricted.
+
+In a repository that `isolation.require` names, roles, the `check` and `setup` commands, `command` nodes and chat start
+inside it; while it may not be used, the step waits `isolation required for <repository>: <reason>` and a chat message
+fails with that text. A role or `command` node also waits when what it would be given (a live-check value, a variable of
+`env`, a `{env:}` or `{file:}` word) holds a protected credential value. Process adapters and tool checks run outside: they are the engine's own channels. The `started` entry of a run
+records `isolation`: the adapter, or `none`.
+
+Known limit: a run inside cannot use git in its worktree, whose git directory lies in the main checkout, outside the
+boundary. Do not enable an adapter for a repository that must be isolated yet.
 
 | Key | Meaning | Whose |
 |---|---|---|
@@ -520,7 +535,9 @@ A machine joins a hub by setting `hub.url` in its own `engine.toml`. The URL is 
 
 The runner loads shipped defaults, then the hub's `fleet/<repository>.toml`, then the hub's `fleet.toml`, then its own `engine.toml`. Missing hub files are empty until received. Its own settings repository is ignored. Machine-specific keys belong in its own file; fleet keys belong in the hub files. The loader rejects a misplaced key and identifies its file and key. A standalone machine keeps the existing settings repository layers.
 
-`hub.poll_wait` and `hub.retry_wait` set runner polling and retry delays in seconds; `hub.request_timeout` limits a runner’s network wait and must exceed the hub’s `hub.poll_wait` plus network latency; `hub.lease_ttl` sets the lease lifetime. `hub.on_lost` is `ask` or `wait`; `hub.fallback` is `own`, `none` or `all`; `hub.follow` controls following a hub. `hub.join_code_ttl` sets the join-code lifetime, `hub.update_requires_checks` requires checks for updates, and `hub.result_keep` sets retained results. `hub.replica_batch` limits journal bytes per poll (minimum 4096); one longer line is sent alone. Their shipped values are in `defaults.toml`.
+`hub.poll_wait` and `hub.retry_wait` set runner polling and retry delays in seconds; `hub.request_timeout` limits a runner’s network wait and must exceed the hub’s `hub.poll_wait` plus network latency; `hub.lease_ttl` sets the lease lifetime. `hub.on_lost` is `ask` or `wait`; `hub.fallback` is `own`, `none` or `all`; `hub.follow` controls following a hub. `hub.join_code_ttl` sets the join-code lifetime, `hub.update_requires_checks` requires checks for updates, and `hub.result_keep` sets retained results. A runner keeps each command result in `<state>/fleet/results.json` until a poll delivers it, and remembers the last `hub.result_keep` delivered ones: a command delivered again is answered with the stored result and not run. `hub.replica_batch` limits journal bytes per poll (minimum 4096); one longer line is sent alone. `hub.relay_wait` (machine's own file, at least 1) is how many seconds the hub waits for another machine's result of an owner action. Their shipped values are in `defaults.toml`.
+
+Stop, restart and repin of a task leased to another machine go to that machine, and the answer is what it answers. An offline machine gives 409 and nothing is sent. With no result within `hub.relay_wait` the answer is 202 `{"command": id, "state": "sent"}`; `GET /api/commands/{id}` then gives `{"state": "sent"}` or `{"state": "done", "status", "body"}`.
 
 A repository can set `machines`, `prefer`, and `on`; a repository workflow or role can set `machines`. These are lists of machine names, including names that have yet to join. When repository `machines` or `on` is unset, the hub machine is the default. `providers.<name>.account` identifies an account; when unset it is the provider name.
 

@@ -1,7 +1,7 @@
 """Chat with a task's agent: the owner's messages to the session of the task's last role (`POST /api/chat`).
 
 The outbox is `<state>/chat/<repository>/<reference name>.jsonl`, append-only, one line per change of a message:
-`{id, text, state: "queued", at}` -> `{id, state: "sending"}` -> `{id, state: "replied", reply, session}` or
+`{id, text, state: "queued", entry?, at}` -> `{id, state: "sending"}` -> `{id, state: "replied", reply, session}` or
 `{id, state: "failed", error}`. A message is what its lines say together (the last state wins); `sending` is shown as `sent`.
 Nothing else is kept: the reply is whatever the adapter's `chat_send` prints.
 
@@ -12,7 +12,8 @@ Who may talk when:
 - A step that decides to START a role flushes the outbox first (`run.step`); recovery of a finished role never waits, since it
   is what records the session. The daemon flushes after a task's step ends and once at start.
 - `flush` takes the task's flush lock, so one process sends at a time and, whoever holds it, a `sending` message nobody sends is
-  left from a crash: it is sent again (at least once). The session is read at flush time. A message that finds no session
+  left from a crash: it is sent again (at least once). The session is read at flush time: the one at the message's
+  journal `entry`, else the last. A message that finds no session
   while no role runs is `failed` with `no agent session`.
 """
 import fcntl
@@ -22,7 +23,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import agents, api_json, events, inbox, processes
+from . import agents, api_json, events, inbox, isolation, processes
 from .journal import Journal, state_root
 
 QUEUED, SENDING, REPLIED, FAILED = "queued", "sending", "replied", "failed"
@@ -54,7 +55,7 @@ def fold(entries):
     found = {}
     for entry in entries:
         message = found.setdefault(entry["id"], {"id": entry["id"], "text": None, "state": QUEUED, "reply": None, "session": None,
-                                                 "error": None})
+                                                 "error": None, "entry": None})
         message.update({key: value for key, value in entry.items() if key in message})
     return found
 
@@ -96,8 +97,10 @@ def running(engine, ref):
     return bool(daemon.handles_of(inbox.journal_of(engine, ref).read()))
 
 
-def send(engine, ref, text):
+def send(engine, ref, text, entry: int | None = None):
     """Admit the owner's `text` for the agent of reference `ref`; the reply when it is not busy, else the queued message.
+    `entry` picks the session of the role result at that journal index (None: the last one at the time it is sent);
+    `inbox.AnswerError` when none is recorded there.
 
     `NoSessionYet` when there is no session to talk to and no role about to record one; `inbox.AnswerError("busy")` when the
     task's step lock stays taken for `inbox.answer_wait` seconds."""
@@ -106,12 +109,12 @@ def send(engine, ref, text):
     message = uuid.uuid4().hex
     with inbox.step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         busy = running(engine, ref)
-        if not busy:
+        if entry is not None or not busy:          # a named entry is in the journal already: refused at once when it is bad
             try:
-                inbox.chat_target(engine, ref)
+                inbox.chat_target(engine, ref, entry)
             except inbox.NoSession:
                 raise NoSessionYet("no agent session yet") from None
-        record(engine, ref, box, {"id": message, "text": text, "state": QUEUED})
+        record(engine, ref, box, {"id": message, "text": text, "state": QUEUED, **({} if entry is None else {"entry": entry})})
     if not busy:
         flush(engine, ref)
     return get(engine, ref, message)
@@ -126,12 +129,17 @@ def flushing(box):
         yield
 
 
-def run_command(engine, model, session, folder, text):
-    """`(reply, error)` of one message sent through the chosen adapter's `chat_send`."""
+def run_command(engine, model, session, folder, text, isolate=False):
+    """`(reply, error)` of one message sent through the chosen adapter's `chat_send`; with `isolate` it runs inside the
+    boundary, which writes the folder only."""
     argv = agents.chat_argv(engine.loaded, model, session, text)
     cwd = folder if folder and Path(folder).is_dir() else None
-    env = {**os.environ, **(processes.task_tmpdir(cwd) if cwd else {}), **agents.agent_env(engine.loaded, model)}
+    own = {**(processes.task_tmpdir(cwd) if cwd else {}), **agents.agent_env(engine.loaded, model)}
     try:
+        if isolate:
+            argv, env = isolation.launch(engine.loaded, argv, own, [cwd] if cwd else [])
+        else:
+            env = {**os.environ, **own}
         done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd=cwd)
     except OSError as error:
         return None, f"{argv[0]}: {error}"
@@ -151,7 +159,7 @@ def reply_of(output):
 def flush(engine, ref):
     """Send the queued (and the unfinished `sending`) messages of reference `ref`, oldest first, while no role of it runs.
 
-    Marks each `sending`, runs the adapter's `chat_send` with the session of the last role at this moment and records `replied` or
+    Marks each `sending`, runs the adapter's `chat_send` with the session of the message's entry, else of the last role at this moment, and records `replied` or
     `failed`; the messages this call settled, as `ChatJson`."""
     box = outbox(engine, ref)
     settled = []
@@ -163,13 +171,18 @@ def flush(engine, ref):
             message = todo[0]
             record(engine, ref, box, {"id": message["id"], "state": SENDING})
             try:
-                model, session, folder = inbox.chat_target(engine, ref)
+                model, session, folder = inbox.chat_target(engine, ref, message["entry"])
             except inbox.NoSession:
                 record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": NO_SESSION})
             except inbox.AnswerError as error:
                 record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": str(error)})
             else:
-                answer, error = run_command(engine, model, session, folder, message["text"])
+                isolate = isolation.required(engine.loaded, engine.repository)
+                reason = isolation.check(engine.loaded, folder if folder and Path(folder).is_dir() else None) if isolate else None
+                if reason:
+                    answer, error = None, f"isolation required for {engine.repository}: {reason}"
+                else:
+                    answer, error = run_command(engine, model, session, folder, message["text"], **({"isolate": True} if isolate else {}))
                 record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
                        {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))

@@ -53,7 +53,7 @@ def item(found, qid):
             "pr": null(found.pr), "output": null(found.output), "head": null(found.head),
             "workflow": found.workflow, "id": found.id, "number": found.number,
             "question": question(found.question), "recommended": found.recommended,
-            "reason": found.reason}
+            "reason": found.reason, "machine": found.machine}
 
 
 def detail(engine, ref, entries, step=None, pr=None, facts=None):
@@ -63,6 +63,16 @@ def detail(engine, ref, entries, step=None, pr=None, facts=None):
     closed = found.closed
     return {"ref": ref.text(), "workflow": ref.workflow, "id": ref.id, "number": number_of(engine.loaded, ref), "title": found.title, "closed": closed, "pr": null(pr),
             "step": None if closed else step, "history": [{**entry, "index": index} for index, entry in enumerate(entries)]}
+
+
+def session(machine, entry, role, session, open):
+    """A role's agent session: the journal index of its result and the command that opens it; `machine` "": this machine."""
+    return {"machine": machine, "entry": entry, "role": role, "session": session, "open": open}
+
+
+def physical_run(machine, entries, ended, selected):
+    """One machine's journal of a reference; `machine` "": this machine."""
+    return {"machine": machine, "entries": entries, "ended": ended, "selected": selected}
 
 
 def queue(loaded, rows, picked=None):
