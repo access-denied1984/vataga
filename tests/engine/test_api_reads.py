@@ -1,11 +1,12 @@
 """The read endpoints and serializers of the HTTP API: /api/tasks, /api/task, /api/inbox, /api/queue."""
 from vataga import shipped
 import json
+import shlex
 from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import api, api_json, daemon, inbox, run, settings, store
+from vataga.engine import agents, api, api_json, daemon, inbox, run, settings, store
 from vataga.engine.fleet import replica, store as fleet_store
 from vataga.engine.ports import Facts, Pr
 from tests.engine.conftest import problems
@@ -341,4 +342,41 @@ def test_a_local_task_answers_as_before_plus_machine_and_runs(tmp_path, monkeypa
     differs, actions = inbox.task_actions(engine, ref, entries)
     before = {**api_json.detail(engine, ref, entries, "worker", "https://x/pr/1", run.read(engine, ref, entries)),
               "row": api_json.task(row(reference="a/b#12")), "pin": {"differs": differs}, "actions": actions}
-    assert body == {**before, "machine": "", "runs": [{"machine": "", "entries": 1, "ended": False, "selected": True}]}
+    assert body == {**before, "sessions": [], "machine": "", "runs": [{"machine": "", "entries": 1, "ended": False, "selected": True}]}
+
+
+# ---- GET /api/task: the sessions of the task's roles
+
+SESSIONS = ({"started": "worker", "model": "claude:opus", "folder": "/w", "prompt": "SECRET-PROMPT"},
+            {"step": "worker", "result": "done", "session": "s-1"},
+            {"started": "reviewer", "model": "codex:gpt"},
+            {"step": "reviewer", "result": "go", "session": "s 2;rm"},
+            {"step": "worker", "result": "done", "session": None},
+            {"step": "merge", "result": "ok", "session": "not-a-role"})
+
+
+def sessions_of(tmp_path, monkeypatch, *entries, machine=""):
+    engine = engine_of(tmp_path, monkeypatch, state="open") if not machine else offline_engine(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "step_of", lambda *a, **k: "worker")
+    monkeypatch.setattr(run, "pr_of", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "task_rows", lambda *a: [])
+    put(tmp_path, machine, *entries)
+    return get_detail(detail_server(engine, tmp_path))["sessions"]
+
+
+def test_the_detail_lists_the_role_sessions_with_their_open_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_TOKEN", "SECRET-TOKEN")
+    found = sessions_of(tmp_path, monkeypatch, *SESSIONS)
+    assert found == [{"machine": "", "entry": 1, "role": "worker", "session": "s-1", "open": "claude --resume s-1"},
+                     {"machine": "", "entry": 3, "role": "reviewer", "session": "s 2;rm",
+                      "open": shlex.join(agents.chat_argv(LOADED, "codex:gpt", "s 2;rm"))}]
+    assert found[1]["open"].endswith("'s 2;rm'") and "SECRET" not in json.dumps(found)
+
+
+def test_a_session_whose_model_is_not_recorded_is_not_listed(tmp_path, monkeypatch):
+    assert sessions_of(tmp_path, monkeypatch, {"step": "worker", "result": "done", "session": "s-1"}) == []
+
+
+def test_a_replica_s_sessions_are_not_listed(tmp_path, monkeypatch):
+    """`POST /api/chat` reads this machine's journal: an index of another machine's journal would name another entry."""
+    assert sessions_of(tmp_path, monkeypatch, *SESSIONS, machine="alpha") == []

@@ -141,6 +141,7 @@ def listed_rows(server):
 
 def get_task(server, query, headers, body):
     """`GET /api/task`: the reference read from one journal of those every machine holds (`fleet.roots.selected`), and `runs`, one for each.
+    `sessions`: the role sessions `POST /api/chat` can name; none for a replica, whose journal indices are not this machine's.
     A replica's page is built from its entries and the daemon's stored facts: its machine may be offline, so nothing is read outside."""
     from . import daemon
     try:
@@ -169,7 +170,10 @@ def get_task(server, query, headers, body):
     row = next((one for one in listed_rows(server) if one.reference == ref.text()), None)
     differs, actions = inbox.task_actions(engine, ref, entries)
     machine = lease.machine if lease else source.machine if source else ""      # as the task's row names it
+    local = source is None or not source.machine
+    sessions = [api_json.session("", *one) for one in inbox.sessions(engine, entries)] if local else []
     return 200, {**api_json.detail(engine, ref, entries, step, pr, facts), "row": api_json.task(row) if row is not None else None,
+                 "sessions": sessions,
                  "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source)}
 
 
@@ -357,20 +361,21 @@ def post_answer_tap(server, query, headers, body):
 
 
 def post_chat(server, query, headers, body):
-    """`POST /api/chat {ref, text}`: the owner's message to the task's agent. 200 with the reply, 202 while it is queued behind a
-    running role step; 409 when there is no agent session and no role about to record one."""
+    """`POST /api/chat {ref, text, entry?}`: the owner's message to the task's agent, `entry` the journal index of the role result
+    whose session is meant (default: the last). 200 with the reply, 202 while it is queued behind a running role step; 409 when
+    there is no agent session and no role about to record one, or none is recorded at `entry`."""
     try:
         given = json.loads(body or b"{}")
-        reference, text = given["ref"], given["text"]
-        if not (isinstance(reference, str) and isinstance(text, str) and text.strip()):
+        reference, text, entry = given["ref"], given["text"], given.get("entry")
+        if not (isinstance(reference, str) and isinstance(text, str) and text.strip() and (entry is None or type(entry) is int)):
             raise TypeError
         engine, ref = locate(server, reference)
     except UnknownRepository as error:
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
-        return 400, {"error": "expected {ref, text}"}
+        return 400, {"error": "expected {ref, text, entry?}"}
     try:
-        found = chat.send(engine, ref, text)
+        found = chat.send(engine, ref, text, entry)
     except chat.NoSessionYet as error:
         return 409, {"error": str(error)}
     except inbox.AnswerError as error:

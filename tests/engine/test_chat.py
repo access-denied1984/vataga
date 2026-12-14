@@ -273,3 +273,67 @@ def test_chat_send_gets_tmpdir(tmp_path, monkeypatch):
     chat.run_command(engine, "p:m", "s", None, "hello")
     assert seen[0]["TMPDIR"] == str(tmp_path / ".vataga" / "tmp") and (tmp_path / ".vataga" / "tmp").is_dir()
     assert "TMPDIR" not in seen[1]
+
+
+def server_of(engine):
+    return type("S", (), {"daemon": type("D", (), {"engines": lambda self: {REPOSITORY: engine}})()})()
+
+
+def post(engine, **body):
+    return api.post_chat(server_of(engine), {}, {}, json.dumps({"ref": f"{REPOSITORY}#{NUMBER}", "text": "hi", **body}).encode())
+
+
+def recorded(tmp_path):
+    """`[(index, session)]` of the journal's entries that hold a session."""
+    return [(index, e["session"]) for index, e in enumerate(journal(tmp_path).read()) if e.get("session")]
+
+
+def test_an_earlier_session_is_chatted_by_its_entry(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 8)                                        # worker, reviewer, and more
+    (first, earlier), (_, latest) = recorded(tmp_path)[0], recorded(tmp_path)[-1]
+    assert earlier != latest
+    found = chat.send(engine, TASK, "why?", entry=first)
+    assert (found["state"], found["session"]) == ("replied", earlier) and hermes()[-1][4:6] == ["--resume", earlier]
+    assert chat.send(engine, TASK, "and now?")["session"] == latest                     # no entry: the last one
+
+
+def test_a_reviewer_session_is_reached_after_a_later_role(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 12)
+    while chat.running(engine, TASK):
+        engine_step(engine)                                 # recover the running role: chat is sent at once
+    roles = [e.get("step") for e in journal(tmp_path).read() if e.get("session")]
+    assert roles.index("reviewer") < len(roles) - 1        # a later role has a session too
+    index, session = next(pair for pair in recorded(tmp_path) if journal(tmp_path).read()[pair[0]]["step"] == "reviewer")
+    status, body = post(engine, entry=index)
+    assert (status, body["session"]) == (200, session)
+
+
+@pytest.mark.parametrize("entry", [0, -1, 999])
+def test_a_bad_entry_is_409(tmp_path, hermes, entry):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    assert post(engine, entry=entry) == (409, {"error": f"no agent session is recorded at entry {entry}"})
+    assert not (tmp_path / "state" / "chat").exists() and len(hermes()) == 1
+
+
+@pytest.mark.parametrize("entry", ["3", 1.5, True])
+def test_an_entry_that_is_no_integer_is_400(tmp_path, hermes, entry):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    assert post(engine, entry=entry) == (400, {"error": "expected {ref, text, entry?}"})
+
+
+def test_a_queued_message_keeps_its_entry(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    [(first, earlier)] = recorded(tmp_path)[:1]
+    agent.running = 50
+    engine_step(engine)                                     # the reviewer starts
+    with pytest.raises(inbox.AnswerError, match="no agent session is recorded at entry 999"):
+        chat.send(engine, TASK, "bad", entry=999)           # refused at once, busy or not
+    assert chat.send(engine, TASK, "later", entry=first)["state"] == "queued"
+    agent.waiting[handle_of(agent, "reviewer")] = 0
+    engine_step(engine)                                     # recovery records a newer session
+    assert [(m["state"], m["session"]) for m in chat.flush(engine, TASK)] == [("replied", earlier)]

@@ -65,6 +65,11 @@ def detail(engine, ref, entries, step=None, pr=None, facts=None):
             "step": None if closed else step, "history": [{**entry, "index": index} for index, entry in enumerate(entries)]}
 
 
+def session(machine, entry, role, session, open):
+    """A role's agent session: the journal index of its result and the command that opens it; `machine` "": this machine."""
+    return {"machine": machine, "entry": entry, "role": role, "session": session, "open": open}
+
+
 def physical_run(machine, entries, ended, selected):
     """One machine's journal of a reference; `machine` "": this machine."""
     return {"machine": machine, "entries": entries, "ended": ended, "selected": selected}

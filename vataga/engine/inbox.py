@@ -12,6 +12,7 @@ with none (`owner yes on merge`, a result nothing routes) takes the options of i
 import fcntl
 import json
 import re
+import shlex
 import time
 from collections import Counter
 from contextlib import contextmanager
@@ -865,22 +866,46 @@ class NoSession(AnswerError):
     """No role of the task has recorded an agent session (yet)."""
 
 
-def chat_target(engine, ref):
-    """`(model, session, folder)` of reference `ref`: its last role's session, the model that role ran with and where it ran
-    (`folder` None when unknown)."""
+def holds_session(entry, roles):
+    """Whether the journal entry is a role's result that recorded an agent session."""
+    return entries_module.role_of(entry, roles) in roles and bool(entry.get("session"))
+
+
+def begun_of(entries, index):
+    """The `started` entry, with its model, of the role whose result is `entries[index]`; `{}` when none is recorded."""
+    return next((e for e in reversed(entries[:index]) if e.get("started") == entries[index]["step"] and e.get("model")), {})
+
+
+def chat_target(engine, ref, entry: int | None = None):
+    """`(model, session, folder)` of reference `ref`: the session of the role result at journal index `entry` (None: the last
+    one), the model that role ran with and where it ran (`folder` None when unknown)."""
     entries = journal_of(engine, ref).read()
     roles = engine.loaded.names("roles")
-    for index in range(len(entries) - 1, -1, -1):
-        entry = entries[index]
-        if entries_module.role_of(entry, roles) in roles and entry.get("session"):
-            break
+    if entry is None:
+        index = next((i for i in range(len(entries) - 1, -1, -1) if holds_session(entries[i], roles)), None)
+        if index is None:
+            raise NoSession(f"no agent session is recorded for {ref.text()}")
+    elif 0 <= entry < len(entries) and holds_session(entries[entry], roles):
+        index = entry
     else:
-        raise NoSession(f"no agent session is recorded for {ref.text()}")
-    begun = next((e for e in reversed(entries[:index]) if e.get("started") == entry["step"] and e.get("model")), {})
+        raise AnswerError(f"no agent session is recorded at entry {entry}")
+    begun = begun_of(entries, index)
     model = begun.get("model", "")
     if not model:
-        raise AnswerError(f"the model of {entry['step']} is not recorded: no provider to open its session with")
-    return model, entry["session"], begun.get("folder")
+        raise AnswerError(f"the model of {entries[index]['step']} is not recorded: no provider to open its session with")
+    return model, entries[index]["session"], begun.get("folder")
+
+
+def sessions(engine, entries):
+    """`[(index, role, session, open)]` of the role sessions in `entries` that can be opened (their model is recorded); `open`
+    is the adapter's `chat` command as one shell line, without the adapter's environment."""
+    roles = engine.loaded.names("roles")
+    found = []
+    for index, entry in enumerate(entries):
+        if holds_session(entry, roles) and (model := begun_of(entries, index).get("model")):
+            command = shlex.join(agents.chat_argv(engine.loaded, model, entry["session"]))
+            found.append((index, entries_module.role_of(entry, roles), entry["session"], command))
+    return found
 
 
 def chat_command(engine, ref):
