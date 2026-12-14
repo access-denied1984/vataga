@@ -134,12 +134,14 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
     row = term_row(state)
     sent = sent_keys(loaded)
     newest = ledger.ingest(state, machine.name, body.get("readings"), loaded.value("report.readings_keep"))
+    leases = {reference: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}
+              for reference, lease in store.leases(state).items() if lease.machine == machine.name and lease.releasing is None}
     return {"term": None if row is None else [row["number"], row["name"]],
             "hub_url": (row or {}).get("hub_url") or loaded.value("hub.listen_url"),
             "hub_commit": hubs[0].commit if hubs else "",
             "commands": [vars(command) for command in commands],
             "keys": sent, "keys_sha": keys.sha(sent),
-            "writers": writers.table(state),
+            "writers": writers.table(state), "leases": leases,
             "tokens": sorted(one.token_sha256 for one in store.machines(state).values()),
             "acks": {"journal": replica.append(state, machine.name, body.get("journal")), "readings": newest},
             "ledger": {"latest": ledger.latest(state, loaded), "running": ledger.running(state, loaded), "at": now.isoformat()}}

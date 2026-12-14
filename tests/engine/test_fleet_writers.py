@@ -921,3 +921,22 @@ def test_a_malformed_handoff_is_refused(tmp_path, args):
     found.apply(SimpleNamespace(fleet=found), {"commands": [{"id": "c1", "kind": "handoff", "args": args}]})
     assert [row["outcome"] for row in found.results] == ["refused"]
     assert not (tmp_path / "state" / "writes").exists()
+
+
+def test_a_step_begun_before_the_lease_writes_at_the_lease_the_runner_holds_now(world):
+    writer = world.writer()
+    early = writer.admit(op((0, "", 0)), REF)              # begun on the fallback, the hub has not leased it yet
+    assert isinstance(early, ledger.Held)
+    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
+    store.folder(world.runner_state).mkdir(parents=True, exist_ok=True)
+    store.write(store.folder(world.runner_state), runner_.STATE_FILE,
+                {"leases": {REF: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}}})
+    assert writer.admit(op((0, "", 0)), REF) == ledger.Granted("1" * 32)
+
+
+def test_the_poll_answer_names_the_leases_of_the_machine(world):
+    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
+    store.grant(world.state, "owner/app#2", "gamma", LEASE_TERM)
+    row = store.machines(world.state)["beta"]
+    found = channel.answer(world.state, world.server.loaded, row, {}, routes.moment(SimpleNamespace(clock=time.time)), None)
+    assert found["leases"] == {REF: {"id": lease.id, "seq": lease.seq, "term": [1, "alpha"]}}
