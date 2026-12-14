@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from vataga import cli
 from vataga.accounts import endpoint
 from vataga.accounts.usage import Credits, Window, Windows
 from vataga.engine import providers, settings, settings_view
@@ -246,3 +247,18 @@ def test_runner_view_reads_hub_repository_layer(tmp_path):
     (tmp_path / "fleet.toml").write_text('[repositories."owner/app"]\npublic = true\n')
     found = make(tmp_path, '[hub]\nurl = "https://alpha"\n', repository="owner/app")
     assert (section(found, "queue.mode")["value"], section(found, "queue.mode")["layer"]) == ("pause", "repository")
+
+
+def test_settings_show_lists_authority(tmp_path, capsys):
+    (tmp_path / "engine.toml").write_text('[repositories.demo]\npath = "/x"\n'
+                                          '[repositories.demo.questions]\nanswered_by = "orchestrator"\n')
+    assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "settings", "show", "demo"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert 'ask task "reviewer: round limit": decision, answered by orchestrator' in lines
+    assert 'ask task "owner yes on merge": approval, answered by owner' in lines
+
+
+def test_settings_show_lists_the_owner_as_the_shipped_answerer(tmp_path, capsys):
+    (tmp_path / "engine.toml").write_text('[repositories.demo]\npath = "/x"\n')
+    assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "settings", "show", "demo"]) == 0
+    assert 'ask task "reviewer: round limit": decision, answered by owner' in capsys.readouterr().out.splitlines()

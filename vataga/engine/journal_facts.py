@@ -72,11 +72,17 @@ def _limit_reached(r, node):
 
 
 def _role_answers(r, node):
-    """Whether the question of `node`'s latest result goes to the role `questions.answered_by` names: it names one (not `owner`) and the
-    question is not marked with a kind of `questions.always_owner`."""
+    """Whether the question of `node` (of its latest result; of an ask node, the ask itself) goes to the role `questions.answered_by`
+    names: it names one (not `owner`), an ask is a decision, and the question is not marked with a kind of `questions.always_owner`. The
+    kind of an ask is that of the result that used up the visits of the node it is the `on_limit` of."""
     if r.live.setting("questions.answered_by") == vocabulary.OWNER:
         return False
-    kind = _data(r, node, "kind")
+    if r.scheme.nodes[node].kind == "ask":
+        from .scheme_check import APPROVAL, authority      # scheme_check imports this module
+        if authority(r.scheme, node, getattr(r.live, "authorities", dict)()) == APPROVAL:
+            return False
+        node = r.path[-1].node if r.path and r.scheme.nodes[r.path[-1].node].on_limit == node else ""
+    kind = _data(r, node, "kind") if node else None
     return not (isinstance(kind, str) and kind in (r.live.setting("questions.always_owner") or ()))
 
 

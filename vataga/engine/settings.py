@@ -133,6 +133,7 @@ LIVE_CHECK = Table({
 QUESTIONS = Table({
     "answered_by": Leaf("str", description="`owner`: every question of a task (a role's `ask_owner` or `escalate`, a round limit) is the owner's. The name of a role of `roles.*`: that role answers first; only what it escalates, or a question of a kind in `always_owner`, reaches the owner."),
     "always_owner": Leaf("list", empty=True, description="The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."),
+    "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
 })
 
 # `repository_defaults.languages` and `repositories.<r>.languages`: the language each kind of writing is in (docs/engine-settings.md,
@@ -1419,6 +1420,11 @@ class SettingsLive:
 
     def verdicts(self, role):
         return tuple(self.loaded.value(f"roles.{role}.verdicts", []))
+
+    def authorities(self):
+        """`questions.authorities` of the repository: `{ask node: authority}`."""
+        return {**self.loaded.table("repository_defaults.questions.authorities"),
+                **self.loaded.table(f"repositories.{self.repository}.questions.authorities")}
 
     def writes_code(self, role):
         return bool(self.loaded.value(f"roles.{role}.writes_code", False))

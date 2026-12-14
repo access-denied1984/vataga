@@ -1,6 +1,7 @@
 """Replay of a round onto a scheme: the path the journal walked, from the journal alone.
 
-An entry whose node is a node of the scheme is a visit; a node visited again cuts the path back to it. The owner's `stop` ends the replay,
+An entry whose node is a node of the scheme is a visit; a node visited again cuts the path back to it (a run of the answering role, an entry
+with `answers`, drops only its own earlier visit). The owner's `stop` ends the replay,
 `retry` cuts the path back to its node and zeroes its visits.
 An entry with a `token` belongs to that branch of a fork; the replay of the main token ignores it, and `view(token)` is the replay of one branch. An entry with `via` is an excursion for an interrupt: no visit, no cut, it
 only counts for `fired`. The owner's answer at the `on_limit` ask of a node zeroes that node's visits. Every other entry (torn, unknown, `started`, `asked`, `scheme`, ...) is ignored.
@@ -120,7 +121,10 @@ class Replay:
                 self._fired[via] = self._fired.get(via, 0) + 1
                 continue
             seen = self._normal(entry)
-            self._cut(node)
+            if "answers" in seen:      # the answering role ran for one question: what was walked since its last one stays
+                self.path = [visit for visit in self.path if visit.node != node]
+            else:
+                self._cut(node)
             self.path.append(Visit(node, seen, index, after_abort))
             self._history.setdefault(node, []).append(seen)
             self._visits[node] = self._visits.get(node, 0) + 1
