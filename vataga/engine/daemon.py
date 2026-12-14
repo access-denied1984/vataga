@@ -77,7 +77,7 @@ from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
 from .rounds import begun, last_ended
-from .writes import ledger, verify
+from .writes import held, ledger, verify
 from . import fleet as fleet_
 from .fleet import roots as fleet_roots
 from .fleet.ports import Elsewhere, Hold
@@ -1668,6 +1668,7 @@ class Daemon:
         if now >= self.next_recheck:
             self.next_recheck = now + self.value("writes.recheck_after")
             self.recheck_writes(now)
+        self.notice_writes()
         self.fleet.tick(self)
         self.watch_agents()
         self.reconcile_stands()
@@ -1691,6 +1692,15 @@ class Daemon:
                     verify.recheck(engine, self.state, repository, old, log=self.log)
             except (ledger.LedgerError, OSError) as error:
                 self.log(f"engine: {repository}: the open writes were not rechecked: {error}")
+
+    def notice_writes(self):
+        """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""
+        for repository in self.served():
+            try:
+                if held.sync(self.state, repository, self.value("writes.notice_after"), self.clock()):
+                    self.inbox_changed = True
+            except (ledger.LedgerError, OSError) as error:
+                self.log(f"engine: {repository}: the notices of the open writes were not written: {error}")
 
     def watched(self, batch):
         """The event log watcher saw new journal lines (any process wrote them): look at the questions now, not at the next poll."""
@@ -1724,31 +1734,32 @@ class Daemon:
         """The `ItemJson` of the open question `qid`, or None when it is not open (what a tap is checked against)."""
         return next((one for one in api_json.items(self.state, self.engines().get, self.facts().get) if one["qid"] == qid), None)
 
-    def answer_tap(self, qid, option, user):
+    def answer_tap(self, qid, option, user, text=None):
         """What an adapter's tap does (C3, C4): `option` is a choice key (`a:<id>`: `inbox.record_choice`; `c:<n>`: `inbox.record_custom`; `e:<option>`: `inbox.answer_qid`) or
-        an engine option as it is (a bridge adapter); `ok`, or `already answered`. The question of another machine is relayed to it:
+        an engine option as it is (a bridge adapter), `text` the owner's words with it; `ok`, `already answered`, or `still open` (a
+        recheck that proved nothing: the notice stays). The question of another machine is relayed to it:
         also `queued` (it has not answered yet) or its refusal."""
         if option.startswith("a:"):
             args = {"choice": option[2:], "text": None}
         elif option.startswith("c:"):
             args = {"custom": option}
         else:
-            args = {"option": option[2:] if option.startswith("e:") else option, "text": None}
+            args = {"option": option[2:] if option.startswith("e:") else option, "text": text}
         if relayed := relay.answer(self, qid, args):
             status, body = relayed
             # Telegram shows at most 200 characters of a tap's reply.
-            return "ok" if status == 200 else "queued" if status == 202 else body["error"][:150]
+            return "still open" if body.get("settled") is False else "ok" if status == 200 else "queued" if status == 202 else body["error"][:150]
         repository = qid.rpartition("@")[0].rpartition("#")[0]
         engine = self.engine(repository)
         if engine is None:
             raise inbox.AnswerError(f"{repository} is not served")
         try:
-            inbox.apply_answer(engine, qid, args)
+            found = inbox.apply_answer(engine, qid, args)
         except inbox.AnswerError as error:
             if str(error) == "already answered":
                 return str(error)
             raise
-        return "ok"
+        return "still open" if found.get("settled") is False else "ok"
 
     def notify_owner(self):
         """After a tick that saw a journal change or a poll: tell the owner of the questions due (`notify.due`), once each."""

@@ -269,8 +269,20 @@ def engine_of(args):
 def run_engine_answer(args):
     """`engine answer <reference> <option> [text]`: the owner's answer to the question of the reference, then one step."""
     from .engine import inbox, run as engine_run, settings
+    from .engine.journal import NOTICES, Journal
     from .ports.tracker import TrackerError
     try:
+        repository, _, name = args.reference.rpartition("#")
+        if repository and name.partition("@")[0] == NOTICES:      # journal 0 is no reference: `#0`, or a notice's id
+            loaded = settings.load(repository, args.config, shipped=shipped.DIR)
+            engine = engine_run.connect(loaded, repository)
+            journal = Journal(repository, NOTICES, engine.state)
+            qid = args.reference if "@" in args.reference else inbox.sole_qid(args.reference, journal.read())
+            if qid is None:
+                raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
+            found = inbox.apply_answer(engine, qid, {"option": args.option, "text": args.text})
+            print({True: "settled", False: "still open", None: f"answered {args.reference}"}[found.get("settled")])
+            return 0
         engine, ref = engine_of(args)
         if engine is None:
             return 2
@@ -974,7 +986,7 @@ def run(argv=None):
     eng_actions.add_parser("tasks", help="each task: its step, since when, the last agent output, its PR")
     eng_actions.add_parser("inbox", help="what the engine asks of the owner: task, step, question, options, PR, last output")
     eng_actions.add_parser("report", help="the week's merges, ends, rounds and owner answers").add_argument("--week", default=None, help="YYYY-Www (default: this week)")
-    eng_answer = eng_actions.add_parser("answer", help="answer a task's question, then run one step of it")
+    eng_answer = eng_actions.add_parser("answer", help="answer a task's question, then run one step of it; or a notice (`<repository>#0`)")
     eng_answer.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_answer.add_argument("option")
     eng_answer.add_argument("text", nargs="?", default=None, help="a text for the worker or the record")

@@ -53,8 +53,16 @@
       "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"},
       "503": {"$ref": "#/$defs/error"}
     },
+    "GET /api/writes": {
+      "200": {"type": "array", "items": {"$ref": "#/$defs/write_repository"}}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
+      "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
+    "POST /api/writes/recheck": {
+      "200": {"$ref": "#/$defs/settled"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
+      "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "POST /api/answer": {
-      "200": {"$ref": "#/$defs/ok"}, "202": {"anyOf": [{"$ref": "#/$defs/queued"}, {"$ref": "#/$defs/relayed"}]}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
+      "200": {"anyOf": [{"$ref": "#/$defs/ok"}, {"$ref": "#/$defs/rechecked"}]}, "202": {"anyOf": [{"$ref": "#/$defs/queued"}, {"$ref": "#/$defs/relayed"}]}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
       "404": {"$ref": "#/$defs/error"},
       "409": {"anyOf": [{"$ref": "#/$defs/error"}, {"$ref": "#/$defs/bad_option"}]},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
@@ -237,6 +245,25 @@
     },
     "error": {"type": "object", "additionalProperties": false, "required": ["error"], "properties": {"error": {"type": "string"}}},
     "ok": {"type": "object", "additionalProperties": false, "required": ["ok"], "properties": {"ok": {"const": true}}},
+    "rechecked": {"type": "object", "additionalProperties": false, "required": ["ok", "settled"], "properties": {"ok": {"const": true}, "settled": {"type": "boolean"}}},
+    "settled": {
+      "type": "object", "additionalProperties": false, "required": ["settled"],
+      "properties": {"settled": {"type": "object", "additionalProperties": false, "patternProperties": {".": {"type": "boolean"}}}}
+    },
+    "write_repository": {
+      "type": "object", "additionalProperties": false, "required": ["repository", "writer", "writer_online", "handoff", "open"],
+      "properties": {
+        "repository": {"type": "string"}, "writer": {"type": "string"}, "writer_online": {"type": "boolean"}, "handoff": {"type": ["string", "null"]},
+        "open": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["id", "method", "reference", "scopes", "since", "legacy", "verifiable"],
+          "properties": {
+            "id": {"type": "string"}, "method": {"type": "string"}, "reference": {"type": ["string", "null"]},
+            "scopes": {"type": "array", "items": {"type": "string"}}, "since": {"type": "string"},
+            "legacy": {"type": "boolean"}, "verifiable": {"type": "boolean"}
+          }
+        }}
+      }
+    },
     "refused": {
       "type": "object", "additionalProperties": false, "required": ["error"],
       "properties": {
@@ -297,10 +324,10 @@
       "type": "object", "additionalProperties": false,
       "required": [
         "qid", "kind", "choices", "ref", "title", "step", "options", "pr", "output", "head", "workflow", "id", "number", "question",
-        "recommended", "reason", "epic", "position", "branch", "machine"
+        "recommended", "reason", "epic", "position", "branch", "machine", "answer_text"
       ],
       "properties": {
-        "qid": {"type": "string"}, "kind": {"enum": ["question", "merge", "notice"]},
+        "qid": {"type": "string"}, "kind": {"enum": ["question", "merge", "notice"]}, "answer_text": {"type": "boolean"},
         "choices": {
           "type": "array",
           "items": {

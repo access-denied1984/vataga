@@ -604,3 +604,8 @@ def test_the_list_is_drawn_again_on_return_to_the_root(settings_screen):
 
 def test_a_late_section_read_does_not_replace_the_page_shown(settings_screen):
     assert settings_screen["late_undo"] == {"queue.parallel": 2}
+
+
+def test_the_button_of_a_held_write_notice_sends_seen(inbox_screen):
+    (post,) = inbox_screen["held_post"]
+    assert "seen" in json.dumps(post) and "recheck" not in json.dumps(post)

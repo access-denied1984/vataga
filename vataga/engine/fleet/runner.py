@@ -191,7 +191,7 @@ def handle_answer(daemon, args):
     if engine is None:
         raise Pending()
     try:
-        inbox.apply_answer(engine, qid, args)
+        found = inbox.apply_answer(engine, qid, args)
     except inbox.BadOption as error:
         return "ok", {"status": 409, "body": {"error": str(error), "options": error.options}}
     except inbox.AnswerError as error:
@@ -199,7 +199,7 @@ def handle_answer(daemon, args):
             raise Pending() from None
         return "ok", {"status": 409, "body": {"error": str(error)}}
     daemon.kick.set()
-    return "ok", {"status": 200, "body": {"ok": True}}
+    return "ok", {"status": 200, "body": {"ok": True, **found}}
 
 
 def settings_server(daemon):

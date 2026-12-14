@@ -432,7 +432,7 @@ def test_release_wakes_waiters(context, tmp_path):
 
 def test_tick_reconciles_after_the_agents_are_watched():
     order = []
-    names = ("reload", "migrate", "connect_notifier", "read_wakes", "read_hooks", "watch_agents", "reconcile_stands", "harvest",
+    names = ("reload", "migrate", "connect_notifier", "read_wakes", "read_hooks", "notice_writes", "watch_agents", "reconcile_stands", "harvest",
              "watch_idle", "update_code", "notify_owner")
     found = SimpleNamespace(**{name: (lambda *args, name=name: order.append(name)) for name in names},
                             clock=lambda: 0.0, read_adapter_events=lambda: [], last_poll=None, next_poll=1.0, next_safety=1.0,

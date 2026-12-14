@@ -176,6 +176,15 @@ const open = async (items, qid, options) => { const w = await world(items, optio
     out.n_post = posts(w);
   }
 
+  // a notice of a held write: the one button still sends `seen`, though `recheck` is its first choice
+  {
+    const held = Object.assign({}, NOTICE, { options: ["recheck", "seen"], choices: [choice("e:recheck", "recheck"), choice("e:seen", "seen")] });
+    const { w } = await open([held], held.qid);
+    await send(w).listeners.click();
+    await settle();
+    out.held_post = posts(w);
+  }
+
   // the epic line
   {
     const { root } = await open([QUESTION], QUESTION.qid);
