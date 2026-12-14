@@ -22,8 +22,8 @@ the hidden marker `<!-- vataga-op:<id> -->`.
 A held write is one state on every owner surface, under one id. Outside writes of people and integrations vataga does not
 run are not covered.
 
-- `GET /api/writes` lists, per repository, `writer`, `writer_online`, `handoff` (the machine the ledger was handed to, or
-  null) and `open`: `{id, method, reference, scopes, since, legacy, verifiable}`, never an argument of a write. `open` is what
+- `GET /api/writes` lists, per repository, `writer`, `writer_online`, `handoff` (on the hub, `handoff waiting: <reason>`
+  while a change of writer waits; else the machine the ledger was handed to, or null) and `open`: `{id, method, reference, scopes, since, legacy, verifiable}`, never an argument of a write. `open` is what
   this machine's own ledger holds, so the writer is the machine to ask. On a runner another machine reads as offline: only the
   hub knows who polls. `vataga engine writes` prints the same operations.
 - `POST /api/writes/recheck {repository, id?, evidence?}` reads now and answers `{settled: {id: bool}}`.
@@ -60,6 +60,6 @@ When another machine than the hub is the writer, the hub asks it by the commands
 
 ### Changing the writer
 
-At each tick the hub compares the table with what the settings resolve to. For another machine it waits until the old writer is online and sends it `handoff {repository, to}` (a hub that is the old writer does the same on its own ledger). The old writer records `handed_over` only while no operation is open there, under the ledger's lock, so a write is either granted before (and the handoff waits) or refused after with `writer moved to <m>`; while it answers `open ops` the command is sent again at the next tick. Then the new writer is sent `handoff` with its own name (a ledger it handed over earlier admits again) and, as `fence`, the generation of every lease of the repository, and the table changes. Each step may be repeated, so a crash between them is completed at a later tick. Once the old writer may have handed over, the handoff is finished before the setting can move the writer again. A machine that has not joined the hub is neither handed from nor to. Why a handoff waits is kept in `<state>/fleet/handoffs.json`.
+At each tick the hub compares the table with what the settings resolve to. For another machine it waits until the old writer is online and sends it `handoff {repository, to}` (a hub that is the old writer does the same on its own ledger). The old writer records `handed_over` only while no operation is open there, under the ledger's lock, so a write is either granted before (and the handoff waits) or refused after with `writer moved to <m>` (the task waits and the daemon tries it again at its next poll, so it asks the new writer once the table has changed); while it answers `open ops` the command is sent again at the next tick. Then the new writer is sent `handoff` with its own name (a ledger it handed over earlier admits again) and, as `fence`, the generation of every lease of the repository, and the table changes. Each step may be repeated, so a crash between them is completed at a later tick. Once the old writer may have handed over, the handoff is finished before the setting can move the writer again. A machine that has not joined the hub is neither handed from nor to. Why a handoff waits is kept in `<state>/fleet/handoffs.json`.
 
 Only fences pass to the new writer, not the recorded results of settled operations.

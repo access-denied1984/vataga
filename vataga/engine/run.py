@@ -58,7 +58,7 @@ from . import pin, vocabulary, surfaces, take
 from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
-from .writes import context, gate
+from .writes import context, gate, ledger
 from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
@@ -2544,7 +2544,8 @@ def step(engine, ref):
             said = f"write refused: {error.reason}"
             if not any(e.get("note") == said for e in journal.read()):
                 journal.append({"note": said, "source": "engine"})
-            return Outcome(Wait(said))
+            moved = error.reason.startswith(ledger.MOVED)     # retried like a held write; another refusal stands
+            return Outcome(Wait(said), None, said if moved else "")
 
 
 def write_step(node, token, entries):

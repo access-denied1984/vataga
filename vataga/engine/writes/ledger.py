@@ -22,6 +22,8 @@ from typing import Literal
 from ..journal import state_root
 from .scopes import Op, overlaps
 
+MOVED = "writer moved to "        # a refusal that begins so is asked again: the next call goes to the new writer
+
 
 @dataclass(frozen=True)
 class Granted:
@@ -166,7 +168,7 @@ def admit(state, op: Op, reference: str | None) -> Granted | Done | Held | Refus
 
 def _admit(ledger, op, reference):
     if ledger.moved_to is not None:
-        return Refused(f"writer moved to {ledger.moved_to}")
+        return Refused(f"{MOVED}{ledger.moved_to}")
     record = {"op": asdict(op), "reference": reference}
     if op.port == "run":        # a legacy write is under way whatever is answered: recorded, never held back
         ledger.append({"t": "legacy", **record})

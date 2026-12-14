@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine.conftest import problems
 from tests.engine.test_fleet_runner import TOKEN as RUNNER_TOKEN, World as RunnerWorld
 from vataga import shipped
 from vataga.engine import api, run, settings, trackers
@@ -791,6 +792,7 @@ def test_the_handoff_is_repeated_while_the_old_writer_has_open_ops(tmp_path):
     assert moving.writer() == "beta" and moving.waiting() == "handoff waiting: writer beta has open operations"
     moving.tick()
     assert moving.commands() == [handoff("gamma")]
+    assert moving.waiting() == "handoff waiting: writer beta has open operations"      # asking again keeps the answer
     moving.answer("handed")
     moving.tick()
     assert moving.writer() == "gamma" and moving.waiting() is None
@@ -853,6 +855,34 @@ def test_a_handoff_under_way_is_finished_before_the_setting_moves_it_again(tmp_p
     assert moving.writer() == "gamma"
     moving.tick()
     assert moving.commands("gamma") == [handoff("gamma"), handoff("beta")]
+
+
+def test_the_api_shows_why_a_handoff_waits(tmp_path, monkeypatch):
+    moving = Moving(tmp_path, "beta", "alpha")
+    loaded = load(tmp_path / "served", hub_text(tmp_path, 'writer = "alpha"\n', free_port()))
+    server = SimpleNamespace(daemon=SimpleNamespace(loaded=loaded, state=moving.state))
+
+    def shown():
+        status, (row,) = api.get_writes(server, {}, {}, b"")
+        assert status == 200 and problems("GET /api/writes", status, [row]) == []
+        return row["writer"], row["handoff"]
+
+    assert shown() == ("beta", None)
+    monkeypatch.setattr(channel, "online", lambda machine, loaded: False)
+    moving.tick()
+    assert shown() == ("beta", "handoff waiting: writer beta is offline")
+
+
+def test_an_old_writer_that_does_not_know_the_command_lets_the_setting_move_again(tmp_path):
+    moving = Moving(tmp_path, "beta", "gamma")
+    moving.tick()
+    command = store.pending(moving.state, "beta")[0]
+    store.record_result(moving.state, store.Result(command.id, "unknown command", {}, store.now_text()), 100)
+    moving.tick()
+    assert moving.waiting() == "handoff waiting: writer beta: unknown command"
+    moving.setting("beta")
+    moving.tick()
+    assert moving.writer() == "beta" and moving.waiting() is None
 
 
 def test_the_hubs_tick_hands_writers_over(tmp_path, monkeypatch):

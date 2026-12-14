@@ -152,19 +152,24 @@ class Hub:
             if result is None:
                 if not channel.online(machines[current], self.loaded):
                     return wait(f"writer {current} is offline")
+                said = row.get("answer") or f"writer {current} has not answered"     # asking again keeps the last answer
                 if not queued:
                     row["sent"] = True
-                    wait(f"writer {current} has not answered")      # first: the command is never sent unrecorded
+                    wait(said)      # first: the command is never sent unrecorded
                     row["command"] = store.enqueue(self.state, current, "handoff", {"repository": repository, "to": to}).id
-                return wait(f"writer {current} has not answered")
+                return wait(said)
             body = result.detail.get("body")
             answer = body.get("result") if result.outcome == "ok" and isinstance(body, dict) else None
         row["command"] = None
         if answer == "open ops":
             row["sent"] = False         # nothing was handed: the setting may name another machine again
-            return wait(f"writer {current} has open operations")
+            row["answer"] = f"writer {current} has open operations"
+            return wait(row["answer"])
         if answer not in ("handed", "already"):
-            return wait(f"writer {current}: {result.detail.get('reason') or result.outcome}")
+            if result.outcome in ("unknown command", "refused"):
+                row["sent"] = False     # the command did not run
+            row["answer"] = f"writer {current}: {result.detail.get('reason') or result.outcome}"
+            return wait(row["answer"])
         self._move(repository, to)
         getattr(daemon, "cache", {}).pop(repository, None)     # its engine was connected to the old writer
 
