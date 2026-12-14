@@ -141,7 +141,8 @@ def handle_repin(daemon, args):
 
 def handle_chat(daemon, args):
     """The owner's chat relayed by the hub: `{reference, entry, text}` is sent here (`chat.send`), `{reference, id}` reads one message
-    of this machine's outbox. An agent may take long to reply, so it is sent in the pool and the command waits for it."""
+    of this machine's outbox. An agent may take long to reply, so it is sent in the pool and the command waits for it. The command's id
+    is the message's: a command delivered again after a restart sends no second message."""
     from .. import chat
     sending = args.get("sending")           # set below: the command is tried again with the same `args`
     if sending is None:
@@ -162,7 +163,7 @@ def handle_chat(daemon, args):
                 return "ok", {"status": 200, "body": chat.get(engine, ref, id)}
             except KeyError:
                 return "ok", {"status": 404, "body": {"error": "no such message"}}
-        sending = args["sending"] = daemon.pool.submit(chat.send, engine, ref, text, entry)
+        sending = args["sending"] = daemon.pool.submit(chat.send, engine, ref, text, entry, args["command_id"])
         sending.add_done_callback(lambda _: daemon.kick.set())
     if not sending.done():
         raise Pending()
@@ -386,6 +387,8 @@ class Runner:
                     self.fresh.set()
             if isinstance(id, str) and not known and done is None:
                 args = command.get("args") if isinstance(command.get("args"), dict) else {}
+                if command.get("kind") == "chat":
+                    args = {**args, "command_id": id}
                 self.run_command(daemon, id, str(command.get("kind")), args)
 
     def run_command(self, daemon, id, kind, args):

@@ -190,3 +190,45 @@ def test_the_detail_lists_every_machine_s_sessions(moved):
     status, body = validated("GET /api/task", *api.ROUTES[("GET", "/api/task")](moved.world.server, {"ref": REF}, {}, b""))
     assert [(one["machine"], one["entry"], one["session"], one["open"]) for one in body["sessions"]] == [
         ("", 1, "s-alpha", "claude --resume s-alpha"), ("beta", 1, "s-beta", "claude --resume s-beta")]
+
+
+@pytest.mark.parametrize("crashed", [False, True])
+def test_a_command_delivered_again_after_a_restart_admits_no_second_message(moved, crashed):
+    """The hub redelivers a command without a result to a restarted runner: the message of the first delivery is the one."""
+    calls = []
+    agent = chat.run_command
+    moved.world.monkeypatch.setattr(chat, "run_command", lambda *a, **k: calls.append(a) or agent(*a, **k))
+    heard(moved.world)
+    no_wait(moved)
+    sent = post(moved, text="hi")[1]
+    deliver(moved, finish=False)
+    (future, function, given), = moved.world.runner.pool.waiting
+    moved.world.runner.pool.waiting = []
+    box = chat.outbox(moved.engine, inbox.refs.parse(moved.engine.loaded, REF))
+    function(*given)                                        # the first runner sends it and goes before recording the result
+    if crashed:                                             # it went during the agent's call: `sending`, no reply
+        box.path.write_text("".join(box.path.read_text().splitlines(keepends=True)[:-1]))
+        calls.clear()
+    moved.daemon = moved.world.runner.daemon()              # a fresh Runner: nothing waits in memory
+    deliver(moved)
+    message, = chat.fold(box.read()).values()
+    assert (message["state"], len(calls)) == ("replied", 1)
+    result, = moved.daemon.fleet.results
+    assert result["id"] == sent["command"] and result["detail"]["body"]["id"] == message["id"]
+
+
+def test_a_redelivered_message_is_answered_while_a_step_holds_the_task(moved):
+    heard(moved.world)
+    no_wait(moved)
+    post(moved, text="hi")
+    deliver(moved, finish=False)
+    (future, function, given), = moved.world.runner.pool.waiting
+    moved.world.runner.pool.waiting = []
+    function(*given)
+    moved.daemon = moved.world.runner.daemon()
+
+    def held(*a):
+        raise AssertionError("an admitted message needs no step lock")
+    moved.world.monkeypatch.setattr(inbox, "step_lock", held)
+    deliver(moved)
+    assert moved.daemon.fleet.results[0]["detail"]["body"]["state"] == "replied"
