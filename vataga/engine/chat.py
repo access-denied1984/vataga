@@ -90,6 +90,11 @@ def get(engine, ref, id):
     return chat_json(engine, ref, fold(outbox(engine, ref).read())[id])
 
 
+def status_of(message):
+    """The HTTP status of an admitted message: 202 while it is on its way."""
+    return 202 if message["state"] in ("queued", "sent") else 200
+
+
 def running(engine, ref):
     """Whether a role step of the task is started and unfinished: its agent runs, or ended and `run.recover` has not yet
     recorded its session. Either way nothing is sent: the session is chosen after recovery."""
@@ -97,16 +102,20 @@ def running(engine, ref):
     return bool(daemon.handles_of(inbox.journal_of(engine, ref).read()))
 
 
-def send(engine, ref, text, entry: int | None = None):
+def send(engine, ref, text, entry: int | None = None, id: str | None = None):
     """Admit the owner's `text` for the agent of reference `ref`; the reply when it is not busy, else the queued message.
     `entry` picks the session of the role result at that journal index (None: the last one at the time it is sent);
     `inbox.AnswerError` when none is recorded there.
+    `id` names the message: one the outbox already holds is not admitted again, only flushed and returned.
 
     `NoSessionYet` when there is no session to talk to and no role about to record one; `inbox.AnswerError("busy")` when the
     task's step lock stays taken for `inbox.answer_wait` seconds."""
     journal = inbox.journal_of(engine, ref)
     box = outbox(engine, ref)
-    message = uuid.uuid4().hex
+    if id is not None and id in fold(box.read()):
+        flush(engine, ref)
+        return get(engine, ref, id)
+    message = id or uuid.uuid4().hex
     with inbox.step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         busy = running(engine, ref)
         if entry is not None or not busy:          # a named entry is in the journal already: refused at once when it is bad
