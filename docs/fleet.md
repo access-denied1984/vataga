@@ -22,8 +22,8 @@ the hidden marker `<!-- vataga-op:<id> -->`.
 A held write is one state on every owner surface, under one id. Outside writes of people and integrations vataga does not
 run are not covered.
 
-- `GET /api/writes` lists, per repository, `writer`, `writer_online`, `handoff` (the machine the ledger was handed to, or
-  null) and `open`: `{id, method, reference, scopes, since, legacy, verifiable}`, never an argument of a write. `open` is what
+- `GET /api/writes` lists, per repository, `writer`, `writer_online`, `handoff` (on the hub, `handoff waiting: <reason>`
+  while a change of writer waits; else the machine the ledger was handed to, or null) and `open`: `{id, method, reference, scopes, since, legacy, verifiable}`, never an argument of a write. `open` is what
   this machine's own ledger holds, so the writer is the machine to ask. On a runner another machine reads as offline: only the
   hub knows who polls. `vataga engine writes` prints the same operations.
 - `POST /api/writes/recheck {repository, id?, evidence?}` reads now and answers `{settled: {id: bool}}`.
@@ -52,9 +52,14 @@ Only the machine's own keys are written this way: a fleet key is refused with 40
 
 ## One writer per repository
 
-One machine admits every protected outside write of a repository, on its own write ledger. The hub resolves it at first use and keeps it in `<state>/fleet/writers.json`: `repositories.<r>.writer` when set, else the repository's only allowed machine, else the hub. A later change of the setting does not move it. Each poll answer carries the resolved table as `writers`, and a runner keeps it in `runner.json`.
+One machine admits every protected outside write of a repository, on its own write ledger. The hub resolves it at first use and keeps it in `<state>/fleet/writers.json`: `repositories.<r>.writer` when set, else the repository's only allowed machine, else the hub. When that rule later names another machine, the writer is handed over (below). Each poll answer carries the resolved table as `writers`, and a runner keeps it in `runner.json`.
 
 A runner asks the hub before each write (`POST /api/hub/write`) and reports how it ended (`POST /api/hub/write-outcome`), each waiting `hub.request_timeout`. The hub admits only an operation of the lease the runner holds now (else `refused`, `superseded`). When the hub cannot be reached or its answer cannot be read, the write is held and nothing is sent.
 
 When another machine than the hub is the writer, the hub asks it by the commands `admit`, `settle` and `fence`, both for its own writes and for a runner's, and the writer's ledger admits them. Each is waited for up to `hub.relay_wait`; with no result the write is held (`writer <m> has not answered`; a runner gets `pending`). An unanswered `admit` is withdrawn, so a writer that has not taken it never grants it; a grant the writer reports afterwards is settled `failed`, as nothing was sent; `settle` and `fence` stay queued until the writer takes them. A runner polls about every `hub.poll_wait`, so set `hub.relay_wait` above it, and `hub.request_timeout` above `hub.relay_wait`.
 
+### Changing the writer
+
+At each tick the hub compares the table with what the settings resolve to. For another machine it waits until the old writer is online and sends it `handoff {repository, to}` (a hub that is the old writer does the same on its own ledger). The old writer records `handed_over` only while no operation is open there, under the ledger's lock, so a write is either granted before (and the handoff waits) or refused after with `writer moved to <m>` (the task waits and the daemon tries it again at its next poll, so it asks the new writer once the table has changed); while it answers `open ops` the command is sent again at the next tick. Then the new writer is sent `handoff` with its own name (a ledger it handed over earlier admits again) and, as `fence`, the generation of every lease of the repository, and the table changes. Each step may be repeated, so a crash between them is completed at a later tick. Once the old writer may have handed over, the handoff is finished before the setting can move the writer again. A machine that has not joined the hub is neither handed from nor to. Why a handoff waits is kept in `<state>/fleet/handoffs.json`.
+
+Only fences pass to the new writer, not the recorded results of settled operations.

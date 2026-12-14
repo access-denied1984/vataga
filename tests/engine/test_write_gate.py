@@ -303,6 +303,22 @@ def test_a_refused_write_makes_the_step_wait_with_one_note_per_reason(tmp_path):
     assert notes == ["write refused: writer moved to other"] and world.statuses == []
 
 
+def test_a_write_refused_for_a_moved_writer_is_asked_again_and_reaches_the_new_one(tmp_path):
+    """A wait with a note is what the daemon retries at its next poll: without one the task rests until the safety pass."""
+    writer = Writer(ledger.Refused("writer moved to other"))
+    world, agent, engine = gated(tmp_path, writer=writer)
+    outcome = base.engine_step(engine)
+    assert outcome.note == "write refused: writer moved to other" and outcome.retry
+    writer.answer = None                                        # the writer of the updated table grants
+    base.engine_step(engine)
+    assert world.statuses
+
+
+def test_a_superseded_write_is_not_asked_again(tmp_path):
+    world, agent, engine = gated(tmp_path, writer=Writer(ledger.Refused("superseded by (2, 'alpha', 1)")))
+    assert base.engine_step(engine).note == ""
+
+
 def test_a_step_writes_under_its_reference_and_decision(tmp_path):
     writer = Writer()
     world, agent, engine = gated(tmp_path, writer=writer)

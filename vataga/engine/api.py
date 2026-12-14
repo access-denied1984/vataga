@@ -280,13 +280,14 @@ def post_answer(server, query, headers, body):
 
 
 def get_writes(server, query, headers, body):
-    """`GET /api/writes`: per repository its writer and the operations open in this machine's ledger, without any argument of a write."""
+    """`GET /api/writes`: per repository its writer and the operations open in this machine's ledger, without any argument of a write.
+    `handoff`: on the hub, why a change of writer waits; else the machine this ledger was handed to."""
     loaded, state = server.daemon.loaded, server.daemon.state
     state = state if state is not None else journal.state_root()
     me = settings.machine_name(loaded)
-    machines, table = {}, {}
+    machines, table, waiting = {}, {}, {}
     if loaded.value("hub.port"):
-        machines, table = store.machines(state), writers.table(state)
+        machines, table, waiting = store.machines(state), writers.table(state), writers.waiting(state)
     elif loaded.value("hub.url"):
         table = store.read(store.folder(state), fleet_runner.STATE_FILE, {}).get("writers") or {}
     found = []
@@ -297,7 +298,8 @@ def get_writes(server, query, headers, body):
         except ledger.LedgerError:
             return 500, {"error": f"{repository}: ledger unreadable"}
         online = writer == me or writer in machines and channel.online(machines[writer], loaded)
-        found.append({"repository": repository, "writer": writer, "writer_online": online, "handoff": handoff, "open": opened})
+        found.append({"repository": repository, "writer": writer, "writer_online": online,
+                      "handoff": waiting.get(repository, handoff), "open": opened})
     return 200, found
 
 
