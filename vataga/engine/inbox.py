@@ -15,15 +15,16 @@ import re
 import time
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from . import agents, api_json, epics, orphans, pin, refs, run
+from . import agents, api_json, epics, orphans, pin, refs, run, settings
 from . import entries as entries_module
 from .per import PER
 from .rounds import begun, last_ended, stopped_round
 from .vocabulary import HELD, OWNER_ACTIONS, REPIN, RESTART, RETRY, STOP
-from .journal import NOTICES, Journal
+from .journal import NOTICES, Journal, ReadOnly, state_root
 from .store import NOT_READ
+from .fleet import replica, roots, store as fleet_store
 from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
@@ -93,6 +94,7 @@ class Item:
     custom: tuple = ()                  # the `Custom` options of such an ask
     branch: str = ""                    # the token of the fork's branch that asks; "" for the main token
     qid: str = ""                       # the question's id; "" for a row that asks nothing
+    machine: str = ""                   # the machine whose replica holds the journal; "" for this one
 
 
 QUESTION_KEYS = ("question", "text", "ask", "prompt")
@@ -488,9 +490,53 @@ def find(engine, ref, read=None):
     return next(reversed(items_of(engine, ref, journal_of(engine, ref).read(), read)), None)
 
 
+def _daemon_notice(repository, entries):
+    """The row of the open notice of journal 0 (`entries`): it belongs to no reference, so nothing is looked up and `seen` is its one answer."""
+    asked, reference = open_asks(entries)[-1], f"{repository}#{NOTICES}"
+    return Item(reference, NOTICES, "daemon", asked["asked"], [SEEN], None, asked.get("reason", ""), None, kind="notice",
+                qid=qid_of(reference, entries))
+
+
+def _replica_items(state, engine_of, read):
+    """The open questions and notices of the replicas: of every journal 0, and of each reference `roots.selected` reads from a replica.
+    The journals are only read, and no host is asked: the facts are those `read` holds."""
+    replicas = replica.roots(state)[1:]
+    if not replicas:
+        return []
+    read = read or (lambda reference: None)
+    found = [(machine, Journal.all(root, notices=True), root) for machine, root in replicas]
+    items = [replace(row, machine=machine, qid=f"{row.qid}~{machine}")
+             for machine, journals, root in found for repository, name in journals
+             if name == NOTICES and open_asks(entries := ReadOnly(repository, name, root).listed())
+             for row in [_daemon_notice(repository, entries)]]
+    held = {}       # reference -> its journals, one per machine that holds one
+    for one in roots.physical(state):
+        held.setdefault(one.reference, []).append(one)
+    leases = fleet_store.leases(state)
+    for reference, journals in sorted(held.items()):
+        if (engine := engine_of(journals[0].repository)) is None:
+            continue
+        source = roots.selected(state, reference, journals, leases.get(reference), settings.machine_name(engine.loaded))
+        if not source.machine:
+            continue
+        try:
+            ref = refs.of_name(engine.loaded, source.repository, source.name)
+        except ValueError:      # a journal no workflow of the settings names: nothing to ask
+            continue
+        entries = roots.journal_of(source).listed()
+        if open_asks(entries):
+            rows = items_of(engine, ref, entries, read) if run.runs_something(engine, ref) else []
+        else:
+            rows = [row] if (row := notice_item(engine, ref, entries, read)) else []
+        items += [replace(row, machine=source.machine, qid=f"{row.qid}~{source.machine}" if row.qid else "") for row in rows]
+    return items
+
+
 def listing(state, engine_of, read=None):
-    """Every entry of the journals under `state`; `engine_of(repository)` is the repository's engine (None: skip it). `read(reference)`
-    is the stored `Entry` of a reference: the facts and the PR are taken from it and the host is not asked."""
+    """Every entry of the journals under `state`, then those of the replicas (`_replica_items`); `engine_of(repository)` is the repository's
+    engine (None: skip it). `read(reference)` is the stored `Entry` of a reference: the facts and the PR are taken from it and the host is
+    not asked."""
+    state = state if state is not None else state_root()
     items = []
     for repository, name in Journal.all(state, notices=True):
         entries = Journal(repository, name, state).listed()
@@ -515,9 +561,7 @@ def listing(state, engine_of, read=None):
         if not asks:
             continue
         if name == NOTICES:     # the daemon's own notice (it belongs to no reference): nothing to look up, `seen` is its one answer
-            asked, reference = asks[-1], f"{repository}#{NOTICES}"
-            items.append(Item(reference, NOTICES, "daemon", asked["asked"], [SEEN], None, asked.get("reason", ""), None, kind="notice",
-                              qid=qid_of(reference, entries)))
+            items.append(_daemon_notice(repository, entries))
             continue
         engine = engine_of(repository)
         if engine is None:
@@ -528,17 +572,18 @@ def listing(state, engine_of, read=None):
             continue
         if run.runs_something(engine, ref):
             items += items_of(engine, ref, entries, read)
-    return items
+    return items + _replica_items(state, engine_of, read)
 
 
 def render(items):
     lines = []
-    asked = Counter(item.reference for item in items if item.qid)
+    asked = Counter(item.reference for item in items if item.qid and not item.machine)
     for item in items:
         lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", f"  options: {', '.join(item.options) or 'none'}",
                   *([f"  not a question: {item.reason}"] if item.reason else []),
                   f"  pr: {item.pr or 'none'}", f"  last output: {item.output or 'none'}",
                   *([f"  from: {item.author}", f"  text: {item.text}", f"  url: {item.url}"] if item.text else []),
+                  f"  {f'question: {item.qid} (' if item.qid else ''}on {item.machine}: it cannot be answered from here{')' if item.qid else ''}" if item.machine else
                   f"  question: {item.qid} (several are open: answer it by this id, in the inbox page or the bot)"
                   if item.qid and asked[item.reference] > 1 else f"  answer: vataga engine answer {item.reference} <option> [text]"]
     return lines
@@ -575,10 +620,43 @@ def stale_fact(engine, ref, asked, entries):
                  if (asked.get(fact) if fact in ("head", "commit") else asked["per"][fact]) != value), None)
 
 
+def split_machine(qid):
+    """`(machine, local qid)` of a question id: `<local qid>~<machine>` is the question of a replica, `machine` is "" for a local one.
+    ValueError when what follows `~` is no machine name."""
+    reference, at, tail = qid.rpartition("@")
+    index, tilde, machine = tail.partition("~")
+    if tilde and not re.fullmatch(settings.NAME_PATTERN, machine):
+        raise ValueError(f"{qid!r} names no machine")
+    return machine, f"{reference}{at}{index}"
+
+
+def refuse_remote(qid):
+    """`AnswerError` when `qid` is the question of another machine: it cannot be answered from here."""
+    try:
+        machine, _ = split_machine(qid)
+    except ValueError:          # no question at all: the reader of the qid says so
+        return
+    if machine:
+        raise AnswerError(f"the question is on {machine}")
+
+
+def is_open(state, qid):
+    """Whether `qid` is an open question in the journal that holds it: this machine's, or the replica of its machine."""
+    try:
+        machine, local = split_machine(qid)
+    except ValueError:
+        return False
+    reference = local.rpartition("@")[0]
+    repository, _, name = reference.rpartition("#")
+    root = replica.root_of(state if state is not None else state_root(), machine) if machine else state
+    return local in qids_of(reference, Journal(repository, name, root).read())
+
+
 def under_question(engine, qid, write):
     """The one path of an answer: under the task's step lock, `write(ref, entries, asked)` runs only when `qid` is still an open question and
     its facts are still the ones it recorded, then the daemon is woken. `AnswerError("already answered")` when `qid` is not open."""
     from . import daemon        # the daemon imports this module
+    refuse_remote(qid)
     reference, _, _ = qid.rpartition("@")
     try:
         ref = refs.parse(engine.loaded, reference)
@@ -625,6 +703,7 @@ def see_notice(engine, qid, option):
 
 def answer_qid(engine, qid, option, text=None):
     """The one path of an answer (API, bot, CLI): recorded only when `qid` is still an open question (see `under_question`)."""
+    refuse_remote(qid)
     try:
         if parse_qid(qid)[1] == NOTICES:
             return see_notice(engine, qid, option)

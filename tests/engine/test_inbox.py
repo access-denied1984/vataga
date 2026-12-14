@@ -569,3 +569,154 @@ def test_a_long_custom_label_is_cut_and_sent_whole(tmp_path):
     world, agent, engine = at_worker_question(tmp_path, {"question": "Which?", "options": [{"id": "a", "label": long}]})
     (found,) = inbox.find(engine, TASK).custom
     assert len(found.label) == 64 and found.label.endswith("…") and long.strip() in found.text
+
+
+class Untouchable:
+    """A host, tracker or git whose every method raises: a replica is listed from its journal and the stored facts only."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"the host was asked: {name}")
+
+
+def to_replica(state, machine, name=str(NUMBER)):
+    """The journal `name` of this machine as the replica of `machine` holds it."""
+    from vataga.engine.fleet import replica
+    from vataga.engine.journal import Journal
+    path = Journal(REPOSITORY, name, replica.root_of(state, machine)).path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(Journal(REPOSITORY, name, state).path.read_bytes())
+    return path
+
+
+def remote_question(tmp_path, *machines, data=None):
+    """A worker's question held only by the replicas of `machines`; the engine's host raises on every call."""
+    from vataga.engine.journal import Journal
+    engine = at_worker_question(tmp_path, data)[2]
+    paths = [to_replica(engine.state, machine) for machine in machines]
+    Journal(REPOSITORY, str(NUMBER), engine.state).path.unlink()
+    engine.host = engine.tracker = engine.git = Untouchable()
+    return engine, paths
+
+
+def listed(engine, read=None):
+    return inbox.listing(engine.state, lambda repository: engine if repository == REPOSITORY else None, read)
+
+
+def stored(closed=False):
+    entry = SimpleNamespace(facts=SimpleNamespace(closed=closed, title="Remote work", mention=None), pr=None)
+    return {REF: entry}.get
+
+
+def index_of_ask(path):
+    return [i for i, line in enumerate(path.read_text().splitlines()) if '"asked"' in line][-1]
+
+
+def test_a_remote_question_is_listed_with_its_machine_and_qid(tmp_path):
+    engine, (path,) = remote_question(tmp_path, "alpha")
+    before = path.read_bytes()
+    (item,) = listed(engine, stored())
+    assert (item.reference, item.machine, item.title) == (REF, "alpha", "Remote work")
+    assert item.qid == f"{REF}@{index_of_ask(path)}~alpha"
+    assert item.question is not None and item.options
+    assert path.read_bytes() == before
+
+
+def test_a_remote_question_needs_no_host_without_stored_facts(tmp_path):
+    engine, _ = remote_question(tmp_path, "alpha")
+    (item,) = listed(engine)
+    assert item.machine == "alpha" and item.title.endswith(f"({inbox.NOT_READ})")
+
+
+def test_a_closed_remote_task_is_not_listed(tmp_path):
+    engine, _ = remote_question(tmp_path, "alpha")
+    assert listed(engine, stored(closed=True)) == []
+
+
+def test_one_ref_and_index_on_two_machines_gives_two_qids_and_the_local_one_is_unchanged(tmp_path):
+    from vataga.engine.fleet import store
+    engine = at_worker_question(tmp_path)[2]
+    (local,) = listed(engine)
+    to_replica(engine.state, "alpha")
+    assert listed(engine) == [local]        # no lease: the local journal is the selected one
+    store.grant(engine.state, REF, "alpha", (1, "alpha"))
+    first, second = listed(engine, stored())
+    assert first.qid == local.qid and first.machine == ""
+    assert (second.qid, second.machine) == (f"{local.qid}~alpha", "alpha")
+
+
+def test_a_lease_of_this_machine_selects_no_replica(tmp_path):
+    from vataga.engine.fleet import store
+    engine = at_worker_question(tmp_path)[2]
+    to_replica(engine.state, "alpha")
+    store.grant(engine.state, REF, settings.machine_name(engine.loaded), (1, "hub"))
+    assert [item.machine for item in listed(engine)] == [""]
+
+
+def test_one_replica_of_a_reference_is_listed(tmp_path):
+    from vataga.engine.fleet import store
+    engine, _ = remote_question(tmp_path, "beta", "alpha")
+    assert [item.machine for item in listed(engine)] == ["alpha"]       # equal times: the first by name
+    store.grant(engine.state, REF, "beta", (1, "beta"))
+    assert [item.machine for item in listed(engine)] == ["beta"]
+
+
+def test_every_replica_notice_of_journal_zero_is_listed(tmp_path):
+    state = notice_state(tmp_path)
+    (local,) = inbox.listing(state, lambda repository: None)
+    to_replica(state, "alpha", "0")
+    to_replica(state, "beta", "0")
+    found = inbox.listing(state, lambda repository: None)
+    assert found[0] == local
+    assert [(i.machine, i.qid) for i in found] == [("", local.qid), ("alpha", f"{local.qid}~alpha"), ("beta", f"{local.qid}~beta")]
+
+
+def test_a_remote_notice_of_a_task_is_listed_and_asks_nothing(tmp_path):
+    from vataga.engine.fleet import replica
+    from vataga.engine.journal import Journal
+    engine = build(tmp_path)[2]
+    Journal(REPOSITORY, str(NUMBER), replica.root_of(engine.state, "alpha")).append({"notice": "checkout busy"})
+    engine.host = engine.tracker = engine.git = Untouchable()
+    (item,) = listed(engine, stored())
+    assert (item.machine, item.step, item.qid) == ("alpha", "checkout busy", "")
+    assert inbox.render([item])[-1] == "  on alpha: it cannot be answered from here"
+
+
+def test_split_machine():
+    assert inbox.split_machine("a/b#T5@12") == ("", "a/b#T5@12")
+    assert inbox.split_machine("a/b#T5@12~alpha") == ("alpha", "a/b#T5@12")
+    for bad in ("a/b#1@2~", "a/b#1@2~Alpha", "a/b#1@2~a~b", "a/b#1@2~alpha\n"):
+        with pytest.raises(ValueError):
+            inbox.split_machine(bad)
+
+
+def test_an_answer_to_a_remote_question_is_refused_and_nothing_is_written(tmp_path):
+    from vataga.engine.journal import Journal
+    engine = at_worker_question(tmp_path)[2]
+    (local,) = listed(engine)
+    remote = f"{local.qid}~alpha"
+    before = Journal(REPOSITORY, str(NUMBER), engine.state).path.read_bytes()
+    for answer in (lambda: inbox.answer_qid(engine, remote, "stop"), lambda: inbox.answer_qid(engine, remote, inbox.REPIN),
+                   lambda: inbox.record_choice(engine, remote, None, "text"), lambda: inbox.record_custom(engine, remote, "c:0"),
+                   lambda: inbox.answer_qid(engine, f"{REPOSITORY}#0@0~alpha", "seen")):
+        with pytest.raises(inbox.AnswerError, match="the question is on alpha"):
+            answer()
+    assert Journal(REPOSITORY, str(NUMBER), engine.state).path.read_bytes() == before
+
+
+def test_a_remote_question_stays_open_for_the_notifications(tmp_path):
+    from vataga.engine import daemon
+    engine, _ = remote_question(tmp_path, "alpha")
+    (item,) = listed(engine)
+    holder = SimpleNamespace(state=engine.state)
+    assert daemon.Daemon.still_open(holder, item.qid)
+    assert not daemon.Daemon.still_open(holder, item.qid.replace("~alpha", "~beta"))
+    assert not daemon.Daemon.still_open(holder, item.qid.partition("~")[0])
+
+
+def test_render_offers_no_local_answer_for_a_remote_question(tmp_path):
+    engine = at_worker_question(tmp_path)[2]
+    (local,) = listed(engine)
+    remote = inbox.replace(local, machine="alpha", qid=f"{local.qid}~alpha")
+    text = inbox.render([local, remote])
+    assert text[:len(inbox.render([local]))] == inbox.render([local])
+    assert text[-1] == f"  question: {remote.qid} (on alpha: it cannot be answered from here)"
