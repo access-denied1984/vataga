@@ -366,7 +366,7 @@ def pr_of(row):
               (row.get("user") or {}).get("login") or "", bool(row.get("draft")),
               (head.get("repo") or {}).get("full_name") or "", row.get("updated_at") or "",
               tuple(r["login"] for r in row.get("requested_reviewers") or ()),
-              (row.get("merge_commit_sha") or "") if merged else "", row.get("commits") or 0)
+              (row.get("merge_commit_sha") or "") if merged else "", row.get("commits") or 0, row.get("body") or "")
 
 
 def comment_of(id, login, kind, body, updated):

@@ -202,7 +202,7 @@ def test_the_engine_is_built_on_a_plugin_tracker(home, plugin, monkeypatch):
     from vataga.engine.adapters import git
     monkeypatch.setattr(git, "connect", lambda loaded, repository, host=None: object())
     engine = engine_run.connect(settings.load("outside", home, shipped=shipped.DIR), "outside")
-    assert type(engine.tracker).__name__ == "FakeTracker"
+    assert type(engine.tracker.inner).__name__ == "FakeTracker"
 
 
 def test_the_read_only_tracker_passes_the_mention_reads():

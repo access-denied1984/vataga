@@ -11,3 +11,10 @@ At start the hub records its own machine row and, when there is none, the fleet'
 A task is stepped on the hub only under the hub's lease. A task with no lease gets one when placement picks the hub and no other machine has begun it; otherwise the daemon logs why it waits. A task leased to another machine is read from that machine's replica.
 
 The hub places nothing on another machine yet: it is the only candidate, so a task it may not run waits.
+
+## The write gate
+
+Every outside write of the engine (tracker, code host, pushes) is admitted by the machine's write ledger before it is made
+(`vataga/engine/writes/`), on a single machine too. A write whose outcome is unknown (a crash or a lost answer during the call)
+stays open and is never sent again; overlapping writes wait (`write held: …`) until it is proven. The text a write posts ends with
+the hidden marker `<!-- vataga-op:<id> -->`.
