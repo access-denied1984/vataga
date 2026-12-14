@@ -348,3 +348,14 @@ def test_stop_with_a_held_question_and_a_running_agent_ends_the_round_and_cleans
     stop(engine, qids(tmp_path)[0])
     assert run.stopping_of(entries_of(tmp_path)) is not None
     assert_the_round_ends_and_cleans_up(tmp_path, found, engine.git.w)
+
+
+def test_the_cli_inbox_with_a_daemon_names_the_machine_of_a_question(tmp_path, monkeypatch, capsys):
+    engine = asking(tmp_path)
+    found = SimpleNamespace(state=engine.state, loaded=engine.loaded)
+    monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: found)
+    monkeypatch.setattr(daemon, "running", lambda state: True)
+    answered = [{**item, "machine": "alpha"} for item in api_json.items(engine.state, lambda repository: engine)]
+    monkeypatch.setattr(api, "ask_local", lambda loaded, path: answered)
+    assert cli.run_engine_lists(SimpleNamespace(action="inbox", config=None)) == 0
+    assert "on alpha: it cannot be answered from here" in capsys.readouterr().out
