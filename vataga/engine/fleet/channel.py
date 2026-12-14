@@ -9,6 +9,7 @@ NOTIFY: dict[str, threading.Event] = {}     # a machine's poll waits on its even
 SEEN: dict[str, float] = {}                 # machine -> elapsed() at the receipt of its latest poll
 BOOT = clock.elapsed()                      # a machine never seen since this start counts as seen now: offline comes later
 LOCK = threading.Lock()
+ANSWERED = threading.Condition()       # who waits for a command's result; `store.record_result` wakes them
 
 
 def event(name):
@@ -18,6 +19,22 @@ def event(name):
 
 def notify(name):
     event(name).set()
+
+
+def answered():
+    with ANSWERED:
+        ANSWERED.notify_all()
+
+
+def await_result(state, id, seconds) -> store.Result | None:
+    """The result of the command `id`, waited for up to `seconds`; None when none came."""
+    until = clock.elapsed() + seconds
+    with ANSWERED:       # held from each look to the wait: a result recorded in between is not missed
+        while (found := store.result_of(state, id)) is None:
+            left = until - clock.elapsed()
+            if left <= 0 or not ANSWERED.wait(left):
+                return store.result_of(state, id)
+    return found
 
 
 def online(machine, loaded):

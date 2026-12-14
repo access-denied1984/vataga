@@ -28,7 +28,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
-from .fleet import roots as fleet_roots, store
+from .fleet import relay, roots as fleet_roots, store
 from .journal import Journal
 
 LOCAL, PUBLIC, HUB = "local", "public", "hub"
@@ -274,6 +274,8 @@ def post_stop(server, query, headers, body):
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {ref}"}
+    if machine := relay.owner_of(server.daemon, ref.text()):
+        return relay.call(server, machine, "stop", {"reference": ref.text()})
     try:
         inbox.stop_task(engine, ref)
     except inbox.AnswerError as error:
@@ -293,6 +295,8 @@ def post_restart(server, query, headers, body):
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {ref}"}
+    if machine := relay.owner_of(server.daemon, ref.text()):
+        return relay.call(server, machine, "restart", {"reference": ref.text()})
     try:
         inbox.restart_task(engine, ref)
     except inbox.AnswerError as error:
@@ -313,11 +317,18 @@ def post_repin(server, query, headers, body):
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {reference}"}
+    if machine := relay.owner_of(server.daemon, ref.text()):
+        return relay.call(server, machine, "repin", {"reference": ref.text()})
     try:
         found = repin.repin(engine, ref)
     except inbox.AnswerError as error:
         return 422, {"error": str(error)}
     return 200, found
+
+
+def get_command(server, query, headers, body):
+    """`GET /api/commands/{id}`: a command relayed to a machine after its 202: `{state: sent}` or `{state: done, status, body}`."""
+    return relay.state_of(server, headers[":name"])
 
 
 def post_answer_tap(server, query, headers, body):
@@ -444,12 +455,12 @@ def get_report(server, query, headers, body):
 
 
 class LocalRefused(OSError):
-    """The daemon answered 409 to a POST: it refused, with its reason as the message."""
+    """The daemon refused a POST (409; a hub also relays another machine's 400 and 404), with its reason as the message."""
 
 
 def ask_local(loaded, path, body=None):
     """The JSON the running daemon's local listener answers to `GET path` (the bearer token of this machine); OSError when it does not.
-    With `body` (a dict) it is `POST path` of that JSON; a 409 raises `LocalRefused` with the daemon's reason."""
+    With `body` (a dict) it is `POST path` of that JSON; a refusal raises `LocalRefused` with the daemon's reason."""
     import urllib.error
     import urllib.request
     headers = {"Authorization": f"Bearer {token(loaded)}"}
@@ -457,11 +468,14 @@ def ask_local(loaded, path, body=None):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"http://{HOST}:{loaded.value('api.port')}{path}", headers=headers,
                                      data=None if body is None else json.dumps(body).encode(), method="GET" if body is None else "POST")
+    hub = body is not None and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
+    wait = 30 + loaded.value("hub.relay_wait") if hub else 30
+    refusals = (400, 404, 409) if hub else (409,)
     try:
-        with urllib.request.urlopen(request, timeout=30) as answer:
+        with urllib.request.urlopen(request, timeout=wait) as answer:
             return json.loads(answer.read())
     except urllib.error.HTTPError as error:
-        if error.code == 409 and body is not None:
+        if error.code in refusals and body is not None:
             try:
                 reason = json.loads(error.read())["error"]
             except (ValueError, KeyError, TypeError):
@@ -913,6 +927,7 @@ def set_queue_status(server, query, headers, ref, event):
 
 
 ROUTES.update({("POST", "/api/queue/tasks"): queue_task, ("DELETE", "/api/queue/tasks"): unqueue_task})
+ROUTES[("GET", "/api/commands/{id}")] = get_command
 
 
 def static(path):
@@ -977,7 +992,8 @@ def hub_route(server, method, path, headers, body):
     return reply(*handler(server, {}, headers, body))
 
 
-NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction")]   # the routes with a name in the path: (path, the key ROUTES holds it under)
+NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction"),     # the routes with a name in the path:
+                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}")]                            # (path, the key ROUTES holds it under)
 
 
 def dispatch(server, method, path, query, headers, body):
