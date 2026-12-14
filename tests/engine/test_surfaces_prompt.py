@@ -172,7 +172,6 @@ def test_unrelated_action_does_not_override_stand_result(home, tmp_path):
 
 
 def engine_with_surface(tmp_path, monkeypatch, script=None):
-    monkeypatch.setitem(run.ACTIONS, "stands up", run.ACTIONS["branch"])
     secret = tmp_path / 'password'
     secret.write_text('password-secret\n')
     config = f'''[repositories.demo.live_check]

@@ -1021,7 +1021,9 @@ def test_a_claim_of_another_head_is_taken_down_before_the_stand_is_used(context,
     where = stands.folder(ctx.loaded)
     stands.update(where, "app", 1, state=state)
     ctx.facts = facts(head="def")
-    assert isinstance(action(ctx), run.Pending)
+    result = action(ctx)
+    assert isinstance(result, run.Pending)
+    assert result.note == "waiting for stand app"          # its own claim is no other holder
     assert [(c.state, c.context["head"]) for c in stands.read(where)] == [("stopping", "abc")]
     stands.release(where, "app", 1)                      # what the reconcile does when `down` exits 0
     assert action(ctx).result == "ok"

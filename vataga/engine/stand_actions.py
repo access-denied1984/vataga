@@ -351,7 +351,7 @@ def up_run(ctx, step):
                 occupying = [claim for claim in existing if claim.stand == name]
                 own_blocked = any((c.repository, c.ref, c.round) == owner and c.state in ('stopping', 'dirty') for c in occupying)
                 if own_blocked or len(occupying) >= wanted[name]:
-                    holder = next((c.ref for c in occupying), None)
+                    holder = next((c.ref for c in occupying if (c.repository, c.ref) != (repository, ref)), None)
                     note = f'waiting for stand {name}' + (f' (held by {holder})' if holder else '')
                     return run.Pending(hide(note))
             return run.Pending('waiting for stand')
