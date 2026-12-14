@@ -87,7 +87,9 @@ def pending(state, acked: dict, limit: int) -> list[dict]:
                             break
             except FileNotFoundError:
                 continue
-            if lines:
+            # F12 (#822): a journal below its acknowledged offset sends a reset item even with no complete line to
+            # send, so the hub moves its replica file aside and the ack drops to 0.
+            if lines or reset:
                 item = {'repository': repository, 'name': name, 'offset': 0 if reset else offset, 'lines': lines}
                 if reset:
                     item['reset'] = True
