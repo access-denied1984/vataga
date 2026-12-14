@@ -88,7 +88,11 @@ class _Resolve:
 
     def last_event(self, number):
         read = getattr(self.tracker, "last_event", None)
-        return None if read is None else read(number)
+        if read is not None:
+            return read(number)
+        read = getattr(self.tracker, "events_after", None)     # a plugin need not give `last_event` itself
+        events = [] if read is None else read(number, None)
+        return events[-1]["id"] if events else None
 
 
 def _marked(text, id):
@@ -124,6 +128,8 @@ class _Gate:
             call.arguments["tasks"] = [{**task, "body": _marked(task.get("body", ""), op.id)} for task in given["tasks"]]
         elif spec.body is not None:
             call.arguments[spec.body] = _marked(given[spec.body], op.id)
+        if (port, method) == ("tracker", "comment") and getattr(self.resolve.tracker, "find_comment", None) is None:
+            op = dataclasses.replace(op, detail={})     # no read of this tracker finds it again: nothing to verify
         answer = self.writer.admit(op, reference)
         if isinstance(answer, ledger.Done):
             return _restored(method, answer.result)
@@ -131,6 +137,8 @@ class _Gate:
             raise WriteHeld(answer.reason, answer.blocking)
         if isinstance(answer, ledger.Refused):
             raise WriteRefused(answer.reason)
+        if op.detail.get("before_event") is not None:
+            self._still_last(op)
         try:
             result = inner(*call.args[1:], **call.kwargs)
         except Exception as error:
@@ -139,6 +147,19 @@ class _Gate:
             raise
         self.writer.settle(self.repository, op.id, "done", _recorded(result))
         return result
+
+    def _still_last(self, op):
+        """`before_event` was read before the grant: an overlapping write may have made its event and settled since, and that
+        event would pass for this one's. Read again now that the ledger holds such writes; on a change, or a read that
+        fails, nothing is sent."""
+        unchanged = False
+        try:
+            unchanged = self.resolve.last_event(op.detail["child" if op.method == "attach" else "number"]) == op.detail["before_event"]
+        finally:
+            if not unchanged:
+                self.writer.settle(self.repository, op.id, "failed", None)
+        if not unchanged:
+            raise WriteHeld(f"the issue got an event while {op.method} waited to be admitted")
 
 
 class Gated:
