@@ -220,7 +220,7 @@ def valid_under(scheme, entries) -> str | None:
             name = entry["step"]
             if "answer" in entry and entry.get("result"):
                 name = f"{name}: {entry['result']}"
-            if name not in scheme.nodes and entry["step"] not in scheme.nodes:
+            if name not in scheme.nodes and entry["step"].removesuffix(": approval") not in scheme.nodes:
                 return f"the node {entry['step']!r} was visited and the scheme no longer has it"
             started.pop(entry["step"], None)
     for name in started:

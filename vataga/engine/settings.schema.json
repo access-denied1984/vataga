@@ -1173,6 +1173,9 @@
                 "reason": {
                   "type": "string"
                 },
+                "requires": {
+                  "type": "string"
+                },
                 "next": {
                   "type": "string"
                 },
@@ -3010,6 +3013,9 @@
                         "type": "string"
                       },
                       "reason": {
+                        "type": "string"
+                      },
+                      "requires": {
                         "type": "string"
                       },
                       "next": {

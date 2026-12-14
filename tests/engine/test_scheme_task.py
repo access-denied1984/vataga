@@ -6,7 +6,7 @@ import tomllib
 
 import pytest
 
-from vataga.engine import interpret, scheme
+from vataga.engine import inbox, interpret, scheme
 from vataga.engine.decisions import Ask, End, Step, Wait
 from tests.engine import staged
 from tests.engine.cases import CASES, CHECKED, EARLY, PR, ROUND_LIMIT, e, facts
@@ -614,7 +614,8 @@ def test_a_conflict_while_split_task_is_next_starts_nothing_else(tmp_path, confi
     world.conflict = True
     if confirm == "owner":
         drive_until(engine, asked("worker: split"))
-        base.journal(tmp_path).append({"step": "worker: split", "result": "yes", "head": None, "source": "owner"})
+        payload = inbox.open_ask(base.journal(tmp_path).read())["payload"]
+        base.journal(tmp_path).append({"step": "worker: split", "result": "yes", "head": None, "source": "owner", "payload": payload})
     with pytest.raises(SplitStop):
         drive_until(engine, lambda o: False)
     steps = [e["step"] for e in base.journal(tmp_path).read() if "step" in e]

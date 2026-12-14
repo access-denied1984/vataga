@@ -258,6 +258,27 @@ def test_approved_by_is_not_required_when_the_scheme_lacks_the_ask():
     assert not at(run(t), NODE + "push", "approved_by")
 
 
+def test_requires_overrides_the_approving_ask_and_must_dominate():
+    for on_path in (True, False):
+        t = approval_table(ask_on_path=on_path)
+        t["nodes"]["owner yes on push"]["options"] = ["yes", "no"]
+        t["nodes"]["go ahead"] = t["nodes"].pop("owner yes on push")
+        for edge in t["edges"].values():
+            for end in ("from", "to"):
+                edge[end] = "go ahead" if edge[end] == "owner yes on push" else edge[end]
+        t["nodes"]["push"]["requires"] = "go ahead"
+        assert bool(at(run(t), NODE + "push", "requires")) is not on_path
+
+
+def test_requires_names_an_ask_and_only_an_action_has_it():
+    t = approval_table()
+    t["nodes"]["push"]["requires"] = "work"
+    assert at(run(t), NODE + "push", "requires")
+    t = table()
+    t["nodes"]["work"]["requires"] = "review"
+    assert at(run(t), NODE + "work", "requires")
+
+
 def test_needs_host_collects_actions_and_named_live_facts():
     t = table()
     t["nodes"]["merge"] = {"kind": "action", "do": "merge"}

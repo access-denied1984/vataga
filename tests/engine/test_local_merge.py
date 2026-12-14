@@ -19,7 +19,7 @@ from tests.engine import schemes, test_run as base
 from tests.engine.test_git_adapter import commit, run as sh, world  # noqa: F401  (fixture)
 
 BRANCH = "feat/sp-7/calc-add-power"
-TEXT = '[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\n{repository}\n[repositories.demo.workflows.task]\nbase_from = "local"\nfetch = false\n{daemon}'
+TEXT = '[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\n{standing}{repository}\n[repositories.demo.workflows.task]\nbase_from = "local"\nfetch = false\n{daemon}'
 
 
 class Crash(BaseException):
@@ -50,10 +50,11 @@ def workflow():
     return flow_of(schemes.cut(shipped, ("merge base", "merge locally"), on={"merge locally: behind": "merge base"}, gates=("checkout gate",), interrupts=("redo",)))
 
 
-def build(tmp_path, monkeypatch, world, repository="", daemon=""):
+def build(tmp_path, monkeypatch, world, repository="", daemon="", standing="merge_without_owner = true\n"):
+    """`standing`: the cut workflows here hold no ask before the merge, so by default the owner's standing yes lets it run."""
     repo, origin, git = world
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    (tmp_path / "engine.toml").write_text(TEXT.format(repository=repository, daemon=daemon))
+    (tmp_path / "engine.toml").write_text(TEXT.format(repository=repository, daemon=daemon, standing=standing))
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
     folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "local", False))
     commit(folder, "feature.txt", "feature\n")
@@ -378,7 +379,7 @@ def build_push(tmp_path, monkeypatch, world, repository="merge_via = \"push\"\n"
     commit(repo, "b.txt")
     sh(repo, "push", "origin", "master")
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\n{repository}')
+    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\nmerge_without_owner = true\n{repository}')
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
     folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "remote", False))
     commit(folder, "feature.txt", "feature\n")
@@ -603,7 +604,7 @@ def drive_until(engine, wanted, limit=200):
 
 def yes(tmp_path, engine, step="owner yes on merge", commit_of=None):
     asked = [e for e in entries(tmp_path) if e.get("asked") == step][-1]
-    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner"})
+    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner", "payload": asked.get("payload")})
 
 
 def to_the_yes(tmp_path, engine):

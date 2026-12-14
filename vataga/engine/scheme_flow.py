@@ -50,7 +50,8 @@ class SchemeFlow:
         return next((id for id, n in self.scheme.nodes.items() if fact in n.per), "")
 
     def approver_of(self, node):
-        ask = getattr(self._action(node), "approved_by", "")
+        found = self.scheme.nodes.get(node)
+        ask = (found.requires if found else "") or getattr(self._action(node), "approved_by", "")
         return ask if ask in self.scheme.nodes else ""
 
     def approves(self, node):

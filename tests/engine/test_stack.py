@@ -18,7 +18,7 @@ from tests.product.world import LOADED, REF1, REPOSITORY, go
 
 def say_yes(tmp_path, number, head):
     Journal(REPOSITORY, number, tmp_path / "state").append(
-        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner"})
+        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
 
 
 # ---- stacking

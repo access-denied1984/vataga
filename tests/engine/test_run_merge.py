@@ -8,7 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import run
+from vataga.engine import inbox, run
+from vataga.engine.decisions import End
+from tests.engine.test_git_adapter import run as sh, world  # noqa: F401  (fixture)
 from vataga.engine.writes import gate
 
 SETTINGS = {"merge_via": "host", "require_up_to_date": True, "merge_method": "merge"}
@@ -212,3 +214,53 @@ def test_an_earlier_start_that_may_have_been_sent_is_still_settled_by_itself(tmp
     assert found is not None and found.result == "unchecked"
     assert found.data["old"] == first["base"]
     assert found.data["reason"] == f"the target is neither {first['base']} nor {first['new']}"
+
+
+# ---- a pinned round whose graph holds no ask before the write: the owner is asked at the write itself
+
+def pinned_local(tmp_path, monkeypatch, world):   # noqa: F811
+    from tests.engine import test_local_merge as local
+    repo, _, _, engine = local.build(tmp_path, monkeypatch, world, standing="")
+    assert local.step(engine) == ("merge base", "ok")
+    before = sh(repo, "rev-parse", "master")
+    return repo, engine, before
+
+
+def open_questions(tmp_path):
+    from tests.engine import test_run as base
+    return [e["asked"] for e in base.journal(tmp_path).read() if "asked" in e]
+
+
+def test_pinned_round_without_requires_asks_owner_once(tmp_path, monkeypatch, world):   # noqa: F811
+    from tests.engine import test_run as base
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    for _ in range(3):
+        assert base.label(base.engine_step(engine)) == ("merge locally: approval", None)
+    assert open_questions(tmp_path) == ["merge locally: approval"]
+    assert sh(repo, "rev-parse", "master") == before
+
+
+def test_answering_pinned_approval_resumes_same_write(tmp_path, monkeypatch, world):   # noqa: F811
+    from tests.engine import test_run as base
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    base.engine_step(engine)
+    assert base.label(inbox.answer(engine, base.TASK, "yes")) == ("merge locally", "ok")
+    assert sh(repo, "rev-parse", "master") != before
+
+
+def test_pinned_approval_yes_and_stop_through_inbox(tmp_path, monkeypatch, world):   # noqa: F811
+    from tests.engine import test_run as base
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    base.engine_step(engine)
+    outcome = inbox.answer(engine, base.TASK, "stop")
+    assert isinstance(outcome.decision, End)
+    assert sh(repo, "rev-parse", "master") == before
+
+
+def test_pinned_round_with_earlier_owner_yes_proceeds(tmp_path, monkeypatch, world):   # noqa: F811
+    from tests.engine import test_run as base
+    repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
+    head = run.read(engine, base.TASK, base.journal(tmp_path).read()).head
+    base.journal(tmp_path).append({"step": "merge locally: approval", "result": "yes", "source": "owner", "head": head, "payload": head})
+    assert base.label(base.engine_step(engine)) == ("merge locally", "ok")
+    assert open_questions(tmp_path) == []

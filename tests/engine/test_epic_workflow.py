@@ -21,7 +21,7 @@ from vataga.engine.ports import Task
 from vataga.engine.refs import Ref
 from tests.engine.numbered import read_queue
 from tests.engine import test_run as base
-from tests.engine.test_epic_branch import (EPIC_BRANCH, LOCAL, LOCAL_FLOW, PR_FLOW, REMOTE, Harness, Host, Outside, Tracker, _machine_with)
+from tests.engine.test_epic_branch import (EPIC_BRANCH, LOCAL, LOCAL_FLOW, PR_FLOW, REMOTE, Harness, Host, Outside, Tracker, _machine_with, approved)
 from tests.engine.test_git_adapter import commit, run as sh, world  # noqa: F401  (fixture)
 
 
@@ -111,7 +111,7 @@ class EpicHarness(Harness):
         self.notes = []
 
     def step(self, number):
-        outcome = run.step(self.member_engine, self.ref(number))
+        outcome = approved(self.member_engine, self.ref(number), self.journal(number))
         return base.label(outcome)
 
     def estep(self):
@@ -141,7 +141,7 @@ class EpicHarness(Harness):
 
     def yes(self):
         asked = [e for e in self.epic_journal().read() if e.get("asked") == "owner yes on merge"][-1]
-        self.epic_journal().append({"step": "owner yes on merge", "result": "yes", "head": asked["head"], "commit": asked.get("commit"), "source": "owner"})
+        self.epic_journal().append({"step": "owner yes on merge", "result": "yes", "head": asked["head"], "commit": asked.get("commit"), "source": "owner", "payload": asked.get("payload")})
 
     def all_members(self):
         for n in (11, 12, 13):

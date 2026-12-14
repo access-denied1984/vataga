@@ -655,3 +655,16 @@ def test_order_split_rejects_anchor_closed_during_final_selection(tmp_path, monk
     assert result.result == "partial"
     assert result.data["tasks"] == [100, 101]
     assert not tracker.closed
+
+
+def test_owner_yes_cannot_split_replacement_parts_same_head(tmp_path):
+    from tests.engine.test_run_actions import asked, gate_ctx, said_yes
+    split = lambda *titles: {"step": "architect", "role": "architect", "result": "split", "source": "architect",
+                             "data": {"tasks": [{"title": title} for title in titles]}}
+    ctx = gate_ctx(tmp_path, "split task", "worker: split", entries=[split("one")])
+    run.question(ctx, "worker: split", ["yes", "no"])
+    said_yes(ctx)
+    assert run.held_write(ctx, "write") is None
+    ctx.journal.append(split("one", "two"))
+    assert run.held_write(ctx, "write") is not None and asked(ctx)[-1] == "write: approval"
+    assert "two" in ctx.journal[-1]["shows"]

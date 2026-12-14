@@ -164,6 +164,17 @@ LOCAL_FLOW = shipped("task local", LOCAL_STEPS, {}, gates=("merge gate", "checko
 
 
 
+def approved(engine, ref, journal):
+    """One step of `ref`; the cut member workflows hold no ask before the merge, so the owner is asked at the write and says yes here."""
+    outcome = run.step(engine, ref)
+    if not getattr(outcome.decision, "step", "").endswith(run.APPROVAL):
+        return outcome
+    asked = [e for e in journal.read() if "asked" in e][-1]
+    journal.append({"step": asked["asked"], "result": "yes", "head": asked["head"], "commit": asked.get("commit"), "source": "owner",
+                    "payload": asked["payload"]})
+    return run.step(engine, ref)
+
+
 class Harness:
     def __init__(self, tmp_path, monkeypatch, world, text, flow, host_raises=False, tracker_world=None):
         self.repo, self.origin, self.git = world
@@ -186,7 +197,7 @@ class Harness:
         return Journal("demo", "epic-10", self.tmp / "state")
 
     def step(self, number):
-        outcome = run.step(self.engine, self.ref(number))
+        outcome = approved(self.engine, self.ref(number), self.journal(number))
         d = outcome.decision
         return (d.name if isinstance(d, Step) else getattr(d, "step", None) or d.reason, outcome.result)
 
