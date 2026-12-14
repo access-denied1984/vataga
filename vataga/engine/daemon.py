@@ -507,6 +507,10 @@ class Daemon:
         failed = self.unmigrated[repository]
         return failed is None or reference in failed
 
+    def failed_migration(self, reference):
+        """Whether the migration of this task's own journal failed: it may be unreadable, so the watch does not read it either."""
+        return reference in (self.unmigrated.get(self.known[reference].repository) or ())
+
     # what is known
 
     def loaded_of(self, repository):
@@ -1209,7 +1213,7 @@ class Daemon:
         self.scrub_leftovers()
         now = {}
         for reference, known in self.known.items():
-            if not self.fleet.here(reference):
+            if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
             if known.ended or reference in self.busy or engine is None:
@@ -1260,7 +1264,7 @@ class Daemon:
     def scrub_leftovers(self):
         """Once, after the references are known: the agent folders with a `hidden.json` and no `scrubbed` whose step no journal still waits on
         (a daemon that died between the run's end and its scrub) are scrubbed; their values cannot be verified, so the files are deleted."""
-        if self.leftovers_done or not self.known:
+        if self.leftovers_done or not self.known or any(self.unmigrated.values()):      # an unread journal may wait on a folder
             return
         self.leftovers_done = True
         engines = {id(e.agent): e for reference, known in self.known.items()
@@ -1278,7 +1282,7 @@ class Daemon:
         """Every round with a `stopping` entry and no stop after it: its processes are signalled (SIGKILL after `daemon.stop_grace` from the
         entry's time); when every one is gone, the one stop entry is written, and the round ends."""
         for reference, known in list(self.known.items()):
-            if not self.fleet.here(reference):
+            if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
             if engine is None or reference in self.busy or self.looked_at(engine, reference, known.ref)[1] is None:

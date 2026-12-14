@@ -205,3 +205,21 @@ def test_the_daemon_holds_the_repository_when_the_failure_is_not_of_one_journal(
     monkeypatch.setattr(migrations, "run", run_migrations)
     found.tick()
     assert machine.calls == [1, 2]
+
+
+def test_an_unreadable_journal_does_not_stop_the_daemons_other_tasks(tmp_path, monkeypatch):
+    machine, found, logged = two_old_tasks(tmp_path, monkeypatch)
+    path = machine.journal(1).path
+    whole = path.read_text()
+    path.write_text("not json\n" + whole)
+    scrubbed = []      # a folder an unread journal may still wait on is not scrubbed
+    machine.agent.pending_scrubs = lambda: ["left"]
+    machine.agent.scrub = lambda handle, values: scrubbed.append(handle) or True
+    found.tick()
+    found.tick()
+    assert machine.calls == [2] and scrubbed == []
+
+    path.write_text(whole)
+    found.tick()
+    assert machine.calls[:2] == [2, 1] and role_of_pin(machine.journal(1)) == "splitter"
+    assert scrubbed == ["left"]
