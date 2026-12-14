@@ -734,6 +734,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
         raise SettingsError(f"{file}: {path} must be a table", path or None, toml_key(at) if at else None)
     for key, value in table.items():
         here, found = join(path, key), (*at, key)
+        if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
+            raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
             sub = spec.value
         elif key in spec.keys:

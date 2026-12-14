@@ -69,7 +69,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import api, api_json, bridge, chat, events, funnel, inbox, notify, orphans, pin, queue_tree, refs, run, settings, store, take, watch, webhooks
+from . import api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, store, take, watch, webhooks
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -363,6 +363,8 @@ class Daemon:
         bridge.LOG = log
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
         self.cache, self.discovered = {}, count()
+        self.migrated = set()           # the repositories whose open journals are migrated
+        self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
         self.orphaned = orphans.expired(folder(state), self.loaded.value("daemon.orphan_grace"), self.clock)    # the last daemon was gone longer than the grace (read before this one writes its heartbeat)
         self.orphans_todo = None        # reference -> the handles found at the first watch that are still to be stopped (None: not looked yet)
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
@@ -470,6 +472,44 @@ class Daemon:
 
     def value(self, key):
         return self.loaded.value(key)
+
+    def migrate(self):
+        """Migrate the open journals of each repository before its tasks are stepped. A task whose journal is not migrated is held
+        (`held_unmigrated`) and that journal tried again at the next pass; a failure of no one journal holds the whole repository."""
+        for repository, engine in self.engines().items():
+            if repository in self.migrated:
+                continue
+            before = self.unmigrated.get(repository) or {}
+            try:
+                changed, failed = migrations.run(engine, only=set(before) or None), {}
+            except migrations.Unmigrated as error:
+                changed, failed = error.changed, {reference: str(why) for reference, why in error.failed.items()}
+                for reference, why in failed.items():
+                    if before.get(reference) != why:        # logged once while the reason stays
+                        self.log(f"engine: {reference}: the journal is not migrated: {why}")
+            except Exception as error:
+                self.log(f"engine: {repository}: the journals are not migrated: {error}")
+                self.unmigrated.setdefault(repository, None)
+                continue
+            for reference in changed:
+                self.log(f"engine: {reference}: journal migrated")
+            if failed:
+                self.unmigrated[repository] = failed
+            else:
+                self.unmigrated.pop(repository, None)
+                self.migrated.add(repository)
+
+    def held_unmigrated(self, reference):
+        """Whether the task waits for the migration of its journal: it is not stepped (and stays woken)."""
+        repository = self.known[reference].repository
+        if repository not in self.unmigrated:
+            return False
+        failed = self.unmigrated[repository]
+        return failed is None or reference in failed
+
+    def failed_migration(self, reference):
+        """Whether the migration of this task's own journal failed: it may be unreadable, so the watch does not read it either."""
+        return reference in (self.unmigrated.get(self.known[reference].repository) or ())
 
     # what is known
 
@@ -1173,7 +1213,7 @@ class Daemon:
         self.scrub_leftovers()
         now = {}
         for reference, known in self.known.items():
-            if not self.fleet.here(reference):
+            if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
             if known.ended or reference in self.busy or engine is None:
@@ -1224,7 +1264,7 @@ class Daemon:
     def scrub_leftovers(self):
         """Once, after the references are known: the agent folders with a `hidden.json` and no `scrubbed` whose step no journal still waits on
         (a daemon that died between the run's end and its scrub) are scrubbed; their values cannot be verified, so the files are deleted."""
-        if self.leftovers_done or not self.known:
+        if self.leftovers_done or not self.known or any(self.unmigrated.values()):      # an unread journal may wait on a folder
             return
         self.leftovers_done = True
         engines = {id(e.agent): e for reference, known in self.known.items()
@@ -1242,7 +1282,7 @@ class Daemon:
         """Every round with a `stopping` entry and no stop after it: its processes are signalled (SIGKILL after `daemon.stop_grace` from the
         entry's time); when every one is gone, the one stop entry is written, and the round ends."""
         for reference, known in list(self.known.items()):
-            if not self.fleet.here(reference):
+            if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
             if engine is None or reference in self.busy or self.looked_at(engine, reference, known.ref)[1] is None:
@@ -1328,6 +1368,8 @@ class Daemon:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
         entries = {}
         for reference in self.woken:
+            if self.held_unmigrated(reference):
+                continue                    # stays woken: its journal is neither read nor stepped
             if slots <= 0 and isinstance(self.fleet, Solo) and self.takes_slot(reference):
                 continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             known = self.known[reference]
@@ -1552,6 +1594,7 @@ class Daemon:
     def tick(self):
         """Notice every change once and start the steps the queue lets start."""
         self.reload()
+        self.migrate()
         self.connect_notifier()
         now = self.clock()
         asked = self.read_adapter_events()

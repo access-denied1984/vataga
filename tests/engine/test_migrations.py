@@ -1,0 +1,225 @@
+"""Open journals migrate (vataga/engine/migrations.py): a round pinned while the split role was `architect` goes on as `splitter`.
+
+The old journal is made by driving the engine as it is now to the wanted point and writing the old name into the journal file."""
+import pytest
+
+from vataga.engine import entries as entries_module
+from vataga.engine import inbox, migrations, pin, run
+from vataga.engine.journal import NOTICES, Journal
+from tests.engine import test_run as base
+from tests.engine.test_daemon import REPOSITORY, Machine
+from tests.engine.test_scheme_task import PARTS, WORKER_SPLIT, SplitStop, splitter_engine, asked, drive_until
+
+SPLIT = ("split", {"tasks": PARTS})
+
+
+def age(tmp_path):
+    """Rewrite the journal as the engine before the rename wrote it (the role and its nodes were `architect`)."""
+    path = base.journal(tmp_path).path
+    path.write_text(path.read_text().replace("splitter", "architect"))
+    return path
+
+
+def started_by(tmp_path, confirm, done):
+    world, agent, engine = splitter_engine(tmp_path, {"worker": [WORKER_SPLIT], "splitter": [SPLIT]}, confirm=confirm)
+    drive_until(engine, done)
+    return world, agent, engine
+
+
+def split_of(world, engine):
+    with pytest.raises(SplitStop):
+        drive_until(engine, lambda o: False)
+    return world.split_calls
+
+
+def test_pinned_round_mid_split_resumes_after_migration(tmp_path):
+    world, agent, engine = started_by(tmp_path, "none", lambda o: base.label(o) == ("splitter", "split"))
+    path = age(tmp_path)
+    before = path.read_bytes()
+
+    assert migrations.run(engine) == [base.TASK.text()]
+
+    assert path.read_bytes().startswith(before)        # append-only
+    added = base.journal(tmp_path).read()[len(before.splitlines()):]
+    assert [e["role_renamed"] for e in added if "role_renamed" in e] == [{"architect": "splitter"}]
+    pinned = pin.pin_of(base.journal(tmp_path).read())
+    assert pinned["body"]["nodes"]["architect"]["role"] == "splitter"      # node ids stay
+    assert split_of(world, engine) == [[part["title"] for part in PARTS]]
+    assert [m["role"] for m in agent.started] == ["worker", "splitter"]
+
+
+def test_pinned_round_waiting_for_answer_resumes(tmp_path):
+    world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
+    age(tmp_path)
+    qids = inbox.qids_of(base.TASK.text(), base.journal(tmp_path).read())
+
+    migrations.run(engine)
+
+    assert qids and inbox.qids_of(base.TASK.text(), base.journal(tmp_path).read()) == qids
+    base.journal(tmp_path).append({"step": "worker: split", "result": "yes", "head": None, "source": "owner"})
+    assert split_of(world, engine) == [[part["title"] for part in PARTS]]
+
+
+def test_in_flight_splitter_result_still_supplies_split_draft(tmp_path):
+    world, agent, engine = started_by(tmp_path, "none", lambda o: getattr(o.decision, "name", None) == "splitter" and o.result == "started")
+    age(tmp_path)
+
+    migrations.run(engine)
+    split = split_of(world, engine)
+
+    result = next(e for e in base.journal(tmp_path).read() if e.get("step") == "architect" and e.get("result") == "split")
+    assert result["role"] == "splitter"
+    assert split == [[part["title"] for part in PARTS]]
+    assert [m["role"] for m in agent.started] == ["worker", "splitter"]
+
+
+def test_migration_second_run_changes_nothing(tmp_path):
+    world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
+    path = age(tmp_path)
+    notices = Journal(base.REPOSITORY, NOTICES, engine.state)
+    migrations.run(engine)
+    before = path.read_bytes(), notices.path.read_bytes()
+
+    assert migrations.run(engine) == []
+    assert (path.read_bytes(), notices.path.read_bytes()) == before
+    assert [e["migrated"] for e in notices.read() if "migrated" in e] == list(migrations.MIGRATIONS)
+
+
+def test_migration_again_without_its_marker_changes_no_journal(tmp_path):
+    world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
+    age(tmp_path)
+    journal = base.journal(tmp_path)
+    for migrate in migrations.MIGRATIONS.values():
+        assert migrate(journal) is True
+        assert migrate(journal) is False
+
+
+def test_an_ended_round_is_not_migrated(tmp_path):
+    world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
+    path = age(tmp_path)
+    base.journal(tmp_path).append({"ended": "stop", "source": "engine"})
+    before = path.read_bytes()
+
+    assert migrations.run(engine) == []
+    assert path.read_bytes() == before
+
+
+def other_journal(tmp_path, name):
+    """A second open journal of the repository, sorted after the task's, holding the task's journal as it is."""
+    journal = Journal(base.REPOSITORY, name, tmp_path / "state")
+    journal.path.write_bytes(base.journal(tmp_path).path.read_bytes())
+    return journal
+
+
+def test_an_unreadable_journal_does_not_stop_the_others(tmp_path):
+    world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
+    age(tmp_path)
+    after = other_journal(tmp_path, "999")
+    base.journal(tmp_path).path.write_text("not json\n{}\n")
+    notices = Journal(base.REPOSITORY, NOTICES, engine.state)
+
+    with pytest.raises(migrations.Unmigrated) as raised:
+        migrations.run(engine)
+
+    assert list(raised.value.failed) == [base.TASK.text()] and raised.value.changed == [f"{base.REPOSITORY}#999"]
+    assert pin.pin_of(after.read())["body"]["nodes"]["architect"]["role"] == "splitter"
+    assert not any("migrated" in e for e in notices.read())
+
+
+def test_a_busy_task_leaves_the_migration_to_be_run_again(tmp_path):
+    world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
+    age(tmp_path)
+    notices = Journal(base.REPOSITORY, NOTICES, engine.state)
+    with inbox.step_lock(base.journal(tmp_path), 1):
+        with pytest.raises(migrations.Unmigrated):
+            migrations.run(engine)
+    assert not any("migrated" in e for e in notices.read())
+    assert migrations.run(engine) == [base.TASK.text()]
+
+
+def test_readers_of_a_role_name_read_old_entries_through_the_mapping():
+    old = [{"step": "architect", "result": "split", "source": "role", "data": {"tasks": PARTS}},
+           {"role_renamed": {"architect": "splitter"}, "source": "engine"}]
+    renamed = entries_module.renames(old)
+    assert entries_module.role_of(old[0], ["splitter"], renamed) == "splitter"             # legacy: the step names it
+    assert entries_module.role_of({"role": "architect"}, [], renamed) == "splitter"
+    later = [*old, {"step": "worker", "result": "done", "source": "role", "data": {"summary": "s"}}]
+    recorded = run.history(later, "splitter")          # what was recorded since the role's last run, which was as `architect`
+    assert "worker: done" in recorded and "architect" not in recorded
+
+
+def old_pin(tmp_path):
+    """The pin of a real round, as the engine before the rename wrote it."""
+    (tmp_path / "source").mkdir()
+    started_by(tmp_path / "source", "owner", asked("worker: split"))
+    age(tmp_path / "source")
+    return {"scheme": pin.pin_of(base.journal(tmp_path / "source").read()), "source": "engine"}
+
+
+def two_old_tasks(tmp_path, monkeypatch):
+    """A daemon with two queued tasks, both with a journal pinned while the split role was `architect`."""
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    pinned = old_pin(tmp_path)
+    machine = Machine(tmp_path, "[queue]\nparallel = 2\n[inbox]\nanswer_wait = 1\n")
+    for number in (1, 2):
+        machine.tracker.add(number)
+        machine.journal(number).append(pinned)
+    logged = []
+    found = machine.daemon()
+    found.log = logged.append
+    return machine, found, logged
+
+
+def role_of_pin(journal):
+    return pin.pin_of(journal.read())["body"]["nodes"]["architect"]["role"]
+
+
+def test_the_daemon_holds_only_the_task_whose_journal_is_not_migrated(tmp_path, monkeypatch):
+    machine, found, logged = two_old_tasks(tmp_path, monkeypatch)
+    with inbox.step_lock(machine.journal(1), 0):
+        found.tick()
+        found.tick()
+        assert machine.calls == [2]
+        assert role_of_pin(machine.journal(1)) == "architect" and role_of_pin(machine.journal(2)) == "splitter"
+        assert [line for line in logged if "not migrated" in line] == [f"engine: {REPOSITORY}#1: the journal is not migrated: busy"]
+
+    with inbox.step_lock(machine.journal(2), 0):       # a migrated journal is not taken again: its step may hold it
+        found.tick()
+
+    assert machine.calls[:2] == [2, 1] and role_of_pin(machine.journal(1)) == "splitter"
+    assert not any(f"{REPOSITORY}#2: the journal is not migrated" in line for line in logged)
+    assert any("migrated" in e for e in Journal(REPOSITORY, NOTICES, machine.state).read())
+
+
+def test_the_daemon_holds_the_repository_when_the_failure_is_not_of_one_journal(tmp_path, monkeypatch):
+    machine, found, logged = two_old_tasks(tmp_path, monkeypatch)
+    run_migrations = migrations.run
+
+    def unreadable_notices(engine, only=None):
+        raise ValueError("journal 0 is not JSON")
+
+    monkeypatch.setattr(migrations, "run", unreadable_notices)
+    found.tick()
+    assert machine.calls == []
+
+    monkeypatch.setattr(migrations, "run", run_migrations)
+    found.tick()
+    assert machine.calls == [1, 2]
+
+
+def test_an_unreadable_journal_does_not_stop_the_daemons_other_tasks(tmp_path, monkeypatch):
+    machine, found, logged = two_old_tasks(tmp_path, monkeypatch)
+    path = machine.journal(1).path
+    whole = path.read_text()
+    path.write_text("not json\n" + whole)
+    scrubbed = []      # a folder an unread journal may still wait on is not scrubbed
+    machine.agent.pending_scrubs = lambda: ["left"]
+    machine.agent.scrub = lambda handle, values: scrubbed.append(handle) or True
+    found.tick()
+    found.tick()
+    assert machine.calls == [2] and scrubbed == []
+
+    path.write_text(whole)
+    found.tick()
+    assert machine.calls[:2] == [2, 1] and role_of_pin(machine.journal(1)) == "splitter"
+    assert scrubbed == ["left"]
