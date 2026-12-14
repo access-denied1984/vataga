@@ -1328,10 +1328,15 @@ class Daemon:
         def journal_of(repository, reference):
             journal = Journal(repository, reference.rpartition("#")[2], self.fleet.root_of(reference) or self.state)
             return journal.read() if journal.path.exists() else None
+
+        def repository_of(repository):          # not `loaded_of`: it falls back to the settings without the repository layer
+            engine = self.engine(repository)
+            return None if engine is None else (engine.loaded, run.command_runner(engine))
         try:
             # every engine runs commands in the same folder; with none connected, the runner of the settings does
             engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded))
-            for reference in stands.reconcile(self.loaded, journal_of, run.command_runner(engine), self.clock(), log=self.log):
+            for reference in stands.reconcile(self.loaded, journal_of, run.command_runner(engine), self.clock(), log=self.log,
+                                              repository_of=repository_of):
                 wake(self.state, reference)
         except Exception as error:      # a claims file that cannot be read must not stop the daemon
             self.log(f"engine: the stands were not reconciled: {error}")

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import command_node, daemon, run, stands, tools, walk  # noqa: F401 - command_node binds `run.workspace` before it is patched
+from vataga.engine import command_node, daemon, isolation, run, stands, tools, walk  # noqa: F401 - command_node binds `run.workspace` before it is patched
 from vataga.engine.adapters import command_check
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.journal import Journal
@@ -334,10 +334,44 @@ def test_one_runner_folder(context, tmp_path, monkeypatch):
     assert (tmp_path / "default-checks" / up).is_dir() and (tmp_path / "default-checks" / down).is_dir()
 
 
-def daemon_of(ctx, tmp_path, engines=None, said=None):
+def daemon_of(ctx, tmp_path, engines=None, said=None, engine=None):
     return SimpleNamespace(loaded=ctx.loaded, state=tmp_path, fleet=SimpleNamespace(root_of=lambda ref: None),
                            log=(said if said is not None else []).append, clock=time.time,
-                           engines=lambda: {"owner/app": ctx.engine} if engines is None else engines)
+                           engines=lambda: {"owner/app": ctx.engine} if engines is None else engines,
+                           engine=engine or (lambda repository: ctx.engine))
+
+
+def test_down_is_isolated_as_the_repository_layer_says(context, home, tmp_path, monkeypatch):
+    runs = tmp_path / "runs"
+    ctx = context(down=noting(runs, "down"))
+    bring_up(ctx)
+    end_round(ctx)
+    (home.repo / "engine" / "owner").mkdir()
+    home.repository_layer('[isolation]\nrequire = "all"\n', "owner/app")
+    engine = SimpleNamespace(repository="owner/app", loaded=home.load("owner/app"), command=ctx.engine.command)
+    monkeypatch.setattr(isolation, "check", lambda loaded, folder: "no boundary here")
+    said = []
+    found = daemon_of(ctx, tmp_path, said=said, engine=lambda repository: engine)
+    for _ in range(3):
+        daemon.Daemon.reconcile_stands(found)
+    assert claims(ctx) == {"app": "stopping"} and claim(ctx).down is None and log_of(tmp_path, "runs") == []
+    assert len([line for line in said if "isolation required for owner/app: no boundary here" in line]) == 1
+
+
+def test_down_waits_while_the_repository_engine_is_not_connected(context, tmp_path):
+    runs = tmp_path / "runs"
+    ctx = context(down=noting(runs, "down"))
+    bring_up(ctx)
+    end_round(ctx)
+    said = []
+    found = daemon_of(ctx, tmp_path, engines={}, said=said, engine=lambda repository: None)
+    for _ in range(3):
+        daemon.Daemon.reconcile_stands(found)
+    assert claims(ctx) == {"app": "stopping"} and claim(ctx).down is None and log_of(tmp_path, "runs") == []
+    assert len(said) == 1 and REF in said[0]
+    found = daemon_of(ctx, tmp_path)
+    until(lambda: claims(ctx) == {}, lambda: daemon.Daemon.reconcile_stands(found))
+    assert log_of(tmp_path, "runs") == ["down"]
 
 
 def test_daemon_logs_a_claim_that_fails_and_reconciles_the_rest(context, tmp_path):

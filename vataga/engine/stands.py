@@ -208,9 +208,12 @@ def take_waiters(where: Path, stand: str) -> list[tuple[str, str]]:
         return taken
 
 
-def reconcile(loaded, journal_of: Callable[[str, str], list | None], runner, now: float, *, log=LOG.warning) -> list[str]:
+def reconcile(loaded, journal_of: Callable[[str, str], list | None], runner, now: float, *, log=LOG.warning,
+              repository_of: Callable[[str], tuple | None] | None = None) -> list[str]:
     """Take down the claims that are due and free their slots; the references to wake. `journal_of(repository, ref)` gives the entries
     of a reference's journal, None when the file is gone. A claim that fails is logged and the others are still looked at.
+    `repository_of(repository)` gives `(settings, runner)` of a repository, its own settings layer included: they say whether `down`
+    runs inside the isolation boundary. None: they cannot be had now, and `down` waits. Without it `loaded` and `runner` are those.
 
     A claim is due when it is `stopping`, or its round is over. Its `up` is gone before its `down` is launched, and it is released only
     when `down` exits 0; any other end of `down` leaves it `dirty`."""
@@ -218,15 +221,16 @@ def reconcile(loaded, journal_of: Callable[[str, str], list | None], runner, now
     if not (where / FILE).exists():
         return []
     woken = []
+    repository_of = repository_of or (lambda repository: (loaded, runner))
     for claim in read(where):
         try:
-            woken += _reconcile(loaded, journal_of, runner, now, where, claim, log)
+            woken += _reconcile(loaded, journal_of, runner, now, where, claim, log, repository_of)
         except Exception as error:
             log(f"stands: {claim.stand}#{claim.slot} of {claim.ref}: {error}")
     return list(dict.fromkeys(woken))
 
 
-def _reconcile(loaded, journal_of, runner, now, where, claim, log) -> list[str]:
+def _reconcile(loaded, journal_of, runner, now, where, claim, log, repository_of) -> list[str]:
     from . import rounds, stand_actions      # it imports this module
     owner = (claim.repository, claim.ref, claim.round)
     if claim.state == "dirty":
@@ -264,16 +268,21 @@ def _reconcile(loaded, journal_of, runner, now, where, claim, log) -> list[str]:
         changed = update(where, claim.stand, claim.slot, owner=owner, states=("stopping",), state="dirty")
         return [claim.ref] if changed else []
 
+    of = repository_of(claim.repository)
+    mask_with = of[0] if of else loaded
     state = runner.poll(claim.down) if claim.down else None
     if state is None or state == "unknown":          # no `down` yet, or the daemon died before its process
         if claim.up is not None:
             if not gone(claim.up):
                 return []
-            stand_actions.tail_of(loaded, claim, "up", runner.state)      # scrubs what it printed
+            stand_actions.tail_of(mask_with, claim, "up", runner.state)      # scrubs what it printed
         if not claim.context.get("down"):
             return free()
+        if of is None:            # never without them: the repository may require the boundary
+            once("settings", "the repository cannot be connected: `down` waits")
+            return []
         try:
-            refused = stand_actions.launch_down(loaded, runner, where, claim, owner)
+            refused = stand_actions.launch_down(*of, where, claim, owner)
         except (stand_actions.NotStarted, OSError, ValueError) as error:       # its text may quote a word of the command
             log(f"stands: {claim.stand}#{claim.slot} of {claim.ref}: `down` was not started: {error.__class__.__name__}")
             return dirty()
@@ -288,7 +297,7 @@ def _reconcile(loaded, journal_of, runner, now, where, claim, log) -> list[str]:
     succeeded = found["exit"] == 0 and not found.get("timeout")
     if (found["exit"] is None or found.get("timeout")) and not gone(claim.down):
         return []
-    stand_actions.tail_of(loaded, claim, "down", runner.state)
+    stand_actions.tail_of(mask_with, claim, "down", runner.state)
     return free() if succeeded else dirty()
 
 
