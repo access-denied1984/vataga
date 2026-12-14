@@ -63,6 +63,7 @@
           "tests/engine/test_settings.py",
           "tests/engine/test_settings_api.py",
           "tests/engine/test_settings_view.py",
+          "tests/engine/test_stands_reconcile.py",
           "tests/engine/test_store.py",
           "tests/engine/test_telegram_auth.py",
           "tests/engine/test_telegram_bot.py",
@@ -113,6 +114,7 @@
           "tests/engine/test_settings.py",
           "tests/engine/test_settings_api.py",
           "tests/engine/test_settings_view.py",
+          "tests/engine/test_stands_reconcile.py",
           "tests/engine/test_store.py",
           "tests/engine/test_telegram_auth.py",
           "tests/engine/test_telegram_bot.py"

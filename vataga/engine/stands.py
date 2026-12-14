@@ -210,14 +210,15 @@ def take_waiters(where: Path, stand: str) -> list[tuple[str, str]]:
 
 
 def reconcile(loaded, journal_of: Callable[[str, str], list | None], runner, now: float, *, log=LOG.warning,
-              repository_of: Callable[[str], tuple | None] | None = None, notices_of: Callable | None = None) -> list[str]:
+              repository_of: Callable[[str], tuple | None] | None = None, notices_of: Callable | None = None,
+              opened: Callable[[], None] = lambda: None) -> list[str]:
     """Take down the claims that are due and free their slots; the references to wake. `journal_of(repository, ref)` gives the entries
     of a reference's journal, None when the file is gone. A claim that fails is logged and the others are still looked at.
     `repository_of(repository)` gives `(settings, runner)` of a repository, its own settings layer included: they say whether `down`
     runs inside the isolation boundary. None: they cannot be had now, and `down` waits. Without it `loaded` and `runner` are those.
 
     `notices_of(repository)` gives journal 0 of a repository: there a `dirty` claim is asked about, one notice at a time, and the
-    owner's answer is carried out (None: neither).
+    owner's answer is carried out (None: neither). `opened()` is called for each notice opened.
 
     A claim is due when it is `stopping`, or its round is over. Its `up` is gone before its `down` is launched, and it is released only
     when `down` exits 0; any other end of `down` leaves it `dirty`."""
@@ -229,7 +230,7 @@ def reconcile(loaded, journal_of: Callable[[str, str], list | None], runner, now
 
     def notices():
         if notices_of is not None:
-            woken.extend(_notices(where, notices_of, runner, log, repository_of))
+            woken.extend(_notices(where, notices_of, runner, log, repository_of, opened))
 
     notices()           # the answers first: a `down` asked for again is run below
     for claim in read(where):
@@ -312,7 +313,7 @@ def _reconcile(loaded, journal_of, runner, now, where, claim, log, repository_of
     return free() if succeeded else dirty()
 
 
-def _notices(where, notices_of, runner, log, repository_of) -> list[str]:
+def _notices(where, notices_of, runner, log, repository_of, opened) -> list[str]:
     """Carry out the answered notices and open the next one of each repository; the references to wake."""
     woken = []
     with _locked(where):
@@ -321,21 +322,22 @@ def _notices(where, notices_of, runner, log, repository_of) -> list[str]:
         repositories += [row["repository"] for row in data["claims"] if row["state"] == "dirty"]
         for repository in dict.fromkeys(repositories):
             try:
-                woken += _notice(where, data, repository, notices_of(repository), runner, repository_of)
+                _notice(where, data, repository, notices_of(repository), runner, repository_of, woken, opened)
             except Exception as error:
                 log(f"stands: the notice of {repository}: {error}")
     return woken
 
 
-def _notice(where, data, repository, journal, runner, repository_of) -> list[str]:
+def _notice(where, data, repository, journal, runner, repository_of, woken, opened) -> None:
     """One repository, under the claims lock: the notice `data` tracks is looked up in journal 0 by its token. Answered: the answer and
     the end of its tracking are saved at once. None tracked: one is opened for the oldest `dirty` claim. The tracking is saved before the
-    entry is appended and names it after: a crash in between leaves neither a second notice nor a lost one."""
-    woken = []
+    entry is appended and names it after: a crash in between leaves neither a second notice nor a lost one.
+    The references to wake go to `woken` as soon as they are saved, so a failure further on does not lose them."""
     tracked = next((row for row in data["notices"] if row["repository"] == repository), None)
     if tracked is not None:
         entries = journal.read()
         asked = next((n for n, e in enumerate(entries) if "asked" in e and e.get("token") == tracked["token"]), None)
+        released = []
         answer = next((e["result"] for e in entries if "result" in e and e.get("token") == tracked["token"]), None)
         if answer is not None:
             row = _row(data, tracked["stand"], tracked["slot"])
@@ -347,14 +349,15 @@ def _notice(where, data, repository, journal, runner, repository_of) -> list[str
                     data["claims"].remove(row)
                     waiters = [w for w in data["waiters"] if w["stand"] == row["stand"]]
                     data["waiters"] = [w for w in data["waiters"] if w["stand"] != row["stand"]]
-                    woken = [row["ref"], *(w["ref"] for w in waiters)]
+                    released = [row["ref"], *(w["ref"] for w in waiters)]
             _save(where, data)
+            woken += released
             tracked = None
         elif asked is not None:
             if tracked["qid"] is None:
                 tracked["qid"] = f"{repository}#{journal_module.NOTICES}@{asked}"
                 _save(where, data)
-            return woken
+            return
     dirty = [row for row in data["claims"] if row["repository"] == repository and row["state"] == "dirty"]
     if tracked is not None:         # it was never appended
         dirty = [row for row in dirty if (row["stand"], row["slot"]) == (tracked["stand"], tracked["slot"])]
@@ -362,7 +365,7 @@ def _notice(where, data, repository, journal, runner, repository_of) -> list[str
             data["notices"].remove(tracked)
             _save(where, data)
     if not dirty:
-        return woken
+        return
     row = dirty[0]
     if tracked is None:
         tracked = {"stand": row["stand"], "slot": row["slot"], "repository": repository, "qid": None,
@@ -379,7 +382,7 @@ def _notice(where, data, repository, journal, runner, repository_of) -> list[str
     index = next(n for n, e in enumerate(entries) if "asked" in e and e.get("token") == tracked["token"])
     tracked["qid"] = f"{repository}#{journal_module.NOTICES}@{index}"
     _save(where, data)
-    return woken
+    opened()
 
 
 def _gone(loaded, runner, handle, now) -> str:

@@ -137,6 +137,22 @@ def test_mark_free_answer_frees_only_that_slot(context, tmp_path):
     assert [(c.slot, c.state) for c in stands.read(where(ctx))] == [(2, "dirty")]
 
 
+def test_mark_free_wakes_although_the_next_notice_cannot_be_opened(context, tmp_path, monkeypatch):
+    ctx = context(extra="[stand_defaults]\nslots = 2\n")
+    for number in (12, 13):
+        stands.take(where(ctx), {"app": 2}, (REPOSITORY, f"{REPOSITORY}#{number}", 0), {}, number)
+    stands.update(where(ctx), "app", 1, state="dirty")
+    stands.update(where(ctx), "app", 2, state="dirty")
+    stands.add_waiter(where(ctx), "app", REPOSITORY, f"{REPOSITORY}#14")
+    reconcile(ctx)
+    answer(ctx, "mark free")
+
+    def refuse(*args, **kwargs):
+        raise OSError("no space")
+    monkeypatch.setattr(Journal, "append", refuse)
+    assert set(reconcile(ctx)) == {f"{REPOSITORY}#12", f"{REPOSITORY}#14"}
+
+
 def test_a_crash_before_the_notice_was_written_or_named_leaves_one_notice(context, tmp_path):
     ctx = context()
     stands.take(where(ctx), {"app": 1}, (REPOSITORY, REF, 0), {}, 1)
@@ -158,5 +174,11 @@ def test_the_daemon_opens_the_notice(context, tmp_path):
     ctx = context()
     stands.take(where(ctx), {"app": 1}, (REPOSITORY, REF, 0), {}, 1)
     stands.update(where(ctx), "app", 1, state="dirty")
-    daemon.Daemon.reconcile_stands(daemon_of(ctx, tmp_path))
+    found = daemon_of(ctx, tmp_path)
+    found.inbox_changed = False
+    daemon.Daemon.reconcile_stands(found)
     assert [asked["asked"] for _, asked in opened(ctx)] == ["stand app#1 did not stop"]
+    assert found.inbox_changed                  # the notifier looks at the inbox only then
+    found.inbox_changed = False
+    daemon.Daemon.reconcile_stands(found)
+    assert not found.inbox_changed              # nothing new

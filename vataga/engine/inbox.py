@@ -31,7 +31,7 @@ from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
-SEEN = "seen"           # the one answer to a notice
+SEEN = "seen"           # the answer to a notice that lists no options of its own
 
 
 class AnswerError(Exception):
