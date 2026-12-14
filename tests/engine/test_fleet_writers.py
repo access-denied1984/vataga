@@ -544,6 +544,98 @@ def test_an_admit_without_a_result_in_time_is_withdrawn(away, monkeypatch):
     assert [command.kind for command in store.pending(away.hub.state, "beta")] == ["settle"]
 
 
+def quick_relay(away, monkeypatch):
+    """The hub stops waiting for the writer after a few seconds, longer than the writer takes to poll."""
+    real = away.hub.hub_loaded.value
+    monkeypatch.setattr(away.hub.hub_loaded, "value", lambda key: 3 if key == "hub.relay_wait" else real(key))
+    return away.relay()
+
+
+def slow_admit(monkeypatch):
+    """The writer admits at once and reports it when the returned event is set."""
+    answer_now, real = threading.Event(), runner_.HANDLERS["admit"]
+
+    def admit(daemon, args):
+        found = real(daemon, args)
+        answer_now.wait(10)
+        return found
+
+    monkeypatch.setitem(runner_.HANDLERS, "admit", admit)
+    return answer_now
+
+
+def withdrawn(state):
+    return store.read(store.folder(state), "withdrawn.json", [])
+
+
+def test_a_grant_answered_after_the_hub_gave_up_is_settled_failed(away, monkeypatch):
+    answer_now = slow_admit(monkeypatch)
+    away.start()
+    writer = quick_relay(away, monkeypatch)
+    assert writer.admit(op((1, "alpha", 1)), REF) == hub_.Unanswered("writer beta has not answered", ())
+    assert [found.op.id for found in ledger.open_ops(away.state, APP)] == ["1" * 32]     # taken before the timeout
+    answer_now.set()
+    eventually(lambda: ledger.open_ops(away.state, APP) == [])
+    assert withdrawn(away.hub.state) == []
+    assert ledger.admit(away.state, op((1, "alpha", 1)), REF) == ledger.Granted("1" * 32)    # nothing was sent: again
+
+
+def test_a_late_answer_that_granted_nothing_settles_nothing(away, monkeypatch):
+    ledger.admit(away.state, op((1, "alpha", 1)), REF)          # an earlier call: possibly sent, so it stays open
+    answer_now = slow_admit(monkeypatch)
+    away.start()
+    writer = quick_relay(away, monkeypatch)
+    assert isinstance(writer.admit(op((1, "alpha", 1)), REF), hub_.Unanswered)
+    answer_now.set()
+    eventually(lambda: withdrawn(away.hub.state) == [])
+    assert store.pending(away.hub.state, "beta") == []
+    assert [found.op.id for found in ledger.open_ops(away.state, APP)] == ["1" * 32]
+
+
+def late_grant(state, loaded, port="tracker"):
+    """An admit the writer took, withdrawn, then reported `granted`: the commands the hub queues for it."""
+    given = {**sent(vars(op((1, "alpha", 1)))), "port": port}
+    command = store.enqueue(state, "beta", "admit", {"op": given, "reference": REF})
+    assert store.withdraw(state, command.id, 10) is None
+    row = store.machines(state)["beta"]
+    report = [{"id": command.id, "outcome": "ok", "detail": {"status": 200, "body": {"result": "granted"}}}]
+    channel.record(state, loaded, row, report)
+    channel.record(state, loaded, row, report)                  # delivered again
+    return command, [(found.kind, found.args) for found in store.pending(state, "beta")]
+
+
+def test_a_late_grant_is_settled_once(world):
+    _, queued = late_grant(world.state, world.hub_loaded)
+    assert queued == [("settle", {"repository": APP, "id": "1" * 32, "outcome": "failed", "result": None})]
+
+
+def test_a_late_grant_of_a_legacy_write_stays_open(world):
+    assert late_grant(world.state, world.hub_loaded, port="run")[1] == []
+
+
+def test_the_result_route_takes_a_late_grant(world):
+    store.save_machine(world.state, store.Machine("beta", hashlib.sha256(TOKEN.encode()).hexdigest(), store.now_text(), None))
+    command = store.enqueue(world.state, "beta", "admit", {"op": sent(vars(op((1, "alpha", 1)))), "reference": REF})
+    store.withdraw(world.state, command.id, 10)
+    body = {"id": command.id, "outcome": "ok", "detail": {"status": 200, "body": {"result": "granted"}}}
+    headers = {"authorization": f"Machine {TOKEN}"}
+    assert api.route("hub", "POST", "/api/hub/result", {}, headers, json.dumps(body).encode())[0] == 200
+    assert [found.kind for found in store.pending(world.state, "beta")] == ["settle"]
+
+
+def test_a_result_that_lands_as_the_wait_ends_is_the_answer(away, monkeypatch):
+    online(away.hub.state)
+
+    def just_late(state, id, seconds):
+        row = store.machines(state)["beta"]
+        channel.record(state, away.hub.hub_loaded, row,
+                       [{"id": id, "outcome": "ok", "detail": {"status": 200, "body": {"result": "granted"}}}])
+
+    monkeypatch.setattr(channel, "await_result", just_late)
+    assert away.relay().admit(op((1, "alpha", 1)), REF) == ledger.Granted("1" * 32)
+    assert store.pending(away.hub.state, "beta") == []
+
+
 def test_an_admit_command_delivered_twice_leaves_one_grant_line(tmp_path):
     loaded = load_runner(tmp_path, "http://127.0.0.1:1")
     found = runner_.Runner(loaded, tmp_path / "state", tmp_path / "machine.toml")

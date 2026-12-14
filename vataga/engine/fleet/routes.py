@@ -119,11 +119,12 @@ def result(server, query, headers, body):
     if given is None or not isinstance(given.get("id"), str) or not isinstance(given.get("outcome"), str):
         return 400, {"error": "expected {id, outcome, detail}"}
     name = headers[":machine"]
-    if given["id"] not in {command.id for command in store.pending(server.state, name)} and store.result_of(server.state, given["id"]) is None:
+    known = {command.id for command in store.pending(server.state, name)} | store.withdrawn(server.state, name)
+    if given["id"] not in known and store.result_of(server.state, given["id"]) is None:
         return 404, {"error": "no such command for this machine"}
     detail = given.get("detail") if isinstance(given.get("detail"), dict) else {}
-    store.record_result(server.state, store.Result(given["id"], given["outcome"], detail, store.now_text()),
-                        server.loaded.value("hub.result_keep"))
+    channel.take(server.state, name, store.Result(given["id"], given["outcome"], detail, store.now_text()),
+                 server.loaded.value("hub.result_keep"))
     return 200, {"ok": True}
 
 

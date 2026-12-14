@@ -27,7 +27,8 @@ class Unanswered(ledger.Held):
 class RelayWriter:
     """`gate.Writer` over the commands `admit`, `settle` and `fence` (C7) to the writer `machine`, each waited for up to
     `hub.relay_wait`. An `admit` not answered in time is withdrawn: one the machine has not taken yet grants nothing later;
-    one it took may be granted, and the next call of its id is held there. `settle` and `fence` stay queued until the
+    one it took may be granted, and that late grant is settled `failed` when
+    its result arrives (`channel.take`). `settle` and `fence` stay queued until the
     machine takes them."""
 
     def __init__(self, state, machine, loaded, *, log=print):
@@ -35,13 +36,16 @@ class RelayWriter:
 
     def admit(self, op, reference):
         silent = f"writer {self.machine} has not answered"
+        from . import relay       # relay imports the inbox, which imports this package
         try:
             status, body = self._call("admit", {"op": asdict(op), "reference": reference})
+            if status == 202:
+                late = store.withdraw(self.state, body["command"], self.loaded.value("hub.result_keep"))
+                if late is None:
+                    return Unanswered(silent, ())
+                status, body = relay.answer_of(self.machine, late)
             if status == 200:
                 return remote_writer.parsed(op.id, body)
-            if status == 202:
-                store.withdraw(self.state, body["command"])
-                return Unanswered(silent, ())
             return Unanswered(f"{silent}: {body.get('error')}", ())
         except (OSError, ValueError, KeyError, TypeError) as error:
             return Unanswered(f"{silent}: {type(error).__name__}: {error}", ())
