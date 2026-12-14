@@ -512,18 +512,24 @@ class Runner:
                 self.run_command(daemon, id, str(command.get("kind")), args)
 
     def take_leases(self, daemon, leases):
-        """Store the hub's lease of a task begun here without one: it was taken on the fallback, and the hub adopted the
-        claim, which sends no `start`."""
-        missing = {reference: row for reference, row in leases.items()
-                   if reference not in self.leases and reference not in self.releasing and isinstance(row, dict)
-                   and isinstance(row.get("id"), str) and type(row.get("seq")) is int
-                   and isinstance(row.get("term"), list) and len(row["term"]) == 2}
+        """Store the hub's lease of a task where this machine holds none, or an older one: the hub adopts the claim of a
+        task begun on the fallback, or taken anew under the lease of an ended round, and sends no `start`."""
+        rows = {reference: {"id": row["id"], "seq": row["seq"], "term": row["term"]} for reference, row in leases.items()
+                if reference not in self.releasing and isinstance(row, dict)
+                and isinstance(row.get("id"), str) and type(row.get("seq")) is int
+                and isinstance(row.get("term"), list) and len(row["term"]) == 2}
+        newer = {reference: row for reference, row in rows.items() if reference in self.leases
+                 and (row["term"][0], row["seq"]) > (self.leases[reference]["term"][0], self.leases[reference]["seq"])}
+        for reference, row in newer.items():
+            self.lease(reference, row)
+            daemon.wake(reference, "leased")        # a write refused under the old lease is tried again
+        missing = {reference: row for reference, row in rows.items() if reference not in self.leases}
         if not missing:
             return
         begun = self.begun_offsets(daemon)
         for reference, row in missing.items():
             if reference in begun and not self.released(daemon, reference):
-                self.lease(reference, {"id": row["id"], "seq": row["seq"], "term": row["term"]})
+                self.lease(reference, row)
                 daemon.add(parse(daemon, reference), "leased")
                 daemon.wake(reference, "leased")
 

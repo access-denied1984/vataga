@@ -49,8 +49,12 @@ class HubWriter:
             op = replace(op, generation=self.runner.generation(reference))
         try:
             found = parsed(op.id, self._post("write", {"op": asdict(op), "reference": reference}))
-            if reference is not None and op.generation == context.NO_GENERATION and found == ledger.Refused("superseded"):
-                return ledger.Held("the hub has not leased the task to this machine yet", ())
+            if reference is not None and found == ledger.Refused("superseded"):
+                if op.generation == context.NO_GENERATION:
+                    return ledger.Held("the hub has not leased the task to this machine yet", ())
+                held = self.runner.generation(reference)
+                if (held[0], held[2]) > (op.generation[0], op.generation[2]):    # term and sequence
+                    return ledger.Held("the hub has leased the task anew since this step began", ())
             return found
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as error:
             # An `HTTPError` is the hub's answer, except from 502 on: a proxy or tunnel in front of a gone hub.

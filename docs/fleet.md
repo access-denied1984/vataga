@@ -50,7 +50,7 @@ The repositories' `machines` are read from the fleet keys last received, so the 
 
 Writes pass the gate as always: a repository whose writer is this machine writes (see "One writer per repository"), another one waits with `writer unreachable`.
 
-On reconnect the poll reports what the runner has begun (`begun_offsets`). The hub adopts those claims and names its leases in each poll answer (`leases`); a task taken on the fallback goes on once its lease is there, and until then it waits (`no lease`, and its writes are held). One the hub cannot adopt, because another machine holds it, stays waiting. A `release` from the hub is applied before any further step of that task, and a released task is not taken on the fallback again.
+On reconnect the poll reports what the runner has begun (`begun_offsets`). The hub adopts those claims and names its leases in each poll answer (`leases`); a task taken on the fallback goes on once its lease is there, and until then it waits (`no lease`, and its writes are held). A lease named there that is newer than the one the runner holds (a task whose round ended and was taken anew while cut off) replaces it, and the task is woken; a step begun under the replaced one has its writes held and is tried again. One the hub cannot adopt, because another machine holds it, stays waiting. A `release` from the hub is applied before any further step of that task, and a released task is not taken on the fallback again.
 
 ## Answers to a question on another machine
 

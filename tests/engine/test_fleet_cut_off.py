@@ -1,5 +1,6 @@
 """A runner without its hub (B1): the `hub.fallback` modes go on locally; writes follow their writer."""
 import urllib.error
+from dataclasses import replace
 
 import pytest
 
@@ -98,8 +99,9 @@ def test_a_reachable_hub_leaves_discovery_off(make):
     assert daemon.fleet.place(daemon, REFERENCE, False, 1) == Hold("no lease")
 
 
-def test_a_restart_while_cut_off_keeps_the_mode(make):
-    world = make(SHARED, "all")
+@pytest.mark.parametrize("fallback, fleet_text", [(None, EXCLUSIVE), ("all", SHARED)])
+def test_a_restart_while_cut_off_keeps_the_mode(make, fallback, fleet_text):
+    world = make(fleet_text, fallback)
     world.machine.tracker.add(1)
     daemon = disconnected(world)
     daemon.tick()
@@ -217,6 +219,32 @@ def test_the_hubs_lease_of_a_task_taken_on_the_fallback_continues_it(make):
     assert daemon.fleet.lease_of(REFERENCE) == LEASE
     assert daemon.fleet.place(daemon, REFERENCE, True, 1) == Here()
     assert daemon.fleet.snapshot["leases"] == [REFERENCE] and REFERENCE in daemon.woken
+
+
+STALE = {"id": "lease-0", "seq": 1, "term": [3, "alpha"]}
+
+
+@pytest.mark.parametrize("held, sent, expected", [
+    (STALE, LEASE, LEASE),
+    (LEASE, STALE, LEASE),                                                  # an answer older than what is held
+    ({**STALE, "seq": 9}, {**LEASE, "term": [4, "gamma"]}, {**LEASE, "term": [4, "gamma"]}),    # a later term counts anew
+])
+def test_the_hubs_newer_lease_replaces_the_held_one(make, held, sent, expected):
+    world, daemon = taken_on_fallback(make)
+    daemon.fleet.lease(REFERENCE, held)
+    daemon.woken.clear()
+    answer(daemon, leases={REFERENCE: sent})
+    assert daemon.fleet.lease_of(REFERENCE) == expected
+    assert (REFERENCE in daemon.woken) is (expected != held)     # a write refused under the old lease is tried again
+
+
+@pytest.mark.parametrize("saved, expected", [(STALE, ledger.Refused), (LEASE, ledger.Held)])
+def test_a_step_begun_under_a_replaced_lease_is_held_not_refused(tmp_path, monkeypatch, saved, expected):
+    state, writer = link(tmp_path, monkeypatch, "alpha")
+    store.write(store.folder(state), runner_.STATE_FILE, {"leases": {REF: saved}})
+    monkeypatch.setattr(writer, "_post", lambda route, body: {"result": "refused", "reason": "superseded"})
+    old = replace(op((1, "alpha", 1)), generation=(3, "alpha", 1))
+    assert isinstance(writer.admit(old, REF), expected)
 
 
 def test_a_lease_of_a_task_not_begun_here_or_released_is_not_taken(make):
