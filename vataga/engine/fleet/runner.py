@@ -17,7 +17,7 @@ from pathlib import Path
 from .. import providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
-from . import begun as begun_, clock, keys, replica, store
+from . import begun as begun_, clock, keys, ledger, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
@@ -119,6 +119,7 @@ class Runner:
         self.term = tuple(saved["term"]) if saved.get("term") else None
         self.keys_sha = saved.get("keys_sha")
         self.poll_seq = saved.get("poll_seq", 0)
+        self.readings_ack = saved.get("readings_ack")       # the newest `at` of this machine's readings the hub holds
         self.state_lock = threading.RLock()
         stored = saved.get("done_results") or {}    # acknowledged commands, oldest first: id -> result
         self.done = {id: {"id": id, **stored[id]} for id in saved.get("done_ids") or [] if id in stored}
@@ -192,6 +193,8 @@ class Runner:
             if done := self.done:
                 state["done_ids"] = list(done)
                 state["done_results"] = {id: {"outcome": row["outcome"], "detail": row["detail"]} for id, row in done.items()}
+            if self.readings_ack is not None:
+                state["readings_ack"] = self.readings_ack
             store.write(root, STATE_FILE, state)
 
     def keep_results(self, rows):
@@ -400,13 +403,26 @@ class Runner:
             return text
         return text.replace(token, "<token>") if token else text
 
+    def unsent_readings(self):
+        """The lines of providers.jsonl from `readings_ack` on, each with its account. The ack is dropped when the line
+        written last is older than it: the clock moved back."""
+        lines = [line for line in provider_checks._recorded(self.state)
+                 if isinstance(line, dict) and ledger.moment(line.get("at")) is not None and isinstance(line.get("provider"), str)]
+        acked = ledger.moment(self.readings_ack)
+        if acked is not None and lines and ledger.moment(lines[-1]["at"]) < acked:
+            self.readings_ack, acked = None, None
+            self.save()
+        return [{**line, "account": line.get("account") or provider_checks.account_of(self.loaded, line["provider"])}
+                for line in lines if acked is None or ledger.moment(line["at"]) >= acked]
+
     def exchange(self):
         loaded = self.loaded
         token = self.token()
+        readings = self.unsent_readings()
         with self.lock:
             sent = list(self.results)
             body = {**self.snapshot, "machine": self.name, "sent_at": datetime.now(timezone.utc).isoformat(),
-                    "commits_ahead": {}, "readings": [], "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
+                    "commits_ahead": {}, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
                     "wait": False}
         with self.state_lock:
             self.poll_seq += 1
@@ -440,6 +456,15 @@ class Runner:
                 offsets.update({key: value for key, value in journal_acks.items()
                                 if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool) and value >= 0})
                 store.write(folder, "offsets.json", offsets)
+        if isinstance(acks, dict) and "readings" in acks:
+            acked = acks["readings"]
+            if (acked is None or ledger.moment(acked) is not None) and acked != self.readings_ack:
+                self.readings_ack = acked
+                self.save()
+        merged = answer.get("ledger")
+        if isinstance(merged, dict) and isinstance(merged.get("latest"), dict):
+            with store.locked(self.state) as folder:
+                store.write(folder, ledger.LEDGER, merged)
         if sent:
             with self.lock:
                 keep = loaded.value("hub.result_keep")

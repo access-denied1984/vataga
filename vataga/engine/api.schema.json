@@ -178,9 +178,9 @@
   },
   "$defs": {
     "machine": {
-      "description": "A machine of the fleet (C10): the hub's own row or a joined one. `providers` and `local` are maps by design: their keys are provider names.",
+      "description": "A machine of the fleet (C10): the hub's own row or a joined one. `providers`, `local` and `readings` are maps by design: their keys are provider names.",
       "type": "object", "additionalProperties": false,
-      "required": ["name", "hub", "online", "last_seen", "version", "commit", "api_url", "slots", "leases", "repositories", "providers", "local"],
+      "required": ["name", "hub", "online", "last_seen", "version", "commit", "api_url", "slots", "leases", "repositories", "providers", "local", "readings"],
       "properties": {
         "name": {"type": "string"}, "hub": {"type": "boolean"}, "online": {"type": "boolean"}, "last_seen": {"type": ["string", "null"]},
         "version": {"type": "string"}, "commit": {"type": "string"}, "api_url": {"type": "string"},
@@ -188,7 +188,8 @@
         "leases": {"type": "array", "items": {"type": "string"}},
         "repositories": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {"type": "object", "additionalProperties": false, "required": ["may", "on"], "properties": {"may": {"type": "boolean"}, "on": {"type": "boolean"}}}}},
         "providers": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {}}},
-        "local": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {}}}
+        "local": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {}}},
+        "readings": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {}}}
       }
     },
     "error": {"type": "object", "additionalProperties": false, "required": ["error"], "properties": {"error": {"type": "string"}}},

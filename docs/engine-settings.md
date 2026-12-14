@@ -133,6 +133,11 @@ instead of running its reader; a line older, absent or unparsable runs the reade
 whose `five_hour_resets` or `week_resets` has passed is not used. A failed read is not recorded, so the next choice reads again.
 `0` reads at every choice. Callers without a state (`engine providers` on the command line) always read.
 
+In a fleet the readings of one account are one window across machines: each runner sends its new lines to the hub with its
+poll, the hub keeps them in `<state>/fleet/readings.jsonl` for `report.readings_keep` days and answers with the newest line
+of each account, which the runner keeps in `<state>/fleet/ledger.json`. The newest `at` counts, whichever machine took the
+reading; a runner cut off from the hub goes on with its own readings and the last ledger.
+
 ## Hand edits and `409`
 
 `version` is the sha256 of `engine.toml` as the page read it. The file is still the owner's: editing it by hand is

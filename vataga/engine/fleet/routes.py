@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from .. import api, settings
-from . import channel, claims, clock, store
+from . import channel, claims, clock, ledger, store
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -138,7 +138,8 @@ def listed(server, machine, held, hub_name):
             "slots": {"free": machine.slots_free, "total": machine.slots_total},
             "leases": sorted(reference for reference, lease in held.items() if lease.machine == machine.name),
             "repositories": repositories, "providers": machine.capabilities.get("providers", {}),
-            "local": machine.capabilities.get("local", {})}
+            "local": machine.capabilities.get("local", {}),
+            "readings": ledger.of_machine(server.state, machine.name, machine.name == hub_name)}
 
 
 def get_machines(server, query, headers, body):
