@@ -2290,7 +2290,8 @@ def step(engine, ref):
         try:
             return advance(ctx)
         except gate.WriteHeld as error:
-            return Outcome(Wait(f"write held: {error.reason}"))
+            said = f"write held: {error.reason}"
+            return Outcome(Wait(said), None, said)      # the note: the daemon retries the step at the next poll, until the open write settles
         except gate.WriteRefused as error:
             said = f"write refused: {error.reason}"
             if not any(e.get("note") == said for e in journal.read()):
@@ -2323,7 +2324,7 @@ def advance(ctx):
     if "" in busy_tokens:       # no fork: nothing is decided, written or ended under the live agent
         return Outcome(Wait(found.running[0][0]), None, found.pending.note)
     if ctx.works.before:
-        with writing(ctx, f"before::{uuid.uuid4().hex}"):        # no node, so no visit to count: what it writes is safe to write again
+        with writing(ctx, f"before::{uuid.uuid4().hex}"):        # no node, so no visit to count: every attempt names its write on its own, but one whose outcome is unknown holds the next
             refused = ctx.works.before(ctx)
         if refused is not None:
             return refused

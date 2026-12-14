@@ -125,6 +125,14 @@ def test_a_merge_of_a_pr_whose_body_the_host_does_not_give_overlaps_everything()
     assert writer.ops[0][0].scopes == (scopes.REPOSITORY,)
 
 
+def test_the_process_adapter_contract_declares_every_field_of_pr():
+    """The gate reads the PR's body for the issues a merge closes; a field the contract does not declare, a plugin host has
+    no reason to send, and every merge of its PRs then overlaps every write of the repository."""
+    from vataga.engine import bridge
+    declared = bridge.contracts()[0]["Pr"]["properties"]
+    assert set(ports.Pr.__dataclass_fields__) <= set(declared)
+
+
 @pytest.mark.parametrize("error", [ports.StaleHead("moved"), guard.Forbidden("word"), ValueError("draft"),
                                    ports.RemoteMoved("moved"), ports.PushRefused("no")])
 def test_a_confirmed_failure_is_settled_failed_and_raised(error):
@@ -268,6 +276,22 @@ def test_a_replayed_write_of_unknown_outcome_waits_and_is_not_sent_again(tmp_pat
         outcome = base.engine_step(engine)
         assert outcome.decision == Wait(f"write held: outcome of {op.id} unknown")
     assert len(calls) == 1 and [found.op.id for found in open_ops(engine)] == [op.id]
+
+
+def test_a_held_write_makes_the_step_wait_with_a_note_the_daemon_retries_on(tmp_path, monkeypatch):
+    """The daemon retries a task only while its wait carries a note; a held write leaves one, so the step is tried again at
+    the next poll, until the open write of the other task settles: the held task's own facts do not change while it waits."""
+    world, agent, engine = gated(tmp_path)
+    base.drive(engine, 0)
+    calls = []
+    breaks_once(monkeypatch, base.Tracker, "set_status", calls)
+    with pytest.raises(Unsure):
+        base.engine_step(engine)
+    [op] = [found.op for found in open_ops(engine)]
+    outcome = base.engine_step(engine)
+    assert outcome.decision == Wait(f"write held: outcome of {op.id} unknown")
+    assert outcome.note == f"write held: outcome of {op.id} unknown"
+    assert len(calls) == 1
 
 
 def test_a_refused_write_makes_the_step_wait_with_one_note_per_reason(tmp_path):
