@@ -177,6 +177,9 @@ weekly_buffer = 10
 [models]
 banned = []                      # provider:model never used
 
+[writes]
+recheck_after = 600                               # seconds an open write operation waits before it is rechecked
+
 [skills]
 adapter = "superpowers"          # the skill set the roles use: superpowers | none (vataga/engine/skills.py)
 

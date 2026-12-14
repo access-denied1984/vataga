@@ -57,7 +57,7 @@ class _Resolve:
     """`scopes.Resolve` over the reads of the inner ports."""
 
     def __init__(self, engine):
-        self.tracker, self.host = engine.tracker, engine.host
+        self.tracker, self.host, self.git = engine.tracker, engine.host, engine.git
 
     def branch_of(self, folder):
         found = run_git(folder, "branch", "--show-current").strip()
@@ -67,6 +67,9 @@ class _Resolve:
 
     def head_of(self, folder):
         return run_git(folder, "rev-parse", "HEAD").strip()
+
+    def commit_of(self, ref):
+        return run_git(self.git.repo, "rev-parse", f"{ref}^{{commit}}").strip()
 
     def pr_branches(self, pr):
         found = self.host.pr(pr)
