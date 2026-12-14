@@ -11,7 +11,7 @@ from vataga.accounts.usage import Window, Windows
 from vataga.engine import api, providers, settings
 from vataga.engine.fleet import channel, ledger, runner as runner_, store
 
-from .test_fleet_channel import free_port, hub, joined, owner
+from tests.engine.test_fleet_channel import free_port, hub, joined, owner
 
 SHARED = ('[providers.claude]\naccount = "shared"\n'
           '[providers.codex]\naccount = "other"\n')
