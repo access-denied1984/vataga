@@ -586,15 +586,15 @@
         "merged": {
           "type": "array",
           "items": {
-            "type": "object", "additionalProperties": false, "required": ["ref", "pr", "at"],
-            "properties": {"ref": {"type": "string"}, "pr": {"type": ["string", "null"]}, "at": {"type": "string"}}
+            "type": "object", "additionalProperties": false, "required": ["ref", "machine", "pr", "at"],
+            "properties": {"ref": {"type": "string"}, "machine": {"type": "string"}, "pr": {"type": ["string", "null"]}, "at": {"type": "string"}}
           }
         },
         "ended": {
           "type": "array",
           "items": {
-            "type": "object", "additionalProperties": false, "required": ["ref", "reason", "at"],
-            "properties": {"ref": {"type": "string"}, "reason": {"type": "string"}, "at": {"type": "string"}}
+            "type": "object", "additionalProperties": false, "required": ["ref", "machine", "reason", "at"],
+            "properties": {"ref": {"type": "string"}, "machine": {"type": "string"}, "reason": {"type": "string"}, "at": {"type": "string"}}
           }
         },
         "rounds": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {"type": "integer"}}},
@@ -605,9 +605,9 @@
             "merged": {
               "type": "array",
               "items": {
-                "type": "object", "additionalProperties": false, "required": ["ref", "title", "pr", "at", "took_minutes"],
+                "type": "object", "additionalProperties": false, "required": ["ref", "machine", "title", "pr", "at", "took_minutes"],
                 "properties": {
-                  "ref": {"type": "string"}, "title": {"type": "string"}, "pr": {"type": ["string", "null"]}, "at": {"type": "string"},
+                  "ref": {"type": "string"}, "machine": {"type": "string"}, "title": {"type": "string"}, "pr": {"type": ["string", "null"]}, "at": {"type": "string"},
                   "took_minutes": {"type": ["integer", "null"]}
                 }
               }
@@ -617,8 +617,8 @@
               "anyOf": [
                 {"type": "null"},
                 {
-                  "type": "object", "additionalProperties": false, "required": ["ref", "minutes"],
-                  "properties": {"ref": {"type": "string"}, "minutes": {"type": "integer"}}
+                  "type": "object", "additionalProperties": false, "required": ["ref", "machine", "minutes"],
+                  "properties": {"ref": {"type": "string"}, "machine": {"type": "string"}, "minutes": {"type": "integer"}}
                 }
               ]
             },
@@ -655,9 +655,9 @@
               "type": "array",
               "items": {
                 "type": "object", "additionalProperties": false,
-                "required": ["ref", "title", "tokens", "percent_week", "measured_runs", "unmeasured_runs", "rate"],
+                "required": ["ref", "machine", "title", "tokens", "percent_week", "measured_runs", "unmeasured_runs", "rate"],
                 "properties": {
-                  "ref": {"type": "string"}, "title": {"type": "string"},
+                  "ref": {"type": "string"}, "machine": {"type": "string"}, "title": {"type": "string"},
                   "tokens": {
                     "type": "object", "additionalProperties": false, "required": ["input", "output", "cache_read", "cache_write"],
                     "properties": {
