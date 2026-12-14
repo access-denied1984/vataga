@@ -1,0 +1,130 @@
+{
+  "route": "GET /api/queue",
+  "status": 200,
+  "schema": "509d5c65a2fa9629809937adb63807c076ef01fa98ee4bbeb74c2765064c7e78",
+  "body": {
+    "mode": "always",
+    "parallel": 4,
+    "repositories": [
+      {
+        "name": "demo/app",
+        "mode": "always",
+        "schedule": [],
+        "parallel": 3,
+        "in_use": 1
+      },
+      {
+        "name": "demo/site",
+        "mode": "schedule",
+        "schedule": [
+          "22:00-07:00"
+        ],
+        "parallel": 2,
+        "in_use": 0
+      }
+    ],
+    "order": [
+      "demo/app#17",
+      "demo/app#18",
+      "demo/app#19",
+      "demo/app#20"
+    ],
+    "tasks": [
+      {
+        "ref": "demo/app#17",
+        "title": "Write the intro",
+        "step": "worker",
+        "state": "running",
+        "since": "2026-12-07T09:00:00Z",
+        "last_output": null,
+        "pr": null,
+        "workflow": "task",
+        "id": "17",
+        "number": 17,
+        "epic": {
+          "ref": "demo/app#e-1",
+          "title": "Onboarding",
+          "done": 1,
+          "all": 3,
+          "read": true
+        },
+        "position": 1,
+        "kind": "now",
+        "machine": "alpha"
+      },
+      {
+        "ref": "demo/app#18",
+        "title": "Draw the first page",
+        "step": "worker",
+        "state": "queued",
+        "since": "2026-12-07T09:00:00Z",
+        "last_output": null,
+        "pr": null,
+        "workflow": "task",
+        "id": "18",
+        "number": 18,
+        "epic": {
+          "ref": "demo/app#e-1",
+          "title": "Onboarding",
+          "done": 1,
+          "all": 3,
+          "read": true
+        },
+        "position": 2,
+        "kind": "queued",
+        "machine": ""
+      },
+      {
+        "ref": "demo/app#19",
+        "title": "Review the plan",
+        "step": "worker",
+        "state": "running",
+        "since": "2026-12-07T09:00:00Z",
+        "last_output": null,
+        "pr": null,
+        "workflow": "task",
+        "id": "19",
+        "number": 19,
+        "epic": {
+          "ref": "demo/app#e-2",
+          "read": false
+        },
+        "position": null,
+        "kind": "now",
+        "machine": "alpha"
+      },
+      {
+        "ref": "demo/app#20",
+        "title": "Stand-alone fix",
+        "step": "worker",
+        "state": "running",
+        "since": "2026-12-07T09:00:00Z",
+        "last_output": null,
+        "pr": null,
+        "workflow": "task",
+        "id": "20",
+        "number": 20,
+        "epic": null,
+        "position": null,
+        "kind": "now",
+        "machine": "alpha"
+      }
+    ],
+    "take": {
+      "demo/app": "status",
+      "demo/site": "status"
+    },
+    "not_in_order": [
+      {
+        "ref": "demo/app#30",
+        "title": "Tidy the readme"
+      }
+    ],
+    "unresolved": [
+      {
+        "ref": "demo/app#31",
+        "reason": "closed"
+      }
+    ]
+  }
+}

@@ -132,6 +132,24 @@ its place, and a card that no name stands for is not added. When any repository 
 A task that already works against its epic's branch (`epic_branch`) keeps that epic, also when the epic leaves `queue.order` or the
 queue status. A name that is no card (a pull request, a comment) orders its own source and is not listed as unresolved.
 
+## `repositories.<r>.mode`, `.schedule`, `.parallel`: a repository's own mode, schedule and slot cap
+
+Each is optional and wins for its repository; unset, the repository follows the queue.
+
+| Key | Values | Unset |
+| --- | --- | --- |
+| `repositories.<r>.mode` | `always`, `schedule`, `pause` | `queue.mode` |
+| `repositories.<r>.schedule` | windows `"HH:MM-HH:MM"` (local time), used by mode `schedule`; machine layer only | `queue.schedule` |
+| `repositories.<r>.parallel` | a whole number of at least 1 | no cap below `queue.parallel` |
+
+The repository's `mode = "always"` also wins over `queue.mode = "pause"`. A paused repository finishes the step it is in and starts no
+next one. `queue.parallel` stays the total of the machine: a repository's cap bounds its share, and what it does not use the others
+take. A slot is held by each running agent and by each started step until it is collected, for the agent it may launch.
+
+`PUT /api/queue/repositories/<r> {mode?, schedule?, parallel?}` writes the keys to the machine's `engine.toml` and answers 200 with
+the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, 404 an unknown repository). `GET /api/queue`
+has the same rows in `repositories`; `vataga engine queue` prints them (without `in use` when no daemon answers).
+
 ## `stack_in_epic`
 
 `repository_defaults.stack_in_epic` / `repositories.<r>.stack_in_epic` (bool, shipped `false`, next to `stack_on_blockers`). With `epic_branch`
@@ -151,7 +169,7 @@ shows at once.
 
 Seconds (shipped 900; machine and settings layers; 0 = off). When a repository has a free slot (fewer running agents and
 steps than `queue.parallel`), the last poll found a task the daemon could start (not held by a blocker, not waiting for an answer, not
-ended or given up), starting is allowed (`queue.mode`, GitHub's rate reserve) and no step of the repository has started for
+ended or given up), starting is allowed (`queue.mode` or the repository's own, GitHub's rate reserve) and no step of the repository has started for
 this long, the inbox shows one notice, "the queue stands still", in the repository's journal 0 (like the GitHub rate-limit
 notice). The next start of a task of the repository closes it; a stall after that posts a new one.
 

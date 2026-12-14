@@ -226,7 +226,8 @@ def get_queue(server, query, headers, body):
     from . import daemon
     rows = daemon.task_rows(server.loaded, server.daemon.engines(), server.daemon.state, server.daemon.facts())
     engines = server.daemon.engines()
-    found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})))
+    found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})),
+                           getattr(server.daemon, "repository_rows", list)())
     if query.get("view") == "page":
         del found["tasks"]
     return 200, found
@@ -579,6 +580,49 @@ def put_queue(server, query, headers, body):
     return status, found
 
 
+def put_repository_queue(server, query, headers, body):
+    """`PUT /api/queue/repositories/<r> {mode?, schedule?, parallel?}`: the repository's own values, written to the machine's
+    engine.toml when the file then passes every check `settings.load` runs; 200 with the repository's row of `GET /api/queue`."""
+    repository = headers[":name"]
+    spec = settings.SPEC.keys["repositories"].value.keys
+
+    def work():
+        given = asked(body, "{mode?: str, schedule?: [window], parallel?: int}")
+        if not given or set(given) - {"mode", "schedule", "parallel"}:
+            unknown = ", ".join(sorted(set(given) - {"mode", "schedule", "parallel"}))
+            return 400, {"error": f"{unknown or 'nothing'} given: expected at least one of mode, schedule, parallel"}
+        if "mode" in given and given["mode"] not in spec["mode"].enum:
+            return 400, {"error": f"mode is one of {', '.join(spec['mode'].enum)}"}
+        if "parallel" in given and (type(given["parallel"]) is not int or given["parallel"] < spec["parallel"].minimum):
+            return 400, {"error": f"parallel is a whole number of at least {spec['parallel'].minimum}"}
+        windows = given.get("schedule", [])
+        if not (isinstance(windows, list) and all(isinstance(window, str) for window in windows)):
+            return 400, {"error": 'schedule is a list of windows like "22:00-07:00"'}
+        check_repository(server, repository)
+        machine = server.daemon.machine_file
+        path = settings.engine_file(machine)
+
+        def build(text):
+            new = machine_file.edit(text, given, ("repositories", repository))
+            settings.validate(machine, new)
+            return new
+
+        for _ in range(server.loaded.value("api.edit_retries")):
+            try:
+                machine_file.transaction(path, machine_file.read(path)[1], build)
+                break
+            except machine_file.Stale:
+                continue
+        else:
+            return 409, {"error": "settings file busy"}
+        server.daemon.reload(force=True)
+        server.events.append("queue", {"queue": get_queue(server, {}, headers, b"")[1]})
+        return 200, next(row for row in server.daemon.repository_rows() if row["name"] == repository)
+
+    status, found = guarded(server, {}, work)
+    return status, found if status == 200 else {"error": found["error"]}
+
+
 def get_settings(server, query, headers, body):
     """`GET /api/settings` (C4): the list of sections. `?section=` one of them with its layers and tables; `?repository=` alone,
     all of the repository's. The provider and role state comes from the stored readings; no secret in it. The listener the
@@ -919,7 +963,8 @@ ROUTES.update({("GET", "/api/roles/{name}/instruction"): get_instruction, ("PUT"
 
 
 ROUTES.update({("POST", "/api/task/stop"): post_stop, ("POST", "/api/task/restart"): post_restart, ("POST", "/api/repin"): post_repin, ("GET", "/api/providers"): get_providers, ("GET", "/api/settings"): get_settings, ("PUT", "/api/settings"): put_settings, ("POST", "/api/answer-tap"): post_answer_tap, ("GET", "/api/report"): get_report, ("POST", "/api/chat"): post_chat, ("GET", "/api/chat"): get_chat, ("PUT", "/api/queue"): put_queue, ("POST", "/api/answer"): post_answer, ("GET", "/api/tasks"): get_tasks, ("GET", "/api/task"): get_task, ("GET", "/api/inbox"): get_inbox,
-               ("GET", "/api/queue"): get_queue, ("GET", "/api/look"): get_look})
+               ("GET", "/api/queue"): get_queue, ("GET", "/api/look"): get_look,
+               ("PUT", "/api/queue/repositories/{name}"): put_repository_queue})
 
 
 def queue_task(server, query, headers, body):
@@ -1037,7 +1082,8 @@ def hub_route(server, method, path, headers, body):
 
 
 NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction"),     # the routes with a name in the path:
-                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}")]                            # (path, the key ROUTES holds it under);
+                (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}"),
+                (re.compile(r"/api/queue/repositories/([^/]+)"), "/api/queue/repositories/{name}")]                            # (path, the key ROUTES holds it under);
                                                                                                         # a second name is `headers[":repository"]`
 
 

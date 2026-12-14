@@ -24,7 +24,8 @@ Changes that wake a task, each naming one task:
 
 A woken task is stepped one step at a time: a step that did something wakes the task again, a wait or a question parks it,
 a started agent holds its slot until the process exits. A slot is one of `queue.parallel`: a reference holds one per running
-agent (a fork's branches count each), at least one while a step runs, unless its workflow has `takes_slot = false`. Begun references go first, then by `queue.workflow_order`. Tasks already begun go before queued ones; each group goes in `queue.order`, then as listed by the
+agent (a fork's branches count each) and one more while a step runs, unless its workflow has `takes_slot = false`;
+`repositories.<r>.parallel` caps a repository's share, `repositories.<r>.mode` and `.schedule` win over the queue's. Begun references go first, then by `queue.workflow_order`. Tasks already begun go before queued ones; each group goes in `queue.order`, then as listed by the
 tracker. `queue.mode`: `always`; `pause` (nothing new starts: a running task finishes the step it is in, i.e. its agent's
 result is recorded, and the next step or branch of a fork waits); `schedule` (`always` inside the windows of `queue.schedule`, else `pause`).
 
@@ -1276,19 +1277,41 @@ class Daemon:
 
     # the steps
 
-    def may_start(self):
-        mode = self.value("queue.mode")
-        return mode == "always" or (mode == "schedule" and in_window(self.now(), self.value("queue.schedule")))
+    def repository_queue(self, repository, key):
+        """`repositories.<repository>.<key>` (`mode`, `schedule`, `parallel`), else `queue.<key>`."""
+        return self.loaded_of(repository).value(f"repositories.{repository}.{key}", self.value(f"queue.{key}"))
+
+    def may_start(self, repository):
+        mode = self.repository_queue(repository, "mode")
+        return mode == "always" or (mode == "schedule" and in_window(self.now(), self.repository_queue(repository, "schedule")))
 
     def takes_slot(self, reference):
         """Whether a step of the reference holds one of `queue.parallel`'s slots (its workflow's `takes_slot`)."""
         ref = self.known[reference].ref
         return self.loaded_of(ref.repository).workflow_value(ref.repository, ref.workflow, "takes_slot", True)
 
+    def held_slots(self, repository=None):
+        """The slots taken (`repository`: only by its references): one per running agent, and one a step holds from its dispatch
+        until it is harvested, for the agent it may launch."""
+        busy, flying = dict(self.busy), dict(self.flying)      # copies: the API and the fleet read from their own threads
+        return sum(flying.get(r, 0) + (r in busy) for r in busy.keys() | flying.keys()
+                   if (repository is None or self.known[r].repository == repository) and self.takes_slot(r))
+
     def free_slots(self):
-        """`queue.parallel` less the running agents; a reference with a step running holds at least one."""
-        return self.value("queue.parallel") - sum(max(self.flying.get(r, 0), int(r in self.busy))
-                                                  for r in set(self.busy) | set(self.flying) if self.takes_slot(r))
+        """`queue.parallel` less the slots taken."""
+        return self.value("queue.parallel") - self.held_slots()
+
+    def slots_in_use(self, repository):
+        return self.held_slots(repository)
+
+    def free_for(self, repository):
+        """The slots a step of the repository may take now: what is free, within the repository's cap."""
+        return min(self.free_slots(), self.repository_queue(repository, "parallel") - self.slots_in_use(repository))
+
+    def repository_rows(self):
+        """Each served repository's mode, schedule, cap and slots in use, as the queue shows them."""
+        return [{"name": name, **{key: self.repository_queue(name, key) for key in ("mode", "schedule", "parallel")},
+                 "in_use": self.slots_in_use(name)} for name in self.served()]
 
     def sort_key(self, reference, begun, place):
         """Begun references first; then those the owner named in `queue.order`; then by `queue.workflow_order`, each as discovered."""
@@ -1320,17 +1343,15 @@ class Daemon:
                 self.flush_chats()
         elif self.at_start:
             return 0                        # the code is not on its ref: no step starts on this commit
-        slots = self.free_slots()
-        allowed = self.may_start() and self.moved_to is None
         for reference in [r for r in self.woken if r in self.flying and self.known[r].tokens <= 1]:
             del self.woken[reference]       # its agent runs: the step would only wait
         for reference in [r for r in self.fleet_waits if r not in self.woken]:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
         entries = {}
         for reference in self.woken:
-            if slots <= 0 and isinstance(self.fleet, Solo) and self.takes_slot(reference):
-                continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             known = self.known[reference]
+            if isinstance(self.fleet, Solo) and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+                continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             engine = self.engine(known.repository)
             if engine is not None:
                 entries[reference] = self.journal(engine, known.ref).read()
@@ -1344,6 +1365,7 @@ class Daemon:
                 continue
             if reference in self.busy:
                 continue
+            allowed = self.may_start(known.repository) and self.moved_to is None
             if not (allowed or to_finish(self.engine(known.repository), entries[reference])):
                 continue                    # stays woken: starting is held
             if not entries[reference] and self.passed_over(known):
@@ -1351,6 +1373,7 @@ class Daemon:
             if not entries[reference] and self.blocked(known):
                 del self.woken[reference]   # held back by its blockers: no slot; the poll wakes it when they change
                 continue
+            slots = self.free_for(known.repository)
             placement = self.fleet.place(self, reference, bool(entries[reference]), slots)
             if isinstance(placement, Hold):
                 if self.fleet_waits.get(reference) != placement.reason:
@@ -1370,7 +1393,6 @@ class Daemon:
             future = self.pool.submit(self.step, engine if allowed else replace(engine, hold=True), known.ref)
             future.add_done_callback(lambda _: self.kick.set())
             self.busy[reference] = future
-            slots -= needs_slot
             started += 1
             self.moving(known.repository)
         return started
@@ -1407,11 +1429,11 @@ class Daemon:
         """Per repository: a free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox
         notice in the repository's journal 0 (closed when a task of the repository starts)."""
         limit = self.value("daemon.idle_notice")
-        if limit <= 0 or not self.may_start() or self.moved_to is not None or self.paused_until is not None:
-            return
-        if self.free_slots() <= 0:
+        if limit <= 0 or self.moved_to is not None or self.paused_until is not None:
             return
         for repository, engine in self.engines().items():
+            if not self.may_start(repository) or self.free_for(repository) <= 0:
+                continue
             if now - self.started.setdefault(repository, now) < limit or repository in self.idle_open:
                 continue
             notices = Journal(repository, 0, engine.state)
@@ -2018,10 +2040,13 @@ def render_queue(loaded, rows, picked=None):
     picked = picked or {}
     head = (f"mode: {loaded.value('queue.mode')}  parallel: {loaded.value('queue.parallel')}  "
             f"running: {sum(row.state == 'running' for row in rows)}")
+    repositories = [f"{one['name']}  mode: {one['mode']}" + (f" ({', '.join(one['schedule'])})" if one["mode"] == "schedule" else "")
+                    + f"  parallel: {one['parallel']}" + (f"  in use: {one['in_use']}" if "in_use" in one else "")
+                    for one in picked.get("repositories", ())]
     values = picked.get("take") or {}
     if values:
         one = set(values.values())
         head += "  take: " + (one.pop() if len(one) == 1 else ", ".join(f"{name}={value}" for name, value in values.items()))
-    return ([head] + [f"{index}. {row.reference}  {row.title}  {row.state}" for index, row in enumerate(rows, 1)]
+    return ([head] + repositories + [f"{index}. {row.reference}  {row.title}  {row.state}" for index, row in enumerate(rows, 1)]
             + [f"not in the order: {one['ref']}  {one['title']}" for one in picked.get("not_in_order", ())]
             + [f"resolves to nothing: {one['ref']}  {one['reason']}" for one in picked.get("unresolved", ())])

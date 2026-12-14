@@ -17,6 +17,11 @@
     ],
     "GroupedByEpic": [
       "tasks/grouped_by_epic.json"
+    ],
+    "TwoRepositories": [
+      "tasks/grouped_by_epic.json",
+      "tasks/queue_two_repositories.json",
+      "settings/section_queue.json"
     ]
   },
   "inbox": {

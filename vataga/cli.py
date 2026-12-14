@@ -745,8 +745,13 @@ def run_engine_lists(args):
             lines = [f"last read: {store.read_time(facts)} (from {store.path_of(state)}; no daemon answers)"]
             if args.action in ("tasks", "queue"):
                 rows = daemon.task_rows(found.loaded, found.engines(), state, facts)
-                lines += (daemon.render_queue(found.loaded, rows, take.report(found.loaded, found.engines(), store.load(state).queues))
-                          if args.action == "queue" else daemon.render_tasks(rows))
+                if args.action == "queue":
+                    # no daemon answers: nothing here knows how many slots are taken
+                    repositories = [{key: value for key, value in one.items() if key != "in_use"} for one in found.repository_rows()]
+                    picked = take.report(found.loaded, found.engines(), store.load(state).queues)
+                    lines += daemon.render_queue(found.loaded, rows, {**picked, "repositories": repositories})
+                else:
+                    lines += daemon.render_tasks(rows)
             elif args.action == "inbox":
                 engines = {}
 

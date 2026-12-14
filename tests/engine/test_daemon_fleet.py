@@ -213,7 +213,7 @@ def test_held_queue_never_places_or_sends(machine, monkeypatch):
     fleet = FakeFleet(Elsewhere('beta'))
     found = machine.daemon(fleet=fleet)
     machine.tracker.add(1)
-    monkeypatch.setattr(found, 'may_start', lambda: False)
+    monkeypatch.setattr(found, 'may_start', lambda repository: False)
     found.tick()
     assert 'demo#1' in found.woken
     assert fleet.sent == [] and not [c for c in fleet.calls if c[0] == 'place']

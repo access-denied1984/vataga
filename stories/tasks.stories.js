@@ -8,9 +8,9 @@ export default { title: "Tasks" };
 const rows = (canvas) => [...canvas.querySelectorAll("ion-item[data-ref]")].map((row) => row.dataset.ref);
 const shown = async (canvasElement) => { await canvasElement.querySelector("main").ready; return canvasElement; };
 
-const story = (fixture, play) => ({
+const story = (fixtures, play) => ({
   render: () => screen("tasks", "tasks"),
-  parameters: { msw: { handlers: handlersFor(fixture) } },
+  parameters: { msw: { handlers: handlersFor(...[fixtures].flat()) } },
   play: async ({ canvasElement }) => play(within(await shown(canvasElement)), canvasElement),
 });
 
@@ -45,6 +45,16 @@ export const GroupedByEpic = story("tasks/grouped_by_epic.json", async (canvas, 
   await expect(canvas.getByText("Onboarding · 1/3")).toBeInTheDocument();
   await expect(canvas.getByText("demo/app#e-2 · not read yet")).toBeInTheDocument();
   await expect(canvas.getByText("No epic")).toBeInTheDocument();
+});
+
+export const TwoRepositories = story(["tasks/grouped_by_epic.json", "tasks/queue_two_repositories.json", "settings/section_queue.json"], async (canvas, root) => {
+  await userEvent.click(root.querySelector('ion-segment-button[value="queue"]'));
+  await waitFor(() => expect(root.querySelectorAll("ion-list[data-repository]")).toHaveLength(2));
+  const [app, site] = root.querySelectorAll("ion-list[data-repository]");
+  await expect(within(app).getByText("demo/app · 1 of 3 slots")).toBeInTheDocument();
+  await expect(within(app).getByText("Always")).toBeInTheDocument();
+  await expect(within(site).getByText("Schedule")).toBeInTheDocument();
+  expect(site.querySelector("[data-repository-schedule]").value).toBe("22:00-07:00");
 });
 
 // A call no handler answers is an error of the story, not a request to a daemon.

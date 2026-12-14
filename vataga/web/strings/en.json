@@ -38,6 +38,8 @@
   "queue.empty": "The queue is empty.",
   "queue.mode": "mode",
   "queue.parallel": "parallel",
+  "queue.repository": "{name} · {used} of {cap} slots",
+  "queue.windows": "schedule windows",
   "queue.add": "repository#number",
   "queue.not_in_order": "Not in the order",
   "queue.unresolved": "Names that resolve to nothing",
