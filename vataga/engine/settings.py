@@ -159,6 +159,11 @@ CARDS = Table({
     "confirm": Leaf("str", enum=CARDS_CONFIRM, description="`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."),
 })
 
+# `repository_defaults.qa` and `repositories.<r>.qa`: the walk of the scenarios by the role `qa` (docs/engine-settings.md, "qa").
+QA = Table({
+    "label": Leaf("str", description="The task label that sends a task to the role `qa` once the review and the checks passed. Schemes read it as `setting('qa.label')`."),
+})
+
 # `repository_defaults.findings` and `repositories.<r>.findings`: how the findings of a repository are found and decided (docs/engine-settings.md, "findings").
 FINDINGS = Table({
     "sources": Leaf("list", description="The sources the findings are found in: keys of the registry `SOURCES` that yield `finding` (shipped `command`)."),
@@ -518,6 +523,7 @@ SPEC = Table({
         "questions": QUESTIONS,
         "findings": FINDINGS,
         "cards": CARDS,
+        "qa": QA,
         "stack_in_epic": Leaf("bool", description="true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),  # a task whose blocker has an open PR branches from it; the PR is retargeted when the blocker merges
         "wait_for_blockers": Leaf("bool"),  # a task whose blocker is open and has no PR does not start before it
@@ -575,6 +581,7 @@ SPEC = Table({
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
+        "qa": QA,
         "pr_body": _text(),
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),
         "review_skip_drafts": Leaf("bool", description="true: a draft PR is not taken for review."),
