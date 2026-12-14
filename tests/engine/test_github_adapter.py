@@ -472,6 +472,22 @@ def test_the_login_token_is_asked_once_within_its_lifetime(home, monkeypatch):
     assert len(asked) == 2
 
 
+@pytest.mark.parametrize("tracker, expected", [
+    ('tracker = "plugin:x"', "login"), ('tracker = "forgejo:o/r"', "login"), ('tracker = "process:x"', "login"),
+    (f'tracker = "github:{REPO}"', "from-file"), ("", "from-file"),
+])
+def test_the_token_file_is_the_github_token_only_for_a_github_tracker(home, monkeypatch, tracker, expected):
+    """With another tracker `token_file` holds that tracker's key: GitHub gets the machine's `gh` login."""
+    asked = []
+    monkeypatch.setattr(github, "token_of", lambda path: asked.append(path) or "login")
+    (home.parent / "token").write_text("from-file\n")
+    (home.parent / "engine.toml").write_text(
+        f'[repositories.other]\n{tracker}\npath = "{home.parent}"\ntoken_file = "{home.parent}/token"\n')
+    loaded = settings.load("other", home, shipped=shipped.DIR)
+    assert github.transport_of(loaded, "other").token() == expected
+    assert asked == ([str(home.parent)] if expected == "login" else [])
+
+
 def test_edit_pr_patches_the_body_and_writes_nothing_when_the_text_is_there():
     row = {"number": 5, "state": "open", "body": "old", "html_url": "u", "head": {"sha": "a" * 40, "ref": BRANCH},
            "base": {"ref": "master"}, "merged": False}
