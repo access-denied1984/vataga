@@ -80,11 +80,25 @@ def claims(daemon, state, machine: str) -> claim_store.ClaimSnapshot | None:
 def record(state, loaded, machine, results):
     """Store the results a runner reports, each once, for commands of this machine only."""
     keep = loaded.value("hub.result_keep")
-    mine = {command.id for command in store.pending(state, machine.name)}
+    mine = {command.id for command in store.pending(state, machine.name)} | store.withdrawn(state, machine.name)
     for one in results if isinstance(results, list) else []:
         if isinstance(one, dict) and one.get("id") in mine and isinstance(one.get("outcome"), str):
             detail = one.get("detail") if isinstance(one.get("detail"), dict) else {}
-            store.record_result(state, store.Result(one["id"], one["outcome"], detail, store.now_text()), keep)
+            take(state, machine.name, store.Result(one["id"], one["outcome"], detail, store.now_text()), keep)
+
+
+def take(state, name, result, keep):
+    """Store a result of the machine `name`. A grant of an `admit` the hub gave up on is settled `failed`: the hub sent
+    nothing. Only that answer says the command opened the grant; a legacy write (`run`) was made whatever was answered."""
+    store.record_result(state, result, keep)
+    command = store.take_withdrawn(state, name, result.id)      # after the record: `withdraw` sees one or the other
+    body = result.detail.get("body")
+    if command is None or command.kind != "admit" or not isinstance(body, dict) or body.get("result") != "granted":
+        return
+    op = command.args["op"]
+    if op["port"] != "run":
+        store.enqueue(state, name, "settle", {"repository": op["repository"], "id": op["id"], "outcome": "failed",
+                                              "result": None})
 
 
 def sent_keys(loaded):

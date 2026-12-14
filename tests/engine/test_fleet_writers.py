@@ -3,16 +3,18 @@ import hashlib
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
+from tests.engine.test_fleet_runner import TOKEN as RUNNER_TOKEN, World as RunnerWorld
 from vataga import shipped
 from vataga.engine import api, run, settings, trackers
 from vataga.engine import agents as agents_
 from vataga.engine.adapters import git as git_
-from vataga.engine.fleet import channel, remote_writer, routes, runner as runner_, store, writers
+from vataga.engine.fleet import channel, hub as hub_, remote_writer, routes, runner as runner_, store, writers
 from vataga.engine.writes import context, gate, ledger, scopes
 
 APP = "owner/app"
@@ -407,3 +409,265 @@ def test_the_runner_saves_the_writers(tmp_path):
     assert saved()["writers"] == {APP: "alpha"}
     found.apply(None, {"writers": {}})
     assert "writers" not in saved() and made().writers == {}
+
+
+# another machine is the writer: the hub relays to it
+
+class Away:
+    """The hub (`writer = "beta"`) and the real daemon of `beta`, polling and ticking in a thread."""
+
+    def __init__(self, root):
+        self.hub = World(root, extra='writer = "beta"\n')
+        store.save_machine(self.hub.state, store.Machine("beta", hashlib.sha256(RUNNER_TOKEN.encode()).hexdigest(),
+                                                         store.now_text(), None))
+        (root / "writer").mkdir()
+        self.runner = RunnerWorld(root / "writer", SimpleNamespace(url=self.hub.url))
+        self.daemon = self.runner.daemon()
+        self.state = self.daemon.fleet.state
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self.serve)
+
+    def serve(self):
+        while not self.stopped.is_set():
+            self.daemon.tick()
+            time.sleep(0.02)
+
+    def start(self):
+        self.daemon.fleet.start(self.daemon)
+        self.thread.start()
+        eventually(lambda: "beta" in channel.SEEN)
+
+    def stop(self):
+        self.stopped.set()
+        if self.thread.is_alive():
+            self.thread.join()
+        self.runner.stop()
+        self.hub.server.stop()
+
+    def relay(self):
+        return run.writer_for(self.hub.hub_loaded, APP, self.hub.state)
+
+
+def eventually(check, seconds=10):
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end, "not reached in time"
+        time.sleep(0.02)
+
+
+def sent(value):
+    """`value` as the channel brings it: parsed JSON."""
+    return json.loads(json.dumps(value))
+
+
+@pytest.fixture
+def away(tmp_path):
+    found = Away(tmp_path)
+    yield found
+    found.stop()
+
+
+def grants(state):
+    return [line for path in (state / "writes").glob("*.jsonl") for line in path.read_text().splitlines() if '"grant"' in line]
+
+
+def online(state, name="beta"):
+    assert channel.heartbeat(state, name, store.machines(state)[name].token_sha256, {}, api.datetime.now().astimezone())
+
+
+def test_an_op_of_the_hubs_own_task_is_granted_by_the_writers_ledger(away):
+    away.start()
+    writer = away.relay()
+    assert isinstance(writer, hub_.RelayWriter)
+    generation = away.hub.lease(machine="alpha")
+    assert writer.admit(op(generation), REF) == ledger.Granted("1" * 32)
+    assert [found.op.id for found in ledger.open_ops(away.state, APP)] == ["1" * 32]
+    assert ledger.open_ops(away.hub.state, APP) == []
+    held = writer.admit(op(generation), REF)                    # a new command of the same op: C11 rule 5
+    assert held == ledger.Held(f"outcome of {'1' * 32} unknown", ("1" * 32,))
+    assert len(grants(away.state)) == 1
+    writer.settle(APP, "1" * 32, "done", {"number": 7})
+    assert ledger.open_ops(away.state, APP) == []
+    assert writer.admit(op(generation), REF) == ledger.Done("1" * 32, {"number": 7})
+    assert writer.admit(op(generation, digest="e" * 64), REF) == ledger.Refused("operation id reused with other content")
+
+
+def test_a_fence_is_recorded_by_the_writer(away):
+    away.start()
+    writer = away.relay()
+    writer.fence(APP, REF, (2, "alpha", 5))
+    assert writer.admit(op((1, "alpha", 1)), REF) == ledger.Refused("superseded by (2, 'alpha', 5)")
+
+
+def test_another_runners_write_goes_through_the_hub_to_the_writer(away):
+    away.start()
+    store.save_machine(away.hub.state, store.Machine("gamma", hashlib.sha256(b"tok-gamma").hexdigest(), store.now_text(), None))
+    generation = away.hub.lease(machine="gamma")
+
+    def post(path, body):
+        status, _, content = api.route("hub", "POST", path, {}, {"authorization": "Machine tok-gamma"}, json.dumps(body).encode())
+        return status, json.loads(content)
+
+    write = {"op": vars(op(generation)), "reference": REF}
+    assert post("/api/hub/write", write) == (200, {"result": "granted"})
+    assert [found.op.id for found in ledger.open_ops(away.state, APP)] == ["1" * 32]
+    assert ledger.open_ops(away.hub.state, APP) == []
+    status, found = post("/api/hub/write", write)
+    assert (status, found["result"], found["blocking"]) == (200, "held", ["1" * 32])
+    assert post("/api/hub/write-outcome", {"repository": APP, "id": "1" * 32, "outcome": "done", "result": 3}) == (200, {"ok": True})
+    assert ledger.open_ops(away.state, APP) == []
+    assert post("/api/hub/write", write) == (200, {"result": "done", "value": 3})
+
+
+def test_an_offline_writer_holds_and_is_sent_no_admit(away):
+    answer = away.relay().admit(op((1, "alpha", 1)), REF)
+    assert isinstance(answer, ledger.Held) and answer.blocking == ()
+    assert answer.reason.startswith("writer beta has not answered")
+    assert store.pending(away.hub.state, "beta") == []
+
+
+def test_an_outcome_and_a_fence_wait_for_an_offline_writer(away):
+    writer = away.relay()
+    writer.settle(APP, "1" * 32, "failed", None)
+    writer.fence(APP, REF, (1, "alpha", 2))
+    assert [command.kind for command in store.pending(away.hub.state, "beta")] == ["settle", "fence"]
+
+
+def test_an_admit_without_a_result_in_time_is_withdrawn(away, monkeypatch):
+    online(away.hub.state)                                      # online, but it takes nothing
+    real = away.hub.hub_loaded.value
+    monkeypatch.setattr(away.hub.hub_loaded, "value", lambda key: 0 if key == "hub.relay_wait" else real(key))
+    writer = away.relay()
+    assert writer.admit(op((1, "alpha", 1)), REF) == hub_.Unanswered("writer beta has not answered", ())
+    assert store.pending(away.hub.state, "beta") == []
+    writer.settle(APP, "1" * 32, "failed", None)                # an outcome stays queued
+    assert [command.kind for command in store.pending(away.hub.state, "beta")] == ["settle"]
+
+
+def quick_relay(away, monkeypatch):
+    """The hub stops waiting for the writer after a few seconds, longer than the writer takes to poll."""
+    real = away.hub.hub_loaded.value
+    monkeypatch.setattr(away.hub.hub_loaded, "value", lambda key: 3 if key == "hub.relay_wait" else real(key))
+    return away.relay()
+
+
+def slow_admit(monkeypatch):
+    """The writer admits at once and reports it when the returned event is set."""
+    answer_now, real = threading.Event(), runner_.HANDLERS["admit"]
+
+    def admit(daemon, args):
+        found = real(daemon, args)
+        answer_now.wait(10)
+        return found
+
+    monkeypatch.setitem(runner_.HANDLERS, "admit", admit)
+    return answer_now
+
+
+def withdrawn(state):
+    return store.read(store.folder(state), "withdrawn.json", [])
+
+
+def test_a_grant_answered_after_the_hub_gave_up_is_settled_failed(away, monkeypatch):
+    answer_now = slow_admit(monkeypatch)
+    away.start()
+    writer = quick_relay(away, monkeypatch)
+    assert writer.admit(op((1, "alpha", 1)), REF) == hub_.Unanswered("writer beta has not answered", ())
+    assert [found.op.id for found in ledger.open_ops(away.state, APP)] == ["1" * 32]     # taken before the timeout
+    answer_now.set()
+    eventually(lambda: ledger.open_ops(away.state, APP) == [])
+    assert withdrawn(away.hub.state) == []
+    assert ledger.admit(away.state, op((1, "alpha", 1)), REF) == ledger.Granted("1" * 32)    # nothing was sent: again
+
+
+def test_a_late_answer_that_granted_nothing_settles_nothing(away, monkeypatch):
+    ledger.admit(away.state, op((1, "alpha", 1)), REF)          # an earlier call: possibly sent, so it stays open
+    answer_now = slow_admit(monkeypatch)
+    away.start()
+    writer = quick_relay(away, monkeypatch)
+    assert isinstance(writer.admit(op((1, "alpha", 1)), REF), hub_.Unanswered)
+    answer_now.set()
+    eventually(lambda: withdrawn(away.hub.state) == [])
+    assert store.pending(away.hub.state, "beta") == []
+    assert [found.op.id for found in ledger.open_ops(away.state, APP)] == ["1" * 32]
+
+
+def late_grant(state, loaded, port="tracker"):
+    """An admit the writer took, withdrawn, then reported `granted`: the commands the hub queues for it."""
+    given = {**sent(vars(op((1, "alpha", 1)))), "port": port}
+    command = store.enqueue(state, "beta", "admit", {"op": given, "reference": REF})
+    assert store.withdraw(state, command.id, 10) is None
+    row = store.machines(state)["beta"]
+    report = [{"id": command.id, "outcome": "ok", "detail": {"status": 200, "body": {"result": "granted"}}}]
+    channel.record(state, loaded, row, report)
+    channel.record(state, loaded, row, report)                  # delivered again
+    return command, [(found.kind, found.args) for found in store.pending(state, "beta")]
+
+
+def test_a_late_grant_is_settled_once(world):
+    _, queued = late_grant(world.state, world.hub_loaded)
+    assert queued == [("settle", {"repository": APP, "id": "1" * 32, "outcome": "failed", "result": None})]
+
+
+def test_a_late_grant_of_a_legacy_write_stays_open(world):
+    assert late_grant(world.state, world.hub_loaded, port="run")[1] == []
+
+
+def test_the_result_route_takes_a_late_grant(world):
+    store.save_machine(world.state, store.Machine("beta", hashlib.sha256(TOKEN.encode()).hexdigest(), store.now_text(), None))
+    command = store.enqueue(world.state, "beta", "admit", {"op": sent(vars(op((1, "alpha", 1)))), "reference": REF})
+    store.withdraw(world.state, command.id, 10)
+    body = {"id": command.id, "outcome": "ok", "detail": {"status": 200, "body": {"result": "granted"}}}
+    headers = {"authorization": f"Machine {TOKEN}"}
+    assert api.route("hub", "POST", "/api/hub/result", {}, headers, json.dumps(body).encode())[0] == 200
+    assert [found.kind for found in store.pending(world.state, "beta")] == ["settle"]
+
+
+def test_a_result_that_lands_as_the_wait_ends_is_the_answer(away, monkeypatch):
+    online(away.hub.state)
+
+    def just_late(state, id, seconds):
+        row = store.machines(state)["beta"]
+        channel.record(state, away.hub.hub_loaded, row,
+                       [{"id": id, "outcome": "ok", "detail": {"status": 200, "body": {"result": "granted"}}}])
+
+    monkeypatch.setattr(channel, "await_result", just_late)
+    assert away.relay().admit(op((1, "alpha", 1)), REF) == ledger.Granted("1" * 32)
+    assert store.pending(away.hub.state, "beta") == []
+
+
+def test_an_admit_command_delivered_twice_leaves_one_grant_line(tmp_path):
+    loaded = load_runner(tmp_path, "http://127.0.0.1:1")
+    found = runner_.Runner(loaded, tmp_path / "state", tmp_path / "machine.toml")
+    daemon = SimpleNamespace(fleet=found)
+
+    def command(id):
+        return {"commands": [{"id": id, "kind": "admit", "args": {"op": sent(vars(op((1, "alpha", 1)))), "reference": REF}}]}
+
+    def granted():
+        return {"status": 200, "body": {"result": "granted"}}
+
+    found.apply(daemon, command("c1"))
+    found.apply(daemon, command("c1"))                          # before the hub has the result
+    assert [row["detail"] for row in found.results] == [granted()]
+    found.done, found.results = {"c1": found.results[0]}, []    # acknowledged by the hub
+    found.apply(daemon, command("c1"))
+    assert [row["detail"] for row in found.results] == [granted()]
+    assert len(grants(tmp_path / "state")) == 1
+    found.apply(daemon, command("c2"))                          # a new command of the same op
+    body = found.results[-1]["detail"]["body"]
+    assert (body["result"], body["reason"]) == ("held", f"outcome of {'1' * 32} unknown")
+    assert len(grants(tmp_path / "state")) == 1
+
+
+@pytest.mark.parametrize("kind, args", [
+    ("admit", {"op": {"id": "x"}, "reference": None}),
+    ("admit", {"op": sent(vars(op((0, "", 0)))), "reference": 5}),
+    ("settle", {"repository": APP, "id": "1" * 32, "outcome": "maybe"}),
+    ("fence", {"repository": APP, "reference": REF, "generation": [1, "alpha"]}),
+])
+def test_a_malformed_writer_command_is_refused(tmp_path, kind, args):
+    found = runner_.Runner(load_runner(tmp_path, "http://127.0.0.1:1"), tmp_path / "state", tmp_path / "machine.toml")
+    found.apply(SimpleNamespace(fleet=found), {"commands": [{"id": "c1", "kind": kind, "args": args}]})
+    assert [row["outcome"] for row in found.results] == ["refused"]
+    assert not (tmp_path / "state" / "writes").exists()
