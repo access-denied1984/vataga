@@ -216,7 +216,7 @@ models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
 writes_code = false
 verdicts = ["go", "no_go", "escalate"]
-skills = ["receiving-code-review", "verification-before-completion"]
+skills = ["verification-before-completion"]
 passes = ["go"]
 rounds = 3
 
@@ -287,7 +287,7 @@ models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
 writes_code = false
 verdicts = ["draft", "skip"]
-skills = ["receiving-code-review", "verification-before-completion"]
+skills = ["verification-before-completion"]
 passes = ["draft"]
 rounds = 3
 
@@ -386,7 +386,7 @@ do = "open PR"
 passes = ["ok"]
 next = "qa gate"
 
-# Runs only for a task labelled `qa`: the walk of the scenarios on the head the review and the checks passed.
+# Runs only for a task that carries the label `qa.label`: the walk of the scenarios on the head the review and the checks passed.
 [workflows."task".nodes."qa gate"]
 kind = "xor"
 next = "owner yes on merge"
@@ -800,7 +800,7 @@ to = "@owner"
 [workflows."task".edges."qa gate: to qa"]
 from = "qa gate"
 to = "qa"
-when = "'qa' in labels"
+when = "setting('qa.label') in labels"
 order = 1
 
 [workflows."task".edges."qa: fail"]
@@ -1057,7 +1057,7 @@ per = ["head"]
 tags = ["pr_checks"]
 next = "qa gate"
 
-# Runs only for a task labelled `qa`: the walk of the scenarios on the head the review and the checks passed.
+# Runs only for a task that carries the label `qa.label`: the walk of the scenarios on the head the review and the checks passed.
 [workflows."task local".nodes."qa gate"]
 kind = "xor"
 next = "owner yes on merge"
@@ -1322,7 +1322,7 @@ to = "@owner"
 [workflows."task local".edges."qa gate: to qa"]
 from = "qa gate"
 to = "qa"
-when = "'qa' in labels"
+when = "setting('qa.label') in labels"
 order = 1
 
 [workflows."task local".edges."qa: fail"]
@@ -3874,6 +3874,9 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
+
+[repository_defaults.qa]
+label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`
 
 [repository_defaults.findings]
 sources = ["command"]              # where findings come from: sources of `SOURCES` that yield `finding` (`command` = `engine finding add`, `file` = the list of `file`, `tracker label` = the issues with `label`)

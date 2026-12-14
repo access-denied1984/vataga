@@ -50,7 +50,7 @@ def test_the_reviewer_gets_its_own_skills(tmp_path):
     drive(engine, 3)                                    # the worker's result, its push, the reviewer starts
     prompt = agent.started[1]["prompt"]
     assert agent.started[1]["role"] == "reviewer"
-    assert "`receiving-code-review`" in prompt and "`verification-before-completion`" in prompt
+    assert "`verification-before-completion`" in prompt and "receiving-code-review" not in prompt
     assert "test-driven-development" not in prompt
 
 
@@ -121,7 +121,7 @@ def test_role_probe_shows_the_skills_each_role_gets_and_whether_they_are_install
     monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_RESULT", '{"verdict": "go", "data": {}}')
     monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
-    install(tmp_path / "skills", ["receiving-code-review"])
+    install(tmp_path / "skills", ["test-driven-development"])
     (tmp_path / "engine.toml").write_text(f'[skills.superpowers.claude]\ndirs = ["{tmp_path}/skills"]\n')
     folder = tmp_path / "f"
     folder.mkdir()
@@ -129,4 +129,4 @@ def test_role_probe_shows_the_skills_each_role_gets_and_whether_they_are_install
                     "--model", "claude:sonnet", "--folder", str(folder)])
     out = capsys.readouterr().out
     assert code == 0
-    assert "skills reviewer (superpowers, claude): receiving-code-review installed, verification-before-completion MISSING" in out
+    assert "skills reviewer (superpowers, claude): verification-before-completion MISSING" in out

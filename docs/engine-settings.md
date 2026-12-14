@@ -455,7 +455,7 @@ conflict's limit stay the owner's, as the workflow `task local`.
 ### The role `qa` in the schemes `task` and `task local`
 
 `[roles.qa]` is shipped (`writes_code = false`, verdicts `pass` and `fail`, `passes = ["pass"]`, `rounds = 3`; its prompt is
-`roles/qa.md`). A task labelled `qa` is walked once the review and the checks passed: in `task` after `open PR` (also
+`roles/qa.md`). A task that carries the label `qa.label` is walked once the review and the checks passed: in `task` after `open PR` (also
 when the pull request exists already), in `task local` after `checks`; the node `qa gate` sends any other task straight to
 `owner yes on merge`. `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again.
 
@@ -464,6 +464,9 @@ when the pull request exists already), in `task local` after `checks`; the node 
 - `invalid verdict` runs the node `qa again` once; a second one asks (`qa: invalid verdict`).
 - The third visit of `qa` asks (`qa: round limit`): one more round, accept or stop. Accepting goes to `owner yes on merge` with the
   failures kept in the journal.
+
+`qa.label` (shipped `"qa"`; `repository_defaults.qa`, or `repositories.<r>.qa` for one repository; not empty) is that
+label. The gates of both schemes read it as `setting('qa.label')`.
 
 ### The workflow `epic close`
 

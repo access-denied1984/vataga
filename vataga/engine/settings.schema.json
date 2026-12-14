@@ -2235,6 +2235,17 @@
             }
           }
         },
+        "qa": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The task label that sends a task to the role `qa` once the review and the checks passed. Schemes read it as `setting('qa.label')`."
+            }
+          }
+        },
         "stack_in_epic": {
           "type": "boolean",
           "description": "true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."
@@ -2729,6 +2740,17 @@
                     "description": "The allowed outcomes that wait for the owner's yes."
                   }
                 }
+              }
+            }
+          },
+          "qa": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The task label that sends a task to the role `qa` once the review and the checks passed. Schemes read it as `setting('qa.label')`."
               }
             }
           },
