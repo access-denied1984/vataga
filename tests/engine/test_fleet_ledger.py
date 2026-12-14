@@ -8,7 +8,8 @@ import pytest
 
 from vataga import shipped
 from vataga.accounts.usage import Window, Windows
-from vataga.engine import api, providers, settings
+from vataga.engine import api, model_use, providers, settings
+from vataga.engine.journal import Journal
 from vataga.engine.fleet import channel, ledger, runner as runner_, store
 
 from tests.engine.test_fleet_channel import free_port, hub, joined, owner
@@ -238,3 +239,96 @@ def test_a_single_machine_reads_no_fleet_ledger(folder):
     (state / "fleet").mkdir(parents=True)
     (state / "fleet" / "ledger.json").write_text(json.dumps({"latest": {"shared": line()}}))
     assert providers.latest_readings(state, loaded) == {}
+
+
+# runs in flight (#847): `claude` on one machine and `claude_work` on another are aliases of the account `shared`
+
+ALIAS = '[providers.claude_work]\nkind = "subscription"\naccount = "shared"\n'
+
+
+def start(state, number, model="claude:opus"):
+    Journal("owner/app", str(number), state).append({"started": "worker", "runs": "agent", "model": model})
+
+
+def reporting(folder, server, name="beta"):
+    """A joined runner that also has the provider `claude_work`, and what `publish` needs of its daemon."""
+    found = machine(folder, server, name)
+    with (folder / name / "engine.toml").open("a") as out:
+        out.write(ALIAS)
+    found.loaded = settings.load(None, machine_file=found.machine_file, shipped=shipped.DIR)
+    daemon = SimpleNamespace(loaded=found.loaded, served=lambda: [], free_slots=lambda: 1, started_at=None, known={})
+    found.poll = lambda: (found.publish(daemon), found.exchange())[1][0]
+    return found
+
+
+def fleet_count(found, provider):
+    return model_use.running_fleet(found.state, provider, found.loaded)
+
+
+def hub_count(server, provider="claude"):
+    return model_use.running_fleet(server.daemon.state, provider, server.loaded)
+
+
+def test_runs_on_aliases_of_one_account_count_on_both_machines(folder, server):
+    beta = reporting(folder, server)
+    start(server.daemon.state, 1)
+    start(beta.state, 2, "claude_work:opus")
+    answer = beta.poll()
+    assert answer["ledger"]["running"] == {"shared": {"alpha": 1, "beta": 1}}
+    assert hub_count(server) == 2
+    assert fleet_count(beta, "claude") == 2 and fleet_count(beta, "claude_work") == 2
+    assert fleet_count(beta, "codex") == 0 and hub_count(server, "codex") == 0       # another account
+
+
+def test_a_local_start_after_the_last_poll_is_counted_once(folder, server):
+    beta = reporting(folder, server)
+    start(beta.state, 1)
+    beta.poll()
+    start(beta.state, 2)
+    assert fleet_count(beta, "claude") == 2       # its own entry of the ledger (1) is not added
+    start(server.daemon.state, 3)
+    assert hub_count(server) == 2                # its own start at once, the runner's as last reported
+    beta.poll()
+    assert hub_count(server) == 3 and fleet_count(beta, "claude") == 3
+
+
+def test_a_runner_cut_off_counts_its_own_runs_and_the_last_ledger(folder, server):
+    beta = reporting(folder, server)
+    start(server.daemon.state, 1)
+    beta.poll()
+    server.stop()
+    start(server.daemon.state, 2)
+    start(beta.state, 3)
+    with pytest.raises(OSError):
+        beta.poll()
+    assert fleet_count(beta, "claude") == 2
+
+
+def test_a_finished_run_leaves_the_count_and_a_revoked_machine_is_dropped(folder, server):
+    beta = reporting(folder, server)
+    start(beta.state, 1)
+    beta.poll()
+    assert hub_count(server) == 1
+    Journal("owner/app", "1", beta.state).append({"step": "worker"})
+    beta.poll()
+    assert hub_count(server) == 0 and fleet_count(beta, "claude") == 0
+    start(beta.state, 2)
+    beta.poll()
+    store.remove_machine(server.daemon.state, "beta")
+    assert hub_count(server) == 0
+
+
+@pytest.mark.parametrize("reported", [None, [], "2", {"claude": -3}, {"claude": True}, {"claude": "1"}, {"claude": 1.5}])
+def test_a_bad_report_never_counts(folder, server, reported):
+    token = joined(server, "beta", "tok-beta")
+    status, answer = hub(server, "/api/hub/poll", {"machine": "beta", "running": reported}, token)
+    assert status == 200 and answer["ledger"]["running"] == {} and hub_count(server) == 0
+
+
+@pytest.mark.parametrize("held", [None, [], {"shared": []}, {"shared": {"alpha": -5}}, {"shared": {"alpha": "1"}}])
+def test_a_bad_ledger_never_counts(folder, server, held):
+    beta = reporting(folder, server)
+    (beta.state / "fleet").mkdir(parents=True, exist_ok=True)
+    (beta.state / "fleet" / "ledger.json").write_text(json.dumps({"latest": {}, "running": held}))
+    start(beta.state, 1)
+    assert fleet_count(beta, "claude") == 1
