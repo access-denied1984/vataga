@@ -2,7 +2,7 @@
 
 `<state>/writes/<sha1(repository)[:16]>.jsonl`: append-only JSON lines under `fcntl.flock` on the file, the first
 `{"repository": r}`. Records: `grant` and `legacy` (`op`, `reference`), `settle` (`id`, `outcome`, `result`, `by`),
-`fence` (`reference`, `generation`), `handed_over` (`to`); each with `at`. State is rebuilt from the file on every call,
+`fence` (`reference`, `generation`), `handed_over` (`to`; null: the writer is here again); each with `at`. State is rebuilt from the file on every call,
 and a call returns only after what it appended is on disk.
 
 An operation is open from its grant line until it is settled: it counts as possibly sent. A last line cut short is
@@ -213,6 +213,25 @@ def open_ops(state, repository) -> list[OpenOp]:
     """The operations granted and not settled, in the order of their grants."""
     with _locked(state, repository) as ledger:
         return [] if ledger is None else list(ledger.open.values())
+
+
+def hand_over(state, repository, to: str) -> Literal["handed", "open ops", "already"]:
+    """Move the writer to the machine `to`; nothing is admitted here from then on. The check for open operations and the
+    record are one step under the lock: an operation is granted before it (and nothing is handed) or refused after."""
+    with _locked(state, repository, create=True) as ledger:
+        if ledger.moved_to == to:
+            return "already"
+        if ledger.open:
+            return "open ops"
+        ledger.append({"t": "handed_over", "to": to})
+        return "handed"
+
+
+def take_over(state, repository) -> None:
+    """The writer is this machine again: a ledger handed over earlier admits from now on."""
+    with _locked(state, repository) as ledger:
+        if ledger is not None and ledger.moved_to is not None:
+            ledger.append({"t": "handed_over", "to": None})
 
 
 def handed_over(state, repository) -> str | None:

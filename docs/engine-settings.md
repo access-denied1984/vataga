@@ -695,8 +695,8 @@ write made). What no read proves stays open: a read that finds nothing never clo
 
 ## `repositories.<r>.writer`: the machine that admits a repository's writes
 
-A machine name (fleet; unset as shipped). The hub reads it when it first needs the repository's writer, and keeps the answer; a
-later change does not move the writer. Unset: the repository's only allowed machine, else the hub ([fleet.md](fleet.md), "One
+A machine name (fleet; unset as shipped). The hub reads it when it first needs the repository's writer, and keeps the answer; after a
+later change the writer moves once the old one has no open write ([fleet.md](fleet.md), "Changing the writer"). Unset: the repository's only allowed machine, else the hub ([fleet.md](fleet.md), "One
 writer per repository"). A single machine without `hub.port` and `hub.url` does not read it.
 
 ## Check by hand

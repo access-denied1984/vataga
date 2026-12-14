@@ -1,18 +1,19 @@
 """A machine that runners join: it places its own tasks through admission (C3) and keeps the leases of the fleet.
 
 It places nothing on another machine yet: the only candidate is itself. A repository another machine writes to is asked of
-that machine by commands (`RelayWriter`).
+that machine by commands (`RelayWriter`). A writer the settings change is handed its predecessor's ledger first
+(`hand_over_writers`).
 """
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import providers
+from .. import providers, settings
 from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import ledger
-from . import admission, claims, lease_lifecycle, placement, remote_writer, replica, store
+from . import admission, channel, claims, lease_lifecycle, placement, remote_writer, replica, store, writers
 from .ports import Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
@@ -106,6 +107,90 @@ class Hub:
             lease_lifecycle.reconcile(daemon, self.state, self.name, self.term())
         except UNREADABLE as error:
             daemon.log(f"fleet: the leases are not reconciled: {error}")
+        self.hand_over_writers(daemon)
+
+    # a changed writer
+
+    def hand_over_writers(self, daemon):
+        """Move each writer the settings now resolve to another machine, one step a call. Each step may be repeated, so a
+        crash between them loses nothing."""
+        self.loaded = daemon.loaded
+        try:
+            table = writers.table(self.state)
+        except UNREADABLE as error:
+            daemon.log(f"fleet: the writers are not read: {error}")
+            return
+        for repository, current in table.items():
+            if repository not in self.loaded.names("repositories"):
+                continue
+            try:
+                self._hand_over(daemon, repository, current)
+            except (*UNREADABLE, SettingsError, ledger.LedgerError) as error:
+                daemon.log(f"fleet: the writer of {repository} is not handed over: {error}")
+
+    def _hand_over(self, daemon, repository, current):
+        row = writers.handoffs(self.state).get(repository)
+        to = row["to"] if row and row["sent"] else writers.resolved(self._layer(repository), repository, self.name)
+        if to == current:
+            writers.set_handoff(self.state, repository, None)
+            return
+        row = dict(row) if row and row["to"] == to else {"to": to, "sent": False, "command": None, "reason": ""}
+
+        def wait(reason):
+            writers.set_handoff(self.state, repository, {**row, "reason": reason})
+
+        machines = store.machines(self.state)
+        for name in (current, to):
+            if name != self.name and name not in machines:
+                return wait(f"{name} is not a joined machine")
+        if current == self.name:
+            row["sent"] = True
+            wait("handing over")
+            answer = ledger.hand_over(self.state, repository, to)
+        else:
+            queued, result = (False, None) if row["command"] is None else store.command_state(self.state, row["command"])
+            if result is None:
+                if not channel.online(machines[current], self.loaded):
+                    return wait(f"writer {current} is offline")
+                if not queued:
+                    row["sent"] = True
+                    wait(f"writer {current} has not answered")      # first: the command is never sent unrecorded
+                    row["command"] = store.enqueue(self.state, current, "handoff", {"repository": repository, "to": to}).id
+                return wait(f"writer {current} has not answered")
+            body = result.detail.get("body")
+            answer = body.get("result") if result.outcome == "ok" and isinstance(body, dict) else None
+        row["command"] = None
+        if answer == "open ops":
+            row["sent"] = False         # nothing was handed: the setting may name another machine again
+            return wait(f"writer {current} has open operations")
+        if answer not in ("handed", "already"):
+            return wait(f"writer {current}: {result.detail.get('reason') or result.outcome}")
+        self._move(repository, to)
+        getattr(daemon, "cache", {}).pop(repository, None)     # its engine was connected to the old writer
+
+    def _move(self, repository, to):
+        """Give the new writer its ledger back and the generation of every lease, then name it in the table. A command to
+        it is taken in the order queued, ahead of any `admit` the new table sends it."""
+        with claims.admission(self.state):      # no lease is granted between its fence and the new table
+            if to == self.name:
+                ledger.take_over(self.state, repository)
+            else:
+                store.enqueue(self.state, to, "handoff", {"repository": repository, "to": to})
+            for reference, lease in store.leases(self.state).items():
+                if reference.rpartition("#")[0] != repository:
+                    continue
+                generation = store.generation(lease)
+                if to == self.name:
+                    ledger.fence(self.state, repository, reference, generation)
+                else:
+                    store.enqueue(self.state, to, "fence",
+                                  {"repository": repository, "reference": reference, "generation": list(generation)})
+            writers.move(self.state, repository, to)
+
+    def _layer(self, repository):
+        """The settings with the layer of `repository`, loaded once for each version of the daemon's."""
+        return self.loaded.derived(f"fleet.writer.{repository}", lambda: settings.load(
+            repository, machine_file=self.loaded.files[settings.MACHINE], shipped=self.loaded.shipped))
 
     def place(self, daemon, reference, begun, local_slots):
         with claims.admission(self.state):      # the lease read and the grant are one step
