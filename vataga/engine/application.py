@@ -40,8 +40,7 @@ def _answer(ctx, qid, args):
         if status == 409 and "options" in found:
             raise inbox.BadOption(found["error"], found["options"])
         return _raised(status, found)
-    inbox.apply_answer(_asked_engine(ctx, qid), qid, args)
-    return {"ok": True}
+    return {"ok": True, **inbox.apply_answer(_asked_engine(ctx, qid), qid, args)}
 
 
 def _raised(status, found):

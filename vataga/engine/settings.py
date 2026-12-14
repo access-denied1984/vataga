@@ -322,6 +322,7 @@ SPEC = Table({
     }),
     "writes": Table({
         "recheck_after": Leaf("int", minimum=60, description="Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."),
+        "notice_after": Leaf("int", minimum=60, description="Seconds a held write operation waits before one inbox notice tells the owner."),
     }),
     "skills": Table({
         "adapter": Leaf("str", enum=tuple(SKILL_SETS), description="The skill set the roles use: one of the registry's (vataga/engine/skills.py); none = no practices."),

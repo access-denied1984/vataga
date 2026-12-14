@@ -53,7 +53,7 @@ def item(found, qid):
             "pr": null(found.pr), "output": null(found.output), "head": null(found.head),
             "workflow": found.workflow, "id": found.id, "number": found.number,
             "question": question(found.question), "recommended": found.recommended,
-            "reason": found.reason, "machine": found.machine}
+            "reason": found.reason, "machine": found.machine, "answer_text": found.answer_text}
 
 
 def detail(engine, ref, entries, step=None, pr=None, facts=None):

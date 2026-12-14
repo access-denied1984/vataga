@@ -176,6 +176,11 @@
           "type": "integer",
           "minimum": 60,
           "description": "Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."
+        },
+        "notice_after": {
+          "type": "integer",
+          "minimum": 60,
+          "description": "Seconds a held write operation waits before one inbox notice tells the owner."
         }
       }
     },

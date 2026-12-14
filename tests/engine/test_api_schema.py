@@ -257,3 +257,11 @@ def test_inbox_item_needs_its_machine_and_a_remote_answer_is_refused(tmp_path, a
         assert problems("POST /api/answer", status, answer) == []
     with pytest.raises(inbox.AnswerError, match="the question is on alpha"):
         application.answer_option(SimpleNamespace(daemon=host.daemon), remote, "stop", None)
+
+
+def test_the_write_answers_are_closed():
+    row = {"repository": "a/b", "writer": "alpha", "writer_online": True, "handoff": None, "open": []}
+    assert problems("GET /api/writes", 200, [row]) == []
+    assert problems("GET /api/writes", 200, [{**row, "detail": {}}])
+    assert problems("POST /api/writes/recheck", 200, {"settled": {"1" * 32: False}}) == []
+    assert problems("POST /api/writes/recheck", 200, {"settled": {"1" * 32: "no"}})
