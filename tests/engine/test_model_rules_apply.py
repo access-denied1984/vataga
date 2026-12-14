@@ -12,7 +12,7 @@ from vataga.engine.journal import Journal
 from vataga.engine.model_rules import Rule
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
-ROLES = ("worker", "reviewer", "orchestrator", "triage", "fixer", "qa", "architect", "pr reviewer")
+ROLES = ("worker", "reviewer", "orchestrator", "triage", "fixer", "qa", "splitter", "pr reviewer")
 
 
 def windows(five, week, five_reset=2, week_reset=48):

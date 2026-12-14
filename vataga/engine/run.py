@@ -1202,9 +1202,10 @@ def generation(ctx, field):
     """`(index, result entry, snapshot)` of the round's last role result whose `data` carries `field` (`replies`): the index of the entry in
     the journal names the generation; the snapshot is the one its role's started entry recorded. None when no role result carries it."""
     roles, start = ctx.loaded.names("roles"), last_ended(ctx.entries) + 1
+    renamed = entries_module.renames(ctx.entries)
     for index in range(len(ctx.entries) - 1, start - 1, -1):
         entry = ctx.entries[index]
-        if entries_module.role_of(entry, roles) in roles and field in (entry.get("data") or {}):
+        if entries_module.role_of(entry, roles, renamed) in roles and field in (entry.get("data") or {}):
             started = next((e for e in reversed(ctx.entries[:index]) if e.get("started") == entry["step"]), {})
             return index, entry, started.get("snapshot") or {}
     return None
@@ -1282,7 +1283,8 @@ def host_resolve(ctx, step):
 
 def consumed(ctx, field):
     """`field` of `data` of the round's last role entry that has it, else None."""
-    return next(((e.get("data") or {})[field] for e in reversed(ctx.round) if entries_module.role_of(e, ctx.loaded.names("roles")) in ctx.loaded.names("roles")
+    roles, renamed = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
+    return next(((e.get("data") or {})[field] for e in reversed(ctx.round) if entries_module.role_of(e, roles, renamed) in roles
                  and (e.get("data") or {}).get(field)), None)
 
 
@@ -1458,7 +1460,8 @@ def history(journal, role):
     The window reaches back while the runs of the role are answered, from the last one (see `answered_run`): while the run
     at `mine[k]` is answered, `k -= 1`. The window starts at `mine[k] + 1` (0 when `k < 0`), under the heading of the
     question being decided when it reaches back, under `Recorded since you last ran` otherwise."""
-    mine = [i for i, e in enumerate(journal) if entries_module.role_of(e, [role]) == role and entries_module.is_role_source(e)]
+    renamed = entries_module.renames(journal)
+    mine = [i for i, e in enumerate(journal) if entries_module.role_of(e, [role], renamed) == role and entries_module.is_role_source(e)]
     k = len(mine) - 1
     while k >= 0 and answered_run(journal, mine, k):
         k -= 1
@@ -1766,6 +1769,7 @@ def role_run(ctx, step):
             return Pending("model choice changed while preparing; chosen again")
         ctx.rules, ctx.commits = pick.rules, pick.commits
         entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
+                            "effort": ctx.loaded.value(f"roles.{role}.effort"),
                             **({"rules": list(ctx.rules)} if ctx.rules else {}),
                             "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
                             **untouched_start(ctx, role, folder),
@@ -1784,7 +1788,7 @@ def role_run(ctx, step):
         model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
     try:
         ctx.agent.start(role, ctx.model, folder, prompt,
-                        ctx.loaded.value(f"roles.{role}.effort", "medium"), handle=handle, **({"env": env} if env else {}),
+                        entry["effort"], handle=handle, **({"env": env} if env else {}),
                         **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx))
     except AgentError as error:
         return Done("failed", {"reason": str(error)})
@@ -2105,7 +2109,9 @@ def scrub_stopped(engine, entries, stopping):
             continue
         if scrub is None:
             continue
-        role = next((e["role"] for e in reversed(entries) if e.get("handle") == item["handle"] and "role" in e), item["step"])
+        renamed = entries_module.renames(entries)
+        role = next((entries_module.role_of(e, (), renamed) for e in reversed(entries) if e.get("handle") == item["handle"] and "role" in e),
+                    renamed.get(item["step"], item["step"]))
         try:
             values = live_check_env(types.SimpleNamespace(loaded=engine.loaded, engine=engine, flow=flow, round=entries[last_ended(entries) + 1:]), role)
         except LiveCheckError:
@@ -2131,9 +2137,12 @@ def record(ctx, step, done):
     entry = {"step": step, "result": done.result, "head": head, "source": done.source}
     if done.commit is not None:
         entry["commit"] = done.commit
-    begun = unfinished(ctx.journal.read()).get((step, getattr(ctx, "token", "")), ())
+    journal = ctx.journal.read()
+    begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
     entry.update({key: last[key] for key in ("role", "via") if key in last})
+    if "role" in entry:         # started before a migration renamed the role
+        entry["role"] = entries_module.role_of(entry, (), entries_module.renames(journal))
     if token := getattr(ctx, "token", ""):
         entry["token"] = token
     bound = {fact: value for started in begun for fact, value in started.get("per", {}).items()}

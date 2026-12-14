@@ -512,7 +512,7 @@ def test_the_conflict_runs_of_a_moved_base_count_up_to_the_conflict_limit(name):
     assert plain(decision) == plain(Ask("base conflict: round limit", CONFLICT_LIMIT))
 
 
-# ---- the architect role decides a worker's split (the shipped scheme, through the engine)
+# ---- the splitter role decides a worker's split (the shipped scheme, through the engine)
 
 from vataga.engine import run
 from vataga.engine.journal import Journal
@@ -534,7 +534,7 @@ class SplitTracker(base.Tracker):
         raise SplitStop()
 
 
-def architect_engine(tmp_path, script, confirm="owner"):
+def splitter_engine(tmp_path, script, confirm="owner"):
     loaded = prompt.load(tmp_path, f'[repository_defaults.cards]\nconfirm = "{confirm}"\n')
     world = base.World(tmp_path)
     agent = base.Agent(world, script)
@@ -561,56 +561,56 @@ def stepped(name):
     return lambda outcome: getattr(outcome.decision, "name", None) == name and outcome.result != "started"
 
 
-def test_a_worker_split_goes_to_the_architect(tmp_path):
-    world, agent, engine = architect_engine(tmp_path, {"worker": [WORKER_SPLIT], "architect": [("refuse", {"reason": "one mechanism"})]})
-    seen = [base.label(o) for o in drive_until(engine, lambda o: base.label(o) == ("architect", "refuse"))]
-    assert seen[-3:] == [("worker", "split"), ("architect", "started"), ("architect", "refuse")]
+def test_a_worker_split_goes_to_the_splitter(tmp_path):
+    world, agent, engine = splitter_engine(tmp_path, {"worker": [WORKER_SPLIT], "splitter": [("refuse", {"reason": "one mechanism"})]})
+    seen = [base.label(o) for o in drive_until(engine, lambda o: base.label(o) == ("splitter", "refuse"))]
+    assert seen[-3:] == [("worker", "split"), ("splitter", "started"), ("splitter", "refuse")]
 
 
 def test_after_a_refuse_the_workers_summary_reaches_the_pr_body(tmp_path):
-    script = {"worker": [WORKER_SPLIT, ("done", {"summary": "Kept whole: the architect found one mechanism."})],
-              "architect": [("refuse", {"reason": "one mechanism"})], "reviewer": [("go", {})]}
-    world, agent, engine = architect_engine(tmp_path, script)
+    script = {"worker": [WORKER_SPLIT, ("done", {"summary": "Kept whole: the splitter found one mechanism."})],
+              "splitter": [("refuse", {"reason": "one mechanism"})], "reviewer": [("go", {})]}
+    world, agent, engine = splitter_engine(tmp_path, script)
     drive_until(engine, lambda o: base.label(o) == ("open PR", "ok"))
-    assert "Kept whole: the architect found one mechanism." in world.opened[1]
+    assert "Kept whole: the splitter found one mechanism." in world.opened[1]
 
 
-def test_architect_refuse_returns_to_the_worker_with_the_reason_in_its_prompt(tmp_path):
-    script = {"worker": [WORKER_SPLIT, ("done", {})], "architect": [("refuse", {"reason": "the card fits one cycle"})]}
-    world, agent, engine = architect_engine(tmp_path, script)
+def test_splitter_refuse_returns_to_the_worker_with_the_reason_in_its_prompt(tmp_path):
+    script = {"worker": [WORKER_SPLIT, ("done", {})], "splitter": [("refuse", {"reason": "the card fits one cycle"})]}
+    world, agent, engine = splitter_engine(tmp_path, script)
     drive_until(engine, lambda o: base.label(o) == ("worker", "done") and len(agent.started) == 3)
-    assert [m["role"] for m in agent.started] == ["worker", "architect", "worker"]
+    assert [m["role"] for m in agent.started] == ["worker", "splitter", "worker"]
     assert "the card fits one cycle" in agent.started[2]["prompt"]
 
 
-def test_architect_split_with_confirm_owner_asks_with_the_parts_shown(tmp_path):
-    world, agent, engine = architect_engine(tmp_path, {"worker": [WORKER_SPLIT], "architect": [("split", {"tasks": PARTS})]})
+def test_splitter_split_with_confirm_owner_asks_with_the_parts_shown(tmp_path):
+    world, agent, engine = splitter_engine(tmp_path, {"worker": [WORKER_SPLIT], "splitter": [("split", {"tasks": PARTS})]})
     drive_until(engine, asked("worker: split"))
     question = [e for e in base.journal(tmp_path).read() if "asked" in e][-1]
     assert question["asked"] == "worker: split"
     assert question["shows"] == "- Parse the file — a file gives records\n- Show the records — the list shows every record"
 
 
-def test_architect_split_with_confirm_none_runs_split_task(tmp_path):
-    world, agent, engine = architect_engine(tmp_path, {"worker": [WORKER_SPLIT], "architect": [("split", {"tasks": PARTS})]}, confirm="none")
+def test_splitter_split_with_confirm_none_runs_split_task(tmp_path):
+    world, agent, engine = splitter_engine(tmp_path, {"worker": [WORKER_SPLIT], "splitter": [("split", {"tasks": PARTS})]}, confirm="none")
     with pytest.raises(SplitStop):
         drive_until(engine, lambda o: False)
-    assert world.split_calls == [["Parse the file", "Show the records"]]       # the parts of the architect, not the worker's `old`
+    assert world.split_calls == [["Parse the file", "Show the records"]]       # the parts of the splitter, not the worker's `old`
     assert not any("asked" in e for e in base.journal(tmp_path).read())
 
 
-def test_an_invalid_result_runs_the_architect_again_then_asks_the_owner_after_its_rounds(tmp_path):
+def test_an_invalid_result_runs_the_splitter_again_then_asks_the_owner_after_its_rounds(tmp_path):
     one_part = ("split", {"tasks": PARTS[:1]})
-    world, agent, engine = architect_engine(tmp_path, {"worker": [WORKER_SPLIT], "architect": [one_part] * 3})
-    seen = drive_until(engine, asked("architect: round limit"))
-    assert [base.label(o) for o in seen if o.result == "invalid result"] == [("architect", "invalid result")] * 3
-    assert [m["role"] for m in agent.started] == ["worker", "architect", "architect", "architect"]
+    world, agent, engine = splitter_engine(tmp_path, {"worker": [WORKER_SPLIT], "splitter": [one_part] * 3})
+    seen = drive_until(engine, asked("splitter: round limit"))
+    assert [base.label(o) for o in seen if o.result == "invalid result"] == [("splitter", "invalid result")] * 3
+    assert [m["role"] for m in agent.started] == ["worker", "splitter", "splitter", "splitter"]
 
 
 @pytest.mark.parametrize("confirm", ["owner", "none"])
 def test_a_conflict_while_split_task_is_next_starts_nothing_else(tmp_path, confirm):
-    world, agent, engine = architect_engine(tmp_path, {"worker": [WORKER_SPLIT, ("done", {})], "architect": [("split", {"tasks": PARTS})]}, confirm=confirm)
-    drive_until(engine, lambda o: base.label(o) == ("architect", "split"))
+    world, agent, engine = splitter_engine(tmp_path, {"worker": [WORKER_SPLIT, ("done", {})], "splitter": [("split", {"tasks": PARTS})]}, confirm=confirm)
+    drive_until(engine, lambda o: base.label(o) == ("splitter", "split"))
     world.conflict = True
     if confirm == "owner":
         drive_until(engine, asked("worker: split"))
@@ -620,11 +620,11 @@ def test_a_conflict_while_split_task_is_next_starts_nothing_else(tmp_path, confi
         drive_until(engine, lambda o: False)
     steps = [e["step"] for e in base.journal(tmp_path).read() if "step" in e]
     assert steps.count("worker") == 1 and steps.count("merge base") == 1 and "setup" not in steps
-    assert [m["role"] for m in agent.started] == ["worker", "architect"]
+    assert [m["role"] for m in agent.started] == ["worker", "splitter"]
 
 
-def test_split_task_takes_the_architects_parts_not_an_older_worker_split(tmp_path):
+def test_split_task_takes_the_splitters_parts_not_an_older_worker_split(tmp_path):
     entries = [{"step": "worker", "result": "split", "source": "role", "data": {"tasks": ["old one", "old two"]}},
-               {"step": "architect", "result": "split", "source": "role", "data": {"tasks": PARTS}}]
+               {"step": "splitter", "result": "split", "source": "role", "data": {"tasks": PARTS}}]
     assert [t["title"] for t in run.split_tasks(entries)] == ["Parse the file", "Show the records"]
     assert run.split_tasks(entries)[1]["needs"] == [0]

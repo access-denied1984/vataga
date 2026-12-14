@@ -33,9 +33,12 @@ def test_no_engine_module_but_settings_names_the_role_qa():
 
 
 def test_no_engine_module_names_the_roles_orchestrator_or_architect():
-    """A role is data: `orchestrator` and `architect` are no string literal of any engine module (comments and docstrings aside)."""
+    """A role is data: `orchestrator` and `architect` are no string literal of any engine module (comments and docstrings aside). The
+    rename of `architect` is the exception: its migration and the refusal of the old settings key name it."""
     import pathlib
     for path in sorted(pathlib.Path(settings.__file__).parent.glob("*.py")):
+        if path.name in ("migrations.py", "settings.py"):
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docstrings = {id(node.body[0].value) for node in ast.walk(tree)
                       if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body

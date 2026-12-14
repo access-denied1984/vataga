@@ -2342,6 +2342,29 @@
             ],
             "description": "The repository's own `queue.take`."
           },
+          "mode": {
+            "type": "string",
+            "minLength": 1,
+            "enum": [
+              "always",
+              "schedule",
+              "pause"
+            ],
+            "description": "The repository's own `queue.mode`."
+          },
+          "schedule": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The repository's own `queue.schedule`."
+          },
+          "parallel": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Most of the `queue.parallel` slots the repository's agents hold at once; unset: no cap of its own."
+          },
           "host_url": {
             "type": "string",
             "minLength": 1,

@@ -745,8 +745,13 @@ def run_engine_lists(args):
             lines = [f"last read: {store.read_time(facts)} (from {store.path_of(state)}; no daemon answers)"]
             if args.action in ("tasks", "queue"):
                 rows = daemon.task_rows(found.loaded, found.engines(), state, facts)
-                lines += (daemon.render_queue(found.loaded, rows, take.report(found.loaded, found.engines(), store.load(state).queues))
-                          if args.action == "queue" else daemon.render_tasks(rows))
+                if args.action == "queue":
+                    # no daemon answers: nothing here knows how many slots are taken
+                    repositories = [{key: value for key, value in one.items() if key != "in_use"} for one in found.repository_rows()]
+                    picked = take.report(found.loaded, found.engines(), store.load(state).queues)
+                    lines += daemon.render_queue(found.loaded, rows, {**picked, "repositories": repositories})
+                else:
+                    lines += daemon.render_tasks(rows)
             elif args.action == "inbox":
                 engines = {}
 
@@ -924,7 +929,7 @@ def run(argv=None):
     probe.add_argument("--role", required=True)
     probe.add_argument("--model", required=True, metavar="PROVIDER:MODEL")
     probe.add_argument("--folder", required=True)
-    probe.add_argument("--effort", default=None, help="reasoning effort (default: the role's setting, else medium)")
+    probe.add_argument("--effort", default=None, help="reasoning effort (default: the role's setting)")
     eng_facts = eng_actions.add_parser("facts", help="read the facts of a task and its PR from GitHub (read-only)")
     eng_facts.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_facts.add_argument("--branch", default=None, help="the task's branch: its PR, head and checks are read too")

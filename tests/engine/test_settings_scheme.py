@@ -196,3 +196,15 @@ def test_the_interrupt_table_keys_are_settings(home):
     home.machine_layer(text)
     found = home.load().scheme(None, "flowx")
     assert [(i.id, i.phase, i.order, i.reset_on.node, i.reset_on.clean) for i in found.interrupts] == [("on stop", "first", 2, "worker", False)]
+
+
+@pytest.mark.parametrize("where", ["machine", "repository"])
+def test_layer_setting_roles_architect_fails_naming_splitter(home, where):
+    error = refused(home, '[roles.architect]\nrounds = 2\n', where=where)
+    assert "roles.architect" in str(error) and "roles.splitter" in str(error)
+
+
+def test_shipped_schemes_name_no_architect():
+    for path in [shipped.DIR / "defaults.toml", *(shipped.DIR / "roles").glob("*.md")]:
+        assert "architect" not in path.read_text(encoding="utf-8").lower(), path.name
+    assert not (shipped.DIR / "roles" / "architect.md").exists()

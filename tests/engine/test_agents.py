@@ -52,7 +52,7 @@ def test_claude_gets_the_shipped_command_for_a_worker_and_its_session_is_read(en
     result, argv = run_agent(tmp_path, folder, '[agent]\nadapter = "claude"\n', "worker", "claude:sonnet")
     assert result == {"verdict": "done", "data": {"n": 1}, "session": CLAUDE_SESSION, "usage": None}
     assert argv == ["-p", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--effort", "high",
-                    "--permission-mode", "bypassPermissions", "--", "go"]
+                    "--permission-mode", "bypassPermissions", "--name", "worker", "--", "go"]
     assert (folder / ".vataga" / "result.json").exists()            # the folder was its working directory
     assert (tmp_path / "envlog").read_text().strip() == str(Path("~/.claude").expanduser())
 

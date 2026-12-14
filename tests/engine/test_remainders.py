@@ -76,7 +76,7 @@ def test_without_the_workflow_enabled_the_task_journal_holds_one_note_and_the_an
 
 # ---- the workflow
 
-def world_of(tmp_path, architect, confirm="", epic="E1", origin=7, state_epic_closed=False):
+def world_of(tmp_path, splitter, confirm="", epic="E1", origin=7, state_epic_closed=False):
     folder = tmp_path / "machine"
     folder.mkdir(parents=True)
     (folder / "engine.toml").write_text(f'[repository_defaults]\nworkflows = ["remainder"]\n[skills]\nadapter = "none"\n{confirm}')
@@ -87,7 +87,7 @@ def world_of(tmp_path, architect, confirm="", epic="E1", origin=7, state_epic_cl
     if state_epic_closed:
         tracker.closed_epics.add(epic)
     world = base.World(tmp_path)
-    agent = base.Agent(world, {"architect": architect})
+    agent = base.Agent(world, {"splitter": splitter})
     engine = run.Engine(loaded, REPOSITORY, tracker, base.Host(world), Git(world), agent, state=tmp_path / "state", choose=base.PICK)
     ref, _ = remainders.enter(engine, remainders.Remainder(TEXT, origin, epic))
     return engine, agent, ref
@@ -101,7 +101,7 @@ def settle(engine, ref, limit=40):
     raise AssertionError(Journal(REPOSITORY, ref.name(), engine.state).read()[-3:])
 
 
-def test_the_workflow_runs_architect_then_asks_with_the_cards_then_makes_them_with_confirm_owner(tmp_path):
+def test_the_workflow_runs_splitter_then_asks_with_the_cards_then_makes_them_with_confirm_owner(tmp_path):
     engine, agent, ref = world_of(tmp_path, [("remainder", CARDS)])
     assert settle(engine, ref) == Ask("owner yes on cards", {"yes": "", "no": ""}) and engine.tracker.issues == {}
     assert "Export the list as CSV" in agent.started[0]["prompt"]

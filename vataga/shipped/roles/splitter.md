@@ -1,5 +1,5 @@
 ---
-name: architect
+name: splitter
 description: Decides whether a card the worker found too big is cut into parts, and cuts it; turns a remainder into cards. Read-only; SPLIT, REMAINDER (cards) or REFUSE with a reason.
 ---
 

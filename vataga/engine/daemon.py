@@ -24,7 +24,8 @@ Changes that wake a task, each naming one task:
 
 A woken task is stepped one step at a time: a step that did something wakes the task again, a wait or a question parks it,
 a started agent holds its slot until the process exits. A slot is one of `queue.parallel`: a reference holds one per running
-agent (a fork's branches count each), at least one while a step runs, unless its workflow has `takes_slot = false`. Begun references go first, then by `queue.workflow_order`. Tasks already begun go before queued ones; each group goes in `queue.order`, then as listed by the
+agent (a fork's branches count each) and one more while a step runs, unless its workflow has `takes_slot = false`;
+`repositories.<r>.parallel` caps a repository's share, `repositories.<r>.mode` and `.schedule` win over the queue's. Begun references go first, then by `queue.workflow_order`. Tasks already begun go before queued ones; each group goes in `queue.order`, then as listed by the
 tracker. `queue.mode`: `always`; `pause` (nothing new starts: a running task finishes the step it is in, i.e. its agent's
 result is recorded, and the next step or branch of a fork waits); `schedule` (`always` inside the windows of `queue.schedule`, else `pause`).
 
@@ -69,7 +70,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import api, api_json, bridge, chat, events, funnel, inbox, notify, orphans, pin, queue_tree, refs, run, settings, store, take, watch, webhooks
+from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, stand_actions,
+               store, take, watch, webhooks)
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -363,6 +365,8 @@ class Daemon:
         bridge.LOG = log
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
         self.cache, self.discovered = {}, count()
+        self.migrated = set()           # the repositories whose open journals are migrated
+        self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
         self.orphaned = orphans.expired(folder(state), self.loaded.value("daemon.orphan_grace"), self.clock)    # the last daemon was gone longer than the grace (read before this one writes its heartbeat)
         self.orphans_todo = None        # reference -> the handles found at the first watch that are still to be stopped (None: not looked yet)
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
@@ -470,6 +474,44 @@ class Daemon:
 
     def value(self, key):
         return self.loaded.value(key)
+
+    def migrate(self):
+        """Migrate the open journals of each repository before its tasks are stepped. A task whose journal is not migrated is held
+        (`held_unmigrated`) and that journal tried again at the next pass; a failure of no one journal holds the whole repository."""
+        for repository, engine in self.engines().items():
+            if repository in self.migrated:
+                continue
+            before = self.unmigrated.get(repository) or {}
+            try:
+                changed, failed = migrations.run(engine, only=set(before) or None), {}
+            except migrations.Unmigrated as error:
+                changed, failed = error.changed, {reference: str(why) for reference, why in error.failed.items()}
+                for reference, why in failed.items():
+                    if before.get(reference) != why:        # logged once while the reason stays
+                        self.log(f"engine: {reference}: the journal is not migrated: {why}")
+            except Exception as error:
+                self.log(f"engine: {repository}: the journals are not migrated: {error}")
+                self.unmigrated.setdefault(repository, None)
+                continue
+            for reference in changed:
+                self.log(f"engine: {reference}: journal migrated")
+            if failed:
+                self.unmigrated[repository] = failed
+            else:
+                self.unmigrated.pop(repository, None)
+                self.migrated.add(repository)
+
+    def held_unmigrated(self, reference):
+        """Whether the task waits for the migration of its journal: it is not stepped (and stays woken)."""
+        repository = self.known[reference].repository
+        if repository not in self.unmigrated:
+            return False
+        failed = self.unmigrated[repository]
+        return failed is None or reference in failed
+
+    def failed_migration(self, reference):
+        """Whether the migration of this task's own journal failed: it may be unreadable, so the watch does not read it either."""
+        return reference in (self.unmigrated.get(self.known[reference].repository) or ())
 
     # what is known
 
@@ -612,9 +654,12 @@ class Daemon:
 
     def kill_overdue(self, engine, name, entries, step, handle):
         """Kill the command run of `step` when it is older than its timeout: `daemon.setup_timeout`, or the `timeout` of the
-        command node in the round's pin (no pin: in the current scheme). Its result is recorded by the step's recover."""
+        command node in the round's pin (no pin: in the current scheme); a stand's `up`: `stands.<s>.timeout`. Its result is recorded
+        by the step's recover."""
         try:
-            if step == run.SETUP:
+            if (stand_timeout := stand_actions.up_timeout(engine.loaded, handle)) is not None:
+                timeout = stand_timeout
+            elif step == run.SETUP:
                 timeout = engine.loaded.value("daemon.setup_timeout")
             else:
                 if (pinned := pin.pin_of(entries)) is not None:
@@ -1173,7 +1218,7 @@ class Daemon:
         self.scrub_leftovers()
         now = {}
         for reference, known in self.known.items():
-            if not self.fleet.here(reference):
+            if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
             if known.ended or reference in self.busy or engine is None:
@@ -1224,7 +1269,7 @@ class Daemon:
     def scrub_leftovers(self):
         """Once, after the references are known: the agent folders with a `hidden.json` and no `scrubbed` whose step no journal still waits on
         (a daemon that died between the run's end and its scrub) are scrubbed; their values cannot be verified, so the files are deleted."""
-        if self.leftovers_done or not self.known:
+        if self.leftovers_done or not self.known or any(self.unmigrated.values()):      # an unread journal may wait on a folder
             return
         self.leftovers_done = True
         engines = {id(e.agent): e for reference, known in self.known.items()
@@ -1242,7 +1287,7 @@ class Daemon:
         """Every round with a `stopping` entry and no stop after it: its processes are signalled (SIGKILL after `daemon.stop_grace` from the
         entry's time); when every one is gone, the one stop entry is written, and the round ends."""
         for reference, known in list(self.known.items()):
-            if not self.fleet.here(reference):
+            if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
             if engine is None or reference in self.busy or self.looked_at(engine, reference, known.ref)[1] is None:
@@ -1276,19 +1321,41 @@ class Daemon:
 
     # the steps
 
-    def may_start(self):
-        mode = self.value("queue.mode")
-        return mode == "always" or (mode == "schedule" and in_window(self.now(), self.value("queue.schedule")))
+    def repository_queue(self, repository, key):
+        """`repositories.<repository>.<key>` (`mode`, `schedule`, `parallel`), else `queue.<key>`."""
+        return self.loaded_of(repository).value(f"repositories.{repository}.{key}", self.value(f"queue.{key}"))
+
+    def may_start(self, repository):
+        mode = self.repository_queue(repository, "mode")
+        return mode == "always" or (mode == "schedule" and in_window(self.now(), self.repository_queue(repository, "schedule")))
 
     def takes_slot(self, reference):
         """Whether a step of the reference holds one of `queue.parallel`'s slots (its workflow's `takes_slot`)."""
         ref = self.known[reference].ref
         return self.loaded_of(ref.repository).workflow_value(ref.repository, ref.workflow, "takes_slot", True)
 
+    def held_slots(self, repository=None):
+        """The slots taken (`repository`: only by its references): one per running agent, and one a step holds from its dispatch
+        until it is harvested, for the agent it may launch."""
+        busy, flying = dict(self.busy), dict(self.flying)      # copies: the API and the fleet read from their own threads
+        return sum(flying.get(r, 0) + (r in busy) for r in busy.keys() | flying.keys()
+                   if (repository is None or self.known[r].repository == repository) and self.takes_slot(r))
+
     def free_slots(self):
-        """`queue.parallel` less the running agents; a reference with a step running holds at least one."""
-        return self.value("queue.parallel") - sum(max(self.flying.get(r, 0), int(r in self.busy))
-                                                  for r in set(self.busy) | set(self.flying) if self.takes_slot(r))
+        """`queue.parallel` less the slots taken."""
+        return self.value("queue.parallel") - self.held_slots()
+
+    def slots_in_use(self, repository):
+        return self.held_slots(repository)
+
+    def free_for(self, repository):
+        """The slots a step of the repository may take now: what is free, within the repository's cap."""
+        return min(self.free_slots(), self.repository_queue(repository, "parallel") - self.slots_in_use(repository))
+
+    def repository_rows(self):
+        """Each served repository's mode, schedule, cap and slots in use, as the queue shows them."""
+        return [{"name": name, **{key: self.repository_queue(name, key) for key in ("mode", "schedule", "parallel")},
+                 "in_use": self.slots_in_use(name)} for name in self.served()]
 
     def sort_key(self, reference, begun, place):
         """Begun references first; then those the owner named in `queue.order`; then by `queue.workflow_order`, each as discovered."""
@@ -1320,17 +1387,17 @@ class Daemon:
                 self.flush_chats()
         elif self.at_start:
             return 0                        # the code is not on its ref: no step starts on this commit
-        slots = self.free_slots()
-        allowed = self.may_start() and self.moved_to is None
         for reference in [r for r in self.woken if r in self.flying and self.known[r].tokens <= 1]:
             del self.woken[reference]       # its agent runs: the step would only wait
         for reference in [r for r in self.fleet_waits if r not in self.woken]:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
         entries = {}
         for reference in self.woken:
-            if slots <= 0 and isinstance(self.fleet, Solo) and self.takes_slot(reference):
-                continue                    # Solo only places Here: no slot, no start, and no journal read each pass
+            if self.held_unmigrated(reference):
+                continue                    # stays woken: its journal is neither read nor stepped
             known = self.known[reference]
+            if isinstance(self.fleet, Solo) and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+                continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             engine = self.engine(known.repository)
             if engine is not None:
                 entries[reference] = self.journal(engine, known.ref).read()
@@ -1344,6 +1411,7 @@ class Daemon:
                 continue
             if reference in self.busy:
                 continue
+            allowed = self.may_start(known.repository) and self.moved_to is None
             if not (allowed or to_finish(self.engine(known.repository), entries[reference])):
                 continue                    # stays woken: starting is held
             if not entries[reference] and self.passed_over(known):
@@ -1351,6 +1419,7 @@ class Daemon:
             if not entries[reference] and self.blocked(known):
                 del self.woken[reference]   # held back by its blockers: no slot; the poll wakes it when they change
                 continue
+            slots = self.free_for(known.repository)
             placement = self.fleet.place(self, reference, bool(entries[reference]), slots)
             if isinstance(placement, Hold):
                 if self.fleet_waits.get(reference) != placement.reason:
@@ -1370,7 +1439,6 @@ class Daemon:
             future = self.pool.submit(self.step, engine if allowed else replace(engine, hold=True), known.ref)
             future.add_done_callback(lambda _: self.kick.set())
             self.busy[reference] = future
-            slots -= needs_slot
             started += 1
             self.moving(known.repository)
         return started
@@ -1407,11 +1475,11 @@ class Daemon:
         """Per repository: a free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox
         notice in the repository's journal 0 (closed when a task of the repository starts)."""
         limit = self.value("daemon.idle_notice")
-        if limit <= 0 or not self.may_start() or self.moved_to is not None or self.paused_until is not None:
-            return
-        if self.free_slots() <= 0:
+        if limit <= 0 or self.moved_to is not None or self.paused_until is not None:
             return
         for repository, engine in self.engines().items():
+            if not self.may_start(repository) or self.free_for(repository) <= 0:
+                continue
             if now - self.started.setdefault(repository, now) < limit or repository in self.idle_open:
                 continue
             notices = Journal(repository, 0, engine.state)
@@ -1552,6 +1620,7 @@ class Daemon:
     def tick(self):
         """Notice every change once and start the steps the queue lets start."""
         self.reload()
+        self.migrate()
         self.connect_notifier()
         now = self.clock()
         asked = self.read_adapter_events()
@@ -2018,10 +2087,13 @@ def render_queue(loaded, rows, picked=None):
     picked = picked or {}
     head = (f"mode: {loaded.value('queue.mode')}  parallel: {loaded.value('queue.parallel')}  "
             f"running: {sum(row.state == 'running' for row in rows)}")
+    repositories = [f"{one['name']}  mode: {one['mode']}" + (f" ({', '.join(one['schedule'])})" if one["mode"] == "schedule" else "")
+                    + f"  parallel: {one['parallel']}" + (f"  in use: {one['in_use']}" if "in_use" in one else "")
+                    for one in picked.get("repositories", ())]
     values = picked.get("take") or {}
     if values:
         one = set(values.values())
         head += "  take: " + (one.pop() if len(one) == 1 else ", ".join(f"{name}={value}" for name, value in values.items()))
-    return ([head] + [f"{index}. {row.reference}  {row.title}  {row.state}" for index, row in enumerate(rows, 1)]
+    return ([head] + repositories + [f"{index}. {row.reference}  {row.title}  {row.state}" for index, row in enumerate(rows, 1)]
             + [f"not in the order: {one['ref']}  {one['title']}" for one in picked.get("not_in_order", ())]
             + [f"resolves to nothing: {one['ref']}  {one['reason']}" for one in picked.get("unresolved", ())])

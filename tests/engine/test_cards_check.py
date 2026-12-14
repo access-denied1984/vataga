@@ -1,4 +1,4 @@
-"""The result check `cards`: what makes the answer of the architect role invalid."""
+"""The result check `cards`: what makes the answer of the splitter role invalid."""
 from vataga.engine import cards_check, checks
 
 
@@ -12,7 +12,7 @@ def problems(verdict, data):
 
 def test_the_check_is_registered_and_selects_nothing():
     assert checks.CHECKS["cards"] is cards_check
-    assert cards_check.select(None, "architect", "folder") == {}
+    assert cards_check.select(None, "splitter", "folder") == {}
     assert cards_check.refusal(None, {}) == []
     assert cards_check.record({}, str) == {}
 

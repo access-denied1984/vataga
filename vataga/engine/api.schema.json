@@ -85,6 +85,11 @@
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "PUT /api/queue/repositories/{name}": {
+      "200": {"$ref": "#/$defs/queue_repository"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"},
+      "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "POST /api/queue/tasks": {
       "200": {"$ref": "#/$defs/queue"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"},
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
@@ -359,11 +364,16 @@
         }
       }
     },
+    "queue_repository": {
+      "type": "object", "additionalProperties": false, "required": ["name", "mode", "schedule", "parallel", "in_use"],
+      "properties": {"name": {"type": "string"}, "mode": {"type": "string"}, "schedule": {"type": "array", "items": {"type": "string"}},
+        "parallel": {"type": "integer"}, "in_use": {"type": "integer"}}
+    },
     "queue": {
       "type": "object", "additionalProperties": false,
-      "required": ["mode", "parallel", "order", "tasks", "take", "not_in_order", "unresolved"],
+      "required": ["mode", "parallel", "repositories", "order", "tasks", "take", "not_in_order", "unresolved"],
       "properties": {
-        "mode": {"type": "string"}, "parallel": {"type": "integer"}, "order": {"type": "array", "items": {"type": "string"}},
+        "repositories": {"type": "array", "items": {"$ref": "#/$defs/queue_repository"}}, "mode": {"type": "string"}, "parallel": {"type": "integer"}, "order": {"type": "array", "items": {"type": "string"}},
         "tasks": {"type": "array", "items": {"$ref": "#/$defs/task"}},
         "take": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {"type": "string"}}},
         "not_in_order": {
@@ -384,9 +394,9 @@
     },
     "queue_page": {
       "type": "object", "additionalProperties": false,
-      "required": ["mode", "parallel", "order", "take", "not_in_order", "unresolved"],
+      "required": ["mode", "parallel", "repositories", "order", "take", "not_in_order", "unresolved"],
       "properties": {
-        "mode": {"type": "string"}, "parallel": {"type": "integer"}, "order": {"type": "array", "items": {"type": "string"}},
+        "repositories": {"type": "array", "items": {"$ref": "#/$defs/queue_repository"}}, "mode": {"type": "string"}, "parallel": {"type": "integer"}, "order": {"type": "array", "items": {"type": "string"}},
         "take": {"type": "object", "additionalProperties": false, "patternProperties": {"^": {"type": "string"}}},
         "not_in_order": {
           "type": "array",

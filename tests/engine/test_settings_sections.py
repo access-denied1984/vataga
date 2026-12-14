@@ -37,7 +37,7 @@ def machine_text():
         parts.append(f'[providers.paid{n}]\nkind = "api_key"\nbudget = 100\nspent = 1\nmodels = ["m"]\n')
     for n in range(4):
         parts.append(f'# the helper number {n}: a role of the owner\'s own, with its fallbacks in the order they are tried\n'
-                     f'[roles.helper{n}]\ninstruction = "roles/worker.md"\nmodels = ["paid0:m", "local0:m", "claude:sonnet"]\n')
+                     f'[roles.helper{n}]\ninstruction = "roles/worker.md"\nmodels = ["paid0:m", "local0:m", "claude:sonnet"]\neffort = "medium"\n')
     text = "\n".join(parts)
     return text + "\n" + "# a note the owner keeps next to the settings it explains, as a hand-edited file has them\n" * 25
 
@@ -137,7 +137,7 @@ def test_providers_use_stored_readings_no_probe(tmp_path, no_probe):
     assert no_probe == []
 
 
-LOCAL_ROLE = '[roles.near]\nmodels = ["local0:m", "paid0:m"]\n'
+LOCAL_ROLE = '[roles.near]\nmodels = ["local0:m", "paid0:m"]\neffort = "medium"\n'
 
 
 def engine_choose(server, up, reason):

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import run
+from tests.engine.test_agents import env, run_agent  # noqa: F401  (fixture)
 
 
 class Tracker:
@@ -184,7 +185,7 @@ def test_github_refuses_free_text_before_the_request():
 
 
 def test_a_part_keeps_its_result_as_the_first_body_line():
-    entries = [{"result": "split", "source": "role", "step": "architect", "data": {"tasks": [
+    entries = [{"result": "split", "source": "role", "step": "splitter", "data": {"tasks": [
         {"title": "a", "body": "Do a.", "result": "a works"}, {"title": "b", "body": "", "result": "b works", "needs": [0]}]}}]
     assert run.split_tasks(entries) == [{"title": "a", "body": "Result: a works\n\nDo a.", "needs": []},
                                         {"title": "b", "body": "Result: b works", "needs": [0]}]
@@ -657,9 +658,15 @@ def test_order_split_rejects_anchor_closed_during_final_selection(tmp_path, monk
     assert not tracker.closed
 
 
+def test_splitter_session_label_is_splitter(env):
+    tmp_path, folder = env
+    _, argv = run_agent(tmp_path, folder, "", "splitter", "claude:sonnet")
+    assert argv[argv.index("--name") + 1] == "splitter"
+
+
 def test_owner_yes_cannot_split_replacement_parts_same_head(tmp_path):
     from tests.engine.test_run_actions import asked, gate_ctx, said_yes
-    split = lambda *titles: {"step": "architect", "role": "architect", "result": "split", "source": "architect",
+    split = lambda *titles: {"step": "splitter", "role": "splitter", "result": "split", "source": "splitter",
                              "data": {"tasks": [{"title": title} for title in titles]}}
     ctx = gate_ctx(tmp_path, "split task", "worker: split", entries=[split("one")])
     run.question(ctx, "worker: split", ["yes", "no"])

@@ -147,6 +147,26 @@ its place, and a card that no name stands for is not added. When any repository 
 A task that already works against its epic's branch (`epic_branch`) keeps that epic, also when the epic leaves `queue.order` or the
 queue status. A name that is no card (a pull request, a comment) orders its own source and is not listed as unresolved.
 
+## `repositories.<r>.mode`, `.schedule`, `.parallel`: a repository's own mode, schedule and slot cap
+
+Each is optional and wins for its repository; unset, the repository follows the queue.
+
+| Key | Values | Unset |
+| --- | --- | --- |
+| `repositories.<r>.mode` | `always`, `schedule`, `pause` | `queue.mode` |
+| `repositories.<r>.schedule` | windows `"HH:MM-HH:MM"` (local time), used by mode `schedule`; machine layer only | `queue.schedule` |
+| `repositories.<r>.parallel` | a whole number of at least 1 | no cap below `queue.parallel` |
+
+The repository's `mode = "always"` also wins over `queue.mode = "pause"`. A paused repository finishes the step it is in and starts no
+next one. `queue.parallel` stays the total of the machine: a repository's cap bounds its share, and what it does not use the others
+take. A slot is held by each running agent and by each started step until it is collected, for the agent it may launch.
+
+`PUT /api/queue/repositories/<r> {mode?, schedule?, parallel?}` writes the keys to the machine's `engine.toml` and answers 200 with
+the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, or `repositories.<r>.engine` for a
+repository the engine does not serve; 404 an unknown repository). On a machine with `hub.url`, `mode` and `schedule` are not the
+machine's own keys: its `engine.toml` may not set them, so the request answers 400 for them; `parallel` is its own. `GET /api/queue`
+has the same rows in `repositories`; `vataga engine queue` prints them (without `in use` when no daemon answers).
+
 ## `stack_in_epic`
 
 `repository_defaults.stack_in_epic` / `repositories.<r>.stack_in_epic` (bool, shipped `false`, next to `stack_on_blockers`). With `epic_branch`
@@ -166,7 +186,7 @@ shows at once.
 
 Seconds (shipped 900; machine and settings layers; 0 = off). When a repository has a free slot (fewer running agents and
 steps than `queue.parallel`), the last poll found a task the daemon could start (not held by a blocker, not waiting for an answer, not
-ended or given up), starting is allowed (`queue.mode`, GitHub's rate reserve) and no step of the repository has started for
+ended or given up), starting is allowed (`queue.mode` or the repository's own, GitHub's rate reserve) and no step of the repository has started for
 this long, the inbox shows one notice, "the queue stands still", in the repository's journal 0 (like the GitHub rate-limit
 notice). The next start of a task of the repository closes it; a stall after that posts a new one.
 
@@ -290,6 +310,12 @@ read only the changed files (`<state>/isolation/scan.json`, which holds paths an
 `vataga engine isolation probe` tries the boundary on this machine and prints one JSON object (`adapter`, `ok`,
 `reason`, `checks`); it exits 0 only when every check passes.
 
+## `token_file`: the key of the tracker
+
+`repositories.<r>.token_file` (machine layer) is the file with the key of the repository's tracker. It is the GitHub token
+only when `tracker` is `github:<owner>/<name>` or unset; with any other tracker, GitHub (pull requests, checks, merge) is
+read with the machine's login (`gh auth token` in the repository's `path`).
+
 ## `setup`: a command run in the new worktree
 
 `repositories.<r>.setup` (machine layer; shipped `""`, also a key of `repository_defaults`) is a shell command the step
@@ -304,6 +330,14 @@ or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) rec
 `daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until it has failed `daemon.failures` times,
 then the inbox says `setup: gave up`. A Stop during `setup` stops its process group before anything is cleaned up. The
 public listener shows `setup` and does not write it.
+
+## `roles.<r>.effort`: the reasoning effort of a role
+
+`low`, `medium`, `high` or `xhigh`; the words `{effort}` of an agent's command. Every role needs it in some layer: a role
+with no `effort` in any layer stops the load, naming `roles.<r>.effort`, and the engine has no default of its own. A layer
+that sets only other keys of a role keeps the `effort` of the layers below. The shipped roles have `medium`. The start
+entry of a role in the journal records it as `effort`, beside `model`; `vataga engine role-probe` uses it unless `--effort`
+is given.
 
 ## Result checks and `walk`: what the QA role walks
 
@@ -340,9 +374,9 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 - `confirm` (shipped `owner`): `owner` means the owner confirms the cards a role proposes before they are filed; `none` means they are filed
   without asking. Any other value stops the load, naming the key. A scheme reads it as `setting('cards.confirm')`.
 
-### The role `architect` in the scheme `task`
+### The role `splitter` in the scheme `task`
 
-A worker's `split` is a proposal. The node `architect` (role `architect`, shipped `roles.architect`: instruction `roles/architect.md`, verdicts
+A worker's `split` is a proposal. The node `splitter` (role `splitter`, shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts
 `split`, `refuse` and the check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) decides it:
 
 - `split` carries `data.tasks`, at least two parts `{title, body, result, needs}` (`needs`: 0-based indices of the parts it waits for, no self, no cycle).
@@ -350,8 +384,8 @@ A worker's `split` is a proposal. The node `architect` (role `architect`, shippe
   at once. Each part's body starts with the line `Result: <result>`. While the split is pending (and until the owner says `no`) the interrupts `setup`,
   `retarget`, `redo` and the conflict ones start nothing on the task.
 - `refuse` carries `data.reason` and returns to the worker, which names the reason in the PR `summary`.
-- An answer that does not keep to the shape (the check `cards`, `vataga/engine/cards_check`) is `invalid result`: the architect runs again; over
-  `roles.architect.rounds` the owner is asked (`architect: round limit`).
+- An answer that does not keep to the shape (the check `cards`, `vataga/engine/cards_check`) is `invalid result`: the splitter runs again; over
+  `roles.splitter.rounds` the owner is asked (`splitter: round limit`).
 
 ## The workflow `remainder`: leftover work becomes a card
 
@@ -361,11 +395,23 @@ journal `remainder-<marker>` (the marker is the sha256 of the task and the text,
 it is entered. With no enabled workflow that `works_on = "remainder"` the task's journal holds one note, `a remainder of <role> was not entered: <reason>`,
 and nothing else changes. `[workflows.remainder]` is shipped but not in `repository_defaults.workflows`: list `remainder` to enable it.
 
-- `architect` reads the remainder (and `open_cards`, which also lists the remainders still waiting in the same epic) and answers `remainder` with the cards in
+- `splitter` reads the remainder (and `open_cards`, which also lists the remainders still waiting in the same epic) and answers `remainder` with the cards in
   `data.tasks` (no `needs`), or `refuse` with a `reason`.
 - With `cards.confirm = "owner"` the owner sees the cards (`owner yes on cards`; `no` ends the remainder `refused`); with `none` they are made at once.
 - `add tasks` (`parent = "epic"`, `blocked_by = "source"`) makes each card in the epic of the source task, blocked by it; a source with no epic, or a closed one,
-  gives a standalone card. `roles.architect.verdicts` and `passes` hold `remainder`.
+  gives a standalone card. `roles.splitter.verdicts` and `passes` hold `remainder`.
+
+### The former role `architect`
+
+The role `splitter` was named `architect`. A `roles.architect` table in any layer stops the load with the message `roles.architect moved to
+roles.splitter`. The daemon migrates the open journals before it steps their tasks (`vataga/engine/migrations.py`): a round pinned
+with the old name gets, appended, the mapping entry `{"role_renamed": {"architect": "splitter"}, "source": "engine"}` and a new pin of its
+own scheme with the role renamed (node ids, such as `architect` and `architect: round limit`, stay). Journal 0 marks each migration done, once every
+journal is migrated. A journal that is busy or cannot be read is logged with its reference and does not stop the others: its task is not
+stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
+holds every task of the repository.
+
+The shipped `[agents.claude].command` names the session after its role (`--name {role}`); the `codex` and `hermes` commands have no such flag.
 
 ## `findings`: how the findings of a repository are found and decided
 
@@ -526,6 +572,13 @@ All keys here are machine-layer keys and the machine's own: a settings-repositor
   `{file:PATH}`, as `live_check.env`).
 - `roles.<r>.tools` (shipped `[]`): keys of `tools.TOOLS`. `agents.<a>.tools.<t>` (`args`, `check`, `install`) says how an adapter
   starts and checks a tool; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
+
+`stands up` starts each claimed stand's `up`, one at a time in name order, in the worktree, without a shell; the words `{folder}`,
+`{head}`, `{branch}`, `{ref}`, `{stand}`, `{slot}`, `{file:PATH}` and `{env:NAME}` are replaced, the process gets only `RUN_DIR`, and
+it runs inside the isolation boundary where the repository's other commands do. A line `name=value` it prints is an output. An
+`up` that fails or outlives `timeout` fails the stand: the other stands still come up, the step waits until the failed one is
+taken down, then ends `failed`. Secrets are `***` in outputs and tails; they are withheld whole when the values the run was given
+can no longer be verified.
 
 ## Stopping a task: what the engine can see
 

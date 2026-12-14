@@ -280,6 +280,7 @@ SKILL_PLACES = Table({
 })
 
 TAKE = ("status", "order")        # `queue.take`
+QUEUE_MODES = ("always", "schedule", "pause")     # `queue.mode`
 BUDGET_PAGES = ("inbox", "tasks", "queue", "report", "settings", "providers")      # the pages `web.budget_kb` names
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
 
@@ -452,7 +453,7 @@ SPEC = Table({
                     "detail_max": Leaf("int", minimum=1), "line_max": Leaf("int", minimum=1)}),     # structured questions: most options, and longest texts (characters)
     "queue": Table({
         "parallel": Leaf("int", minimum=1, own=True, description="Agents running at once: a task with two running roles takes two."),
-        "mode": _text(enum=("always", "schedule", "pause")),
+        "mode": _text(enum=QUEUE_MODES),
         "schedule": Leaf("list", machine=True, own=False, empty=True),     # mode `schedule`: the windows "HH:MM-HH:MM" (local time) work may start in
         "order": Leaf("list", machine=True, own=False, empty=True),        # the owner's order: "<repository>#<task>", tasks and epics
         "take": Leaf("str", enum=TAKE, description="Which cards make the queue: `status` = every card in the queue status, `order` first; `order` = only the cards `queue.order` names."),
@@ -531,6 +532,9 @@ SPEC = Table({
         "on": Leaf("list", empty=True, pattern=NAME_PATTERN),
         "path": Leaf("str", machine=True),
         "queue_take": Leaf("str", enum=TAKE, description="The repository's own `queue.take`."),
+        "mode": Leaf("str", enum=QUEUE_MODES, description="The repository's own `queue.mode`."),
+        "schedule": Leaf("list", machine=True, own=False, empty=True, description="The repository's own `queue.schedule`."),
+        "parallel": Leaf("int", minimum=1, own=True, description="Most of the `queue.parallel` slots the repository's agents hold at once; unset: no cap of its own."),
         "host_url": Leaf("str", machine=True, description="The Forgejo server (`https://host[:port]`) of a repository whose tracker is `forgejo:owner/name`."),
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
         "engine": Leaf("str", machine=True, enum=(HANDED,),   # the handover: the engine serves this repository, the old code leaves it
@@ -734,6 +738,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
         raise SettingsError(f"{file}: {path} must be a table", path or None, toml_key(at) if at else None)
     for key, value in table.items():
         here, found = join(path, key), (*at, key)
+        if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
+            raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
             sub = spec.value
         elif key in spec.keys:
@@ -1120,7 +1126,8 @@ class Settings:
                       "differs from the base_from of the other enabled task and epic workflows: " + "; ".join(f"{base}: {', '.join(names)}" for base, names in bases.items()))
 
     def check_schedule(self):
-        for key in ("queue.schedule", "telegram.quiet_hours"):
+        repositories = [f"repositories.{name}.schedule" for name in self.names("repositories")]
+        for key in ("queue.schedule", "telegram.quiet_hours", *repositories):
             for window in self.value(key, []):
                 if not WINDOW.fullmatch(window) or any(int(h) > 23 or int(m) > 59 for h, m in re.findall(r"(\d\d):(\d\d)", window)):
                     self.fail(key, f"has {window!r}, which is not a window of hours and minutes like \"22:00-07:00\"")
@@ -1193,6 +1200,7 @@ class Settings:
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_role_effort()
         self.check_live_check()
         self.check_surfaces()
         self.check_tools()
@@ -1311,6 +1319,15 @@ class Settings:
                     if name != OWNER and name not in roles:
                         self.fail(path, f"names {name!r}, which is `{OWNER}` or a role of roles.* (known: {', '.join(roles)})", repository or None)
                     break
+
+    def check_role_effort(self):
+        """Every role of `roles.*` has an `effort` in some layer: there is no default the engine would fill in."""
+        for role in self.names("roles"):
+            path = f"roles.{role}.effort"
+            if path not in self.values:
+                held = next(p for p in self.values if self.segments[p][:2] == ("roles", role))
+                key = toml_key(("roles", role, "effort"))
+                raise SettingsError(f"{self.where(held)}: {path} is not set in any layer; every role needs one", key, key)
 
     def check_question_bounds(self):
         """The inbox's structured question: `inbox.option_id` is a regular expression, and the largest message a question can make

@@ -75,10 +75,10 @@ def physical_run(machine, entries, ended, selected):
     return {"machine": machine, "entries": entries, "ended": ended, "selected": selected}
 
 
-def queue(loaded, rows, picked=None):
-    """`picked`: `take.report`; none given: nothing is said of the take."""
+def queue(loaded, rows, picked=None, repositories=()):
+    """`picked`: `take.report`; none given: nothing is said of the take. `repositories`: `Daemon.repository_rows`."""
     return {"mode": loaded.value("queue.mode"), "parallel": loaded.value("queue.parallel"),
-            "order": [row.reference for row in rows], "tasks": [task(row) for row in rows], **(picked or {"take": {}, "not_in_order": [], "unresolved": []})}
+            "repositories": list(repositories), "order": [row.reference for row in rows], "tasks": [task(row) for row in rows], **(picked or {"take": {}, "not_in_order": [], "unresolved": []})}
 
 
 def items(state, engine_of, read=None):

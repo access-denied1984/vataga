@@ -95,3 +95,61 @@ def test_added_task_is_discovered_on_next_poll(machine):
     assert call(found, "POST", body={"ref": "demo#1"})[0] == 200
     found.poll()
     assert "demo#1" in found.known
+
+
+# ---- one repository's mode, schedule and cap
+
+def two_machine(tmp_path):
+    found = dfakes.Two(tmp_path)
+    found.tracker = RecordingTracker()
+    return found
+
+
+def put(found, name, body, listener_body=None):
+    server = api.Server(found, found.loaded, log=events.Log(found.state, 100))
+    status, _, content = api.dispatch(server, "PUT", f"/api/queue/repositories/{name}", {}, {}, json.dumps(body).encode())
+    return status, json.loads(content), server
+
+
+def test_put_one_repository_mode_leaves_other(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    found = two_machine(tmp_path)
+    engine = found.daemon()
+    status, body, server = put(engine, "demo", {"mode": "pause"})
+    assert status == 200 and body == {"name": "demo", "mode": "pause", "schedule": [], "parallel": 4, "in_use": 0}
+    assert not engine.may_start("demo") and engine.may_start("other")
+    listed = api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["repositories"]
+    assert [(one["name"], one["mode"]) for one in listed] == [("demo", "pause"), ("other", "always")]
+    assert [one["kind"] for one in server.events.after(0)] == ["queue"]
+    status, body, _ = put(engine, "demo", {"schedule": ["22:00-07:00"], "parallel": 2})
+    assert status == 200 and body == {"name": "demo", "mode": "pause", "schedule": ["22:00-07:00"], "parallel": 2, "in_use": 0}
+
+
+@pytest.mark.parametrize("body, field", [({"parallel": 0}, "parallel"), ({"parallel": "2"}, "parallel"), ({"parallel": True}, "parallel"),
+                                         ({"mode": "never"}, "mode"), ({"schedule": ["night"]}, "schedule"),
+                                         ({"schedule": "22:00-07:00"}, "schedule"), ({"order": []}, "order"), ({}, "mode")])
+def test_put_invalid_parallel_400(tmp_path, monkeypatch, body, field):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    found = two_machine(tmp_path)
+    engine = found.daemon()
+    before = found.engine_file.read_text()
+    status, answer, _ = put(engine, "demo", body)
+    assert status == 400 and field in answer["error"]
+    assert found.engine_file.read_text() == before
+
+
+def test_put_unknown_repository_404(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    found = two_machine(tmp_path)
+    assert put(found.daemon(), "nope", {"mode": "pause"})[0] == 404
+
+
+def test_put_repository_not_handed_over_400_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    found = two_machine(tmp_path)
+    found.configure(other='[repositories.idle]\ntracker = "github:acme/idle"')
+    engine = found.daemon()
+    before = found.engine_file.read_text()
+    status, answer, server = put(engine, "idle", {"mode": "pause"})
+    assert status == 400 and "repositories.idle.engine" in answer["error"]
+    assert found.engine_file.read_text() == before and server.events.after(0) == []
