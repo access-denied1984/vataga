@@ -363,9 +363,12 @@ and nothing else changes. `[workflows.remainder]` is shipped but not in `reposit
 ### The former role `architect`
 
 The role `splitter` was named `architect`. A `roles.architect` table in any layer stops the load with the message `roles.architect moved to
-roles.splitter`. The daemon migrates the open journals before it first steps a repository (`vataga/engine/migrations.py`): a round pinned
+roles.splitter`. The daemon migrates the open journals before it steps their tasks (`vataga/engine/migrations.py`): a round pinned
 with the old name gets, appended, the mapping entry `{"role_renamed": {"architect": "splitter"}, "source": "engine"}` and a new pin of its
-own scheme with the role renamed (node ids, such as `architect` and `architect: round limit`, stay). Journal 0 marks each migration done.
+own scheme with the role renamed (node ids, such as `architect` and `architect: round limit`, stay). Journal 0 marks each migration done, once every
+journal is migrated. A journal that is busy or cannot be read is logged with its reference and does not stop the others: its task is not
+stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
+holds every task of the repository.
 
 The shipped `[agents.claude].command` names the session after its role (`--name {role}`); the `codex` and `hermes` commands have no such flag.
 

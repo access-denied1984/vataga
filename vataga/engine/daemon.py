@@ -364,6 +364,7 @@ class Daemon:
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
         self.cache, self.discovered = {}, count()
         self.migrated = set()           # the repositories whose open journals are migrated
+        self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
         self.orphaned = orphans.expired(folder(state), self.loaded.value("daemon.orphan_grace"), self.clock)    # the last daemon was gone longer than the grace (read before this one writes its heartbeat)
         self.orphans_todo = None        # reference -> the handles found at the first watch that are still to be stopped (None: not looked yet)
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
@@ -473,18 +474,38 @@ class Daemon:
         return self.loaded.value(key)
 
     def migrate(self):
-        """Migrate the open journals of each repository once, before its tasks are stepped; one that fails is tried again."""
+        """Migrate the open journals of each repository before its tasks are stepped. A task whose journal is not migrated is held
+        (`held_unmigrated`) and that journal tried again at the next pass; a failure of no one journal holds the whole repository."""
         for repository, engine in self.engines().items():
             if repository in self.migrated:
                 continue
+            before = self.unmigrated.get(repository) or {}
             try:
-                changed = migrations.run(engine)
+                changed, failed = migrations.run(engine, only=set(before) or None), {}
+            except migrations.Unmigrated as error:
+                changed, failed = error.changed, {reference: str(why) for reference, why in error.failed.items()}
+                for reference, why in failed.items():
+                    if before.get(reference) != why:        # logged once while the reason stays
+                        self.log(f"engine: {reference}: the journal is not migrated: {why}")
             except Exception as error:
                 self.log(f"engine: {repository}: the journals are not migrated: {error}")
+                self.unmigrated.setdefault(repository, None)
                 continue
-            self.migrated.add(repository)
             for reference in changed:
                 self.log(f"engine: {reference}: journal migrated")
+            if failed:
+                self.unmigrated[repository] = failed
+            else:
+                self.unmigrated.pop(repository, None)
+                self.migrated.add(repository)
+
+    def held_unmigrated(self, reference):
+        """Whether the task waits for the migration of its journal: it is not stepped (and stays woken)."""
+        repository = self.known[reference].repository
+        if repository not in self.unmigrated:
+            return False
+        failed = self.unmigrated[repository]
+        return failed is None or reference in failed
 
     # what is known
 
@@ -1343,6 +1364,8 @@ class Daemon:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
         entries = {}
         for reference in self.woken:
+            if self.held_unmigrated(reference):
+                continue                    # stays woken: its journal is neither read nor stepped
             if slots <= 0 and isinstance(self.fleet, Solo) and self.takes_slot(reference):
                 continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             known = self.known[reference]

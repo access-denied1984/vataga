@@ -31,22 +31,38 @@ MIGRATIONS: dict[str, Callable[[Journal], bool]] = {
 }
 
 
-def run(engine) -> list[str]:
-    """Apply the migrations not yet marked done to the journals of the engine's repository, each under the task's step lock; the
-    references changed. `inbox.AnswerError` when a task stays busy: that migration is not marked and is run again."""
+class Unmigrated(Exception):
+    """Some journals were not migrated, the others were: `failed` is `{reference: the error}`, `changed` the references changed."""
+
+    def __init__(self, changed, failed):
+        super().__init__("; ".join(f"{reference}: {error}" for reference, error in failed.items()))
+        self.changed, self.failed = changed, failed
+
+
+def run(engine, only=None) -> list[str]:
+    """Apply the migrations not yet marked done to the journals of the engine's repository (`only`: to these references, the ones that
+    failed before), each under the task's step lock; the references changed. A journal that is busy or cannot be read does not stop the
+    others: `Unmigrated` names it, and no migration is marked done, so it is run again."""
     notices = Journal(engine.repository, NOTICES, engine.state)
     done = {entry[DONE] for entry in notices.read() if DONE in entry}
     names = [name for repository, name in Journal.all(engine.state) if repository == engine.repository]
     if not names:
         return []       # nothing is open: a repository without journals gets no marker
-    changed = []
-    for id, migrate in MIGRATIONS.items():
-        if id in done:
+    pending = {id: migrate for id, migrate in MIGRATIONS.items() if id not in done}
+    changed, failed = [], {}
+    for name in names if pending else ():
+        reference = f"{engine.repository}#{name}"
+        if only is not None and reference not in only:
             continue
-        for name in names:
-            journal = Journal(engine.repository, name, engine.state)
+        journal = Journal(engine.repository, name, engine.state)
+        try:
             with inbox.step_lock(journal, engine.loaded.value("inbox.answer_wait")):
-                if migrate(journal):
-                    changed.append(f"{engine.repository}#{name}")
+                if any([migrate(journal) for migrate in pending.values()]):     # a list: every migration is applied
+                    changed.append(reference)
+        except Exception as error:      # whatever is wrong with one journal, the others are migrated
+            failed[reference] = error
+    if failed:
+        raise Unmigrated(changed, failed)
+    for id in pending:
         notices.append({DONE: id, "source": "engine"})
     return changed
