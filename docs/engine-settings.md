@@ -339,8 +339,10 @@ A role with no model open waits (at its own step or at `stands up` before it), a
 
 - `"waiting_for": "pool"` with `tier_min` and `pools`: the models at or above the floor are closed (limits, budget, an
   endpoint that does not answer, `models.banned`). The daemon tries again at every poll. A list that model rules left empty
-  waits this way too, with no `pools`: a condition that reads live state may clear by itself.
-- `"waiting_for": "settings"` with `rules`: the list left after those model rules has only models below the floor. The poll
+  waits this way too, with no `pools`: a condition that reads live state may clear by itself. So does a role that a
+  `replace`, `prepend` or `append` rule not matched now may bring to the floor: the notice names those rules.
+- `"waiting_for": "settings"` with `rules`: the list left after those model rules has only models below the floor, and no
+  other rule may add one at or above it. The poll
   does not try again; a settings change does. Anything else that steps the task (a change of its facts, the safety pass, a
   restart of the daemon) evaluates the rules again, under the same floor.
 

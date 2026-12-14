@@ -699,3 +699,32 @@ def test_a_list_the_rules_emptied_waits_for_a_pool(tmp_path):
     assert (waiting["waiting_for"], waiting["pools"]) == ("pool", [])
     [notice] = [e["notice"] for e in journal.read() if "notice" in e]
     assert "busy" in notice and "settings change" not in notice and "tier" not in notice
+
+
+NIGHT = """
+[roles.worker]
+tier_min = "strongest"
+models = ["one:sonnet"]
+[model_rules.night]
+when = "false"
+roles = ["worker"]
+action = "prepend"
+models = ["one:opus"]
+"""
+
+
+@pytest.mark.parametrize("other, matched", [
+    ("", ()),
+    ('[model_rules.keep]\naction = "remove"\nmodels = ["one:terra"]\n', ("keep",)),
+])
+def test_a_rule_that_may_still_add_a_high_enough_model_is_waited_for_by_the_poll(tmp_path, other, matched):
+    machine = PAID.format(spent=0).split("[roles.worker]")[0] + NIGHT + other
+    result = providers.choose("worker", load(tmp_path, machine), NOW)
+    assert isinstance(result, providers.Wait)
+    assert (result.cause, result.rules, result.adds) == ("pool", matched, ("night",))
+    engine, outcome, journal = stepped(tmp_path, machine)
+    assert outcome.retry
+    [waiting] = [e for e in journal.read() if e.get("waiting") == "worker"]
+    assert (waiting["waiting_for"], waiting["tier_min"], waiting["pools"]) == ("pool", "strongest", [])
+    [notice] = [e["notice"] for e in journal.read() if "notice" in e]
+    assert "night" in notice and "strongest" in notice and "settings change" not in notice

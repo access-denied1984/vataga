@@ -51,12 +51,16 @@ def _applies(rule, role):
     return rule.roles == (ANY_ROLE,) or role in rule.roles
 
 
+def adding(loaded, role):
+    """The rules for `role` that may put a model on its list, in order."""
+    return [rule for rule in rules(loaded) if rule.action in ADDING and _applies(rule, role)]
+
+
 def reachable(loaded, role):
     """The models of `role` in its settings, then every other model a rule for it may add, whatever its condition."""
     found = list(loaded.value(f"roles.{role}.models", []))
-    for rule in rules(loaded):
-        if rule.action in ADDING and _applies(rule, role):
-            found.extend(rule.models)
+    for rule in adding(loaded, role):
+        found.extend(rule.models)
     return list(dict.fromkeys(found))
 
 

@@ -263,6 +263,7 @@ class Wait:
     reasons: tuple               # one line per model: why it is closed
     cause: str = "pool"          # "pool": the poll may find a model; "settings": only lower tiers are left
     rules: tuple = ()            # the model rules, when the cause is "settings" or they emptied the list
+    adds: tuple = ()             # the model rules not matched now that may add a model at or above the floor
 
 
 def _need(loaded, provider, key, what):
@@ -451,7 +452,16 @@ def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
         return Wait(min(known) if known else None, reasons)
     if not verdicts and edited.matched:       # a condition reads live state and may clear by itself: the poll tries again
         return Wait(None, reasons, rules=edited.matched)
+    if adds := _may_add(loaded, role, edited.matched):
+        return Wait(None, reasons, rules=edited.matched, adds=adds)
     return Wait(None, reasons, "settings", edited.matched)
+
+
+def _may_add(loaded, role, matched):
+    """The rules of `role` not in `matched` that add a model at or above its floor: their condition may turn true."""
+    from . import model_rules
+    return tuple(rule.name for rule in model_rules.adding(loaded, role)
+                 if rule.name not in matched and any(meets(loaded, role, model) for model in rule.models))
 
 
 def when(moment):

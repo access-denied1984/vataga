@@ -1591,7 +1591,9 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
         rules = ", ".join(pick.rules)
         notice(ctx, hide(f"{role} waits for a settings change: the model rules {rules} leave no model of tier {floor} or higher"))
         return Pending(hide(reason), wait={"waiting_for": "settings", "rules": list(pick.rules)}, retry=False)
-    if pick.rules:      # the rules emptied the list: no pool is closed
+    if pick.adds:       # a rule whose condition does not hold now may add a model high enough
+        pools, why = [], f"no model of tier {floor} or higher until a model rule adds one ({', '.join(pick.adds)})"
+    elif pick.rules:    # the rules emptied the list: no pool is closed
         pools, why = [], f"the model rules {', '.join(pick.rules)} leave no model for now"
     else:
         pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
@@ -2141,6 +2143,13 @@ def executor(ctx, node):
     return KINDS[kind] if kind else None
 
 
+def only_waited(entries, start):
+    """Whether `start` is the journal's last start again, with only waits and notices after it. Such a retry is not journalled: a new start
+    would hide the open notice of the wait (`inbox.open_notice`), which `note_once` does not write twice."""
+    last = next((e for e in reversed(entries) if not {"waiting", "notice"} & e.keys()), {})
+    return {key: value for key, value in last.items() if key != "at"} == start
+
+
 def run_step(ctx, step):
     kind = executor(ctx, step)
     if kind is None:
@@ -2161,7 +2170,9 @@ def run_step(ctx, step):
             if role_hide(identity) != identity:
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
-        ctx.journal.append(stand_actions.mask_record(hide, entry))
+        entry = stand_actions.mask_record(hide, entry)
+        if not (ctx.do == "stands up" and only_waited(ctx.journal.read(), entry)):
+            ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:
         if not stand_action:
