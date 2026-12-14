@@ -23,7 +23,10 @@ def call(server, machine: str, kind: str, args: dict) -> tuple[int, dict]:
 
 
 def answer_of(machine: str, result: store.Result) -> tuple[int, dict]:
-    """The HTTP answer a result carries (C7: `{status, body}`); 409 for a command the machine did not run."""
+    """The HTTP answer a result carries (C7: `{status, body}`); 200 for a command that ran and has none (`start`, `wake`,
+    `release`); 409 for a command the machine did not run."""
+    if result.outcome == "ok" and not result.detail:
+        return 200, {"ok": True}
     status, body = result.detail.get("status"), result.detail.get("body")
     if result.outcome == "ok" and type(status) is int and isinstance(body, dict):
         return status, body

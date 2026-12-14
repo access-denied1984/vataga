@@ -2,6 +2,8 @@
 API handlers receive. Each calls what its handler calls and returns the same JSON; where the handler answers an error status, it raises:
 `api.UnknownRepository` (404), `ValueError` (400), `inbox.AnswerError` or its `inbox.BadOption` (409).
 """
+import json
+
 from . import api, api_json, inbox, run
 from .decisions import Wait
 
@@ -42,20 +44,22 @@ def answer_choice(ctx, qid: str, choice: str | None, text: str | None) -> dict:
     return {"ok": True}
 
 
+def _task_action(ctx, handler, ref: str) -> dict:
+    """The handler's own answer: a task another machine holds is relayed to it (`{command, state: sent}` when it has not answered)."""
+    status, found = handler(ctx, {}, {}, json.dumps({"ref": ref}).encode())
+    if status in (400, 404, 409):
+        raise {400: ValueError, 404: api.UnknownRepository, 409: inbox.AnswerError}[status](found["error"])
+    return found
+
+
 def stop_task(ctx, ref: str) -> dict:
     """`POST /api/task/stop`."""
-    engine, found = api.locate(ctx, ref)
-    inbox.stop_task(engine, found)
-    ctx.daemon.kick.set()
-    return {"ok": True}
+    return _task_action(ctx, api.post_stop, ref)
 
 
 def restart_task(ctx, ref: str) -> dict:
     """`POST /api/task/restart`."""
-    engine, found = api.locate(ctx, ref)
-    inbox.restart_task(engine, found)
-    ctx.daemon.kick.set()
-    return {"ok": True}
+    return _task_action(ctx, api.post_restart, ref)
 
 
 def report(ctx, week: str | None = None, since: str | None = None, until: str | None = None) -> dict:

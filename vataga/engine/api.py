@@ -455,12 +455,12 @@ def get_report(server, query, headers, body):
 
 
 class LocalRefused(OSError):
-    """The daemon answered 409 to a POST: it refused, with its reason as the message."""
+    """The daemon refused a POST (409; a hub also relays another machine's 400 and 404), with its reason as the message."""
 
 
 def ask_local(loaded, path, body=None):
     """The JSON the running daemon's local listener answers to `GET path` (the bearer token of this machine); OSError when it does not.
-    With `body` (a dict) it is `POST path` of that JSON; a 409 raises `LocalRefused` with the daemon's reason."""
+    With `body` (a dict) it is `POST path` of that JSON; a refusal raises `LocalRefused` with the daemon's reason."""
     import urllib.error
     import urllib.request
     headers = {"Authorization": f"Bearer {token(loaded)}"}
@@ -468,12 +468,14 @@ def ask_local(loaded, path, body=None):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"http://{HOST}:{loaded.value('api.port')}{path}", headers=headers,
                                      data=None if body is None else json.dumps(body).encode(), method="GET" if body is None else "POST")
-    wait = 30 if body is None else 30 + loaded.value("hub.relay_wait")     # a POST may wait for another machine
+    hub = body is not None and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
+    wait = 30 + loaded.value("hub.relay_wait") if hub else 30
+    refusals = (400, 404, 409) if hub else (409,)
     try:
         with urllib.request.urlopen(request, timeout=wait) as answer:
             return json.loads(answer.read())
     except urllib.error.HTTPError as error:
-        if error.code == 409 and body is not None:
+        if error.code in refusals and body is not None:
             try:
                 reason = json.loads(error.read())["error"]
             except (ValueError, KeyError, TypeError):
