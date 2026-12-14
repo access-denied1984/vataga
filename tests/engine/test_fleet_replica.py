@@ -1,4 +1,6 @@
 """Journal replication preserves bytes, offsets and progress across polls."""
+import pytest
+
 from vataga.engine.fleet import replica
 
 
@@ -124,3 +126,67 @@ def test_interrupted_replica_write_recovers_complete_lines(tmp_path):
     retry = replica.pending(source, ack, 4096)
     assert replica.append(hub, 'beta', retry) == {'owner/app#1': len(data)}
     assert path.read_bytes() == data
+
+
+def test_set_aside_moves_the_replica_folder_aside(tmp_path):
+    hub = tmp_path / 'hub'
+    replica.append(hub, 'beta', [{'repository': 'owner/app', 'name': '1', 'offset': 0, 'lines': ['{}\n']}])
+    moved = replica.set_aside(hub, 'beta', 'new-epoch')
+    assert moved is not None and moved.is_dir()
+    assert moved.parent == hub / 'fleet' / 'replica-aside'
+    assert moved.name.startswith('beta-') and moved.name.endswith('-new-epoch')
+    assert (moved / 'journal/owner/app/1.jsonl').read_bytes() == b'{}\n'
+    assert not replica.root_of(hub, 'beta').exists()
+    assert replica.roots(hub) == [('', hub)]            # the aside folder is never read back
+
+
+def test_set_aside_with_nothing_to_move(tmp_path):
+    hub = tmp_path / 'hub'
+    assert replica.set_aside(hub, 'beta', 'new-epoch') is None
+    replica.append(hub, 'beta', [{'repository': 'owner/app', 'name': '1', 'offset': 0, 'lines': ['{}\n']}])
+    assert replica.set_aside(hub, '../escape', 'new-epoch') is None
+    assert replica.set_aside(hub, 'Beta', 'new-epoch') is None
+    assert not (hub / 'fleet' / 'replica-aside').exists()
+    assert (replica.root_of(hub, 'beta') / 'journal/owner/app/1.jsonl').read_bytes() == b'{}\n'
+
+
+def test_shrunken_journal_is_sent_again_from_zero(tmp_path):
+    source = tmp_path / 'source'
+    journal(source, '1', b'{}\n{"a":1}\n')
+    acked = {'owner/app#1': 8}
+    journal(source, '1', b'{}\n')                      # the journal is below its acknowledged offset
+    assert replica.pending(source, acked, 4096) == [
+        {'repository': 'owner/app', 'name': '1', 'offset': 0, 'reset': True, 'lines': ['{}\n']}]
+
+
+def test_reset_item_rewrites_the_replica_from_zero(tmp_path):
+    source, hub = tmp_path / 'source', tmp_path / 'hub'
+    journal(source, '1', b'{"a":1}\n{"a":2}\n')
+    replica.append(hub, 'beta', replica.pending(source, {}, 4096))    # the hub's replica: 16 bytes
+    acked = {'owner/app#1': 16}
+    journal(source, '1', b'{"b":1}\n')                                # the runner's journal shrank below the ack
+    batch = replica.pending(source, acked, 4096)
+    assert batch == [{'repository': 'owner/app', 'name': '1', 'offset': 0, 'reset': True, 'lines': ['{"b":1}\n']}]
+    assert replica.append(hub, 'beta', batch) == {'owner/app#1': 8}
+    assert (replica.root_of(hub, 'beta') / 'journal/owner/app/1.jsonl').read_bytes() == b'{"b":1}\n'
+    aside = sorted((hub / 'fleet' / 'replica-aside').iterdir())
+    assert [one.read_bytes() for one in aside] == [b'{"a":1}\n{"a":2}\n']   # nothing is deleted, only moved aside
+
+
+@pytest.mark.parametrize("shrunken", [b"", b'{"a"'], ids=["empty", "only a partial line"])
+def test_journal_shrunken_without_a_complete_line_still_resets(tmp_path, shrunken):
+    """A journal below its acknowledged offset sends a reset item even with no line to send, so the ack drops to 0 and
+    the journal growing again is sent from 0 instead of resuming mid-file."""
+    source, hub = tmp_path / 'source', tmp_path / 'hub'
+    journal(source, '1', b'{"a":1}\n')
+    replica.append(hub, 'beta', replica.pending(source, {}, 4096))    # the hub's replica: 8 bytes
+    journal(source, '1', shrunken)                                    # the journal shrank below the ack, no complete line left
+    batch = replica.pending(source, {'owner/app#1': 8}, 4096)
+    assert batch == [{'repository': 'owner/app', 'name': '1', 'offset': 0, 'reset': True, 'lines': []}]
+    assert replica.append(hub, 'beta', batch) == {'owner/app#1': 0}   # the old replica file moved aside, the fresh one is empty
+    assert (replica.root_of(hub, 'beta') / 'journal/owner/app/1.jsonl').read_bytes() == b''
+    journal(source, '1', b'{"b":1}\n')                                # the journal grows again
+    batch = replica.pending(source, {'owner/app#1': 0}, 4096)
+    assert batch == [{'repository': 'owner/app', 'name': '1', 'offset': 0, 'lines': ['{"b":1}\n']}]
+    assert replica.append(hub, 'beta', batch) == {'owner/app#1': 8}
+    assert (replica.root_of(hub, 'beta') / 'journal/owner/app/1.jsonl').read_bytes() == b'{"b":1}\n'
