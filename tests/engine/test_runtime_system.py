@@ -1,6 +1,8 @@
 """The `system` runtime (runtimes/system.py): fakes of `systemd-run`, `systemctl`, `/proc` and `/sys` copy tests/engine/data/systemd_recorded.txt."""
+import os
 import socket
 import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import time
@@ -11,7 +13,7 @@ import pytest
 
 from vataga import shipped
 from vataga.engine import runtimes, settings
-from vataga.engine.runtimes import Failed, Ready, system
+from vataga.engine.runtimes import Failed, Ready, system, watch
 
 RECORDED = (Path(__file__).parent / "data" / "systemd_recorded.txt").read_text()
 UNIT = "vataga-model-box-box"       # machine.name "box", provider "box"
@@ -34,6 +36,9 @@ class Machine:
         self.calls, self.active, self.pid, self.fail_run = [], False, 4242, False
         self.proc, self.sys = tmp_path / "proc", tmp_path / "sys"
         (self.proc / str(self.pid)).mkdir(parents=True)
+        self.me = os.getpid()
+        (self.proc / str(self.me)).mkdir(parents=True, exist_ok=True)
+        (self.proc / str(self.me) / "stat").write_text(f"{self.me} (python) S " + " ".join(["0"] * 18 + ["31415"] + ["0"] * 5))
         (self.proc / "meminfo").write_text("\n".join(section("head -3 /proc/meminfo")) + "\n")
         self.healthy, self.polls = True, []
         monkeypatch.setattr(system, "run", self.run)
@@ -130,18 +135,20 @@ def test_ensure_starts_one_unit(tmp_path, machine, monkeypatch):
     (call,) = machine.started()
     server = str(tmp_path / "server")
     assert call == ["systemd-run", "--user", f"--unit={UNIT}", "--property=Type=exec", "--collect", "--setenv=PYTHONPATH=/clone",
-                    "--setenv=PATH=/usr/bin:/bin", "--", server, "--port", "8123", "--model", str(tmp_path / "model.gguf"), "--alias", "m",
+                    "--setenv=PATH=/usr/bin:/bin", "--", sys.executable, "-m", "vataga.engine.runtimes.watch",
+                    str(tmp_path / "state"), "box", "900", "30", "--", server, "--port", "8123", "--model", str(tmp_path / "model.gguf"), "--alias", "m",
                     "--ctx-size", "1000"]
     kept = runtimes.read(tmp_path / "state", "box")
     assert (kept["state"], kept["url"], kept["unit"], kept["starting"]) == ("ready", "http://127.0.0.1:8123", UNIT, {})
-    assert kept["engine"]["pid"] == 4242 and kept["attempt"]["result"] == "ready"
+    assert kept["engine"] == {"pid": os.getpid(), "started": 31415.0} and kept["attempt"]["result"] == "ready"
 
 
 def test_ensure_argv_carries_pythonpath_and_path(tmp_path):
     loaded = load(tmp_path, '[machine]\nname = "box"\n')
-    argv = system.argv(loaded, "box", 9, {"PYTHONPATH": "/a:/b", "PATH": "/p"})
+    argv = system.argv(loaded, "box", 9, {"PYTHONPATH": "/a:/b", "PATH": "/p"}, tmp_path)
     assert argv[:7] == ["systemd-run", "--user", f"--unit={UNIT}", "--property=Type=exec", "--collect", "--setenv=PYTHONPATH=/a:/b", "--setenv=PATH=/p"]
-    assert argv[7] == "--" and "9" in argv
+    assert argv[7:13] == ["--", sys.executable, "-m", "vataga.engine.runtimes.watch", str(tmp_path), "box"] and argv[15] == "--" and "9" in argv
+    assert argv[13:15] == [str(loaded.provider_value("box", "orphan_after")), str(loaded.value("runtimes.watch_interval"))]
     assert system.unit_name(load(tmp_path), "box") == "vataga-model-local-box"
 
 
@@ -214,8 +221,8 @@ def test_port_zero_picks_free_and_records(tmp_path, machine):
 
 
 def test_key_args_only_with_key_file(tmp_path):
-    assert "--api-key-file" not in system.argv(load(tmp_path), "box", 1, {})
-    keyed = system.argv(load(tmp_path, provider_extra=f'key_file = "{tmp_path}/k"\n'), "box", 1, {})
+    assert "--api-key-file" not in system.argv(load(tmp_path), "box", 1, {}, tmp_path)
+    keyed = system.argv(load(tmp_path, provider_extra=f'key_file = "{tmp_path}/k"\n'), "box", 1, {}, tmp_path)
     assert keyed[-2:] == ["--api-key-file", f"{tmp_path}/k"]
 
 
@@ -486,3 +493,35 @@ def test_gtt_files_follow_published_contract(tmp_path, machine):
     loaded = load(tmp_path, "[runtimes.system.guard]\ngtt_max = 0.05\n")
     failed = system.System().ensure(loaded, "box", tmp_path / "state", later())
     assert isinstance(failed, Failed) and "GPU memory 6" in failed.reason
+
+
+def test_argv_wraps_server(tmp_path):
+    loaded = load(tmp_path, '[machine]\nname = "box"\n')
+    words = system.argv(loaded, "box", 9, {}, tmp_path / "state")
+    assert words[words.index("--") + 1:] == [sys.executable, "-m", "vataga.engine.runtimes.watch", str(tmp_path / "state"), "box",
+                                              str(loaded.provider_value("box", "orphan_after")), str(loaded.value("runtimes.watch_interval")), "--",
+                                              *system._server_argv(loaded, "box", 9)]
+
+
+def test_ensure_records_caller_as_engine(tmp_path, machine):
+    loaded = load(tmp_path)
+    system.System().ensure(loaded, "box", tmp_path / "state", later())
+    assert runtimes.read(tmp_path / "state", "box")["engine"] == {"pid": os.getpid(), "started": 31415.0}
+
+
+def test_engine_replaced_when_stale_before_start(tmp_path, machine):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    runtimes.own(state, "box", 999999, 1.0)
+    system.System().ensure(loaded, "box", state, later())
+    assert runtimes.read(state, "box")["engine"] == {"pid": os.getpid(), "started": 31415.0} and len(machine.started()) == 1
+    assert watch.engine_alive(state, "box")
+
+
+def test_engine_replaced_when_joining(tmp_path, machine):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    system.System().ensure(loaded, "box", state, later())
+    runtimes.own(state, "box", 999999, 1.0)
+    system.System().ensure(loaded, "box", state, later())
+    assert runtimes.read(state, "box")["engine"]["pid"] == os.getpid() and len(machine.started()) == 1

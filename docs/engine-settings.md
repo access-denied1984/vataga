@@ -805,7 +805,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run before the model is unloaded; 0: never. |
 | `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry of the state file lives. |
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
-| `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server nobody uses is taken for an orphan. |
+| `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |
 | `provider_defaults.check_timeout` / `providers.<p>.check_timeout` | int ≥ 1 | `5` | Seconds a runtime's check may take. |
 
 Load refuses a `local` provider whose keys do not fit its runtime, naming the key and the runtime: a key the runtime `needs`
@@ -824,12 +824,17 @@ drops `starting` entries older than `start_timeout` and `using` entries whose pr
 ### The `system` runtime
 
 `runtime = "system"` runs the model server as a transient user unit (`systemd-run --user --unit=vataga-model-<machine.name or local>-<p>
---property=Type=exec --collect --setenv=PYTHONPATH=… --setenv=PATH=… -- <server argv>`; the two variables are the daemon's own)
+--property=Type=exec --collect --setenv=PYTHONPATH=… --setenv=PATH=… -- python -m vataga.engine.runtimes.watch <state> <p> -- <server argv>`; the two variables are the daemon's own)
 and stops it with `systemctl --user stop`. It needs `providers.<p>.models`, `model_path` and `window`, and refuses `url`. The server
 command is split into arguments, never run by a shell; `{port}`, `{model_path}`, `{model_id}` (`model_id`, else the first of `models`),
 `{context}` (`window` × `slots`) and `{slots}` are replaced. `--api-key-file <key_file>` is added only when `providers.<p>.key_file`
 is set. The server answers at `http://127.0.0.1:<port>`; `ensure` polls `GET <url>/health` every `runtimes.health_interval` until the
 deadline. A start that did not answer in time stops the unit it started; a second `ensure` while a start is in progress joins it.
+
+`ensure` records the calling process (pid and start ticks) as `engine` in the state file, on a start and when joining one. The orphan
+wrapper (`runtimes/watch.py`) runs the server as its child and looks every `runtimes.watch_interval` seconds at that process; when it
+is gone, its pid reused by another process, or `engine` null for `providers.<p>.orphan_after` seconds, it stops the server. The values are passed on the wrapper's argv by `ensure`, so every settings layer counts. The count
+uses the monotonic clock and a living engine resets it, so a suspended laptop keeps its model. The server's exit code is the wrapper's.
 
 Before `systemd-run`, under the provider's runtime lock, `ensure` refuses a start (`Failed`, no unit) when another process of a
 `runtimes.system.guard.programs` name runs that is not this provider's unit (`another model server runs: pid <n>`), when
@@ -841,7 +846,7 @@ check|ensure|unload <provider>`.
 |---|---|---|---|
 | `providers.<p>.command` | str | – | The server command of this provider; unset: `runtimes.system.command`. |
 | `runtimes.system.command` | str | `llama-server --host 127.0.0.1 --port {port} --model {model_path} --alias {model_id} --ctx-size {context} --parallel {slots}` | The server command (no idle sleep, no model autoload: the engine decides both). |
-| `runtimes.watch_interval` | int ≥ 1 | `30` | Seconds between two looks of the daemon at the servers its runtimes keep. |
+| `runtimes.watch_interval` | int ≥ 1 | `30` | Seconds between two looks of the daemon at the servers its runtimes keep, and of the orphan wrapper at the engine that owns its server. |
 | `runtimes.health_interval` | number > 0 | `1` | Seconds between two `/health` polls while waiting for a server. |
 | `runtimes.system.guard.programs` | list of str | `["llama-server"]` | Process names whose running refuses a start. |
 | `runtimes.system.guard.gtt_max` | number 0..1 | unset | GTT share at which a start is refused; unset: not checked. |

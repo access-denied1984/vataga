@@ -158,4 +158,15 @@ def update(state, provider, fn: Callable[[dict], dict], loaded=None, now_=None) 
     return found
 
 
+def owned(found, pid, started) -> dict:
+    """`found` with `engine` set to the process `pid` (start ticks `started`)."""
+    found["engine"] = {"pid": pid, "started": started}
+    return found
+
+
+def own(state, provider, pid, started) -> dict:
+    """Record the engine process that owns the provider's unit, under `locked`."""
+    return update(state, provider, lambda found: owned(found, pid, started))
+
+
 RUNTIMES: dict = _registry()     # last: the runtimes import `read` and `update` from here

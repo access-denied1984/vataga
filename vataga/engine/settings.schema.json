@@ -1656,7 +1656,7 @@
         "orphan_after": {
           "type": "integer",
           "minimum": 1,
-          "description": "Local: seconds after which a model server nobody uses is taken for an orphan."
+          "description": "Local: seconds after which a model server whose engine process is gone is stopped."
         },
         "check_timeout": {
           "type": "integer",
@@ -1784,7 +1784,7 @@
           "orphan_after": {
             "type": "integer",
             "minimum": 1,
-            "description": "Local: seconds after which a model server nobody uses is taken for an orphan."
+            "description": "Local: seconds after which a model server whose engine process is gone is stopped."
           },
           "check_timeout": {
             "type": "integer",

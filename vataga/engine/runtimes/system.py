@@ -9,13 +9,14 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import Failed, Ready, RuntimeState, locked, read, update
+from . import Failed, Ready, RuntimeState, locked, owned, read, update
 
 PROC = Path("/proc")
 SYS = Path("/sys")
@@ -73,11 +74,12 @@ def _server_argv(loaded, provider, port):
     return words + (["--api-key-file", str(Path(key_file).expanduser())] if key_file else [])
 
 
-def argv(loaded, provider, port, env) -> list:
-    """`systemd-run` with the unit's properties and the daemon's `PYTHONPATH` and `PATH`, then the server command."""
+def argv(loaded, provider, port, env, state) -> list:
+    """`systemd-run` with the unit's properties and the daemon's `PYTHONPATH` and `PATH`, then the orphan wrapper around the server command."""
     setenv = [f"--setenv={name}={env[name]}" for name in ("PYTHONPATH", "PATH") if env.get(name)]
     return ["systemd-run", "--user", f"--unit={unit_name(loaded, provider)}", "--property=Type=exec", "--collect", *setenv,
-            "--", *_server_argv(loaded, provider, port)]
+            "--", sys.executable, "-m", "vataga.engine.runtimes.watch", str(state), provider,
+            str(loaded.provider_value(provider, "orphan_after")), str(loaded.value("runtimes.watch_interval")), "--", *_server_argv(loaded, provider, port)]
 
 
 def _unit(loaded, provider, timeout=None):
@@ -196,6 +198,7 @@ class System:
                 return found
             unit = _unit(loaded, provider, min(remaining(), loaded.provider_value(provider, "check_timeout"))) or {}
             if found["state"] in ("starting", "ready") and found["url"] and _alive(unit):
+                owned(found, os.getpid(), _started(os.getpid()))
                 outcome["url"], outcome["joined"] = found["url"], True
                 found["starting"][handle] = {"since": _now().isoformat()}
                 return found
@@ -213,15 +216,15 @@ class System:
                 outcome["failed"] = "the server did not answer /health before the deadline"
                 return found
             port = loaded.provider_value(provider, "port") or _free_port()
-            started = run(argv(loaded, provider, port, os.environ), min(remaining(), loaded.provider_value(provider, "start_timeout")))
+            owned(found, os.getpid(), _started(os.getpid()))
+            started = run(argv(loaded, provider, port, os.environ, state), min(remaining(), loaded.provider_value(provider, "start_timeout")))
             if started.returncode != 0:
                 outcome["failed"] = f"systemd-run failed: {(started.stderr or started.stdout).strip()}"
                 found["attempt"] = {"at": _now().isoformat(), "result": "failed", "reason": outcome["failed"], "seconds": seconds()}
                 return found
-            pid = int((_unit(loaded, provider) or {}).get("MainPID") or 0)
             outcome["url"] = url = f"http://127.0.0.1:{port}"
             return {**found, "runtime": self.name, "state": "starting", "port": port, "url": url, "unit": unit_name(loaded, provider),
-                    "engine": {"pid": pid, "started": _started(pid)}, "starting": {handle: {"since": _now().isoformat()}}}
+                    "starting": {handle: {"since": _now().isoformat()}}}
 
         def finish(found, ready, reason=None, stop=False):
             if found["url"] != outcome["url"] or found["state"] not in ("starting", "ready"):
