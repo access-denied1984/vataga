@@ -55,8 +55,9 @@ class Runtime(Protocol):
 
 def _registry():
     from .external import External
+    from .hermes import Hermes
     from .system import System
-    return {"external": External(), "system": System()}
+    return {"external": External(), "hermes": Hermes(), "system": System()}
 
 
 def of(loaded, provider) -> Runtime:
@@ -76,6 +77,8 @@ def check_settings(loaded) -> None:
             loaded.fail(key if key in loaded.values else "provider_defaults.runtime",
                         f"is {name!r}, which is not a runtime (known: {', '.join(RUNTIMES)}); `providers.{provider}.runtime` names one")
         runtime = RUNTIMES[name]
+        if (unusable := getattr(runtime, "unusable", None)):
+            loaded.fail(key if key in loaded.values else "provider_defaults.runtime", f"{name} cannot be used: {unusable}")
         written = lambda leaf: f"providers.{provider}.{leaf}" in loaded.values
         for leaf in runtime.needs:
             if not written(leaf):
