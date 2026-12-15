@@ -1,6 +1,7 @@
 """`vataga hub promote` (F-T1): this runner becomes the hub with a higher term; `vataga hub status`."""
 import hashlib
 import json
+import shutil
 import socket
 import tomllib
 from types import SimpleNamespace
@@ -196,3 +197,123 @@ def test_cli_status_prints_role_term_and_url(folder, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "runner" in out and "3" in out and "alpha" in out and "http://127.0.0.1:9" in out
     assert TOKEN_A not in out
+
+
+# F-T2: runners follow a higher term and refuse a lower one
+
+class OldHub:
+    """A hub that answers every poll `409` with the given body (what `routes.handle_poll` answers a poll of a higher term)."""
+
+    def __init__(self, body):
+        import http.server
+        import threading
+        seen = self.polls = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(self.rfile.read(int(self.headers["Content-Length"])))
+                data = json.dumps(body).encode()
+                self.send_response(409)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def follower(folder, term, url):
+    write_settings(folder, hub=f'url = "{url}"\n', port=False, listen="", name="gamma")
+    (folder / "hub-token").write_text("synthetic-token-of-gamma-0001\n")
+    with open(folder / "engine.toml", "a") as handle:
+        handle.write(f'token_file = "{folder / "hub-token"}"\n')
+    state = folder / "state"
+    root = store.folder(state)
+    root.mkdir(parents=True)
+    store.write(root, runner_.STATE_FILE, {"leases": {}, "term": list(term), "runner_epoch": "a" * 32})
+    return runner_.Runner(load(folder), state, folder / "machine.toml")
+
+
+def hub_url_of(folder):
+    return tomllib.loads((folder / "engine.toml").read_text())["hub"]["url"]
+
+
+@pytest.mark.parametrize("held, moves", [((3, "alpha"), True), ((4, "alpha"), True), ((4, "gamma"), False), ((5, "alpha"), False)])
+def test_a_409_with_a_higher_term_moves_hub_url_and_the_poll_goes_there(folder, held, moves):
+    new = OldHub({"term": [4, "beta"], "hub_url": "http://127.0.0.1:9"})
+    try:
+        run = follower(folder, held, new.url)
+        with pytest.raises(runner_.Moved if moves else Exception):
+            run.exchange()
+        assert hub_url_of(folder) == ("http://127.0.0.1:9" if moves else new.url)
+        if moves:
+            assert run.url == "http://127.0.0.1:9"
+    finally:
+        new.close()
+
+
+def test_a_runner_of_alpha_is_redirected_to_beta_and_polls_there(folder):
+    alpha = OldHub({"term": [4, "beta"], "hub_url": ""})
+    beta = OldHub({"term": [4, "beta"], "hub_url": ""})
+    try:
+        run = follower(folder, (3, "alpha"), alpha.url)
+        run.redirected(4, "beta", beta.url)
+        assert hub_url_of(folder) == beta.url
+        with pytest.raises(Exception):
+            run.exchange()
+        assert len(beta.polls) == 1 and not alpha.polls
+    finally:
+        alpha.close()
+        beta.close()
+
+
+def test_a_409_without_a_url_or_with_a_malformed_body_changes_nothing(folder):
+    for body in ({"term": [9, "beta"], "hub_url": ""}, {"term": "x", "hub_url": "http://h"}, {"term": [9, "beta"], "hub_url": 5}, ["x"]):
+        old = OldHub(body)
+        try:
+            run = follower(folder, (3, "alpha"), old.url)
+            with pytest.raises(Exception) as caught:
+                run.exchange()
+            assert not isinstance(caught.value, runner_.Moved) and hub_url_of(folder) == old.url
+        finally:
+            old.close()
+            shutil.rmtree(folder / "state")
+
+
+def test_simultaneous_promotes_settle_on_the_higher_number_and_name(folder):
+    gamma = OldHub({"term": [4, "gamma"], "hub_url": "http://127.0.0.1:9"})
+    try:
+        run = follower(folder, (4, "beta"), gamma.url)
+        with pytest.raises(runner_.Moved):
+            run.exchange()                      # (4, "gamma") > (4, "beta")
+        run.term = (4, "gamma")
+        run.url = None
+        write_settings(folder, hub=f'url = "{gamma.url}"\n', port=False, listen="", name="gamma")
+        run.loaded = load(folder)
+        with pytest.raises(Exception) as caught:
+            run.exchange()                      # (4, "gamma") is not above (4, "gamma")
+        assert not isinstance(caught.value, runner_.Moved)
+    finally:
+        gamma.close()
+
+
+@pytest.mark.parametrize("kind", sorted(runner_.HANDLERS))
+def test_every_command_with_a_lower_term_is_refused(folder, kind, monkeypatch):
+    write_settings(folder)
+    run = runner_.Runner(load(folder), folder / "state", folder / "machine.toml")
+    run.term = (4, "beta")
+    called = []
+    daemon = SimpleNamespace(fleet=run, log=lambda *a: None)
+    monkeypatch.setitem(runner_.HANDLERS, kind, lambda *a: called.append(kind) or ("ok", {}))
+    run.run_command(daemon, "c1", kind, {"term": [3, "alpha"]})
+    run.run_command(daemon, "c2", kind, {"term": [4, "beta"]})
+    outcomes = {row["id"]: row["outcome"] for row in run.results}
+    assert outcomes["c1"] == "refused" and outcomes["c2"] == "ok" and called == [kind]

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import events, model_use, providers as provider_checks, refs, settings
+from .. import events, machine_file as machine_files, model_use, providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
 from ..writes import context
@@ -36,6 +36,10 @@ NO_LEASE = {"id": "", "seq": 0, "term": [0, ""]}       # a lease the hub did not
 
 class Revoked(Exception):
     """The hub answered 401: it no longer knows the machine's token."""
+
+
+class Moved(Exception):
+    """The hub answered 409 with a higher term: `hub.url` now names the hub of that term and the next poll goes there."""
 
 
 class Pending(Exception):
@@ -402,6 +406,7 @@ class Runner:
         self.thread = None
         self.log = print
         self.daemon = None
+        self.url = None                     # the hub a 409 named, until the settings read from the machine file say it too
         self.heard = False                  # whether a poll since the start has finished: answered, refused or failed
 
     # the port
@@ -579,6 +584,8 @@ class Runner:
                     self.sent = began
                 else:
                     self.apply(daemon, answer)
+        if self.url is not None and daemon.loaded.value("hub.url") == self.url:
+            self.url = None                 # the settings say it now
         if self.revoked and not self.noticed:
             self.notice(daemon)
         for id, (kind, args) in list(self.waiting.items()):
@@ -652,10 +659,18 @@ class Runner:
                 daemon.add(parse(daemon, reference), "leased")
                 daemon.wake(reference, "leased")
 
+    def older(self, args):
+        """Whether the command carries a term lower than this runner's: the hub that sent it has been replaced."""
+        sent = args.get("term")
+        return self.term is not None and isinstance(sent, list) and len(sent) == 2 and tuple(sent) < self.term
+
     def run_command(self, daemon, id, kind, args):
         handler = HANDLERS.get(kind)
         try:
-            outcome, detail = handler(daemon, args) if handler else (UNKNOWN, {})
+            if self.older(args):
+                outcome, detail = "refused", {"reason": "the term of the command is older than the hub's"}
+            else:
+                outcome, detail = handler(daemon, args) if handler else (UNKNOWN, {})
         except Pending:
             if kind == "release":
                 self.releasing.add(args.get("reference"))
@@ -760,6 +775,10 @@ class Runner:
                 self.answers.put(("revoked", None))
                 daemon.kick.set()
                 return
+            except Moved:
+                self.log(f"fleet: following the hub of a higher term at {self.url}")
+                daemon.kick.set()
+                continue
             except Exception as error:
                 self.log(f"fleet: the hub's answer failed: {self.clean(error)}")
                 self.answers.put(("failed", None))
@@ -774,6 +793,28 @@ class Runner:
             delay = min(self.loaded.value("hub.poll_wait"), self.loaded.value("hub.lease_ttl") / 2)
             self.fresh.wait(delay)
             self.fresh.clear()
+
+    def follow(self, error):
+        """A 409 `{term, hub_url}` of a term above this runner's: write that URL as `hub.url` in the machine file. False for any
+        other 409 (a lower or equal term, no URL, a body that is not that)."""
+        try:
+            body = json.loads(error.read().decode("utf-8"))
+            term, url = body["term"], body["hub_url"]
+            if not (isinstance(term, list) and len(term) == 2 and type(term[0]) is int and isinstance(term[1], str)
+                    and isinstance(url, str) and url):
+                return False
+        except (ValueError, KeyError, TypeError, OSError):
+            return False
+        if self.term is not None and tuple(term) <= self.term:
+            return False
+        self.redirected(term[0], term[1], url)
+        return True
+
+    def redirected(self, number, name, url):
+        file = settings.engine_file(self.machine_file)
+        machine_files.transaction(file, machine_files.read(file)[1], lambda text: machine_files.apply(
+            text, [machine_files.Change(("hub", "url"), url)]))
+        self.url = url
 
     def token(self):
         path = settings.path_of(self.loaded, "hub.token_file", self.machine_file)
@@ -823,7 +864,7 @@ class Runner:
             body["poll_seq"] = self.poll_seq
             body["runner_epoch"] = self.epoch
         began = clock.elapsed()
-        request = urllib.request.Request(loaded.value("hub.url").rstrip("/") + "/api/hub/poll", data=json.dumps(body).encode("utf-8"),
+        request = urllib.request.Request((self.url or loaded.value("hub.url")).rstrip("/") + "/api/hub/poll", data=json.dumps(body).encode("utf-8"),
                                          method="POST", headers={"Authorization": f"Machine {token}", "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(request, timeout=loaded.value("hub.request_timeout")) as reply:
@@ -831,6 +872,8 @@ class Runner:
         except urllib.error.HTTPError as error:
             if error.code == 401:
                 raise Revoked() from None
+            if error.code == 409 and self.follow(error):
+                raise Moved() from None
             raise
         if not isinstance(answer, dict):
             raise ValueError("the hub's answer is not an object")
