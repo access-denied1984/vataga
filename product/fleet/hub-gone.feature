@@ -7,7 +7,7 @@ Feature: A former hub returns as a runner
       Given beta was promoted to hub while the hub alpha was gone
       When alpha answers again
       Then beta tells alpha its term and its URL with its own machine token until alpha answers
-      And alpha keeps the hub-only leaves of its machine file in fleet/former-hub-<UTC stamp>.toml, never over an earlier file
+      And alpha keeps the settings only a hub decides in fleet/former-hub-<stamp>.toml, never over an earlier file
       And alpha points hub.url at beta, keeps hub.port and restarts as a runner with its own token
       And the runners of alpha that poll it are redirected to beta by its 409 answers
 
