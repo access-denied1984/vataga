@@ -1,4 +1,5 @@
 """`vataga hub promote` (F-T1): this runner becomes the hub with a higher term; `vataga hub status`."""
+import hashlib
 import json
 import socket
 import tomllib
@@ -11,7 +12,7 @@ from vataga.engine import api, daemon as daemon_, settings
 from vataga.engine.fleet import routes, runner as runner_, store, writers
 
 TOKEN_A = "synthetic-token-of-alpha-0001"
-SHA = {"alpha": "a" * 64, "beta": "b" * 64, "gamma": "c" * 64}
+SHA = {"alpha": hashlib.sha256(TOKEN_A.encode()).hexdigest(), "beta": "b" * 64, "gamma": "c" * 64}
 
 
 def free_port():
@@ -82,6 +83,8 @@ def test_promote_sets_term_rows_writers_and_unsets_hub_url(folder):
         assert "url" not in tomllib.loads((folder / "engine.toml").read_text())["hub"]
         assert server.daemon.exit_code == daemon_.RESTART_CODE
         assert TOKEN_A not in json.dumps(body)
+        assert not any(TOKEN_A in path.read_text() for path in server.state.rglob("*") if path.is_file())
+        assert TOKEN_A not in (folder / "engine.toml").read_text()
     finally:
         server.stop()
 

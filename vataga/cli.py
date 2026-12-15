@@ -646,7 +646,7 @@ def run_hub_status(args):
         print(f"hub: {error}", file=sys.stderr)
         return 1
     role = kind(loaded)
-    term = runner.promotion(state)[0] if role == "runner" else store.term(state)
+    term = runner.promotion(state)[0] if role == "runner" else store.term(state) if role == "hub" else None
     url = loaded.value("hub.url") if role == "runner" else loaded.value("hub.listen_url")
     print(f"role: {role}")
     print(f"term: {f'{term[0]} ({term[1]})' if term else 'none'}")
