@@ -264,16 +264,21 @@ def handle_fence(daemon, args):
 def handle_hold(daemon, args):
     """A fleet protocol's `hold {repository, incident, runner, epoch}`: bar every later admission of the repository on this
     writer's ledger. The result is the durable acknowledgement, written before it is sent, and a repeat of the command gets
-    the same `open` as `already`. Only a separate reconciliation releases it."""
+    the same `open` as `already`. Only a separate reconciliation releases it. `open` (a handover's) carries the hold of the
+    previous writer with the ids it had open; without it the hold is a new one and a handed-over ledger refuses it."""
     repository, key = args.get("repository"), [args.get(name) for name in ("incident", "runner", "epoch")]
-    if not (isinstance(repository, str) and repository and all(isinstance(part, str) and part for part in key)):
-        return "refused", {"reason": "expected {repository, incident, runner, epoch}"}
+    carried = args.get("open")
+    if not (isinstance(repository, str) and repository and all(isinstance(part, str) and part for part in key)
+            and (carried is None or isinstance(carried, list) and all(isinstance(id, str) for id in carried))):
+        return "refused", {"reason": "expected {repository, incident, runner, epoch[, open]}"}
     try:
-        ack = write_ledger.hold(daemon.fleet.state, repository, *key)
+        ack = write_ledger.hold(daemon.fleet.state, repository, *key, carried=carried)
     except write_ledger.LedgerError:
         return "refused", {"reason": "the write ledger cannot be read"}
+    except write_ledger.Moved as moved:
+        return "refused", {"reason": str(moved)}
     return "ok", {"status": 200, "body": {"result": ack.status, "incident": ack.incident, "runner": ack.runner,
-                                          "epoch": ack.epoch, "open": list(ack.open)}}
+                                          "epoch": ack.epoch, "open": list(ack.open), "writer": daemon.fleet.name}}
 
 
 def handle_handoff(daemon, args):
@@ -286,7 +291,12 @@ def handle_handoff(daemon, args):
         write_ledger.take_over(daemon.fleet.state, repository)
         found = "taken"
     else:
-        found = write_ledger.hand_over(daemon.fleet.state, repository, to)
+        try:
+            found, held = write_ledger.handover(daemon.fleet.state, repository, to)
+        except write_ledger.LedgerError:
+            return "refused", {"reason": "the write ledger cannot be read"}
+        return "ok", {"status": 200, "body": {"result": found, "writer": daemon.fleet.name, "holds": [
+            {"incident": ack.incident, "runner": ack.runner, "epoch": ack.epoch, "open": list(ack.open)} for ack in held]}}
     return "ok", {"status": 200, "body": {"result": found}}
 
 

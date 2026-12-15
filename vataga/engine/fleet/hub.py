@@ -75,6 +75,34 @@ class RelayWriter:
         return relay.call(SimpleNamespace(state=self.state, loaded=self.loaded), self.machine, kind, args, queue=queue)
 
 
+def _hold_row(ack):
+    return {"incident": ack.incident, "runner": ack.runner, "epoch": ack.epoch, "open": list(ack.open)}
+
+
+def _hold_name(hold):
+    return "/".join((hold["incident"], hold["runner"], hold["epoch"]))
+
+
+def _holds_of(body, writer):
+    """The holds a handoff answer lists, or None when it is not from `writer` or any of them is not well formed."""
+    found = body.get("holds")
+    if body.get("writer") != writer or not isinstance(found, list):
+        return None
+    rows = []
+    for hold in found:
+        if not (isinstance(hold, dict) and all(isinstance(hold.get(name), str) and hold[name] for name in ("incident", "runner", "epoch"))
+                and isinstance(hold.get("open"), list) and all(isinstance(id, str) for id in hold["open"])):
+            return None
+        rows.append({name: hold[name] for name in ("incident", "runner", "epoch", "open")})
+    return rows
+
+
+def _agrees(hold, body):
+    """Whether an acknowledgement is of this very hold: installed (`held`) or there (`already`), with the ids it carried."""
+    return (body.get("result") in ("held", "already") and body.get("open") == hold["open"]
+            and all(body.get(name) == hold[name] for name in ("incident", "runner", "epoch")))
+
+
 class Hub:
     def __init__(self, loaded, state, machine_file):
         self.loaded = loaded
@@ -154,35 +182,78 @@ class Hub:
         for name in (current, to):
             if name != self.name and name not in machines:
                 return wait(f"{name} is not a joined machine")
-        if current == self.name:
-            row["sent"] = True
-            wait("handing over")
-            answer = ledger.hand_over(self.state, repository, to)
-        else:
-            queued, result = (False, None) if row["command"] is None else store.command_state(self.state, row["command"])
-            if result is None:
-                if not channel.online(machines[current], self.loaded):
-                    return wait(f"writer {current} is offline")
-                said = row.get("answer") or f"writer {current} has not answered"     # asking again keeps the last answer
-                if not queued:
-                    row["sent"] = True
-                    wait(said)      # first: the command is never sent unrecorded
-                    row["command"] = store.enqueue(self.state, current, "handoff", {"repository": repository, "to": to}).id
-                return wait(said)
-            body = result.detail.get("body")
-            answer = body.get("result") if result.outcome == "ok" and isinstance(body, dict) else None
-        row["command"] = None
-        if answer == "open ops":
-            row["sent"] = False         # nothing was handed: the setting may name another machine again
-            row["answer"] = f"writer {current} has open operations"
-            return wait(row["answer"])
-        if answer not in ("handed", "already"):
-            if result.outcome in ("unknown command", "refused"):
-                row["sent"] = False     # the command did not run
-            row["answer"] = f"writer {current}: {result.detail.get('reason') or result.outcome}"
-            return wait(row["answer"])
+        if row.get("transfer") is None:
+            if current == self.name:
+                row["sent"] = True
+                wait("handing over")
+                answer, held = ledger.handover(self.state, repository, to)
+                holds = [_hold_row(ack) for ack in held]
+            else:
+                queued, result = (False, None) if row["command"] is None else store.command_state(self.state, row["command"])
+                if result is None:
+                    if not channel.online(machines[current], self.loaded):
+                        return wait(f"writer {current} is offline")
+                    said = row.get("answer") or f"writer {current} has not answered"     # asking again keeps the last answer
+                    if not queued:
+                        row["sent"] = True
+                        wait(said)      # first: the command is never sent unrecorded
+                        row["command"] = store.enqueue(self.state, current, "handoff", {"repository": repository, "to": to}).id
+                    return wait(said)
+                body = result.detail.get("body")
+                body = body if result.outcome == "ok" and isinstance(body, dict) else {}
+                answer, holds = body.get("result"), _holds_of(body, current)
+            row["command"] = None
+            if answer == "open ops":
+                row["sent"] = False         # nothing was handed: the setting may name another machine again
+                row["answer"] = f"writer {current} has open operations"
+                return wait(row["answer"])
+            if answer not in ("handed", "already"):
+                if result.outcome in ("unknown command", "refused"):
+                    row["sent"] = False     # the command did not run
+                row["answer"] = f"writer {current}: {result.detail.get('reason') or result.outcome}"
+                return wait(row["answer"])
+            if holds is None:       # the holds the old writer carries are not known: the new one must not admit; ask again
+                row["answer"] = f"writer {current}: its holds cannot be read"
+                return wait(row["answer"])
+            row["transfer"] = {"holds": holds, "commands": {}}
+            wait("carrying the holds")
+        reason = self._carry(repository, to, row, wait)
+        if reason is not None:
+            return wait(reason)
         self._move(repository, to)
         getattr(daemon, "cache", {}).pop(repository, None)     # its engine was connected to the old writer
+
+    def _carry(self, repository, to, row, wait):
+        """Install every hold of the old writer at the new one, as it was (`carried`), and see each acknowledged before the
+        table names the new writer; None when all are, else why not. The old ledger keeps its holds. A hold is installed
+        again as often as needed (`already`), and the row, kept on disk, says which command each waits on."""
+        transfer = row["transfer"]
+        for hold in transfer["holds"]:
+            name = _hold_name(hold)
+            args = {"repository": repository, **hold}
+            if to == self.name:
+                ack = ledger.hold(self.state, repository, hold["incident"], hold["runner"], hold["epoch"], carried=hold["open"])
+                if _agrees(hold, {**_hold_row(ack), "result": ack.status}):
+                    continue
+                return f"the hold {name} is acknowledged with other ids by {to}"
+            command = transfer["commands"].get(name)
+            queued, result = (False, None) if command is None else store.command_state(self.state, command)
+            if result is None:
+                if command is None or not queued:
+                    machines = store.machines(self.state)
+                    if not channel.online(machines[to], self.loaded):
+                        return f"writer {to} is offline"
+                    transfer["commands"][name] = store.enqueue(self.state, to, "hold", args).id
+                    wait("carrying the holds")
+                return f"writer {to} has not acknowledged the hold {name}"
+            body = result.detail.get("body")
+            if result.outcome == "ok" and isinstance(body, dict) and body.get("writer") == to and _agrees(hold, body):
+                continue
+            del transfer["commands"][name]      # asked again at the next tick
+            why = result.detail.get("reason") or result.outcome
+            wait("carrying the holds")
+            return f"writer {to} did not acknowledge the hold {name}: {why}"
+        return None
 
     def _move(self, repository, to):
         """Give the new writer its ledger back and the generation of every lease, then name it in the table. A command to

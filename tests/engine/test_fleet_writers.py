@@ -745,9 +745,12 @@ class Moving:
     def commands(self, name="beta"):
         return [(command.kind, command.args) for command in store.pending(self.state, name)]
 
-    def answer(self, result, name="beta"):
+    def answer(self, result, name="beta", **body):
+        """A handoff answer carries the old writer's name and its holds (none unless `holds` says)."""
         command = store.pending(self.state, name)[0]
-        store.record_result(self.state, store.Result(command.id, "ok", {"status": 200, "body": {"result": result}},
+        if command.kind == "handoff":
+            body = {"writer": name, "holds": [], **body}
+        store.record_result(self.state, store.Result(command.id, "ok", {"status": 200, "body": {"result": result, **body}},
                                                      store.now_text()), 100)
 
     def writer(self):

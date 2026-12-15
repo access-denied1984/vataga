@@ -7,7 +7,8 @@
 and a call returns only after what it appended is on disk.
 
 A hold bars every later admission of the repository, legacy ones included, until a `release` of the same key; settling
-operations, a handover and a restart leave it. It is a record of its own: it makes no operation up.
+operations, a handover and a restart leave it. A handover carries every hold to the new writer (`hold` with `carried`) and
+keeps them here; once handed over, no hold is installed or released here (`Moved`). It is a record of its own: it makes no operation up.
 
 An operation is open from its grant line until it is settled: it counts as possibly sent. A last line cut short is
 ignored (and dropped by the next append); any other line that cannot be read is `LedgerError`, and `admit` then holds
@@ -61,6 +62,14 @@ class OpenOp:
 
 class LedgerError(Exception):
     """A line of the ledger cannot be read: what was admitted is not known."""
+
+
+class Moved(Exception):
+    """The writer of the repository moved away: a hold or a release is the new writer's to make, not this ledger's."""
+
+    def __init__(self, to):
+        super().__init__(f"{MOVED}{to}")
+        self.to = to
 
 
 @dataclass(frozen=True)
@@ -251,13 +260,20 @@ def open_ops(state, repository) -> list[OpenOp]:
 def hand_over(state, repository, to: str) -> Literal["handed", "open ops", "already"]:
     """Move the writer to the machine `to`; nothing is admitted here from then on. The check for open operations and the
     record are one step under the lock: an operation is granted before it (and nothing is handed) or refused after."""
+    return handover(state, repository, to)[0]
+
+
+def handover(state, repository, to: str) -> tuple[Literal["handed", "open ops", "already"], list[HoldAck]]:
+    """`hand_over` and the holds in force, read in the same step. From the record on no hold is installed or released
+    here (`Moved`), so the holds returned are all the new writer must carry; they stay in this ledger."""
     with _locked(state, repository, create=True) as ledger:
+        found = [HoldAck("held", *key, ids) for key, ids in sorted(ledger.holds.items())]
         if ledger.moved_to == to:
-            return "already"
+            return "already", found
         if ledger.open:
-            return "open ops"
+            return "open ops", found
         ledger.append({"t": "handed_over", "to": to})
-        return "handed"
+        return "handed", found
 
 
 def take_over(state, repository) -> None:
@@ -280,16 +296,23 @@ def _key(incident, runner, epoch):
     return key
 
 
-def hold(state, repository, incident: str, runner: str, epoch: str) -> HoldAck:
+def hold(state, repository, incident: str, runner: str, epoch: str, carried: tuple[str, ...] | None = None) -> HoldAck:
     """Bar every later admission of `repository` (a loss of `runner` at `epoch`, named by the stable `incident`).
     Idempotent per key: a repeat appends nothing and returns the first acknowledgement's `open`, `status` `already`.
     The record is written with the grants it accounts for under one lock: every grant is before it or is held.
+    `carried` is a handover's: the hold of the previous writer, with the ids that writer had open, installed as it was; it
+    is accepted on a ledger that is handed over (which admits nothing) so the holds are in place before the writer is taken
+    back. Any other hold on a handed-over ledger is `Moved`: its caller asks the new writer.
     `LedgerError` when the ledger cannot be read: nothing is acknowledged."""
     key = _key(incident, runner, epoch)
+    if carried is not None and not (isinstance(carried, (tuple, list)) and all(isinstance(id, str) for id in carried)):
+        raise ValueError("carried ids are text")
     with _locked(state, repository, create=True) as ledger:
         if key in ledger.holds:
             return HoldAck("already", *key, ledger.holds[key])
-        found = tuple(ledger.open)
+        if carried is None and ledger.moved_to is not None:
+            raise Moved(ledger.moved_to)
+        found = tuple(ledger.open) if carried is None else tuple(carried)
         ledger.append({"t": "hold", "incident": incident, "runner": runner, "epoch": epoch, "open": list(found)})
         ledger.holds[key] = found
         return HoldAck("held", *key, found)
@@ -301,6 +324,8 @@ def release_hold(state, repository, incident: str, runner: str, epoch: str) -> b
     with _locked(state, repository) as ledger:
         if ledger is None or key not in ledger.holds:
             return False
+        if ledger.moved_to is not None:     # the holds were carried to the new writer: a release here would not reach it
+            raise Moved(ledger.moved_to)
         ledger.append({"t": "release", "incident": incident, "runner": runner, "epoch": epoch})
         del ledger.holds[key]
         return True
