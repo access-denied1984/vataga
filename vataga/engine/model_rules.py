@@ -57,12 +57,13 @@ def adding(loaded, role):
     return [rule for rule in rules(loaded) if rule.action in ADDING and _applies(rule, role)]
 
 
-TASK_FACTS = re.compile(r"\b(has_task|repository|labels|tries|failures)\b")
-
-
 def reads_task(loaded, role):
-    """Whether a rule for `role` may read a fact of the task (`when` names one): only then a choice needs the task's facts."""
-    return any(TASK_FACTS.search(rule.when) for rule in rules(loaded) if _applies(rule, role))
+    """Whether a rule for `role` may read a fact of the task (`when` names one, or `order` sorts `by` one): only then a choice needs
+    the task's facts."""
+    names = "|".join(name for name, fact in CHOICE_FACTS.items() if fact.tasked)
+    pattern = re.compile(rf"\b({names})\b")
+    return any(pattern.search(rule.when) or (rule.action == "order" and getattr(CHOICE_FACTS.get(rule.by), "tasked", False))
+               for rule in rules(loaded) if _applies(rule, role))
 
 
 def reachable(loaded, role):

@@ -68,3 +68,11 @@ def test_no_rule_reading_a_task_passes_no_keyword(home, tmp_path):
     assert run.task_facts(ctx, "qa") is None
     assert run.role_ready(ctx, "qa") is None
     assert "task" not in engine.calls[-1]
+
+
+def test_order_rule_by_task_fact_passes_task(home, tmp_path):
+    home.machine_layer('[roles.qa]\nmodels = ["claude:sonnet", "codex:terra"]\n'
+                       '[model_rules.fewer]\naction = "order"\nby = "failures"\nroles = ["qa"]\n')
+    loaded = home.load()
+    ctx = ctx_of(loaded, Engine(tmp_path, loaded), task())
+    assert run.task_facts(ctx, "qa") == choice_facts.TaskFacts("owner/app", (), ())
