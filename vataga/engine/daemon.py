@@ -1393,7 +1393,7 @@ class Daemon:
             return None if engine is None else (engine.loaded, run.command_runner(engine))
         try:
             # every engine runs commands in the same folder; with none connected, the runner of the settings does
-            engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded))
+            engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded, repository=None))
             for reference in stands.reconcile(self.loaded, journal_of, run.command_runner(engine), self.clock(), log=self.log,
                                               repository_of=repository_of,
                                               notices_of=lambda repository: Journal(repository, 0, self.state),
