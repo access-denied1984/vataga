@@ -58,7 +58,7 @@ from . import pin, vocabulary, surfaces, take
 from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
-from .writes import context, gate, ledger
+from .writes import context, gate, ledger, legacy
 from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
@@ -81,6 +81,7 @@ class Engine:
     now: object = providers.now
     workflow: object = None     # a `Flow` that stands for the workflow of every reference; None: the scheme the settings hold for it
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
+    writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
 
     def __post_init__(self):
@@ -2560,7 +2561,27 @@ def writing(ctx, step):
     return context.using(reference, context.generation_of(reference), step)
 
 
+def legacy_homes(engine):
+    """The state folders of the runs this machine's engine launches, by kind (what `legacy.sweep` looks a handle up in)."""
+    return {kind: state for kind, state in (("agent", getattr(engine.agent, "state", None)),
+                                            ("command", getattr(command_runner(engine), "state", None))) if state is not None}
+
+
+def sweep_legacy(engine, ref, entries):
+    """Register the unprotected runs of `ref` that hold their repository's writes, and settle those whose processes are gone."""
+    return legacy.sweep(engine, ref.text(), entries, legacy_homes(engine))
+
+
 def advance(ctx):
+    """The step itself, under the reference's lock: the runs started without isolation are registered before and after it."""
+    sweep_legacy(ctx.engine, ctx.ref, ctx.entries)
+    try:
+        return advance_step(ctx)
+    finally:
+        sweep_legacy(ctx.engine, ctx.ref, ctx.journal.read())      # a run this step started
+
+
+def advance_step(ctx):
     """The step itself, under the reference's lock: recover what was started, else decide and do one thing."""
     engine, ref, journal, entries, facts, workflow = ctx.engine, ctx.ref, ctx.journal, ctx.entries, ctx.facts, ctx.flow
     found = recover(ctx)

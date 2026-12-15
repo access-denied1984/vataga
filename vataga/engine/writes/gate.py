@@ -13,7 +13,7 @@ from typing import Protocol
 
 from ...adapters.github.git_tools import git as run_git
 from .. import guard, ports
-from . import context, ledger, scopes
+from . import context, ledger, legacy, scopes
 
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
 NOTHING_WRITTEN = (ports.StaleHead, guard.Forbidden, ValueError)      # beside any exception whose `write` is "none"
@@ -135,6 +135,8 @@ class _Gate:
             call.arguments[spec.body] = _marked(given[spec.body], op.id)
         if (port, method) == ("tracker", "comment") and getattr(self.resolve.tracker, "find_comment", None) is None:
             op = dataclasses.replace(op, detail={})     # no read of this tracker finds it again: nothing to verify
+        if unregistered := legacy.unproven(self.repository):        # a legacy run that could not be registered holds every write
+            raise WriteHeld(next(iter(unregistered.values())), ())
         answer = self.writer.admit(op, reference)
         if isinstance(answer, ledger.Done):
             return _restored(method, answer.result)
@@ -181,5 +183,6 @@ class Gated:
 def protect(engine, writer: Writer):
     """Put the gate in front of the outside writes of `engine` (its ports are replaced); the engine."""
     gate = _Gate(engine.repository, writer, _Resolve(engine))
+    engine.writer = writer
     engine.tracker, engine.host, engine.git = (Gated(getattr(engine, port), port, gate) for port in ("tracker", "host", "git"))
     return engine
