@@ -1,4 +1,5 @@
 """The provider ledger (H11, C14): runners send readings through the real listener; the hub answers with the merged ledger."""
+from tests.engine.fleet_test_ports import start_hub
 import json
 import urllib.request
 from datetime import timedelta
@@ -12,7 +13,7 @@ from vataga.engine import api, model_use, providers, settings
 from vataga.engine.journal import Journal
 from vataga.engine.fleet import channel, ledger, runner as runner_, store
 
-from tests.engine.test_fleet_channel import free_port, hub, joined, owner
+from tests.engine.test_fleet_channel import hub, joined, owner
 
 SHARED = ('[providers.claude]\naccount = "shared"\n'
           '[providers.codex]\naccount = "other"\n')
@@ -35,9 +36,9 @@ def load(root, text):
 def server(folder):
     root = folder / "alpha"
     loaded = load(root, f'[machine]\nname = "alpha"\n[api]\ntoken_file = "{root / "api.token"}"\n'
-                        f'[hub]\nport = {free_port()}\npoll_wait = 1\n')
+                        f'[hub]\nport = 1\npoll_wait = 1\n')
     found = api.Server(SimpleNamespace(state=root / "state"), loaded, ports=(0, 0))
-    found.start()
+    start_hub(found)
     yield found
     found.stop()
 

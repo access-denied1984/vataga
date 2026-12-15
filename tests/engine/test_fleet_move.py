@@ -1,4 +1,5 @@
 """The owner moves a task (C15): `POST /api/task/move` and `vataga machine move`; the target starts at once."""
+from tests.engine.fleet_test_ports import start_hub
 import json
 import threading
 from dataclasses import replace
@@ -6,7 +7,6 @@ from dataclasses import replace
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from tests.engine.test_fleet_join import free_port
 from vataga import cli
 from vataga.engine import api
 from vataga.engine.fleet import channel, claims, conflicts, lease_lifecycle, reconcile, store
@@ -22,7 +22,7 @@ def machine(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     found = Machine(tmp_path)
     found.hub = (f'machines = ["alpha", "beta", "gamma"]\n[machine]\nname = "alpha"\n[api]\ntoken_file = "{tmp_path / "api.token"}"\n'
-                 f'[hub]\nport = {free_port()}\n[queue]\nparallel = 2\n')
+                 f'[hub]\nport = 1\n[queue]\nparallel = 2\n')
     found.set(found.hub)
     return found
 
@@ -34,7 +34,7 @@ def server(machine):
     daemon = machine.daemon()
     daemon.fleet.start(daemon)
     found = api.Server(daemon, daemon.loaded, ports=(0, 0))
-    found.start()
+    start_hub(found)
     yield found
     found.stop()
     daemon.fleet.stop()

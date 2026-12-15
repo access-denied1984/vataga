@@ -26,7 +26,7 @@ class PrWorkflowTest(unittest.TestCase):
         self.assertEqual({"contents": "read"}, flow["permissions"])
         self.assertEqual({"tests", "stories"}, set(flow["jobs"]))
         tests = str(flow["jobs"]["tests"])
-        self.assertIn("3.11", tests)
+        self.assertIn("python-version-file", tests)   # the version itself is pinned by tests/test_ci_python.py
         self.assertIn("pip install -e .[test]", tests)
         self.assertIn("pytest", tests)
         # a clean runner has no git identity, and tests that merge in a scratch repository need one

@@ -39,7 +39,7 @@ def feature_files(folder, patterns):
             continue
         try:
             matches = sorted(Path(folder).glob(pattern))
-        except ValueError as error:
+        except (ValueError, IndexError) as error:     # an empty pattern: ValueError since Python 3.12, IndexError on 3.11
             errors.append(f"{pattern}: not a usable pattern: {error}")
             continue
         for file in matches:

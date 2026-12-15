@@ -1,5 +1,6 @@
 """`stands up` running the stands' `up` commands: outputs, failures, recovery (real processes)."""
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -18,6 +19,20 @@ from tests.engine.test_settings import home  # noqa: F401
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "stand" / "stand.sh"
 OWNER = ("owner/app", "owner/app#12", 0)
+
+
+def test_fixture_starts_without_a_separate_port_probe(tmp_path):
+    wrapper = tmp_path / "python3"
+    wrapper.write_text(f'#!/bin/sh\ncase "$*" in *"s.bind"*) exit 1;; esac\nexec {shlex.quote(sys.executable)} "$@"\n')
+    wrapper.chmod(0o755)
+    env = {**os.environ, "TMPDIR": str(tmp_path), "PATH": f'{tmp_path}:{os.environ["PATH"]}'}
+    try:
+        result = subprocess.run(["sh", str(FIXTURE), "up", "app", "1"], env=env, capture_output=True, text=True, timeout=20)
+        assert result.returncode == 0, result.stderr
+        with urllib.request.urlopen(result.stdout.strip().removeprefix("url="), timeout=5) as answer:
+            assert answer.status == 200
+    finally:
+        subprocess.run(["sh", str(FIXTURE), "down", "app", "1"], env=env, check=True)
 
 
 class Journal:
