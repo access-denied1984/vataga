@@ -582,6 +582,53 @@
         }
       }
     },
+    "runtimes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "watch_interval": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds between two looks of the daemon at the model servers its runtimes keep."
+        },
+        "health_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Seconds between two `/health` polls while a runtime waits for a model server."
+        },
+        "system": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The server command of the `system` runtime, split into arguments (no shell); {port}, {model_path}, {model_id}, {context}, {slots} are replaced."
+            },
+            "guard": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "programs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "Program names (`comm`) of which a running process refuses a start: another model server."
+                },
+                "gtt_max": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "A start is refused when a GPU's GTT memory is used at or above this share; unset: not checked."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "tools": {
       "type": "object",
       "additionalProperties": false,
@@ -1615,6 +1662,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "Local: seconds a runtime's check may take."
+        },
+        "min_memory": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
         }
       }
     },
@@ -1699,6 +1751,10 @@
             "minimum": 1,
             "description": "Local: the context window (tokens) a managed runtime starts the model with."
           },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
           "slots": {
             "type": "integer",
             "minimum": 1,
@@ -1734,6 +1790,11 @@
             "type": "integer",
             "minimum": 1,
             "description": "Local: seconds a runtime's check may take."
+          },
+          "min_memory": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
           },
           "budget": {
             "type": "integer",

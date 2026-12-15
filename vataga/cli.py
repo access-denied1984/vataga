@@ -360,6 +360,34 @@ def run_engine_chat(args):
     return subprocess.run(argv, env={**os.environ, **env}, cwd=folder if folder and os.path.isdir(folder) else None).returncode
 
 
+def run_engine_runtime(args):
+    """`engine runtime check|ensure|unload <provider>`: the runtime of a `local` provider, by hand."""
+    from datetime import datetime, timedelta, timezone
+    from .engine import runtimes, settings
+    from .engine.journal import state_root
+    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+    if args.provider not in loaded.names("providers") or loaded.value(f"providers.{args.provider}.kind") != "local":
+        print(f"engine: {args.provider!r} is not a local provider of the settings", file=sys.stderr)
+        return 2
+    runtime, state = runtimes.of(loaded, args.provider), state_root()
+    if args.runtime_action == "check":
+        found = runtime.check(loaded, args.provider, state)
+        print(" ".join(filter(None, [found.state, found.url, found.reason])))
+        return 0 if found.state in ("ready", "stopped") else 1
+    if args.runtime_action == "ensure":
+        deadline = datetime.now(timezone.utc) + timedelta(seconds=loaded.provider_value(args.provider, "start_timeout"))
+        found = runtime.ensure(loaded, args.provider, state, deadline)
+        print(f"ready {found.url}" if isinstance(found, runtimes.Ready) else f"failed: {found.reason}")
+        return 0 if isinstance(found, runtimes.Ready) else 1
+    try:
+        runtime.unload(loaded, args.provider, state)
+    except RuntimeError as error:
+        print(f"engine: {error}", file=sys.stderr)
+        return 1
+    print("stopped")
+    return 0
+
+
 def engines_of(args):
     """`(loaded settings, state folder, {repository: engine})` of the machine's served repositories."""
     from .engine import daemon, journal
@@ -960,6 +988,8 @@ def run_engine_command(args):
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
             from .engine.journal import state_root
             return providers.report([args.role] if args.role else loaded.names("roles"), loaded, state=state_root())
+        if args.action == "runtime":
+            return run_engine_runtime(args)
         if args.action == "settings":
             from .engine import scheme_cli
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
@@ -1080,6 +1110,10 @@ def run(argv=None):
     eng_settings = eng_actions.add_parser("settings", help="the engine's settings")
     eng_settings.add_argument("settings_action", choices=["show"], help="show: every value with its layer")
     eng_settings.add_argument("repository")
+    eng_runtime = eng_actions.add_parser("runtime", help="a local provider's model server: check, ensure (start and wait) or unload it")
+    eng_runtime.add_argument("runtime_action", choices=["check", "ensure", "unload"])
+    eng_runtime.add_argument("provider")
+    eng_runtime.add_argument("--repository", default=None, help="the settings repository's layer to read too")
     eng_scheme = eng_actions.add_parser("scheme", help="the schemes of a repository's workflows: check (counts, facts, host needs, warnings) or show (edges with their layer)")
     eng_scheme.add_argument("scheme_action", choices=["check", "show"])
     eng_scheme.add_argument("repository")
