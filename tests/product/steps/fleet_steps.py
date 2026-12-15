@@ -133,7 +133,7 @@ def start_former(scene, request):
     import subprocess
     import sys
     import time
-    from tests.engine import test_fleet_return as back
+    from tests.engine import former_hub_support as back
     scene.back = back
     scene.alpha = scene.tmp / "alpha"
     back.old_hub(scene.alpha, back.free_port())

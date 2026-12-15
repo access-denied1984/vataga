@@ -8,13 +8,18 @@ from types import SimpleNamespace
 from vataga import shipped
 from vataga.engine import api, settings
 
-folder = Path(sys.argv[1])
-loaded = settings.load(None, folder / "machine.toml", shipped=shipped.DIR)
-daemon = SimpleNamespace(state=folder / "state", machine_file=folder / "machine.toml", exit_code=None, log=lambda *a: None)
-server = api.Server(daemon, loaded, ports=(0, 0))
-server.start()
-(folder / "port").write_text(str(server.hub_port))
-while not (folder / "stop").exists():
-    time.sleep(0.05)
-(folder / "exit-code").write_text(str(daemon.exit_code))
-server.stop()
+def main():
+    folder = Path(sys.argv[1])
+    loaded = settings.load(None, folder / "machine.toml", shipped=shipped.DIR)
+    daemon = SimpleNamespace(state=folder / "state", machine_file=folder / "machine.toml", exit_code=None, log=lambda *a: None)
+    server = api.Server(daemon, loaded, ports=(0, 0))
+    server.start()
+    (folder / "port").write_text(str(server.hub_port))
+    while not (folder / "stop").exists():
+        time.sleep(0.05)
+    (folder / "exit-code").write_text(str(daemon.exit_code))
+    server.stop()
+
+
+if __name__ == "__main__":
+    main()
