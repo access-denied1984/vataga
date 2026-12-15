@@ -169,4 +169,35 @@ def own(state, provider, pid, started) -> dict:
     return update(state, provider, lambda found: owned(found, pid, started))
 
 
+def managed(loaded, provider) -> bool:
+    """Whether the engine keeps `provider`'s model server: a `local` provider whose runtime is not `external`."""
+    return loaded.value(f"providers.{provider}.kind") == "local" and of(loaded, provider).name != "external"
+
+
+def reserve(loaded, state, provider, handle, running: int) -> bool:
+    """Take a place for `handle` in `starting` of the provider's state file, under `locked`; False (nothing written) when
+    `running` + the places taken already reach `slots`. Called under `model_choice.locked`, with `running` counted there."""
+    slots, taken = loaded.provider_value(provider, "slots"), []
+
+    def add(found):
+        if running + len(found["starting"]) >= slots:
+            return found
+        found["starting"][handle] = {"since": datetime.now(timezone.utc).isoformat()}
+        taken.append(handle)
+        return found
+
+    update(state, provider, add, loaded)
+    return bool(taken)
+
+
+def release_slot(state, provider, handle) -> None:
+    """Give back the place of `handle` in `starting` (none: nothing to do), under `locked`."""
+
+    def drop(found):
+        found["starting"].pop(handle, None)
+        return found
+
+    update(state, provider, drop)
+
+
 RUNTIMES: dict = _registry()     # last: the runtimes import `read` and `update` from here

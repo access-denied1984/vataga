@@ -325,10 +325,10 @@ def _local(loaded, provider, now_, read, record=None, reuse=None, context=None):
     runtime = runtimes.of(loaded, provider).name
     if runtime not in LOCAL_RUNTIMES:
         raise SettingsError(f"providers.{provider}.runtime is {runtime!r}, whose verdict is not decided here")
-    return LOCAL_RUNTIMES[runtime](loaded, provider, read, record)
+    return LOCAL_RUNTIMES[runtime](loaded, provider, now_, read, record, context)
 
 
-def _external(loaded, provider, read, record=None):
+def _external(loaded, provider, now_, read, record=None, context=None):
     pool = SimpleNamespace(check_url=_need(loaded, provider, "url", "where the local model answers"),
                            check_key_file=loaded.value(f"providers.{provider}.key_file"),
                            check_timeout=_need(loaded, provider, "timeout", "seconds the endpoint check may take"))
@@ -338,7 +338,32 @@ def _external(loaded, provider, read, record=None):
     return reading.up, reading.reason, None
 
 
-LOCAL_RUNTIMES = {"external": _external}        # runtime name -> its verdict `(loaded, provider, read, record)`
+def _managed(loaded, provider, now_, read, record=None, context=None):
+    """The verdict of a provider whose model server the engine keeps (C5): a failed start closes it for `retry_after`, a failed state
+    closes it with its reason, and `slots` runs (or starts, but the one of `context.starting_of`) close it; a stopped server is open.
+    With `context.stored`, or no state root, the state is read from its file alone and the runtime's `check` never runs."""
+    from . import model_use
+    root = context.state if context.state is not None else state_root()
+    found = runtimes.read(root, provider)
+    state, reason = found["state"], None
+    if not (context.stored or context.state is None):
+        checked = runtimes.of(loaded, provider).check(loaded, provider, root)
+        state, reason = checked.state, checked.reason
+    attempt = found["attempt"]
+    if attempt and attempt.get("result") == "failed":
+        reopens = datetime.fromisoformat(attempt["at"]) + timedelta(seconds=loaded.provider_value(provider, "retry_after"))
+        if now_ < reopens:
+            return False, f"start failed: {attempt.get('reason')}", reopens
+    if state == "failed":
+        return False, reason or (attempt or {}).get("reason") or "the server failed", None
+    slots = loaded.provider_value(provider, "slots")
+    taken = len([handle for handle in found["starting"] if handle != context.starting_of])
+    if model_use.running(root, provider) + taken >= slots:
+        return False, f"all {slots} slots in use", None
+    return True, state, None
+
+
+LOCAL_RUNTIMES = {"external": _external, "system": _managed}        # runtime name -> its verdict `(loaded, provider, now_, read, record, context)`
 
 
 def _api_key(loaded, provider, now_=None, read=None, record=None, reuse=None, context=None):
@@ -399,15 +424,16 @@ def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None,
     return Verdict(model, is_open, reason, reopens)
 
 
-def provider_status(loaded, name, now_, readers=None, stored=None):
+def provider_status(loaded, name, now_, readers=None, stored=None, state=None):
     """The `Verdict` of provider `name` alone (its `model` is the name): a missing field closes it as `incomplete: ...`, a reader
-    that fails as `unreadable: ...`. With `stored` (`stored_readings`) no reader runs: what it does not hold is `not read yet`."""
+    that fails as `unreadable: ...`. With `stored` (`stored_readings`) no reader runs: what it does not hold is `not read yet`. `state` is where a managed provider's
+    state file is (None: the default state folder)."""
     kind = loaded.value(f"providers.{name}.kind")
     if kind is None:
         return Verdict(name, False, f"incomplete: providers.{name}.kind is not set")
     try:
         read = _only(stored) if stored else _reader(readers)
-        return _verdict(name, loaded, name, kind, now_, read, reuse=stored, context=KindContext(None, None, bool(stored)))
+        return _verdict(name, loaded, name, kind, now_, read, reuse=stored, context=KindContext(Path(state) if state is not None else None, None, bool(stored)))
     except SettingsError as error:
         return Verdict(name, False, f"incomplete: {error}")
 
@@ -419,7 +445,7 @@ def plan(role, loaded, now_, state=None, stored=None, task=None):
     from . import choice_facts, model_rules
     if stored is None and state is not None:
         stored = stored_readings(state, now_, loaded)
-    env = choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, now_, stored), role, now_, state, task)
+    env = choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, now_, stored, state), role, now_, state, task)
     return model_rules.evaluate(loaded, role, loaded.value(f"roles.{role}.models", []), env, state)
 
 

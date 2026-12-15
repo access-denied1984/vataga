@@ -26,8 +26,8 @@ class TaskFacts:
 class Recorded:
     """The recorded readings of one choice; never runs a reader. `stored` is `providers.stored_readings(...)`; None: nothing is recorded."""
 
-    def __init__(self, loaded, now_, stored=None):
-        self.loaded, self.now_, self.stored = loaded, now_, stored
+    def __init__(self, loaded, now_, stored=None, state=None):
+        self.loaded, self.now_, self.stored, self.state = loaded, now_, stored, state
 
     def windows(self, provider):
         """The recorded reading of a subscription (a window that has reset counts as empty), else None."""
@@ -40,7 +40,7 @@ class Recorded:
         """Whether the provider's verdict over its recorded reading is open; False without a record."""
         if self.stored is None:
             return False
-        return providers.provider_status(self.loaded, provider, self.now_, stored=self.stored).open
+        return providers.provider_status(self.loaded, provider, self.now_, stored=self.stored, state=self.state).open
 
 
 def _used(recorded, provider, window):
