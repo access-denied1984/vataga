@@ -785,12 +785,17 @@ drops `starting` entries older than `start_timeout` and `using` entries whose pr
 ### The `system` runtime
 
 `runtime = "system"` runs the model server as a transient user unit (`systemd-run --user --unit=vataga-model-<machine.name or local>-<p>
---property=Type=exec --collect --setenv=PYTHONPATH=… --setenv=PATH=… -- <server argv>`; the two variables are the daemon's own)
+--property=Type=exec --collect --setenv=PYTHONPATH=… --setenv=PATH=… -- python -m vataga.engine.runtimes.watch <state> <p> -- <server argv>`; the two variables are the daemon's own)
 and stops it with `systemctl --user stop`. It needs `providers.<p>.models`, `model_path` and `window`, and refuses `url`. The server
 command is split into arguments, never run by a shell; `{port}`, `{model_path}`, `{model_id}` (`model_id`, else the first of `models`),
 `{context}` (`window` × `slots`) and `{slots}` are replaced. `--api-key-file <key_file>` is added only when `providers.<p>.key_file`
 is set. The server answers at `http://127.0.0.1:<port>`; `ensure` polls `GET <url>/health` every `runtimes.health_interval` until the
 deadline. A start that did not answer in time stops the unit it started; a second `ensure` while a start is in progress joins it.
+
+`ensure` records the calling process (pid and start ticks) as `engine` in the state file, on a start and when joining one. The orphan
+wrapper (`runtimes/watch.py`) runs the server as its child and looks every `runtimes.watch_interval` seconds at that process; when it
+is gone, its pid reused by another process, or `engine` null for `providers.<p>.orphan_after` seconds, it stops the server. The count
+uses the monotonic clock and a living engine resets it, so a suspended laptop keeps its model. The server's exit code is the wrapper's.
 
 Before `systemd-run`, under the provider's runtime lock, `ensure` refuses a start (`Failed`, no unit) when another process of a
 `runtimes.system.guard.programs` name runs that is not this provider's unit (`another model server runs: pid <n>`), when
