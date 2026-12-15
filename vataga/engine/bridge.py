@@ -17,13 +17,13 @@ from pathlib import Path
 
 from ..ports.tracker import TrackerError
 from . import agents, guard, settings
-from .ports import (Comment, Epic, IncompleteRead, Mention, NotifyError, Pr, PushRefused, QueueEntry, RemoteMoved, StaleHead, Task, Thread,
+from .ports import (Comment, Epic, IncompleteRead, Mention, MissingLabels, NotifyError, Pr, PushRefused, QueueEntry, RemoteMoved, StaleHead, Task, Thread,
                     host_methods)
 from .settings_view import redact, secrets
 
 LOG = print                     # where the process's stderr lines and the bridge's notes go (the daemon sets its own)
 PROTOCOL = 1
-KINDS = ("not_found", "incomplete", "stale_head", "remote_moved", "refused", "unsupported", "transient", "other")
+KINDS = ("not_found", "incomplete", "missing_labels", "stale_head", "remote_moved", "refused", "unsupported", "transient", "other")
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "adapters" / "schema"
 EVENTS = ("changed", "tap")     # the methods a process may send without an id (C4)
 MASK = "***"
@@ -32,9 +32,9 @@ MASK = "***"
 class AdapterError(Exception):
     """What an adapter (or the bridge speaking to it) failed with: `kind` is one of `KINDS`, `adapter` its name."""
 
-    def __init__(self, message, kind="other", adapter=""):
+    def __init__(self, message, kind="other", adapter="", names=()):
         super().__init__(message)
-        self.kind, self.adapter = kind, adapter
+        self.kind, self.adapter, self.names = kind, adapter, list(names)
 
 
 class HostError(Exception):
@@ -42,7 +42,7 @@ class HostError(Exception):
 
 
 RAISES = {      # port -> kind -> the exception its callers catch
-    "tracker": {**{kind: TrackerError for kind in KINDS}, "incomplete": IncompleteRead},
+    "tracker": {**{kind: TrackerError for kind in KINDS}, "incomplete": IncompleteRead, "missing_labels": MissingLabels},
     "host": {**{kind: HostError for kind in KINDS}, "stale_head": StaleHead, "remote_moved": RemoteMoved, "refused": PushRefused,
              "incomplete": IncompleteRead},
     "notify": {kind: NotifyError for kind in KINDS},
@@ -172,7 +172,8 @@ class Process:
 
     def error(self, port, error):
         """The exception `port` raises for `error` (an `AdapterError`): its class from `RAISES`, the kind and adapter set."""
-        raised = RAISES[port][error.kind if error.kind in KINDS else "other"](self.scrub(error))
+        cls = RAISES[port][error.kind if error.kind in KINDS else "other"]
+        raised = cls([self.scrub(name) for name in error.names]) if cls is MissingLabels else cls(self.scrub(error))
         raised.kind, raised.adapter = error.kind, self.name
         return raised
 
@@ -344,7 +345,8 @@ class Process:
         if isinstance(value.get("error"), dict):
             error = value["error"]
             data = error.get("data") if isinstance(error.get("data"), dict) else {}
-            raise AdapterError(f"{method}: {error.get('message', 'failed')}", data.get("kind") if data.get("kind") in KINDS else "other", self.name)
+            names = [name for name in data.get("labels", []) if isinstance(name, str)] if isinstance(data.get("labels"), list) else []
+            raise AdapterError(f"{method}: {error.get('message', 'failed')}", data.get("kind") if data.get("kind") in KINDS else "other", self.name, names)
         if "result" not in value:
             self._kill()
             raise AdapterError(f"the adapter {self.name} answered {method} with neither result nor error", "transient", self.name)
@@ -547,7 +549,7 @@ class TrackerProxy:
         return self._call("close_epic", id=id, reason=reason)
 
     def split(self, number, tasks):
-        return self._call("split", number=number, tasks=[{"title": one["title"], "body": one.get("body", "")} for one in tasks])
+        return self._call("split", number=number, tasks=[{"title": one["title"], "body": one.get("body", ""), **({"labels": list(one["labels"])} if one.get("labels") else {})} for one in tasks])
 
     def create_task(self, title, body, labels=()):
         return self._call("create_task", title=title, body=body, **({"labels": list(labels)} if labels else {}))
