@@ -96,7 +96,9 @@ on the same commit tree. No mode reruns a ready result, it takes it: the suite l
 run <id>, log <path>", for a result of another commit — "at ancestor <sha12>" or "from commit <sha12> outside
 this line". With no result for these inputs, a green result of the same fingerprint on an ancestor commit is taken if
 the diff from the ancestor to the checked commit does not select this suite by the rules (like --dry-run --range
-<ancestor>..<commit>) and the result ran the same tool blob; the suite line names the ancestor — "at ancestor
+<ancestor>..<commit>) and the result ran the same tool — the identity of the tool is the git blob id of the running file itself (what
+`git hash-object` prints; a file of the checked repository named like the tool changes nothing, and results recorded with
+another tool version are not taken); the suite line names the ancestor — "at ancestor
 <sha12>". A green result of all container modules or of their superset serves a smaller selection too,
 a red one only the same modules.
 
@@ -260,7 +262,19 @@ LANGUAGES = {
 }
 COVERAGE_VARS = ("TEST_AFFECTED_COVERAGE", "TEST_AFFECTED_COVERAGE_ROOT", "TEST_AFFECTED_COVERAGE_INERT",
                  "TEST_AFFECTED_COVERAGE_FILE")
-TOOL_PATH = "tools/test-affected"
+TOOL_FILE = os.path.realpath(__file__)
+_TOOL_BLOB: list[str] = []
+
+
+def tool_blob():
+    """The git blob id of the running file (what `git hash-object` prints), computed once."""
+    if not _TOOL_BLOB:
+        with open(TOOL_FILE, "rb") as handle:
+            body = handle.read()
+        _TOOL_BLOB.append(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest())
+    return _TOOL_BLOB[0]
+
+
 LIMIT_FACTOR = 2
 MEASURE_RUNS = 5
 LINE_PEAK = re.compile(r", peak (\d+) MiB")
@@ -926,7 +940,7 @@ class Inputs:
         key = (name, tuple(without), tuple(keep))
         if key not in self.digests:
             listed = "".join("%s\0%s\n" % item for item in sorted(self.common(name, without, keep).items()))
-            listed += "tool\0%s\n" % self.blobs.get(TOOL_PATH, "")
+            listed += "tool\0%s\n" % tool_blob()
             self.digests[key] = hashlib.sha256(listed.encode("utf-8", errors="surrogateescape")).hexdigest()
         return self.digests[key]
 
@@ -3114,7 +3128,7 @@ class MapJudge:
         self.results, self.name, self.spec = results, name, spec
         patterns, self.kept = partial_patterns(name, suite["partial"])
         self.listing = results.inputs.common(name, patterns, self.kept)
-        self.tool = results.inputs.blobs.get(TOOL_PATH, "")
+        self.tool = tool_blob()
         self.readers = (comment_readers(name, suite) or {}).get("readers", {})
         self.version = results.units.versions_of(spec["languages"])
         self.diffs = {}
@@ -3127,7 +3141,7 @@ class MapJudge:
         if old is None:
             found = ("no input snapshot of the former run", {})
         elif old.get("tool") != self.tool:
-            found = ("changed %s" % TOOL_PATH, {})
+            found = ("changed the tool", {})
         else:
             found = self.compare(old["inputs"])
         self.diffs[digest] = found
@@ -3334,7 +3348,7 @@ class Results:
         return sorted(candidates, key=lambda record: record.get("at") or 0, reverse=True)
 
     def from_ancestor(self, entry, name, modules):
-        tool = self.inputs.blobs.get(TOOL_PATH, "")
+        tool = tool_blob()
         for record in self.green_elsewhere(entry, modules):
             if record.get("tool") != tool:
                 continue
@@ -3422,7 +3436,7 @@ class Results:
             os.utime(target)
             return digest
         with open("%s.%d.tmp" % (target, os.getpid()), "w", encoding="utf-8") as handle:
-            json.dump({"inputs": self.inputs.common(name, patterns, kept), "tool": self.inputs.blobs.get(TOOL_PATH, "")},
+            json.dump({"inputs": self.inputs.common(name, patterns, kept), "tool": tool_blob()},
                       handle, ensure_ascii=False)
         os.replace("%s.%d.tmp" % (target, os.getpid()), target)
         return digest
@@ -3593,7 +3607,7 @@ class Results:
                   "run": os.path.basename(log_dir), "log": os.path.join(log_dir, name + ".log"), "log_dir": log_dir,
                   "modules": modules, "at": time.time(),
                   "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        record["tool"] = self.inputs.blobs.get(TOOL_PATH, "")
+        record["tool"] = tool_blob()
         if partial:
             record["partial"] = partial
         if seconds is not None:
