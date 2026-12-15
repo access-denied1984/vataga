@@ -333,11 +333,19 @@ class Hub:
                 elif old == self.name and (busy := self.stop_local(engine, ref)):
                     reason = busy
                 else:
-                    if old != self.name:        # queued even for a machine that is away: it takes `release` first when it returns
-                        store.enqueue(self.state, old, "release", {"reference": reference})
+                    # the start first and the release last: a failed enqueue never leaves a release queued for a machine
+                    # whose lease is restored; a release that fails after the start was queued voids that start
+                    started = None
                     if target != self.name:
-                        store.enqueue(self.state, target, "start", {"reference": reference, "term": list(term),
-                                                                    "lease": {"id": granted.id, "seq": granted.seq}})
+                        started = store.enqueue(self.state, target, "start", {"reference": reference, "term": list(term),
+                                                                              "lease": {"id": granted.id, "seq": granted.seq}})
+                    if old != self.name:        # queued even for a machine that is away: it takes `release` first when it returns
+                        try:
+                            store.enqueue(self.state, old, "release", {"reference": reference})
+                        except BaseException:
+                            if started is not None:
+                                store.withdraw(self.state, started.id, self.loaded.value("hub.result_keep"))
+                            raise
             except BaseException:
                 self.undo_move(reference, old, target, term)
                 raise

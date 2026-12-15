@@ -158,6 +158,24 @@ def test_a_target_outside_the_set_is_refused(machine, server):
     lease(machine.state, "beta", ahead=0)
     assert move(server, "gamma", 0) == (409, {"error": f"gamma may not run {REPOSITORY}"})
     assert holder(machine.state) == "beta"
+    assert queued(machine.state, "beta") == [] and queued(machine.state, "gamma") == []
+
+
+def test_a_failed_release_enqueue_voids_the_queued_start(machine, server, monkeypatch):
+    lease(machine.state, "beta", ahead=0)
+    real = store.enqueue
+
+    def enqueue(state, to, kind, args):
+        if kind == "release":
+            raise OSError("synthetic")
+        return real(state, to, kind, args)
+    monkeypatch.setattr(store, "enqueue", enqueue)
+    try:
+        move(server, "gamma", 0)
+    except OSError:
+        pass
+    assert holder(machine.state) == "beta"
+    assert queued(machine.state, "beta") == [] and queued(machine.state, "gamma") == []
 
 
 def test_an_unknown_reference_is_404_and_an_unleased_one_is_refused(machine, server):
