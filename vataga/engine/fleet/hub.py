@@ -15,7 +15,7 @@ from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
-from . import admission, asks, channel, claims, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
+from . import admission, asks, channel, claims, conflicts, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
 from .ports import Elsewhere, Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
@@ -165,7 +165,52 @@ class Hub:
             self.ask_lost(daemon)
         except (*UNREADABLE, SettingsError) as error:
             daemon.log(f"fleet: the lost machines are not asked about: {error}")
+        try:
+            self.ask_conflicts(daemon)
+        except (*UNREADABLE, SettingsError) as error:
+            daemon.log(f"fleet: the conflicts are not asked about: {error}")
         reconcile.step(self, self.name, daemon.log)
+
+    # two machines with a begun run of one task
+
+    def ask_conflicts(self, daemon):
+        """One `conflict` ask for each reference and set of machines, with `keep:<m>` for each; a conflict whose ask was answered
+        `keep:<m>` is settled: the lease goes to m and every other machine releases (each step may be repeated)."""
+        changed = False
+        for reference, row in conflicts.all(self.state).items():
+            before = {one["id"] for one in asks.open(self.state)}
+            id = asks.ensure(self.state, "conflict", reference, row["machines"], None, row["first"],
+                             {f"keep:{name}": f"Keep the run on {name}, the others release it" for name in row["machines"]})
+            changed |= id not in before and any(one["id"] == id for one in asks.open(self.state))
+        for row in asks.answered(self.state, "conflict"):
+            keep = row["answer"]["option"].partition(":")[2]
+            found = conflicts.all(self.state).get(row["reference"])
+            if row["answer"]["option"].startswith("keep:") and found is not None and sorted(found["machines"]) == sorted(row["machines"]):
+                self.keep_one(daemon, row["reference"], keep, row["machines"])
+        if changed:
+            daemon.inbox_changed = True
+
+    def keep_one(self, daemon, reference, keep, machines):
+        with claims.admission(self.state):
+            for key in claims.holders(self.state, reference):
+                if key.removesuffix(claims.REVOKED) != keep:
+                    claims.release(self.state, reference, key)
+            for name in machines:
+                if name != keep:
+                    store.drop_lease(self.state, reference, holder=name)
+            claims.clear_released(self.state, reference, keep)
+            if isinstance(admission.grant_if_clear(self.state, reference, keep, self.term()), Hold):
+                return          # something else holds it: the conflict stays, and the next tick looks again
+            if self.name in machines and keep != self.name:
+                ref = refs.parse(self.loaded, reference)
+                engine = daemon.engine(ref.repository)
+                if engine is not None and self.stop_local(engine, ref):
+                    return      # the stop could not be taken: the next tick tries again
+            for name in machines:
+                if name != keep and name != self.name and not any(c.kind == "release" and c.args.get("reference") == reference
+                                                                  for c in store.pending(self.state, name)):
+                    store.enqueue(self.state, name, "release", {"reference": reference})
+            conflicts.clear(self.state, reference)
 
     # a lost machine
 
