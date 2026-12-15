@@ -12,6 +12,7 @@ from vataga.engine.ports import Epic, Facts, Task
 from tests.engine import test_run
 from tests.engine.cases import CHECKED, PR, e, facts
 from tests.engine.test_settings import home  # noqa: F401
+from tests.engine.test_stands_reconcile import context  # noqa: F401
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "stand" / "stand.sh"
 REGION = {"qa", "qa again"}
@@ -336,3 +337,39 @@ def test_nothing_preempts_stands_down(result):
     journal = CHECKED + [e("stands up", "ok", "h1", "engine"), e("qa", result, "h1")]
     for found in (facts(task=task, head="h2", **PR), facts(task=task, conflict=True, **PR)):
         assert interpret.decide(LOADED.scheme(None, "task"), found, journal, LIVE)[0] == Step("stands down")
+
+@pytest.mark.parametrize("members,open_members,after", [
+    ("11:closed,12:closed,14:open", (14,), Wait("members gate")),
+    (GREW, (), Step("checkout target")),
+])
+def test_changed_members_release_held_stand_before_wait_or_checkout(context, tmp_path, members, open_members, after):
+    from tests.engine.test_stands_reconcile import bring_up, reconcile
+
+    ctx = context(up="true", down="sh stand.sh")
+    marker = tmp_path / "down-ran"
+    (ctx.worktree / "version").write_text("old")
+    (ctx.worktree / "stand.sh").write_text(f'cat version > {marker}\n')
+    checkout = e("checkout target", "ok", "abc", "engine", per={"members": SET},
+                 data={"head": "abc", "folder": str(ctx.worktree)})
+    ctx.journal.append(checkout)
+    bring_up(ctx)
+    ctx.journal.append(e("stands up", "ok", "abc", "engine", per={"members": SET}))
+    ctx.entries = ctx.journal.read()
+    subject = Epic("10", "an epic", "open", None, body=SCENARIOS)
+    found = Facts(task=None, head="abc", base="master", pr=None, checks="none", closed=False, subject=subject,
+                  target="master", members_open=open_members, members_set=members, commit="abc")
+    scheme = LOADED.scheme(None, "epic close")
+    assert interpret.decide(scheme, found, ctx.entries, LIVE)[0] == Step("stands down")
+    result = run.ACTIONS["stands down"].run(ctx, "stands down")
+    for _ in range(300):
+        reconcile(ctx)
+        ctx.entries = ctx.journal.read()
+        result = run.ACTIONS["stands down"].recover(ctx, "stands down", ctx.entries)
+        if not isinstance(result, run.Pending):
+            break
+        time.sleep(0.05)
+    assert result.result == "ok"
+    assert marker.read_text() == "old"
+    assert stands.read(stands.folder(ctx.loaded)) == []
+    ctx.journal.append(e("stands down", "ok", "abc", "engine"))
+    assert interpret.decide(scheme, found, ctx.journal.read(), LIVE)[0] == after

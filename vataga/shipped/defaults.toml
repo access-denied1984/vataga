@@ -3893,6 +3893,12 @@ phase = "first"
 when = "closed && !passed_any('final')"
 to = "task closed"
 
+# Retire the old deployment before a stale checkout can be replaced or the members gate can hold the run.
+[workflows."epic close".interrupts."members: release stands"]
+phase = "before"
+when = "stale('checkout target') && (result('stands up') == 'ok' || result('stands up again') == 'ok') && result('stands down') == ''"
+to = "stands down"
+
 # A set of members that changed since the walk (or since the status was written) holds the run at the wait while a task is open; with none open the
 # path cut back by `per` runs `checkout target` at once.
 [workflows."epic close".interrupts."members: wait"]
