@@ -54,7 +54,7 @@ from . import entries as entries_module
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
-from . import pin, vocabulary, surfaces, take
+from . import outcomes, pin, vocabulary, surfaces, take
 from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
@@ -2118,15 +2118,9 @@ def unfinished(entries):
     token). An entry of the node and the token pops it. The stop of the owner (`{action: stop, aborted: [node, ...]}`) aborts every start of
     each node it lists, whatever its token."""
     begun = {}
-    for entry in entries:
-        token = entries_module.token_of(entry)
-        if "started" in entry:
-            begun.setdefault((entry["started"], token), []).append(entry)
-        elif isinstance(entry.get("aborted"), list):
-            for key in [key for key in begun if key[0] in entry["aborted"]]:
-                del begun[key]
-        elif entry.get("step") or entry.get("aborted"):
-            begun.pop((entry.get("step") or entry.get("aborted"), token), None)
+    for first, last, _kind in outcomes.pairs(entries):
+        if last is None:
+            begun.setdefault((entries[first]["started"], entries_module.token_of(entries[first])), []).append(entries[first])
     return begun
 
 
