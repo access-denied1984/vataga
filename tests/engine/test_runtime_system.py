@@ -13,7 +13,7 @@ import pytest
 
 from vataga import shipped
 from vataga.engine import runtimes, settings
-from vataga.engine.runtimes import Failed, Ready, system
+from vataga.engine.runtimes import Failed, Ready, system, watch
 
 RECORDED = (Path(__file__).parent / "data" / "systemd_recorded.txt").read_text()
 UNIT = "vataga-model-box-box"       # machine.name "box", provider "box"
@@ -515,6 +515,7 @@ def test_engine_replaced_when_stale_before_start(tmp_path, machine):
     runtimes.own(state, "box", 999999, 1.0)
     system.System().ensure(loaded, "box", state, later())
     assert runtimes.read(state, "box")["engine"] == {"pid": os.getpid(), "started": 31415.0} and len(machine.started()) == 1
+    assert watch.engine_alive(state, "box")
 
 
 def test_engine_replaced_when_joining(tmp_path, machine):

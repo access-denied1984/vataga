@@ -846,7 +846,7 @@ check|ensure|unload <provider>`.
 |---|---|---|---|
 | `providers.<p>.command` | str | – | The server command of this provider; unset: `runtimes.system.command`. |
 | `runtimes.system.command` | str | `llama-server --host 127.0.0.1 --port {port} --model {model_path} --alias {model_id} --ctx-size {context} --parallel {slots}` | The server command (no idle sleep, no model autoload: the engine decides both). |
-| `runtimes.watch_interval` | int ≥ 1 | `30` | Seconds between two looks of the daemon at the servers its runtimes keep. |
+| `runtimes.watch_interval` | int ≥ 1 | `30` | Seconds between two looks of the daemon at the servers its runtimes keep, and of the orphan wrapper at the engine that owns its server. |
 | `runtimes.health_interval` | number > 0 | `1` | Seconds between two `/health` polls while waiting for a server. |
 | `runtimes.system.guard.programs` | list of str | `["llama-server"]` | Process names whose running refuses a start. |
 | `runtimes.system.guard.gtt_max` | number 0..1 | unset | GTT share at which a start is refused; unset: not checked. |

@@ -87,7 +87,7 @@ def test_watch_stops_on_pid_reuse(tmp_path, monkeypatch):
 
 
 def test_watch_engine_back_resets_the_count(tmp_path, monkeypatch):
-    root = proc(tmp_path, monkeypatch, {})
+    proc(tmp_path, monkeypatch, {})
     runtimes.own(tmp_path / "state", "box", 99, 5.0)
     clock = Clock()
     child = Child(clock, lives=100)
@@ -123,3 +123,25 @@ def test_main_uses_values_given_on_argv(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "watch", lambda state, p, server, after, interval, **kw: seen.update(args=(str(state), p, server, after, interval)) or 0)
     assert watch.main(["/s", "box", "30", "2.5", "--", "srv", "-x"]) == 0
     assert seen["args"] == ("/s", "box", ["srv", "-x"], 30, 2.5)
+
+
+def test_watch_kills_a_server_that_ignores_terminate(tmp_path, monkeypatch):
+    proc(tmp_path, monkeypatch, {})
+    clock = Clock()
+
+    class Stubborn(Child):
+        killed = False
+
+        def wait(self, timeout=None):
+            if self.killed:
+                return -9
+            if self.terminated:
+                self.waits.append(timeout)
+                raise subprocess.TimeoutExpired("server", timeout)
+            return super().wait(timeout)
+
+        def kill(self):
+            self.killed = True
+    child = Stubborn(clock)
+    assert run(tmp_path, clock, child, interval=1) == -9
+    assert child.killed and child.waits[-1] == watch.KILL_GRACE

@@ -11,6 +11,8 @@ import time
 
 from . import read, system
 
+KILL_GRACE = 10.0     # least seconds a server gets to unload after SIGTERM before SIGKILL
+
 
 def engine_alive(state, provider) -> bool:
     engine = read(state, provider)["engine"]
@@ -36,7 +38,7 @@ def watch(state, provider, server, orphan_after, interval, *, popen=subprocess.P
         if clock() - gone >= orphan_after:
             child.terminate()
             try:
-                return child.wait(timeout=interval)
+                return child.wait(timeout=max(interval, KILL_GRACE))
             except subprocess.TimeoutExpired:
                 child.kill()
                 return child.wait()
