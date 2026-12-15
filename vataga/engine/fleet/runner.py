@@ -816,7 +816,7 @@ class Runner:
             self.fresh.wait(delay)
             self.fresh.clear()
 
-    def follow(self, error):
+    def follow_term(self, error):
         """A 409 `{term, hub_url}` of a term above this runner's: write that URL as `hub.url` in the machine file. False for any
         other 409 (a lower or equal term, no URL, a body that is not that)."""
         try:
@@ -895,7 +895,7 @@ class Runner:
         except urllib.error.HTTPError as error:
             if error.code == 401:
                 raise Revoked() from None
-            if error.code == 409 and self.follow(error):
+            if error.code == 409 and self.follow_term(error):
                 raise Moved() from None
             raise
         if not isinstance(answer, dict):
