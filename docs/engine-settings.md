@@ -689,6 +689,37 @@ daemon holds the lock, and only signals; and the next daemon start, which finds 
 `stopping` and stop entries of every unfinished run. A restart within the grace changes nothing. With `0` the runs are stopped as
 soon as the daemon is gone, so a restart (`Restart=on-failure`, an update) stops them too.
 
+## `provider_defaults` and the runtime of a `local` provider
+
+A `local` provider's model server is kept by a runtime (`vataga/engine/runtimes/`); `providers.<p>.runtime` names it, else
+`provider_defaults.runtime` (shipped `"external"`: somebody else runs the server, the engine only checks `providers.<p>.url`).
+Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>` (`Settings.provider_value`); the
+`provider_defaults.*` keys are the machine's own, so a runner's machine file may set them.
+
+| Key | Type | Shipped | Meaning |
+|---|---|---|---|
+| `provider_defaults.runtime` / `providers.<p>.runtime` | a runtime name | `"external"` | The runtime of the provider; an unknown name is refused at load. |
+| `providers.<p>.model_path` | str | – | The model file a managed runtime loads. |
+| `providers.<p>.model_id` | str | – | The model name a managed runtime serves. |
+| `providers.<p>.window` | int ≥ 1 | – | The context window a managed runtime starts the model with. |
+| `provider_defaults.slots` / `providers.<p>.slots` | int ≥ 1 | `1` | Runs that may use the server at once. |
+| `provider_defaults.port` / `providers.<p>.port` | int 0..65535 | `0` | The port a managed runtime serves on; 0: a free one. |
+| `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run before the model is unloaded; 0: never. |
+| `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry of the state file lives. |
+| `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
+| `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server nobody uses is taken for an orphan. |
+| `provider_defaults.check_timeout` / `providers.<p>.check_timeout` | int ≥ 1 | `5` | Seconds a runtime's check may take. |
+
+Load refuses a `local` provider whose keys do not fit its runtime, naming the key and the runtime: a key the runtime `needs`
+that is unset (`external` needs `url`), a key it `refuses` (`external`: `model_path`, `model_id`), and `window`, `slots`,
+`port` or `idle_unload` written under `providers.<p>` for a runtime that cannot use it (`external` can use none). Only keys
+written under `providers.<p>` count, never the `provider_defaults` fallback. Under `hermes`, `providers.<p>.idle_unload`
+may only be 900 (Hermes unloads after its own 900 s).
+
+The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read`, `runtimes.update` under
+`runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
+drops `starting` entries older than `start_timeout` and `using` entries whose process is gone.
+
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
 Shipped: no groups, no rules, so every choice is as without them. Both are refused at load, naming the path and the key.

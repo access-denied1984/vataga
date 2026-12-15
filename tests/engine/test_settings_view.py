@@ -160,8 +160,8 @@ def test_a_subscription_closed_at_ninety_percent_reopens_later(tmp_path):
     assert provider(found, "codex")["state"] == "open" and provider(found, "codex")["reopens"] is None
 
 
-def test_a_local_provider_without_a_url_is_closed_as_incomplete(tmp_path):
-    found = make(tmp_path, '[providers.mine]\nkind = "local"\n')
+def test_a_local_provider_without_a_timeout_is_closed_as_incomplete(tmp_path):
+    found = make(tmp_path, '[providers.mine]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\n')      # a missing url is refused at load (runtime external needs it)
     mine = provider(found, "mine")
     assert mine["state"] == "closed" and mine["reason"].startswith("incomplete: ")
     assert provider(found, "claude")["state"] == "open"
@@ -200,7 +200,7 @@ def test_a_role_with_every_model_closed_waits(tmp_path):
 
 
 def test_a_role_naming_an_incomplete_provider_has_an_error_and_the_rest_is_served(tmp_path):
-    found = make(tmp_path, '[providers.mine]\nkind = "local"\n[roles.worker]\nmodels = ["mine:m"]\n')
+    found = make(tmp_path, '[providers.mine]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\n[roles.worker]\nmodels = ["mine:m"]\n')
     worker = role(found, "worker")
     assert worker["picks"] is None and worker["error"]
     assert any(r["picks"] for r in found["roles"] if r["name"] != "worker")
