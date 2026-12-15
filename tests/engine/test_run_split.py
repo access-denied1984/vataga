@@ -710,3 +710,13 @@ def test_split_unknown_size_key_is_made_without_labels():
     tracker = LabelTracker()
     run.run_split(ctx_for(tracker, sized("xxl")), "split task")
     assert "labels" not in tracker.calls[0][0]
+
+
+def test_size_label_that_is_not_a_non_empty_string_is_not_sent():
+    sizes = {"s": "", "m": 5, "l": "size/l"}
+    ctx = SimpleNamespace(
+        loaded=SimpleNamespace(repository_value=lambda repository, key: sizes),
+        engine=SimpleNamespace(repository="demo"), task=SimpleNamespace(number=1),
+        tracker=SimpleNamespace(split=lambda number, tasks: tasks))
+    sent, _ = run.split_with_sizes(ctx, [{"title": "a", "size": "s"}, {"title": "b", "size": "m"}, {"title": "c", "size": "l"}])
+    assert [one.get("labels") for one in sent] == [None, None, ["size/l"]]

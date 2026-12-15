@@ -306,7 +306,7 @@ def split_with_sizes(ctx, tasks):
     repository lacks (`MissingLabels`, nothing made yet) is left off the parts that want it, which are then made without labels: their titles are
     `unlabelled` and one notice names the labels. A size that is no key of the setting gives no label."""
     sizes = ctx.loaded.repository_value(ctx.engine.repository, "cards.size_labels")
-    sizes = sizes if isinstance(sizes, dict) else {}
+    sizes = {key: label for key, label in sizes.items() if isinstance(label, str) and label.strip()} if isinstance(sizes, dict) else {}
     sent = [{key: value for key, value in task.items() if key != "size"} | ({"labels": [sizes[task["size"]]]} if sizes.get(task.get("size")) else {}) for task in tasks]
     try:
         return ctx.tracker.split(ctx.task.number, sent), []
