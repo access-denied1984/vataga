@@ -317,14 +317,16 @@ def up_run(ctx, step):
     needed = tools.needed(ctx.loaded, role, names_chosen, repository)
     now = ctx.engine.now()
     stamp = now.timestamp() if hasattr(now, "timestamp") else now
-    choice = tools.pick(ctx.engine, role, needed, stamp)
+    task = run.task_facts(ctx, role)
+    choice = tools.pick(ctx.engine, role, needed, stamp, task)
     if choice == 'no tool':
         how = sorted({tools.install(ctx.loaded, adapter, tool) for adapter, tool in tools.configured(ctx.loaded) if tool in needed} - {''})
         return done('no tool', {'tools': needed, 'install': [hide(h) for h in how]})
     if choice == 'closed':
         if hasattr(ctx.engine, 'choose'):
             state = Path(ctx.engine.state) if ctx.engine.state is not None else journal.state_root()
-            picked = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), lacks=tools.lacking(ctx.loaded, needed, stamp, state))
+            picked = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), lacks=tools.lacking(ctx.loaded, needed, stamp, state),
+                                       **({'task': task} if task is not None else {}))
             if isinstance(picked, providers.Wait):
                 return run.model_wait(ctx, role, step, picked, hide)
         return run.Pending('no model is open')
