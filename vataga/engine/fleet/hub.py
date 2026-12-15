@@ -325,28 +325,28 @@ class Hub:
             claims.clear_released(self.state, reference, target)
             store.drop_lease(self.state, reference, holder=old)
             term = self.term()
+            reason = None
             try:
                 granted = admission.grant_if_clear(self.state, reference, target, term)
                 if isinstance(granted, Hold):
                     reason = granted.reason
+                elif old == self.name and (busy := self.stop_local(engine, ref)):
+                    reason = busy
                 else:
                     if old != self.name:        # queued even for a machine that is away: it takes `release` first when it returns
                         store.enqueue(self.state, old, "release", {"reference": reference})
-                    reason = None
+                    if target != self.name:
+                        store.enqueue(self.state, target, "start", {"reference": reference, "term": list(term),
+                                                                    "lease": {"id": granted.id, "seq": granted.seq}})
             except BaseException:
                 self.undo_move(reference, old, target, term)
                 raise
             if reason is not None:
                 self.undo_move(reference, old, target, term)
                 return 409, {"error": reason}
-            if old == self.name:
-                self.stop_local(engine, ref)
             if target == self.name:
                 daemon.add(ref, "leased")
                 daemon.wake(reference, "leased")
-            else:
-                store.enqueue(self.state, target, "start", {"reference": reference, "term": list(term),
-                                                            "lease": {"id": granted.id, "seq": granted.seq}})
         return 200, {"ok": True, "lease": {"machine": target, "seq": granted.seq}}
 
     def undo_move(self, reference, old, target, term):
@@ -362,12 +362,16 @@ class Hub:
 
     def stop_local(self, engine, ref):
         """The hub was the old machine: what runs of the task here is stopped (the daemon signals it and ends the stop); no step starts
-        after, for the lease is another machine's."""
+        after, for the lease is another machine's. A reason when the stop could not be taken (the step lock is busy): the move is
+        then undone and refused, so the task never runs on both machines."""
         from .. import inbox
         try:
             inbox.stop_task(engine, ref)
-        except inbox.AnswerError:       # nothing runs, or a stop is already recorded
-            pass
+        except inbox.AnswerError as error:
+            if str(error) == "busy":
+                return f"{ref.text()} is busy: try the move again"
+            # otherwise nothing runs, or a stop is already recorded
+        return None
 
     # what it decides with
 

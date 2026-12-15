@@ -257,3 +257,34 @@ def test_a_failed_grant_after_the_drop_leaves_the_old_lease(machine, server, mon
     assert move(server, "gamma", 0) == (409, {"error": "synthetic hold"})
     assert holder(machine.state) == "beta" and queued(machine.state, "beta") == []
     assert claims.load(machine.state)["released"].get("beta", []) == []
+
+
+def test_a_busy_step_lock_refuses_the_move_from_the_hub_and_keeps_the_lease(machine, server, monkeypatch):
+    from vataga.engine import inbox
+    state = machine.state
+    machine.tracker.add(1)
+    server.daemon.poll()
+    store.grant(state, REF, "alpha", TERM)
+
+    def busy(engine, ref):
+        raise inbox.AnswerError("busy")
+    monkeypatch.setattr(inbox, "stop_task", busy)
+    status, body = move(server, "gamma", 0)
+    assert status == 409 and "busy" in body["error"]
+    assert holder(state) == "alpha" and queued(state, "gamma") == []
+
+
+def test_a_failed_start_enqueue_leaves_the_old_lease(machine, server, monkeypatch):
+    lease(machine.state, "beta", ahead=0)
+    real = store.enqueue
+
+    def enqueue(state, to, kind, args):
+        if kind == "start":
+            raise OSError("synthetic")
+        return real(state, to, kind, args)
+    monkeypatch.setattr(store, "enqueue", enqueue)
+    try:
+        move(server, "gamma", 0)
+    except OSError:
+        pass
+    assert holder(machine.state) == "beta"
