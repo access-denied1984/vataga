@@ -21,7 +21,7 @@ from ..agents import AGENTS
 from ..journal import Journal
 from ..writes import context
 from ..writes import ledger as write_ledger
-from . import begun as begun_, clock, keys, ledger, replica, store
+from . import begun as begun_, clock, keys, ledger, reconcile, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
@@ -300,7 +300,30 @@ def handle_handoff(daemon, args):
     return "ok", {"status": 200, "body": {"result": found}}
 
 
-HANDLERS = {"handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+def handle_reconcile(daemon, args):
+    """A fleet protocol's `reconcile {repository, incident, runner, epoch, ops}`: on this writer's ledger register the actual legacy
+    operations of a runner that is back and release its hold, in one step (`writes/ledger.reconcile`). Written before it is answered;
+    a repeat answers `not held`."""
+    from . import routes       # routes imports this package's runner
+    repository, key, listed = args.get("repository"), [args.get(name) for name in ("incident", "runner", "epoch")], args.get("ops")
+    if not (isinstance(repository, str) and repository and all(isinstance(part, str) and part for part in key) and isinstance(listed, list)):
+        return "refused", {"reason": "expected {repository, incident, runner, epoch, ops}"}
+    ops = []
+    for one in listed:
+        op = routes.op_of(one.get("op")) if isinstance(one, dict) else None
+        if op is None or not isinstance(one.get("reference"), str):
+            return "refused", {"reason": "ops are {op, reference}"}
+        ops.append((op, one["reference"]))
+    try:
+        found = write_ledger.reconcile(daemon.fleet.state, repository, *key, ops)
+    except write_ledger.LedgerError:
+        return "refused", {"reason": "the write ledger cannot be read"}
+    except (write_ledger.Moved, ValueError) as error:
+        return "refused", {"reason": str(error)}
+    return "ok", {"status": 200, "body": {"result": found, "incident": key[0], "runner": key[1], "epoch": key[2], "writer": daemon.fleet.name}}
+
+
+HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
             "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
 
@@ -338,6 +361,7 @@ class Runner:
         self.releasing = set()              # references a pending release is stopping: no step starts for them
         self.results = store.read(store.folder(self.state), RESULTS_FILE, [])   # not yet reported: dicts of C5 `results`
         self.snapshot = {}
+        self.asks = []                      # the hub's asks of the last answer: the next report of unprotected handles echoes them
         self.cut = None                     # whether the last tick found the machine cut off (a change is logged once)
         self.answers = queue.Queue()
         self.lock = threading.Lock()
@@ -519,6 +543,8 @@ class Runner:
         if isinstance(term, list) and len(term) == 2 and tuple(term) != self.term:
             self.term = (term[0], term[1])
             self.save()
+        asked = answer.get("unprotected")
+        self.asks = [one for one in asked.get("asks", []) if isinstance(one, str)] if isinstance(asked, dict) and isinstance(asked.get("asks"), list) else []
         writers = answer.get("writers")
         if isinstance(writers, dict) and writers != self.writers and all(isinstance(v, str) for v in writers.values()):
             self.writers = writers
@@ -656,6 +682,11 @@ class Runner:
                  "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun, "commits_ahead": ahead,
                  "begun_offsets": self.begun_offsets(daemon),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)}}
+        if asks := list(self.asks):       # the hub asks what this machine's journals show unprotected, after the asks it names
+            try:
+                found["unprotected"] = reconcile.sample(daemon, self.state, asks)
+            except (OSError, ValueError, UnicodeError, TypeError, KeyError, AttributeError) as error:
+                self.log(f"fleet: the unprotected handles are not reported: {type(error).__name__}")
         with self.lock:
             self.snapshot = found
             self.snapshot["term"] = list(self.term) if self.term else None

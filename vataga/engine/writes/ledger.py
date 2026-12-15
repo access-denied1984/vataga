@@ -333,6 +333,34 @@ def release_hold(state, repository, incident: str, runner: str, epoch: str) -> b
         return True
 
 
+def reconcile(state, repository, incident: str, runner: str, epoch: str,
+              ops: list[tuple[Op, str]]) -> Literal["released", "not held"]:
+    """The authoritative reconciliation of one hold: register the actual legacy operations `ops` (`(op, reference)`, each
+    `legacy:<ref>:<handle>` of `port` `run`) that are not open yet, then release the hold, under one lock. The hold is released
+    only after every operation is on disk, so a crash between them leaves it in force and the repeat finishes (an operation open
+    already is not written twice). `not held` when the key is not held (it was reconciled before: nothing else releases a
+    hold, and a release is written after its operations). `Moved` once the ledger is handed over; `LedgerError` when it cannot
+    be read: nothing is released."""
+    key = _key(incident, runner, epoch)
+    for op, _ in ops:
+        if op.repository != repository or op.port != "run" or op.method != "legacy" or not op.id.startswith("legacy:"):
+            raise ValueError("only legacy operations of the repository are registered by a reconciliation")
+    with _locked(state, repository) as ledger:
+        if ledger is None or key not in ledger.holds:
+            return "not held"
+        if ledger.moved_to is not None:
+            raise Moved(ledger.moved_to)
+        for op, reference in ops:
+            if op.id not in ledger.open:
+                ledger.append({"t": "legacy", "op": asdict(op), "reference": reference})
+                ledger.ops[op.id] = op
+                ledger.done.pop(op.id, None)
+                ledger.open[op.id] = OpenOp(op, reference, "", True)
+        ledger.append({"t": "release", "incident": incident, "runner": runner, "epoch": epoch})
+        del ledger.holds[key]
+        return "released"
+
+
 def holds(state, repository) -> list[HoldAck]:
     """The holds in force, in the order of their keys."""
     with _locked(state, repository) as ledger:

@@ -13,7 +13,7 @@ from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
-from . import admission, channel, claims, lease_lifecycle, placement, remote_writer, replica, store, writers
+from . import admission, channel, claims, lease_lifecycle, placement, reconcile, remote_writer, replica, store, writers
 from .ports import Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
@@ -52,8 +52,8 @@ class RelayWriter:
             return Unanswered(f"{silent}: {type(error).__name__}: {error}", ())
 
     def settle(self, repository, id, outcome, result):
-        """Never raises: the call it reports was made already."""
-        self._tell("settle", {"repository": repository, "id": id, "outcome": outcome, "result": result})
+        """Never raises: the call it reports was made already. True when the settle reached the writer or its queue."""
+        return self._tell("settle", {"repository": repository, "id": id, "outcome": outcome, "result": result})
 
     def fence(self, repository, reference, generation):
         try:
@@ -69,6 +69,7 @@ class RelayWriter:
             status, body = None, {"error": f"{type(error).__name__}: {error}"}
         if status not in (200, 202):
             self.log(f"fleet: {kind} did not reach the writer {self.machine}: {body.get('error')}")
+        return status in (200, 202)
 
     def _call(self, kind, args, queue=False):
         from . import relay       # relay imports the inbox, which imports this package
@@ -147,6 +148,7 @@ class Hub:
         except UNREADABLE as error:
             daemon.log(f"fleet: the leases are not reconciled: {error}")
         self.hand_over_writers(daemon)
+        reconcile.step(self, self.name, daemon.log)
 
     # a changed writer
 
