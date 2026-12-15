@@ -26,5 +26,5 @@ def usage_of(lines):
             "reasoning": processes.count(details.get("thinking_tokens") if isinstance(details, dict) else None)}
 
 
-def connect(loaded, state=None):
-    return processes.from_settings(loaded, "claude", session_of, usage_of, state=state)
+def connect(loaded, state=None, repository=None):
+    return processes.from_settings(loaded, "claude", session_of, usage_of, state=state, repository=repository)
