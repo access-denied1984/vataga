@@ -755,7 +755,7 @@ Shipped: no groups, no rules, so every choice is as without them. Both are refus
 - `provider_groups.<name>`: a list of providers; every member is a key of `providers`.
 - `model_rules.<name>`: `when` (a condition, default `"true"`), `roles` (role names or `["*"]`, default every role), `action` (required: `replace`, `prepend`, `append` or `remove`), `models` (required: `provider:model` entries) and `order` (default `0`; rules apply in `order`, ties by name).
 
-`when` is the engine's CEL (single-quoted strings) over the `choice` scope and must be bool; a workflow fact such as `checks` is refused. The facts read only recorded readings, never a reader: `role`, `hour`, `weekday` (UTC), `has_reading(p)`, `used(p, w)`, `used_min(g, w)`, `used_avg(g, w)`, `used_max(g, w)`, `open(p)`, `on_credits(p)`, `credits_allowed(p)`; `p` is a provider, `g` a group, `w` is `'five_hour'` or `'week'`. `used*` is null when no member has a reading: `<`, `>`, `<=`, `>=` and `== n` are then false, so guard with `has_reading('p') && ...` when that matters.
+`when` is the engine's CEL (single-quoted strings) over the `choice` scope and must be bool; a workflow fact such as `checks` is refused. The facts read only recorded readings, never a reader: `role`, `hour`, `weekday` (UTC), `local_hour`, `local_weekday` (the machine's time zone, as `queue.schedule`; `local_weekday` is one of `mon`..`sun`, checked at load), `has_reading(p)`, `used(p, w)`, `used_min(g, w)`, `used_avg(g, w)`, `used_max(g, w)`, `open(p)`, `on_credits(p)`, `credits_allowed(p)`, `started(p, h)` (starts of provider `p` in the last `h` hours), `running(p)` (its running models); `p` is a provider, `g` a group, `w` is `'five_hour'` or `'week'`. `used*` is null when no member has a reading: `<`, `>`, `<=`, `>=` and `== n` are then false, so guard with `has_reading('p') && ...` when that matters.
 
 ```toml
 [provider_groups]
@@ -765,6 +765,11 @@ team = ["claude-personal", "codex"]
 when = "used_max('team', 'week') > 80"
 action = "remove"
 models = ["codex:terra"]
+
+[model_rules.night-only-local]
+when = "local_hour < 8 || local_hour >= 22 || local_weekday == 'sun'"   # allowed hours of the machine's own zone
+action = "prepend"
+models = ["local:big"]
 ```
 
 ## `writes`: open write operations

@@ -85,6 +85,8 @@ CHOICE_FACTS = dict([
     _fact("role", "string", (), lambda recorded: None),          # answered by `ChoiceEnv`, which knows the role
     _fact("hour", "int", (), lambda recorded: recorded.now_.astimezone(timezone.utc).hour),
     _fact("weekday", "string", (), lambda recorded: WEEKDAYS[recorded.now_.astimezone(timezone.utc).weekday()]),
+    _fact("local_hour", "int", (), lambda recorded: recorded.now_.astimezone().hour),       # the machine's zone, as `queue.schedule`
+    _fact("local_weekday", "string", (), lambda recorded: WEEKDAYS[recorded.now_.astimezone().weekday()]),
     _fact("has_reading", "bool", ("provider",), lambda recorded, provider: recorded.windows(provider) is not None),
     _fact("used", "int", ("provider", "window"), _used),
     _fact("used_min", "int", ("group", "window"), _group_used(min)),
@@ -112,7 +114,7 @@ class ChoiceScope:
         found = CHOICE_FACTS.get(parts[0])
         if found is None or found.args:
             return None
-        return cel.Sig(found.type, enum=WEEKDAYS if found.name == "weekday" else ())
+        return cel.Sig(found.type, enum=WEEKDAYS if found.name in ("weekday", "local_weekday") else ())
 
     def call(self, name, args):
         found = CHOICE_FACTS.get(name)
