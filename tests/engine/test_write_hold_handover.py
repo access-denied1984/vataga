@@ -1,5 +1,6 @@
 """A writer handover carries every repository hold to the new writer (W8): `ledger.handover`, the `handoff` and `hold`
 writer commands and the hub's `_carry`."""
+import hashlib
 import multiprocessing
 from types import SimpleNamespace
 
@@ -265,6 +266,9 @@ def test_an_answer_whose_holds_cannot_be_read_hands_nothing_to_the_new_writer(tm
 
 def test_no_token_is_written_with_a_transfer(tmp_path):
     moving = moving_with_holds(tmp_path, "alpha", "beta", KEY)
+    secret = "tok-secret-7f3a"
+    machine = store.machines(moving.state)["beta"]
+    store.save_machine(moving.state, store.Machine(**{**machine.__dict__, "token_sha256": hashlib.sha256(secret.encode()).hexdigest()}))
     moving.tick()
     text = "".join(path.read_text() for path in (moving.state / "fleet").glob("*.json"))
-    assert "tok" not in text.replace("token_sha256", "")
+    assert "transfer" in text and secret not in text
