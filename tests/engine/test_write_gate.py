@@ -484,7 +484,7 @@ def test_connect_puts_the_gate_on_every_engine_and_the_guard_outside_it(monkeypa
     monkeypatch.setattr(settings, "require_handed_over", lambda *a: None)
     monkeypatch.setattr(trackers, "connect", lambda *a: (tracker, host))
     monkeypatch.setattr(git_adapter, "connect", lambda *a: git)
-    monkeypatch.setattr(agents, "connect", lambda *a: None)
+    monkeypatch.setattr(agents, "connect", lambda loaded, state=None, repository=None: None)
     engine = run.connect(SimpleNamespace(value=lambda *a: public), "r")
     ports_of = (engine.tracker, engine.host, engine.git)
     if public:

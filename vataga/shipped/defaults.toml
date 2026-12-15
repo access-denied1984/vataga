@@ -4913,6 +4913,9 @@ needs_owner = ["attach to epic"]   # the allowed outcomes that wait for the owne
 instructions = ""                  # the file with the live check's instructions (settings repository or machine folder); "" = none
 roles = []                         # the roles that get them as `{live_check}` of their prompt, and `env` in their environment
 
+[repository_defaults.tests]
+config = ""                        # the suites config of a repository (relative: to the machine settings folder); "" = the repository's own tools/test-affected.json of the checked commit
+
 [stand_defaults]
 slots = 1                          # `stands.<s>.slots` of a stand that sets none: rounds that may hold it at once
 timeout = 900                      # `stands.<s>.timeout` of a stand that sets none: seconds one `up` or `down` may take
@@ -4920,6 +4923,12 @@ timeout = 900                      # `stands.<s>.timeout` of a stand that sets n
 [tools]
 check_ttl = 600                    # seconds a tool's readiness answer is reused
 check_timeout = 60                 # seconds a tool's `check` may take
+
+# The machine's test queue (vataga/engine/test_runs.py; docs/engine-settings.md, "`tests`"): the variables of the test tool in every run.
+[tests]
+queue = "~/.local/state/vataga/test-affected.queue"    # the lock every run queues its tests on; "" = no machine queue
+reserve_mib = 8192                 # the memory reserve of that queue, MiB
+tool = ""                          # the test tool; "" = tools/test-affected beside the running vataga package
 
 [machine]
 name = ""
