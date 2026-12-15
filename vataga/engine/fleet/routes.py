@@ -17,7 +17,7 @@ from ... import shipped
 from .. import api, machine_file, settings, settings_view
 from ..writes import context, scopes
 from ..writes import ledger as write_ledger
-from . import channel, claims, clock, hub, ledger, loss, placement, reconcile, relay, remote_writer, store, writers
+from . import channel, claims, clock, hub, ledger, loss, placement, reconcile, relay, remote_writer, runner, store, writers
 
 UNREADABLE = reconcile.UNREADABLE
 
@@ -232,6 +232,35 @@ def join_code(server, query, headers, body):
     return 200, {"code": code, "expires": (now + timedelta(seconds=ttl)).isoformat(), "command": f"vataga machine join {url} {code}"}
 
 
+def promote(server, query, headers, body):
+    """`POST /api/hub/promote`: this runner becomes the hub with a higher term. Local listener only. The term is stored first, then the
+    machine rows (the token hashes the runner last received) and the writers table, and last `hub.url` is unset in one
+    `machine_file.transaction`: a crash before that leaves a runner from which promote yields the same term."""
+    if headers.get(":listener") != api.LOCAL:
+        return 404, {"error": "not found"}
+    loaded = server.loaded
+    if not loaded.value("hub.port") or not loaded.value("hub.listen_url"):
+        return 409, {"error": "set hub.port and hub.listen_url first"}
+    if not loaded.value("hub.url"):
+        return 409, {"error": "this machine is already a hub"}
+    name = settings.machine_name(loaded)
+    seen, tokens, table = runner.promotion(server.state)
+    new = ((seen[0] if seen else 0) + 1, name)
+    store.set_term(server.state, *new, loaded.value("hub.listen_url"))
+    known = store.machines(server.state)
+    for other, sha in sorted(tokens.items()):
+        if other != name and other not in known:
+            store.save_machine(server.state, store.Machine(other, sha, store.now_text(), None))
+    if table:
+        with store.locked(server.state) as root:
+            store.write(root, writers.NAME, table)
+    file = settings.engine_file(server.daemon.machine_file)
+    machine_file.transaction(file, machine_file.read(file)[1], lambda text: machine_file.apply(text, [machine_file.Change(("hub", "url"), remove=True)]))
+    from ..daemon import RESTART_CODE
+    server.daemon.exit_code = RESTART_CODE
+    return 200, {"term": list(new), "hub_url": loaded.value("hub.listen_url")}
+
+
 def delete_machine(server, query, headers, body):
     """`DELETE /api/machines/{m}`: revoke a machine; its token stops working at once, after the holds of `loss`. The hub's own row stays."""
     name = headers[":name"]
@@ -380,7 +409,7 @@ def ensure_self(loaded, state):
 
 HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result,
                    ("POST", "/api/hub/write"): write, ("POST", "/api/hub/write-outcome"): write_outcome})
-api.ROUTES.update({("POST", "/api/task/move"): move, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
+api.ROUTES.update({("POST", "/api/hub/promote"): promote, ("POST", "/api/task/move"): move, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
                    ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch,
                    ("GET", "/api/machines/{m}/settings"): get_machine_settings,
                    ("PUT", "/api/machines/{m}/settings"): put_machine_settings})

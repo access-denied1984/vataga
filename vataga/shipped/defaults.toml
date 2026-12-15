@@ -4922,6 +4922,7 @@ timeout = 30                        # seconds for one command that tries the bou
 [hub]
 url = ""
 port = 0
+listen_url = ""
 token_file = "hub-token"
 poll_wait = 25
 retry_wait = 5

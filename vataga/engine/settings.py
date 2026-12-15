@@ -306,6 +306,7 @@ SPEC = Table({
     "hub": Table({
         "url": Leaf("str", machine=True, empty=True, own=True),
         "port": Leaf("int", minimum=0, maximum=65535, own=True),
+        "listen_url": Leaf("str", machine=True, empty=True, own=True, description="The URL runners reach this hub at; `vataga hub promote` needs it."),
         "token_file": Leaf("str", own=True),
         "poll_wait": Leaf("int", minimum=1, own=True),
         "retry_wait": Leaf("int", minimum=1, own=True),
@@ -1541,6 +1542,8 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
         layers.append((REPOSITORY, machine_file.parent / "fleet" / f"{repository}.toml"))
     elif repository and repo is not None:
         layers.append((REPOSITORY, repo / REPOSITORY_FOLDER / f"{repository}.toml"))
+    elif repository and (promoted := machine_file.parent / "fleet" / f"{repository}.toml").is_file():
+        layers.append((REPOSITORY, promoted))       # `hub promote`: the keys the hub sent this machine stay its repository layer
     if hub_url:
         layers.append((FLEET, machine_file.parent / "fleet.toml"))
     layers.append((MACHINE, machine_path))

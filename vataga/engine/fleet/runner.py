@@ -328,6 +328,14 @@ HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": ha
             "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
 
 
+def promotion(state):
+    """What `hub promote` takes from this machine's runner state: `(term, tokens, writers)` as the hub last said, read from
+    the file, so it works from any process and after a crash."""
+    saved = store.read(store.folder(Path(state)), STATE_FILE, {})
+    term = saved.get("term")
+    return (tuple(term) if term else None), dict(saved.get("tokens") or {}), dict(saved.get("writers") or {})
+
+
 class Runner:
     def __init__(self, loaded, state, machine_file):
         self.loaded, self.state, self.machine_file = loaded, Path(state), Path(machine_file)
@@ -339,6 +347,7 @@ class Runner:
         self.leases = held                          # reference -> {"id", "seq", "term"}
         self.term = tuple(saved["term"]) if saved.get("term") else None
         self.keys_sha = saved.get("keys_sha")
+        self.tokens = saved.get("tokens") or {}     # machine -> sha256 of its token, as the hub last said (never a token)
         self.writers = saved.get("writers") or {}   # repository -> the machine that writes to it, as the hub last said
         self.poll_seq = saved.get("poll_seq", 0)
         self.readings_ack = saved.get("readings_ack")       # the newest `at` of this machine's readings the hub holds
@@ -454,6 +463,8 @@ class Runner:
                 state["readings_ack"] = self.readings_ack
             if self.writers:
                 state["writers"] = self.writers
+            if self.tokens:
+                state["tokens"] = self.tokens
             store.write(root, STATE_FILE, state)
 
     def keep_results(self, rows):
@@ -548,6 +559,10 @@ class Runner:
         writers = answer.get("writers")
         if isinstance(writers, dict) and writers != self.writers and all(isinstance(v, str) for v in writers.values()):
             self.writers = writers
+            self.save()
+        tokens = answer.get("tokens")
+        if isinstance(tokens, dict) and tokens != self.tokens and all(isinstance(k, str) and isinstance(v, str) for k, v in tokens.items()):
+            self.tokens = tokens
             self.save()
         sent, sha = answer.get("keys"), answer.get("keys_sha")
         if isinstance(sent, dict) and sha != self.keys_sha and all(isinstance(v, str) for v in sent.values()):

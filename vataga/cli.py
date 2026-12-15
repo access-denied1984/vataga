@@ -622,6 +622,38 @@ def run_machine_join(args):
     return 0
 
 
+def run_hub_promote(args):
+    """`hub promote`: this runner becomes the hub with a higher term (the local daemon does it, then restarts)."""
+    from .engine import api, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        answer = api.ask_local(loaded, "/api/hub/promote", {})
+    except (settings.SettingsError, api.LocalRefused, OSError) as error:
+        print(f"hub: {error}", file=sys.stderr)
+        return 1
+    print(f"promoted: this machine is the hub at term {answer['term'][0]} ({answer['term'][1]}); the daemon restarts as the hub at {answer['hub_url']}")
+    return 0
+
+
+def run_hub_status(args):
+    """`hub status`: the role of this machine, the term it last saw (or holds) and the hub's URL; read from its files, no daemon needed."""
+    from .engine import journal, settings
+    from .engine.fleet import kind, runner, store
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        state = journal.state_root()
+    except (settings.SettingsError, OSError) as error:
+        print(f"hub: {error}", file=sys.stderr)
+        return 1
+    role = kind(loaded)
+    term = runner.promotion(state)[0] if role == "runner" else store.term(state)
+    url = loaded.value("hub.url") if role == "runner" else loaded.value("hub.listen_url")
+    print(f"role: {role}")
+    print(f"term: {f'{term[0]} ({term[1]})' if term else 'none'}")
+    print(f"hub url: {url or 'none'}")
+    return 0
+
+
 def run_machine_list(args):
     """`machine list`: the machines the local daemon (a hub) knows, from its local API."""
     from .engine import api, settings
@@ -1063,6 +1095,10 @@ def run(argv=None):
     machine_move.add_argument("ref", help="<repository>#<task>")
     machine_move.add_argument("name", metavar="machine", help="the machine to take the task")
     machine_move.add_argument("--yes", action="store_true", help="move after seeing the commits that stay behind")
+    hub = commands.add_parser("hub", help="this machine's place in the fleet: promote it to the hub, show its role")
+    hub_actions = hub.add_subparsers(dest="hub_action", required=True)
+    hub_actions.add_parser("promote", help="make this machine the hub with a higher term (needs hub.port and hub.listen_url; the daemon restarts)")
+    hub_actions.add_parser("status", help="role, term and hub URL of this machine")
     update = commands.add_parser("update", help="install the clone's HEAD as a version of vataga beside the running ones and switch to it")
     update.add_argument("--clone", default=None, help="the clone to install from (default: the one the installed versions came from)")
     args = parser.parse_args(argv)
@@ -1070,6 +1106,8 @@ def run(argv=None):
         return run_engine_command(args)
     if args.command == "machine":
         return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move}[args.machine_action](args)
+    if args.command == "hub":
+        return {"promote": run_hub_promote, "status": run_hub_status}[args.hub_action](args)
     if args.command == "hook":
         return run_hook(args)
     if args.command == "path":

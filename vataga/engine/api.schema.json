@@ -117,6 +117,11 @@
       "200": {"type": "array", "items": {"$ref": "#/$defs/machine"}}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "POST /api/hub/promote": {
+      "200": {"type": "object", "additionalProperties": false, "required": ["term", "hub_url"],
+              "properties": {"term": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}], "minItems": 2, "maxItems": 2}, "hub_url": {"type": "string"}}}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "POST /api/machines/join-code": {
       "200": {"type": "object", "additionalProperties": false, "required": ["code", "expires", "command"],
               "properties": {"code": {"type": "string"}, "expires": {"type": "string"}, "command": {"type": "string"}}}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
