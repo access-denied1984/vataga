@@ -189,7 +189,12 @@ up to a GiB, more than the capacity — the whole queue; a peak with margin belo
 measurement — unmeasured_mib. Cores are seats too: a suite with a core measurement takes their share of the machine,
 cores × capacity / cores of the process (TEST_AFFECTED_CORES overrides) rounded up, below free_below_cores — 0; it takes
 the larger of its seats by memory and by cores, and a sum of seats within the capacity holds both memory and cores.
-Defaults of the queue section: reserve_mib 0, margin 0, unmeasured_mib 1024, free_below_mib 0, free_below_cores 0; the
+TEST_AFFECTED_RESERVE_MIB=<integer MiB> replaces reserve_mib of the config, so that every process on one queue
+counts the same capacity (TEST_AFFECTED_CAPACITY still wins over both). A suite with cores {"env": NAME, "share": s}
+(0 < s <= 1) takes CPU seats ceil(s × capacity) instead of seats from its measured cores, and runs with NAME set to the cores
+of the seats it holds, max(1, min(cores, floor(seats × cores / capacity))) — seats by memory above the share give more
+cores; a value inherited in NAME is replaced, {NAME} in the command is filled with it; the field is not in the result
+fingerprint. Defaults of the queue section: reserve_mib 0, margin 0, unmeasured_mib 1024, free_below_mib 0, free_below_cores 0; the
 fields queue_capacity, parallel and a suite's weight are refused. --dry-run names the capacity and the seats of the
 planned suites. A suite with 0 seats and one skipped without needs_env do not wait for the queue. A run
 takes seats before a suite and holds them while its remaining suites need them; a waiting one names everyone
@@ -263,7 +268,8 @@ LINE_CORES = re.compile(r", cores (\d+(?:\.\d+)?)")
 SEAT_MIB = 1024
 QUEUE_DEFAULTS = {"reserve_mib": 0, "margin": 0, "unmeasured_mib": SEAT_MIB, "free_below_mib": 0, "free_below_cores": 0}
 LINE_SECONDS = re.compile(r"^(?:OK|FAIL) +\S+ .*?(\d+) s(?![a-z])")
-SCHEDULING = ("shares", "concurrency")
+SCHEDULING = ("shares", "concurrency", "cores")
+CORES_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_DIR = "environments"
 ENV_ENTRY = re.compile(r"^[0-7][0-9a-hjkmnp-tv-z]{25}$")
 ENV_SCOPES = ("run", "suite")
@@ -1586,6 +1592,7 @@ def run_suite(copy, name, suite, modules, only=None, results=None, files=()):
     if problem:
         return "FAIL %-14s %s — suite not run" % (name, problem), False, False
     values = {needed: os.environ.get(needed, "")} if needed else {}
+    values.update(copy.slots.cores_values(name, copy.slots.weight(name)))
     environment = suite_environment(copy.config, name)
     if environment is None:
         return run_command(copy, name, suite, modules, only, values, results, files)
@@ -1770,9 +1777,42 @@ def machine_mib():
 
 def queue_capacity(config):
     given = env_count("TEST_AFFECTED_CAPACITY")
+    reserve = reserve_mib_env()
+    settings = queue_settings(config)
     if given is not None:
         return given
-    return max(1, int((machine_mib() - queue_settings(config)["reserve_mib"]) // SEAT_MIB))
+    return max(1, int((machine_mib() - (settings["reserve_mib"] if reserve is None else reserve)) // SEAT_MIB))
+
+
+def reserve_mib_env():
+    """TEST_AFFECTED_RESERVE_MIB: the memory reserve as machine data, it replaces queue.reserve_mib of the config."""
+    raw = os.environ.get("TEST_AFFECTED_RESERVE_MIB", "").strip()
+    if not raw:
+        return None
+    if not (raw.isascii() and raw.isdigit()):
+        raise Refusal("TEST_AFFECTED_RESERVE_MIB: an integer not below 0 is needed, not %r" % raw)
+    return int(raw)
+
+
+def suite_cores(config, name):
+    """The validated cores field of a suite {"env": variable name, "share": 0 < share <= 1}, or None."""
+    value = config["suites"][name].get("cores")
+    if value is None:
+        return None
+    share = value.get("share") if isinstance(value, dict) else None
+    env = value.get("env") if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) != {"env", "share"} or not isinstance(env, str)
+            or not CORES_NAME.match(env) or env.startswith("TEST_AFFECTED")
+            or isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1):
+        raise Refusal('suite %s: cores is {"env": a variable name, "share": a number above 0 up to 1}, not %r'
+                      % (name, value))
+    return value
+
+
+def granted_cores(seats, capacity, cpus):
+    """The cores of the seats a suite holds; seats above the capacity count as the capacity."""
+    seats = min(seats, capacity)
+    return max(1, min(cpus, math.floor(round(seats * cpus / capacity, 6))))
 
 
 def parallel_width(config):
@@ -1828,14 +1868,18 @@ def machine_cores():
     return given if given is not None else len(os.sched_getaffinity(0))
 
 
-def seats_for(settings, load, capacity, cpus):
+def seats_for(settings, load, capacity, cpus, share=None):
     """Seats by memory — the peak with margin in GiB; by CPU — the share of the machine's cores in the same seats:
-    cores × capacity / machine cores, rounded up. A suite takes the larger: a sum of seats within the capacity holds both memory and cores."""
+    cores × capacity / machine cores, rounded up. A suite takes the larger: a sum of seats within the capacity holds both memory and cores.
+    With share (the cores field of a suite) the CPU seats are share × capacity rounded up, the measured cores are not used."""
     peak, cores = (load or {}).get("peak"), (load or {}).get("cores")
     need = settings["unmeasured_mib"] if peak is None else peak * (1 + settings["margin"])
     memory = 0 if peak is not None and need < settings["free_below_mib"] else math.ceil(need / SEAT_MIB)
-    processor = 0 if cores is None or cores < settings["free_below_cores"] else \
-        math.ceil(round(cores * capacity / cpus, 6))
+    if share is not None:
+        processor = math.ceil(round(share * capacity, 6))
+    else:
+        processor = 0 if cores is None or cores < settings["free_below_cores"] else \
+            math.ceil(round(cores * capacity / cpus, 6))
     return max(memory, processor)
 
 
@@ -1847,7 +1891,13 @@ def load_text(load):
 
 def suite_seats(config, loads, capacity, cpus):
     settings = queue_settings(config)
-    return {name: (seats_for(settings, loads.get(name), capacity, cpus), loads.get(name)) for name in config["suites"]}
+    return {name: (seats_for(settings, loads.get(name), capacity, cpus, suite_share(config, name)), loads.get(name))
+            for name in config["suites"]}
+
+
+def suite_share(config, name):
+    cores = suite_cores(config, name)
+    return None if cores is None else cores["share"]
 
 
 def part_peak(name, step, part_loads, loads):
@@ -1863,13 +1913,21 @@ def queue_lines(root, config, order):
 
     def seat_text(name):
         split = suite_split(config, name)
+        cores = suite_cores(config, name)
+        share = None if cores is None else cores["share"]
+
+        def said(held, load):
+            text = load_text(load)
+            if cores is not None:
+                text += ", cores %d via %s" % (granted_cores(held, capacity, cpus), cores["env"])
+            return text
         if split is None:
-            return "%s %d (%s)" % (name, min(seats[name][0], capacity), load_text(seats[name][1]))
+            return "%s %d (%s)" % (name, min(seats[name][0], capacity), said(seats[name][0], seats[name][1]))
         texts = []
         for step in [item["name"] for item in split["first"]] + [None]:
             load = part_peak(name, step, part_loads, loads)
-            texts.append("%s %d (%s)" % (step or "file part", min(seats_for(settings, load, capacity, cpus), capacity),
-                                         load_text(load)))
+            held = min(seats_for(settings, load, capacity, cpus, share), capacity)
+            texts.append("%s %d (%s)" % (step or "file part", held, said(held, load)))
         return "%s: %s" % (name, ", ".join(texts))
     parts = [seat_text(name) for name in order if not missing_env(config["suites"][name])]
     if not parts:
@@ -2045,6 +2103,8 @@ class Queue:
         self.suites = config["suites"]
         self.settings = queue_settings(config)
         self.cpus = machine_cores()
+        self.shares = {name: suite_share(config, name) for name in self.suites}
+        self.cores = {name: suite_cores(config, name) for name in self.suites}
         self.loads, self.part_loads = measured_peaks(root), measured_part_peaks(root)
         self.weights = {name: seats for name, (seats, _) in suite_seats(config, self.loads, self.capacity,
                                                                        self.cpus).items()}
@@ -2061,8 +2121,13 @@ class Queue:
         return 0 if missing_env(self.suites[name]) else min(self.weights[name], self.capacity)
 
     def part_weight(self, name, step):
-        return min(seats_for(self.settings, part_peak(name, step, self.part_loads, self.loads), self.capacity, self.cpus),
-                   self.capacity)
+        return min(seats_for(self.settings, part_peak(name, step, self.part_loads, self.loads), self.capacity, self.cpus,
+                             self.shares[name]), self.capacity)
+
+    def cores_values(self, name, seats):
+        """{variable: cores of the seats} of a suite with the cores field, else {}."""
+        spec = self.cores[name]
+        return {} if spec is None else {spec["env"]: str(granted_cores(seats, self.capacity, self.cpus))}
 
     def waiting(self, gate_fd=None, legacy_first=False):
         holders = [name for name in [legacy_holder(self.path)] if name] + slot_holders(self.path)
@@ -3796,6 +3861,7 @@ def run_part(copy, job, part):
             return {"problem": problem, "log": log}
         needed = suite.get("needs_env")
         values = {needed: os.environ.get(needed, "")} if needed else {}
+        values.update(copy.slots.cores_values(name, copy.slots.part_weight(name, part.step and part.step["name"])))
         environment = suite_environment(copy.config, name)
         ident, drop = None, False
         if environment:
@@ -4287,6 +4353,7 @@ def dispatch(root, args):
         suite_environment(config, name)
         suite_coverage(config, name)
         suite_split(config, name)
+        suite_cores(config, name)
     if args.merge:
         merged = merge_plan(root, tree, config)
         if merged is None:
