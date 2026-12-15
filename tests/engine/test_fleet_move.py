@@ -235,3 +235,25 @@ def test_a_task_page_names_the_commits_ahead_of_its_machine(machine, server):
     headers = {"host": f"127.0.0.1:{server.local_port}", "authorization": f"Bearer {server.token}"}
     status, _, content = api.route("local", "GET", "/api/task", {"ref": REF}, headers, b"")
     assert status == 200 and json.loads(content)["ahead"] == {"count": 2, "as_of": "2026-12-01T10:00:00+00:00"}
+
+
+def test_moving_a_task_away_from_the_hub_stops_its_local_run(machine, server, monkeypatch):
+    from vataga.engine import inbox
+    state, stopped = machine.state, []
+    machine.tracker.add(1)
+    server.daemon.poll()
+    store.grant(state, REF, "alpha", TERM)
+    monkeypatch.setattr(inbox, "stop_task", lambda engine, ref: stopped.append(ref.text()))
+    assert move(server, "gamma", 0)[0] == 200
+    assert holder(state) == "gamma" and stopped == [REF]
+    assert queued(state, "alpha") == []
+
+
+def test_a_failed_grant_after_the_drop_leaves_the_old_lease(machine, server, monkeypatch):
+    from vataga.engine.fleet import admission
+    from vataga.engine.fleet.ports import Hold
+    lease(machine.state, "beta", ahead=0)
+    monkeypatch.setattr(admission, "grant_if_clear", lambda *args: Hold("synthetic hold"))
+    assert move(server, "gamma", 0) == (409, {"error": "synthetic hold"})
+    assert holder(machine.state) == "beta" and queued(machine.state, "beta") == []
+    assert claims.load(machine.state)["released"].get("beta", []) == []

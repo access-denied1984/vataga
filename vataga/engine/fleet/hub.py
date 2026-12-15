@@ -325,11 +325,22 @@ class Hub:
             claims.clear_released(self.state, reference, target)
             store.drop_lease(self.state, reference, holder=old)
             term = self.term()
-            granted = admission.grant_if_clear(self.state, reference, target, term)
-            if isinstance(granted, Hold):
-                return 409, {"error": granted.reason}
-            if old != self.name:        # queued even for a machine that is away: it takes `release` first when it returns
-                store.enqueue(self.state, old, "release", {"reference": reference})
+            try:
+                granted = admission.grant_if_clear(self.state, reference, target, term)
+                if isinstance(granted, Hold):
+                    reason = granted.reason
+                else:
+                    if old != self.name:        # queued even for a machine that is away: it takes `release` first when it returns
+                        store.enqueue(self.state, old, "release", {"reference": reference})
+                    reason = None
+            except BaseException:
+                self.undo_move(reference, old, target, term)
+                raise
+            if reason is not None:
+                self.undo_move(reference, old, target, term)
+                return 409, {"error": reason}
+            if old == self.name:
+                self.stop_local(engine, ref)
             if target == self.name:
                 daemon.add(ref, "leased")
                 daemon.wake(reference, "leased")
@@ -337,6 +348,26 @@ class Hub:
                 store.enqueue(self.state, target, "start", {"reference": reference, "term": list(term),
                                                             "lease": {"id": granted.id, "seq": granted.seq}})
         return 200, {"ok": True, "lease": {"machine": target, "seq": granted.seq}}
+
+    def undo_move(self, reference, old, target, term):
+        """A move that failed after the old lease was dropped: the old machine holds the task again, so the answer's "nothing
+        is changed" holds (the lease gets a new id and seq)."""
+        try:
+            claims.clear_released(self.state, reference, old)
+            store.drop_lease(self.state, reference, holder=target)
+            if reference not in store.leases(self.state):
+                store.grant(self.state, reference, old, term)
+        except Exception:       # the original failure is the one to report; the next reconcile repairs a lease left out
+            pass
+
+    def stop_local(self, engine, ref):
+        """The hub was the old machine: what runs of the task here is stopped (the daemon signals it and ends the stop); no step starts
+        after, for the lease is another machine's."""
+        from .. import inbox
+        try:
+            inbox.stop_task(engine, ref)
+        except inbox.AnswerError:       # nothing runs, or a stop is already recorded
+            pass
 
     # what it decides with
 
