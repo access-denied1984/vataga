@@ -1164,7 +1164,7 @@ NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{nam
 
 def dispatch(server, method, path, query, headers, body):
     handler = ROUTES.get((method, path))
-    if handler is None and method in ("PUT", "GET", "DELETE"):
+    if handler is None and method in ("PUT", "GET", "DELETE", "POST"):
         for pattern, template in NAMED_ROUTES:
             named = pattern.fullmatch(path)
             if named and (found := ROUTES.get((method, template))):
