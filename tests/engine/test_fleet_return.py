@@ -413,3 +413,18 @@ def test_repository_named_like_archive_does_not_overwrite_it(tmp_path, monkeypat
     assert settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order") == ["a"]
     keys.write(folder, {"": ""})
     assert archive.read_text() == 'hub.lease_ttl = 77\n'
+
+
+@pytest.mark.parametrize("runner", [True, False])
+def test_existing_repository_named_like_archive_keeps_its_settings(tmp_path, monkeypatch, runner):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    name = "former-hub-project"
+    folder = tmp_path / "alpha"
+    old_hub(folder)
+    engine = folder / "engine.toml"
+    if runner:
+        engine.write_text(engine.read_text().replace("[hub]\n", '[hub]\nurl = "https://hub.example"\n').replace("lease_ttl = 77\n", ""))
+    legacy = folder / "fleet" / f"{name}.toml"
+    legacy.parent.mkdir()
+    legacy.write_text('queue.order = ["legacy"]\n')
+    assert settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order") == ["legacy"]

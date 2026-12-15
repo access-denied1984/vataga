@@ -771,6 +771,12 @@ def fleet_repository_file(machine_folder, repository):
     return Path(machine_folder) / folder / f"{repository}.toml"
 
 
+def _fleet_repository_to_read(machine_folder, repository):
+    file = fleet_repository_file(machine_folder, repository)
+    legacy = Path(machine_folder) / "fleet" / f"{repository}.toml"
+    return legacy if not file.is_file() and legacy.is_file() else file
+
+
 def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
     """The `{path: value}` leaves of one layer's table, checked against `spec`. `segments`, when given, collects `{path: segments}`
     and refuses two different segment tuples with one dotted string (C0)."""
@@ -1578,12 +1584,15 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     hub_url = machine_values.get("hub.url", "")
     repo = None if hub_url else settings_repo(machine_file)
     layers = [(SHIPPED, shipped / "defaults.toml")]
+    fleet_repository = False
     if repository and hub_url:
-        layers.append((REPOSITORY, fleet_repository_file(machine_file.parent, repository)))
+        layers.append((REPOSITORY, _fleet_repository_to_read(machine_file.parent, repository)))
+        fleet_repository = True
     elif repository and repo is not None:
         layers.append((REPOSITORY, repo / REPOSITORY_FOLDER / f"{repository}.toml"))
-    elif repository and (promoted := fleet_repository_file(machine_file.parent, repository)).is_file():
+    elif repository and (promoted := _fleet_repository_to_read(machine_file.parent, repository)).is_file():
         layers.append((REPOSITORY, promoted))       # `hub promote`: the keys the hub sent this machine stay its repository layer
+        fleet_repository = True
     if hub_url:
         layers.append((FLEET, machine_file.parent / "fleet.toml"))
     layers.append((MACHINE, machine_path))
@@ -1597,7 +1606,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
         else:
             continue
         # Hub-sent repository files use fleet ownership rules, not the solo repository restriction.
-        flat = flatten(table, SPEC, FLEET if hub_url and layer == REPOSITORY else layer, file, segments=segments)
+        flat = flatten(table, SPEC, FLEET if fleet_repository and layer == REPOSITORY else layer, file, segments=segments)
         for path, value in flat.items():
             own = _is_own(segments[path])
             key = toml_key(segments[path])
