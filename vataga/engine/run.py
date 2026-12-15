@@ -47,7 +47,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agents, checks, epics, guard, inputs, isolation, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, tools
+from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, tools
 from . import pr_body as pr_body_text
 from .agent import FINISHED, RESULT_FILE, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -63,6 +63,7 @@ from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
+from . import ports
 from .ports import LockTimeout, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
@@ -1681,6 +1682,20 @@ def surfaces_of_round(ctx):
     return result.get("surfaces", []) if result else []
 
 
+def task_facts(ctx, role):
+    """The `choice_facts.TaskFacts` the choice of `role` reads: those of the task `ctx` is about, and only when a model rule for the role
+    reads a task fact. None when the subject is no task (an epic, a pull request, none) or no rule reads one."""
+    if not isinstance(getattr(ctx, "subject", None), ports.Task) or not model_rules.reads_task(ctx.loaded, role):
+        return None
+    return choice_facts.TaskFacts(ctx.ref.repository, tuple(ctx.subject.labels), tuple(ctx.entries))
+
+
+def task_keyword(ctx, role):
+    """`{"task": ...}` for `choose` when choosing for a task whose facts a rule reads, else nothing."""
+    task = task_facts(ctx, role)
+    return {"task": task} if task is not None else {}
+
+
 def role_ready(ctx, step):
     role = ctx.flow.role_of_node(step)
     if isolated(ctx) and (stop := boundary_wait(ctx, workspace(ctx))):      # before a model is chosen
@@ -1694,9 +1709,9 @@ def role_ready(ctx, step):
         state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
         now = ctx.engine.now()
         ctx.lacks = tools.lacking(ctx.loaded, ctx.tools, now, state)
-        pick = ctx.engine.choose(role, ctx.loaded, now, lacks=ctx.lacks)
+        pick = ctx.engine.choose(role, ctx.loaded, now, lacks=ctx.lacks, **task_keyword(ctx, role))
     else:
-        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now())
+        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **task_keyword(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
@@ -1818,7 +1833,7 @@ def role_run(ctx, step):
              if fact != "head" and not PER[fact].at_end and PER[fact].applies(ctx.facts)}             # however long it runs
     root = ctx.engine.state if ctx.engine.state is not None else state_root()
     with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
-        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}))
+        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
         if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
             return Pending("model choice changed while preparing; chosen again")
         ctx.rules, ctx.commits = pick.rules, pick.commits

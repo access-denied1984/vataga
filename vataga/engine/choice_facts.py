@@ -8,11 +8,19 @@ from dataclasses import dataclass
 from datetime import timezone
 from typing import Callable
 
-from . import cel, model_use, providers
+from . import cel, model_use, outcomes, providers
 from .fact_registry import Cost
 
 WINDOWS = ("five_hour", "week")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+@dataclass(frozen=True)
+class TaskFacts:
+    """What a choice made for a task knows of it: its repository, its tracker labels and the entries of its journal."""
+    repository: str
+    labels: tuple[str, ...]
+    entries: tuple[dict, ...]
 
 
 class Recorded:
@@ -67,6 +75,22 @@ def _average(values):
     return (2 * sum(values) + len(values)) // (2 * len(values))         # rounded half up
 
 
+def _producer_runs(recorded, provider, task):
+    """The runs of the roles in `report.models.producers` on this task that ran on a model of `provider` (none without a task)."""
+    if task is None:
+        return []
+    producers = recorded.loaded.value("report.models.producers", [])
+    return [run for run in outcomes.runs(task.entries, recorded.loaded, "") if run.role in producers and run.model.partition(":")[0] == provider]
+
+
+def _tries(recorded, provider, task=None):
+    return len(_producer_runs(recorded, provider, task))
+
+
+def _failures(recorded, provider, task=None):
+    return sum(1 for run in _producer_runs(recorded, provider, task) if run.judged == "rejected")
+
+
 @dataclass(frozen=True)
 class ChoiceFact:
     name: str
@@ -75,10 +99,11 @@ class ChoiceFact:
     read: Callable                  # (recorded, *args) -> value | None
     cost: Cost = Cost()
     rooted: bool = False            # `read` also takes `root=`: the state root the journals are under
+    tasked: bool = False            # `read` also takes `task=`: the `TaskFacts` of the choice, None when it is not for a task
 
 
-def _fact(name, type, args, read, cost=Cost(), rooted=False):
-    return name, ChoiceFact(name, type, args, read, cost, rooted)
+def _fact(name, type, args, read, cost=Cost(), rooted=False, tasked=False):
+    return name, ChoiceFact(name, type, args, read, cost, rooted, tasked)
 
 
 CHOICE_FACTS = dict([
@@ -99,6 +124,11 @@ CHOICE_FACTS = dict([
     _fact("started", "int", ("provider", "int"), lambda recorded, provider, hours, root=None: model_use.started(root, provider, hours, recorded.now_)
           if root is not None else 0, Cost(rate="per_decision"), rooted=True),
     _fact("running", "int", ("provider",), _running, Cost(rate="per_decision"), rooted=True),
+    _fact("has_task", "bool", (), lambda recorded, task=None: task is not None, tasked=True),
+    _fact("repository", "string", (), lambda recorded, task=None: task.repository if task is not None else None, tasked=True),
+    _fact("labels", "list<string>", (), lambda recorded, task=None: list(task.labels) if task is not None else [], tasked=True),
+    _fact("tries", "int", ("provider",), _tries, Cost(rate="per_decision"), tasked=True),
+    _fact("failures", "int", ("provider",), _failures, Cost(rate="per_decision"), tasked=True),
 ])
 
 
@@ -114,7 +144,8 @@ class ChoiceScope:
         found = CHOICE_FACTS.get(parts[0])
         if found is None or found.args:
             return None
-        return cel.Sig(found.type, enum=WEEKDAYS if found.name in ("weekday", "local_weekday") else ())
+        enum = WEEKDAYS if found.name in ("weekday", "local_weekday") else self.loaded.names("repositories") if found.name == "repository" else ()
+        return cel.Sig(found.type, enum=tuple(enum))
 
     def call(self, name, args):
         found = CHOICE_FACTS.get(name)
@@ -145,14 +176,18 @@ class ChoiceScope:
 class ChoiceEnv:
     """`cel.evaluate` env of one choice for `role` at `now_`, over `recorded`."""
 
-    def __init__(self, recorded, role, now_, state_root=None):
-        self.recorded, self.role, self.now_, self.state_root = recorded, role, now_, state_root
+    def __init__(self, recorded, role, now_, state_root=None, task=None):
+        self.recorded, self.role, self.now_, self.state_root, self.task = recorded, role, now_, state_root, task
+
+    def _extra(self, found):
+        return {**({"root": self.state_root} if found.rooted else {}), **({"task": self.task} if found.tasked else {})}
 
     def name(self, parts):
         if parts == ("role",):
             return self.role
-        return CHOICE_FACTS[parts[0]].read(self.recorded)
+        found = CHOICE_FACTS[parts[0]]
+        return found.read(self.recorded, **self._extra(found))
 
     def call(self, name, args):
         found = CHOICE_FACTS[name]
-        return found.read(self.recorded, *args, **({"root": self.state_root} if found.rooted else {}))
+        return found.read(self.recorded, *args, **self._extra(found))
