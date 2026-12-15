@@ -30,7 +30,7 @@ A secret reaches the program only as a path (`*_file`) or through `env`; no sett
 
 The engine sends `{"jsonrpc": "2.0", "id": n, "method": "<port>.<method>", "params": {...}}`; the program answers with the line that has the
 same `id`: `{"jsonrpc": "2.0", "id": n, "result": ...}` or `{"jsonrpc": "2.0", "id": n, "error": {"code": 1, "message": "...", "data": {"kind": "..."}}}`.
-`kind` is one of `not_found`, `incomplete`, `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `other`
+`kind` is one of `not_found`, `incomplete`, `missing_labels` (a `split` wanted labels the repository lacks: the names in `error.data.labels`), `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `other`
 (missing: `other`); each port raises the exception its callers catch for it (`bridge.RAISES`). A line without an `id` and with the method
 `changed` or `tap` is an event the program sends on its own.
 
@@ -57,7 +57,7 @@ The schema language is a small subset: `type`, `required`, `properties`, `items`
 to `values.json#/<Name>`.
 
 Tracker (`tracker.<method>`): `task`, `queue`, `set_status`, `blockers`, `add_blocker` (`{"number", "blocker"}`: `blocker` blocks `number`; `false` when the edge is there, and the write is read back), `blocking` (the open tasks `number` blocks), `close`, `closing_reference`, `epic`, `epic_tasks`, `epic_members` (the epic's member tasks, open and closed, as `Task` values with their counts; `[]` for an id that is no epic), `epic_of`,
-`set_epic_status`, `close_epic`, `split`, `create_task` (`{"title", "body"}` and, only when there are any, `"labels"`, a list of label names: always a new task, its number), `attach` (`{"parent", "child"}`: `child` becomes a sub-task of the epic `parent`, an integer or a string as the tracker names its ids; `false` when it is one), `mentions`, `mention`, `open_labelled` (`{"label"}`: the open tasks, no PRs, that carry the label; `Task` values), `comment` (`{"number", "text"}`: post it and read it back; the comment's id); the last two are not in the `hello` contract: the source `tracker label` is an error for an adapter without them. `set_status` and `set_epic_status` get the status the settings map the
+`set_epic_status`, `close_epic`, `split` (each task `{"title", "body"}` and, only when there are any, `"labels"`: label names that must exist already; absent ones are not created, the error is `missing_labels` before anything is made), `create_task` (`{"title", "body"}` and, only when there are any, `"labels"`, a list of label names: always a new task, its number), `attach` (`{"parent", "child"}`: `child` becomes a sub-task of the epic `parent`, an integer or a string as the tracker names its ids; `false` when it is one), `mentions`, `mention`, `open_labelled` (`{"label"}`: the open tasks, no PRs, that carry the label; `Task` values), `comment` (`{"number", "text"}`: post it and read it back; the comment's id); the last two are not in the `hello` contract: the source `tracker label` is an error for an adapter without them. `set_status` and `set_epic_status` get the status the settings map the
 event to (`{"number", "event", "status"}`), so the program never needs the engine's event names. A task and an epic are two kinds of queue
 entry (`{"kind": "task", "task": {...}}`), a task's number and an epic's id never collide.
 

@@ -553,3 +553,19 @@ def test_the_read_only_probe_writes_neither():
         probe.create_task("a", "b")
     with pytest.raises(trackers.TrackerPluginError, match="read-only"):
         probe.attach(1, 2)
+
+
+def test_bridge_split_sends_labels_and_decodes_missing_labels(setup):
+    setup.wrapper(before='''if (request.method === "tracker.split") {
+  const wanted = request.params.tasks.flatMap((t) => t.labels || []);
+  if (wanted.includes("size/xl")) { out({jsonrpc: "2.0", id: request.id, error: {code: 1, message: "no label", data: {kind: "missing_labels", labels: ["size/xl"]}}}); return true; }
+}''')
+    data = json.loads(setup.data.read_text())
+    data["tasks"][0]["labels"] = ["size/s"]       # the example adapter reads the repository's labels off its tasks
+    setup.data.write_text(json.dumps(data))
+    tracker = tracker_of(setup)
+    from vataga.engine.ports import MissingLabels
+    with pytest.raises(MissingLabels) as raised:
+        tracker.split(7, [{"title": "a", "body": "", "labels": ["size/xl"]}])
+    assert raised.value.names == ["size/xl"]
+    assert len(tracker.split(7, [{"title": "b", "body": "", "labels": ["size/s"]}, {"title": "c"}])) == 2

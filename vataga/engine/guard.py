@@ -60,7 +60,7 @@ class Tracker(Wrapped):
         return self.inner.comment(number, text)
 
     def split(self, number, tasks):
-        self.guard.check("a sub-task", *(text for task in tasks for text in (task["title"], task.get("body", ""))))
+        self.guard.check("a sub-task", *(text for task in tasks for text in (task["title"], task.get("body", ""), *task.get("labels", ()))))
         return self.inner.split(number, tasks)
 
     def create_task(self, title, body, labels=()):

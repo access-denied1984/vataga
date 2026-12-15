@@ -311,6 +311,23 @@ def test_split_creates_a_child_with_its_line_and_its_edge():
     assert (N["plain"], made[0]) in server.edges
 
 
+def test_split_labels_a_child_with_an_existing_label():
+    tracker, server = served()
+    server.labels[40] = "size/s"
+    made = tracker.split(N["plain"], [{"title": "New child", "body": "", "labels": ["size/s"]}])
+    assert ("POST", "/issues", {"title": "New child", "body": server.issues[made[0]]["body"], "labels": [40]}) in server.writes
+
+
+def test_forgejo_unknown_label_not_created():
+    from vataga.engine.ports import MissingLabels
+    tracker, server = served()
+    server.labels[40] = "size/s"
+    with pytest.raises(MissingLabels) as raised:
+        tracker.split(N["plain"], [{"title": "A", "body": "", "labels": ["size/s"]}, {"title": "B", "body": "", "labels": ["size/l"]}])
+    assert raised.value.names == ["size/l"] and server.writes == []
+    assert len([w for w in server.writes if w[1] == "/labels"]) == 0
+
+
 @pytest.mark.parametrize("lost", [("POST", r"/issues"), ("POST", r"/issues/2/dependencies")])
 def test_split_after_a_lost_response_is_completed_by_the_second_call(lost):
     tracker, server = served()
