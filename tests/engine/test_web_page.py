@@ -506,6 +506,27 @@ def test_a_notice_has_one_seen_button(inbox_screen):
     assert inbox_screen["n_post"] == [["/api/answer", {"qid": "o/r#0@3", "option": "seen"}]]
 
 
+def test_a_notice_with_its_own_options_sends_the_chosen_one(inbox_screen):
+    assert inbox_screen["o_radios"] == 2 and not inbox_screen["o_enabled"]
+    assert inbox_screen["o_post"] == [["/api/answer", {"qid": "o/r#0@3", "option": "mark free"}]]
+
+
+def test_a_notice_that_takes_a_text_has_its_options_and_a_text_box(inbox_screen):
+    for part in ("merge of o/r#1 waits for abc (outcome unknown)", "Outside writes of people are not covered."):
+        assert part in inbox_screen["t_text"]
+    assert inbox_screen["t_buttons"] == ["Recheck", "Send"] and inbox_screen["t_boxes"] == 1
+    assert inbox_screen["t_footer"] == "Seen"
+    assert inbox_screen["t_recheck_post"] == [["/api/answer", {"qid": "o/r#0@3", "option": "recheck"}]]
+    assert inbox_screen["t_after"] == {"backs": 1, "refreshed": True}
+    assert inbox_screen["t_plain"] == {"boxes": 0, "buttons": 0}
+
+
+def test_the_text_of_a_notice_is_sent_alone_and_needs_text(inbox_screen):
+    assert inbox_screen["t_empty_disabled"] and inbox_screen["t_blank_disabled"] and inbox_screen["t_filled_enabled"]
+    assert inbox_screen["t_kept"] == " it is merged " and inbox_screen["t_posted_before_send"] == 0
+    assert inbox_screen["t_text_post"] == [["/api/answer", {"qid": "o/r#0@3", "text": "it is merged"}]]
+
+
 def test_epic_line_follows_the_epic(inbox_screen):
     assert inbox_screen["epic_line"] == ["The epic · 2 of 5 · #3"]
     assert len(inbox_screen["epic_unread"]) == 1 and "not read yet" in inbox_screen["epic_unread"][0]
@@ -604,3 +625,8 @@ def test_the_list_is_drawn_again_on_return_to_the_root(settings_screen):
 
 def test_a_late_section_read_does_not_replace_the_page_shown(settings_screen):
     assert settings_screen["late_undo"] == {"queue.parallel": 2}
+
+
+def test_the_button_of_a_held_write_notice_sends_seen(inbox_screen):
+    (post,) = inbox_screen["held_post"]
+    assert "seen" in json.dumps(post) and "recheck" not in json.dumps(post)

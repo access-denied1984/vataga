@@ -26,11 +26,12 @@ from .vocabulary import HELD, OWNER_ACTIONS, REPIN, RESTART, RETRY, STOP
 from .journal import NOTICES, Journal, ReadOnly, state_root
 from .store import NOT_READ
 from .fleet import replica, roots, store as fleet_store
+from .writes import held as held_writes, ledger
 from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
-SEEN = "seen"           # the one answer to a notice
+SEEN = "seen"           # the answer to a notice that lists no options of its own
 
 
 class AnswerError(Exception):
@@ -96,6 +97,7 @@ class Item:
     branch: str = ""                    # the token of the fork's branch that asks; "" for the main token
     qid: str = ""                       # the question's id; "" for a row that asks nothing
     machine: str = ""                   # the machine whose replica holds the journal; "" for this one
+    answer_text: bool = False           # a free text alone answers it (a notice of a held write: the evidence of a recheck)
 
 
 QUESTION_KEYS = ("question", "text", "ask", "prompt")
@@ -274,6 +276,8 @@ def _stops(entry):
 def open_ask(entries):
     """The last `asked` entry that no step, start or stop has followed, else None."""
     for index in range(len(entries) - 1, -1, -1):
+        if "write" in entries[index] or "stand" in entries[index]:     # a held write's and a stand's notice stand on their own
+            continue
         if _stops(entries[index]) or (("step" in entries[index] or "started" in entries[index]) and not entries_module.keeps_question(entries[index])):
             return None
         if "asked" in entries[index]:
@@ -492,11 +496,19 @@ def find(engine, ref, read=None):
     return next(reversed(items_of(engine, ref, journal_of(engine, ref).read(), read)), None)
 
 
-def _daemon_notice(repository, entries):
-    """The row of the open notice of journal 0 (`entries`): it belongs to no reference, so nothing is looked up and `seen` is its one answer."""
-    asked, reference = open_asks(entries)[-1], f"{repository}#{NOTICES}"
-    return Item(reference, NOTICES, "daemon", asked["asked"], [SEEN], None, asked.get("reason", ""), None, kind="notice",
-                qid=qid_of(reference, entries))
+def _notice_options(asked):
+    if "write" in asked:
+        return [held_writes.RECHECK, SEEN]
+    options = asked.get("options")
+    return list(options) if isinstance(options, list) and options else [SEEN]
+
+
+def _daemon_notices(repository, entries):
+    """The rows of the open notices of journal 0 (`entries`): they belong to no reference, so nothing is looked up."""
+    reference = f"{repository}#{NOTICES}"
+    return [Item(reference, NOTICES, "daemon", asked["asked"], _notice_options(asked), None,
+                 held_writes.output(entries, asked) if "write" in asked else asked.get("reason", ""), None, kind="notice",
+                 qid=f"{reference}@{index}", answer_text="write" in asked) for index, asked in _open(entries)]
 
 
 def _replica_items(state, engine_of, read):
@@ -510,7 +522,7 @@ def _replica_items(state, engine_of, read):
     items = [replace(row, machine=machine, qid=f"{row.qid}~{machine}")
              for machine, journals, root in found for repository, name in journals
              if name == NOTICES and open_asks(entries := ReadOnly(repository, name, root).listed())
-             for row in [_daemon_notice(repository, entries)]]
+             for row in _daemon_notices(repository, entries)]
     held = {}       # reference -> its journals, one per machine that holds one
     for one in roots.physical(state):
         held.setdefault(one.reference, []).append(one)
@@ -562,8 +574,8 @@ def listing(state, engine_of, read=None):
             continue
         if not asks:
             continue
-        if name == NOTICES:     # the daemon's own notice (it belongs to no reference): nothing to look up, `seen` is its one answer
-            items.append(_daemon_notice(repository, entries))
+        if name == NOTICES:     # the daemon's own notices (they belong to no reference): nothing to look up
+            items += _daemon_notices(repository, entries)
             continue
         engine = engine_of(repository)
         if engine is None:
@@ -581,13 +593,15 @@ def render(items):
     lines = []
     asked = Counter(item.reference for item in items if item.qid and not item.machine)
     for item in items:
+        # journal 0 has no page of its own: with several notices the command takes the id
+        target = item.qid if item.id == NOTICES and asked[item.reference] > 1 else item.reference
         lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", f"  options: {', '.join(item.options) or 'none'}",
                   *([f"  not a question: {item.reason}"] if item.reason else []),
                   f"  pr: {item.pr or 'none'}", f"  last output: {item.output or 'none'}",
                   *([f"  from: {item.author}", f"  text: {item.text}", f"  url: {item.url}"] if item.text else []),
                   f"  {f'question: {item.qid} (' if item.qid else ''}on {item.machine}: it cannot be answered from here{')' if item.qid else ''}" if item.machine else
                   f"  question: {item.qid} (several are open: answer it by this id, in the inbox page or the bot)"
-                  if item.qid and asked[item.reference] > 1 else f"  answer: vataga engine answer {item.reference} <option> [text]"]
+                  if item.qid and item.id != NOTICES and asked[item.reference] > 1 else f"  answer: vataga engine answer {target} <option> [text]"]
     return lines
 
 
@@ -688,29 +702,46 @@ def parse_qid(qid):
     return repository, name, int(index)
 
 
-def see_notice(engine, qid, option):
-    """Answer a notice of journal 0 (`seen`): one `seen` entry closes it. `AnswerError("already answered")` when `qid` is not the open one."""
+def see_notice(engine, qid, option, text=None):
+    """Answer a notice of journal 0 with one of its options (`seen` unless it lists others): that closes it. A notice of a held write also takes `recheck`, or a text alone, the text being
+    the evidence: `{"settled": bool}` then, else `{}`. `AnswerError("already answered")` when `qid` is not open."""
     repository, _, _ = parse_qid(qid)
     if repository != engine.repository:
         raise AnswerError(f"{qid!r} is not a question of {engine.repository}")
-    if option != SEEN:
-        raise BadOption(f"{option!r} is not an option of the notice (options: {SEEN})", [SEEN])
     journal = Journal(repository, NOTICES, engine.state)
     with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         entries = journal.read()
-        if qid_of(f"{repository}#{NOTICES}", entries) != qid:
+        reference = f"{repository}#{NOTICES}"
+        asked = dict(zip(qids_of(reference, entries), open_asks(entries))).get(qid)
+        if asked is None:
             raise AnswerError("already answered")
-        journal.append({"step": open_ask(entries)["asked"], "result": SEEN, "source": "owner"})
+        options = _notice_options(asked)
+        if option is None and text and held_writes.RECHECK in options:
+            option = held_writes.RECHECK
+        if option not in options:
+            raise BadOption(f"{option!r} is not an option of the notice (options: {', '.join(options)})", options)
+        if option == held_writes.RECHECK:
+            try:
+                return {"settled": held_writes.recheck(engine, journal, asked, text)}
+            except ledger.LedgerError:
+                raise AnswerError("ledger unreadable") from None
+        if "write" in asked:
+            held_writes.seen(journal, asked)
+        else:
+            own = {key: asked[key] for key in ("token", "stand") if key in asked}       # closes this notice, no other
+            journal.append({"step": asked["asked"], "result": option, "source": "owner", **own})
+    return {}
 
 
 def answer_qid(engine, qid, option, text=None):
     """The one path of an answer (API, bot, CLI): recorded only when `qid` is still an open question (see `under_question`)."""
     refuse_remote(qid)
     try:
-        if parse_qid(qid)[1] == NOTICES:
-            return see_notice(engine, qid, option)
+        name = parse_qid(qid)[1]
     except ValueError:
         raise AnswerError(f"{qid!r} is not a question of {engine.repository}") from None
+    if name == NOTICES:
+        return see_notice(engine, qid, option, text)
     if option == REPIN:         # the owner's action on the whole task, under its own lock
         from . import repin
         return repin.repin(engine, refs.parse(engine.loaded, qid.rpartition("@")[0]))
@@ -750,13 +781,17 @@ def record_custom(engine, qid, key):
 
 
 def apply_answer(engine, qid, args):
-    """The answer `args` to `qid`: `{custom}` a `Custom` button, `{choice, text}` a role's question, else `{option, text}`."""
+    """The answer `args` to `qid`: `{custom}` a `Custom` button, `{choice, text}` a role's question, else `{option, text}`. What
+    the answer has to say: `{"settled": bool}` after the recheck of a held write, else `{}`."""
     if "custom" in args:
         record_custom(engine, qid, args["custom"])
     elif "choice" in args:
         record_choice(engine, qid, args["choice"], args.get("text"))
     else:
-        answer_qid(engine, qid, args["option"], args.get("text"))
+        found = answer_qid(engine, qid, args["option"], args.get("text"))
+        if parse_qid(qid)[1] == NOTICES:
+            return found
+    return {}
 
 
 def stop_task(engine, ref):

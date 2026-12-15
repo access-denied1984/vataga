@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import re
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -192,7 +193,7 @@ def handle_answer(daemon, args):
     if engine is None:
         raise Pending()
     try:
-        inbox.apply_answer(engine, qid, args)
+        found = inbox.apply_answer(engine, qid, args)
     except inbox.BadOption as error:
         return "ok", {"status": 409, "body": {"error": str(error), "options": error.options}}
     except inbox.AnswerError as error:
@@ -200,7 +201,7 @@ def handle_answer(daemon, args):
             raise Pending() from None
         return "ok", {"status": 409, "body": {"error": str(error)}}
     daemon.kick.set()
-    return "ok", {"status": 200, "body": {"ok": True}}
+    return "ok", {"status": 200, "body": {"ok": True, **found}}
 
 
 def settings_server(daemon):
@@ -260,7 +261,21 @@ def handle_fence(daemon, args):
     return "ok", {"status": 200, "body": {"result": "fenced"}}
 
 
-HANDLERS = {"admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+def handle_handoff(daemon, args):
+    """The writer of a repository changes (W9). To another machine: this one's ledger is handed over once nothing is open
+    in it. To this one: a ledger it handed over earlier admits again."""
+    repository, to = args.get("repository"), args.get("to")
+    if not (isinstance(repository, str) and isinstance(to, str) and to):
+        return "refused", {"reason": "expected {repository, to}"}
+    if to == daemon.fleet.name:
+        write_ledger.take_over(daemon.fleet.state, repository)
+        found = "taken"
+    else:
+        found = write_ledger.hand_over(daemon.fleet.state, repository, to)
+    return "ok", {"status": 200, "body": {"result": found}}
+
+
+HANDLERS = {"handoff": handle_handoff, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
             "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
 
@@ -304,29 +319,63 @@ class Runner:
         self.drained, self.fresh, self.stopping = threading.Event(), threading.Event(), threading.Event()
         self.thread = None
         self.log = print
+        self.daemon = None
+        self.heard = False                  # whether a poll since the start has finished: answered, refused or failed
 
     # the port
 
-    def discovers(self, repository): return False
+    def discovers(self, repository):
+        """Cut off, the runner takes new tasks by `hub.fallback`: `own` of the repositories only it may run, `all` of every
+        one, `none` of none."""
+        daemon = self.daemon
+        if daemon is None or not self.heard or not self.cut_off(daemon.loaded):
+            return False
+        mode = daemon.loaded.value("hub.fallback")
+        if mode != "own":
+            return mode == "all"
+        loaded = self.layer_of(repository)
+        return loaded is not None and list(loaded.value(f"repositories.{repository}.machines") or []) == [self.name]
+
     def notifies(self): return False
     def here(self, reference): return True
     def root_of(self, reference): return None
     def send(self, daemon, reference, placement): raise AssertionError("a runner does not send tasks")
 
     def place(self, daemon, reference, begun, local_slots):
-        if reference not in self.leases:
-            return Hold("no lease")
+        self.daemon = daemon
         if reference in self.releasing:
             return Hold("released")
+        repository = reference.rpartition("#")[0]
+        # Before the first poll ends nothing is taken on the fallback: the answer may bring a lease or a release.
+        if reference not in self.leases:
+            if self.discovers(repository) and not self.released(daemon, reference):
+                return Here()
+            return Hold("no lease")
         if self.cut_off(daemon.loaded):
-            repository = reference.rpartition("#")[0]
-            try:
-                loaded = daemon.load(repository, daemon.machine_file)
-            except Exception:
-                return Hold("hub unreachable")
-            if self.shared(loaded, repository):
+            loaded = self.layer_of(repository)
+            if loaded is None or self.shared(loaded, repository) \
+                    and not (self.heard and daemon.loaded.value("hub.fallback") == "all"):
                 return Hold("hub unreachable")
         return Here()
+
+    def layer_of(self, repository):
+        """The settings of a repository with the fleet keys last received; None when they cannot be read."""
+        try:
+            return self.daemon.load(repository, self.daemon.machine_file)
+        except Exception:
+            return None
+
+    def released(self, daemon, reference):
+        """Whether the hub took the task away and has not started it here again: the journal ends with the release."""
+        try:
+            ref = parse(daemon, reference)
+        except ValueError:
+            return False
+        engine = daemon.engine(ref.repository)
+        if engine is None:
+            return False
+        entries = Journal(ref.repository, ref.name(), engine.state).read()
+        return bool(entries) and entries[-1].get("action") == "released"
 
     # the clock rule (C9)
 
@@ -392,7 +441,7 @@ class Runner:
     # the daemon's side
 
     def start(self, daemon):
-        self.log = daemon.log
+        self.daemon, self.log = daemon, daemon.log
         self.loaded = daemon.loaded
         context.set_generation_source(self.generation)
         for reference in sorted(self.leases):       # a restart: the tasks leased before it come back without a second `start`
@@ -411,15 +460,16 @@ class Runner:
         self.fresh.set()
 
     def tick(self, daemon):
-        self.loaded, self.log = daemon.loaded, daemon.log
+        self.daemon, self.loaded, self.log = daemon, daemon.loaded, daemon.log
         while True:
             try:
                 kind, answer = self.answers.get_nowait()
             except queue.Empty:
                 break
+            self.heard = True
             if kind == "revoked":
                 self.revoke(daemon)
-            else:
+            elif kind == "answer":
                 if isinstance(answer, tuple):
                     answer, began = answer
                     self.apply(daemon, answer)
@@ -431,6 +481,8 @@ class Runner:
         for id, (kind, args) in list(self.waiting.items()):
             self.run_command(daemon, id, kind, args)
         cut = self.cut_off(daemon.loaded)
+        if not cut:
+            daemon.found.clear()        # found on the fallback: from here the hub says what this machine takes
         if cut != self.cut:
             self.cut = cut
             self.log("fleet: cut off from the hub" if cut else "fleet: the hub answers again")
@@ -453,6 +505,8 @@ class Runner:
             self.save()
             if changed:
                 daemon.reload(force=True)
+        if isinstance(leases := answer.get("leases"), dict):
+            self.take_leases(daemon, leases)        # before the commands: a `release` among them has the last word
         for command in answer.get("commands") or []:
             id = command.get("id") if isinstance(command, dict) else None
             with self.lock:
@@ -466,6 +520,28 @@ class Runner:
                 if command.get("kind") == "chat":
                     args = {**args, "command_id": id}
                 self.run_command(daemon, id, str(command.get("kind")), args)
+
+    def take_leases(self, daemon, leases):
+        """Store the hub's lease of a task where this machine holds none, or an older one: the hub adopts the claim of a
+        task begun on the fallback, or taken anew under the lease of an ended round, and sends no `start`."""
+        rows = {reference: {"id": row["id"], "seq": row["seq"], "term": row["term"]} for reference, row in leases.items()
+                if reference not in self.releasing and isinstance(row, dict)
+                and isinstance(row.get("id"), str) and type(row.get("seq")) is int
+                and isinstance(row.get("term"), list) and len(row["term"]) == 2}
+        newer = {reference: row for reference, row in rows.items() if reference in self.leases
+                 and (row["term"][0], row["seq"]) > (self.leases[reference]["term"][0], self.leases[reference]["seq"])}
+        for reference, row in newer.items():
+            self.lease(reference, row)
+            daemon.wake(reference, "leased")        # a write refused under the old lease is tried again
+        missing = {reference: row for reference, row in rows.items() if reference not in self.leases}
+        if not missing:
+            return
+        begun = self.begun_offsets(daemon)
+        for reference, row in missing.items():
+            if reference in begun and not self.released(daemon, reference):
+                self.lease(reference, row)
+                daemon.add(parse(daemon, reference), "leased")
+                daemon.wake(reference, "leased")
 
     def run_command(self, daemon, id, kind, args):
         handler = HANDLERS.get(kind)
@@ -507,9 +583,25 @@ class Runner:
     def begun_offsets(self, daemon):
         return begun_.local_begun(daemon, self.state)
 
+    def commits_ahead(self, engine, ref, entries):
+        """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names last;
+        None without such a branch or worktree, or when git cannot say."""
+        branch = next((entry["branch"] for entry in reversed(entries) if entry.get("branch")), None)
+        if branch is None:
+            return None
+        made = next((data for entry in reversed(entries)
+                     if entry.get("result") == "ok" and (data := entry.get("data") or {}).get("target")), {})
+        epic = made.get("epic_branch")      # a member's base; in the epic's own journal it is the counted branch itself
+        base = epic if epic and epic != branch else made.get("target")
+        try:
+            return engine.git.commits_ahead(branch, base, engine.loaded.workflow_value(ref.repository, ref.workflow, "base_from", "remote"))
+        except (OSError, subprocess.CalledProcessError) as error:
+            self.log(f"fleet: {ref.text()}: the commits of {branch} are not counted: {type(error).__name__}")
+            return None
+
     def publish(self, daemon):
         loaded = daemon.loaded
-        begun = []
+        begun, ahead = [], {}
         for reference in sorted(self.leases):
             known, engine = daemon.known.get(reference), None
             engine = daemon.engine(known.repository) if known is not None else None
@@ -522,6 +614,8 @@ class Runner:
                     entries = [json.loads(line) for line in data[:data.rfind(b"\n") + 1].splitlines() if line.strip()]
                 if entries:
                     begun.append(reference)
+                if (count := self.commits_ahead(engine, known.ref, entries)) is not None:
+                    ahead[reference] = count
         providers = {name: {"kind": loaded.value(f"providers.{name}.kind"), "models": list(loaded.value(f"providers.{name}.models") or []),
                             "account": provider_checks.account_of(loaded, name)}
                      for name in loaded.names("providers")}
@@ -534,7 +628,7 @@ class Runner:
         from .. import api
         found = {"version": api.version(), "commit": daemon.started_at or "", "api_url": loaded.value("web.api_url") or "",
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
-                 "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun,
+                 "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun, "commits_ahead": ahead,
                  "begun_offsets": self.begun_offsets(daemon),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)}}
         with self.lock:
@@ -554,6 +648,8 @@ class Runner:
                 return
             except Exception as error:
                 self.log(f"fleet: the hub's answer failed: {self.clean(error)}")
+                self.answers.put(("failed", None))
+                daemon.kick.set()
                 self.stopping.wait(self.loaded.value("hub.retry_wait"))
                 continue
             self.answers.put(("answer", answer))
@@ -598,7 +694,7 @@ class Runner:
         with self.lock:
             sent = list(self.results)
             body = {**self.snapshot, "machine": self.name, "sent_at": datetime.now(timezone.utc).isoformat(),
-                    "commits_ahead": {}, "running": running, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
+                    "running": running, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
                     "wait": False}
         with self.state_lock:
             self.poll_seq += 1

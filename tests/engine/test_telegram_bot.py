@@ -160,7 +160,7 @@ def test_offset_persisted_across_restart(tmp_path):
     assert again.poll_once() == 0
     assert api2.of("getUpdates")[0]["offset"] == 8
     assert api2.of("getUpdates")[0]["timeout"] == 7
-    assert api2.of("getUpdates")[0]["allowed_updates"] == ["callback_query"]
+    assert api2.of("getUpdates")[0]["allowed_updates"] == ["callback_query", "message"]
 
 
 def test_callback_after_restart_resolves_short(tmp_path):
@@ -471,3 +471,72 @@ def test_two_taps_one_answer(tmp_path):
     bot.poll_once()
     assert [c["text"] for c in api.of("answerCallbackQuery")] == ["ok", "already answered"]
     assert bot.answer.calls == [(QID, "a:worker-runs", 42), (QID, "a:stop", 42)]
+
+
+# ---- a notice of a held write: its buttons, and a reply as text
+
+
+class Texts(Daemon):
+    """`answer` with a text; `result` is what it says back."""
+
+    def __init__(self, result="still open"):
+        super().__init__()
+        self.result = result
+
+    def __call__(self, qid, option, user, text=None):
+        self.calls.append((qid, option, user, text))
+        return self.result
+
+
+def held(qid="demo/app#0@0"):
+    found = item(qid, ("recheck", "seen"))
+    found.update(kind="notice", answer_text=True, step="write held: merge of demo/app#1 waits for abc (outcome unknown)")
+    return found
+
+
+def reply_to(api, message, text, user=42, chat=42, update_id=1):
+    api.updates.append({"update_id": update_id, "message": {"message_id": 500, "from": {"id": user}, "chat": {"id": chat}, "text": text,
+                                                            "reply_to_message": {"message_id": message}}})
+
+
+def test_the_notice_has_both_buttons_and_a_tap_maps_to_its_answer(tmp_path):
+    daemon = Texts()
+    bot, api, sent = build(tmp_path, answer=daemon)
+    short = deliver(bot, sent, held())
+    assert [row[0]["text"] for row in keyboard_of(api.of("sendMessage")[0])[:-1]] == ["recheck", "seen"]
+    api.tap(short, 0, 42)
+    bot.poll_once()
+    assert daemon.calls == [("demo/app#0@0", "e:recheck", 42, None)]
+    assert [c["text"] for c in api.of("answerCallbackQuery")] == ["still open"]
+    assert api.of("editMessageReplyMarkup") == [] and sent.open_sent()          # it stays answerable
+
+
+def test_a_reply_to_the_notice_is_its_text(tmp_path):
+    daemon = Texts("ok")
+    bot, api, sent = build(tmp_path, answer=daemon)
+    deliver(bot, sent, held())
+    reply_to(api, 101, "42")
+    bot.poll_once()
+    assert daemon.calls == [("demo/app#0@0", "e:recheck", 42, "42")]
+    assert api.of("sendMessage")[-1] == {"chat_id": 42, "text": "ok", "reply_parameters": {"message_id": 500}}
+    assert sent.open_sent() == {} and [c["message_id"] for c in api.of("editMessageReplyMarkup")] == [101]
+
+
+@pytest.mark.parametrize("change", [{"user": 999}, {"message": 7}, {"chat": 43}])
+def test_a_reply_of_a_stranger_or_to_another_message_is_ignored(tmp_path, change):
+    daemon = Texts()
+    bot, api, sent = build(tmp_path, answer=daemon)
+    deliver(bot, sent, held())
+    reply_to(api, **{"message": 101, "text": "42", **change})
+    bot.poll_once()
+    assert daemon.calls == [] and len(api.of("sendMessage")) == 1
+
+
+def test_a_reply_to_a_question_that_takes_no_text_answers_nothing(tmp_path):
+    daemon = Texts()
+    bot, api, sent = build(tmp_path, answer=daemon)
+    deliver(bot, sent)
+    reply_to(api, 101, "yes")
+    bot.poll_once()
+    assert daemon.calls == []
+    assert "no text" in api.of("sendMessage")[-1]["text"]

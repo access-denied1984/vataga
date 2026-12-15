@@ -1,6 +1,7 @@
 """One writer per repository (T1, C12): `vataga/engine/fleet/writers.py`, `remote_writer.py`, the hub's write routes."""
 import hashlib
 import json
+import multiprocessing
 import socket
 import threading
 import time
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine.conftest import problems
 from tests.engine.test_fleet_runner import TOKEN as RUNNER_TOKEN, World as RunnerWorld
 from vataga import shipped
 from vataga.engine import api, run, settings, trackers
@@ -671,3 +673,270 @@ def test_a_malformed_writer_command_is_refused(tmp_path, kind, args):
     found.apply(SimpleNamespace(fleet=found), {"commands": [{"id": "c1", "kind": kind, "args": args}]})
     assert [row["outcome"] for row in found.results] == ["refused"]
     assert not (tmp_path / "state" / "writes").exists()
+
+
+# the writer changes: its ledger is handed over
+
+def test_a_ledger_is_handed_over_once_nothing_is_open(tmp_path):
+    ledger.admit(tmp_path, op((1, "alpha", 1)), REF)
+    assert ledger.hand_over(tmp_path, APP, "beta") == "open ops"
+    assert ledger.handed_over(tmp_path, APP) is None
+    ledger.settle(tmp_path, APP, "1" * 32, "done")
+    assert ledger.hand_over(tmp_path, APP, "beta") == "handed"
+    assert ledger.hand_over(tmp_path, APP, "beta") == "already"
+    refused = ledger.Refused("writer moved to beta")
+    assert ledger.admit(tmp_path, op((1, "alpha", 1), id="2" * 32), REF) == refused
+    assert ledger.admit(tmp_path, op((1, "alpha", 1)), REF) == refused      # a done one too
+
+
+def test_a_ledger_taken_back_admits_again(tmp_path):
+    ledger.take_over(tmp_path, APP)                                        # no ledger: nothing to write
+    assert not (tmp_path / "writes").exists()
+    ledger.hand_over(tmp_path, APP, "beta")
+    ledger.take_over(tmp_path, APP)
+    assert ledger.handed_over(tmp_path, APP) is None
+    assert ledger.admit(tmp_path, op((1, "alpha", 1)), REF) == ledger.Granted("1" * 32)
+
+
+def _race(state, start, found, what):
+    start.wait()
+    if what == "grant":
+        found.put((what, isinstance(ledger.admit(state, op((1, "alpha", 1)), REF), ledger.Granted)))
+    else:
+        found.put((what, ledger.hand_over(state, APP, "beta") == "handed"))
+
+
+def test_a_grant_racing_the_hand_over_in_another_process_never_both_succeed(tmp_path):
+    fork = multiprocessing.get_context("fork")
+    for attempt in range(20):
+        state, start, found = tmp_path / str(attempt), fork.Barrier(2), fork.Queue()
+        racers = [fork.Process(target=_race, args=(state, start, found, what)) for what in ("grant", "hand")]
+        for racer in racers:
+            racer.start()
+        answers = dict(found.get(timeout=10) for _ in racers)
+        for racer in racers:
+            racer.join(10)
+        assert answers["grant"] != answers["hand"], answers
+
+
+class Moving:
+    """The hub `alpha` whose `writers.json` names `old` while the setting names `new`; `beta` answers when `answer` says."""
+
+    def __init__(self, root, old, new):
+        self.folder, self.state = root, root / "state"
+        self.logs, self.cache = [], {APP: "engine"}
+        self.setting(new)
+        writers.writer_of(self.state, load(root / "first", hub_text(root, f'writer = "{old}"\n')), APP, "alpha")
+        for name in ("alpha", "beta", "gamma"):
+            store.save_machine(self.state, store.Machine(name, name, store.now_text(), None, hub=name == "alpha"))
+        self.seen("beta")
+        self.seen("gamma")
+        self.hub = hub_.Hub(self.loaded, self.state, root / "machine.toml")
+
+    def setting(self, new):
+        self.loaded = load(self.folder / f"set-{new}", hub_text(self.folder, f'writer = "{new}"\n'))
+
+    def seen(self, name):
+        online(self.state, name)
+
+    def tick(self):
+        self.hub.hand_over_writers(SimpleNamespace(loaded=self.loaded, cache=self.cache, log=self.logs.append))
+
+    def commands(self, name="beta"):
+        return [(command.kind, command.args) for command in store.pending(self.state, name)]
+
+    def answer(self, result, name="beta"):
+        command = store.pending(self.state, name)[0]
+        store.record_result(self.state, store.Result(command.id, "ok", {"status": 200, "body": {"result": result}},
+                                                     store.now_text()), 100)
+
+    def writer(self):
+        return writers.table(self.state)[APP]
+
+    def waiting(self):
+        return writers.waiting(self.state).get(APP)
+
+
+def handoff(to):
+    return ("handoff", {"repository": APP, "to": to})
+
+
+def test_the_hubs_ledger_is_handed_to_another_machine(tmp_path):
+    moving = Moving(tmp_path, "alpha", "beta")
+    lease = store.grant(moving.state, REF, "gamma", LEASE_TERM)
+    store.grant(moving.state, "owner/other#1", "gamma", LEASE_TERM)
+    moving.tick()
+    assert moving.writer() == "beta" and moving.waiting() is None and moving.cache == {}
+    assert ledger.handed_over(moving.state, APP) == "beta"
+    assert moving.commands() == [handoff("beta"), ("fence", {"repository": APP, "reference": REF,
+                                                             "generation": list(store.generation(lease))})]
+    moving.tick()
+    assert len(moving.commands()) == 2
+
+
+def test_an_unchanged_writer_is_left_alone(tmp_path):
+    moving = Moving(tmp_path, "beta", "beta")
+    moving.tick()
+    assert moving.commands() == [] and moving.waiting() is None and moving.cache == {APP: "engine"}
+    assert not (moving.state / "writes").exists()
+
+
+def test_the_handoff_is_repeated_while_the_old_writer_has_open_ops(tmp_path):
+    moving = Moving(tmp_path, "beta", "gamma")
+    moving.tick()
+    moving.tick()                                               # one command at a time
+    assert moving.commands() == [handoff("gamma")]
+    assert moving.waiting() == "handoff waiting: writer beta has not answered"
+    moving.answer("open ops")
+    moving.tick()
+    assert moving.writer() == "beta" and moving.waiting() == "handoff waiting: writer beta has open operations"
+    moving.tick()
+    assert moving.commands() == [handoff("gamma")]
+    assert moving.waiting() == "handoff waiting: writer beta has open operations"      # asking again keeps the answer
+    moving.answer("handed")
+    moving.tick()
+    assert moving.writer() == "gamma" and moving.waiting() is None
+    assert moving.commands("gamma") == [handoff("gamma")]        # it is told the ledger is its own
+
+
+def test_the_handoff_waits_while_the_old_writer_is_offline(tmp_path, monkeypatch):
+    moving = Moving(tmp_path, "beta", "alpha")
+    monkeypatch.setattr(channel, "online", lambda machine, loaded: False)
+    moving.tick()
+    assert moving.commands() == [] and moving.writer() == "beta"
+    assert moving.waiting() == "handoff waiting: writer beta is offline"
+    monkeypatch.undo()
+    moving.seen("beta")
+    moving.tick()
+    assert moving.commands() == [handoff("alpha")]
+
+
+@pytest.mark.parametrize("old, new, gone", [("alpha", "delta", "delta"), ("delta", "alpha", "delta")])
+def test_nothing_is_handed_over_with_a_machine_that_has_not_joined(tmp_path, old, new, gone):
+    moving = Moving(tmp_path, old, new)
+    moving.tick()
+    assert moving.writer() == old and moving.waiting() == f"handoff waiting: {gone} is not a joined machine"
+    assert ledger.handed_over(moving.state, APP) is None
+
+
+@pytest.mark.parametrize("result", ["handed", "already"])
+def test_a_crash_before_the_table_changes_is_completed_at_the_next_tick(tmp_path, monkeypatch, result):
+    moving = Moving(tmp_path, "beta", "alpha")
+    store.grant(moving.state, REF, "gamma", LEASE_TERM)
+    moving.tick()
+    moving.answer(result)
+    real = writers.move
+    monkeypatch.setattr(writers, "move", lambda *args: (_ for _ in ()).throw(OSError("crash")))
+    moving.tick()
+    assert moving.writer() == "beta" and "crash" in moving.logs[-1]
+    monkeypatch.setattr(writers, "move", real)
+    moving.tick()
+    assert moving.writer() == "alpha" and moving.waiting() is None
+    assert ledger.admit(moving.state, op((0, "", 0)), REF) == ledger.Refused("superseded by (1, 'alpha', 1)")
+
+
+def test_a_setting_changed_back_before_the_hand_over_cancels_it(tmp_path):
+    moving = Moving(tmp_path, "beta", "gamma")
+    moving.tick()
+    moving.answer("open ops")
+    moving.tick()
+    moving.setting("beta")
+    moving.tick()
+    assert moving.commands() == [] and moving.waiting() is None and moving.writer() == "beta"
+
+
+def test_a_handoff_under_way_is_finished_before_the_setting_moves_it_again(tmp_path):
+    moving = Moving(tmp_path, "beta", "gamma")
+    moving.tick()
+    moving.setting("beta")                                      # beta may have handed over already
+    moving.tick()
+    moving.answer("handed")
+    moving.tick()
+    assert moving.writer() == "gamma"
+    moving.tick()
+    assert moving.commands("gamma") == [handoff("gamma"), handoff("beta")]
+
+
+def test_the_api_shows_why_a_handoff_waits(tmp_path, monkeypatch):
+    moving = Moving(tmp_path, "beta", "alpha")
+    loaded = load(tmp_path / "served", hub_text(tmp_path, 'writer = "alpha"\n', free_port()))
+    server = SimpleNamespace(daemon=SimpleNamespace(loaded=loaded, state=moving.state))
+
+    def shown():
+        status, (row,) = api.get_writes(server, {}, {}, b"")
+        assert status == 200 and problems("GET /api/writes", status, [row]) == []
+        return row["writer"], row["handoff"]
+
+    assert shown() == ("beta", None)
+    monkeypatch.setattr(channel, "online", lambda machine, loaded: False)
+    moving.tick()
+    assert shown() == ("beta", "handoff waiting: writer beta is offline")
+
+
+def test_an_old_writer_that_does_not_know_the_command_lets_the_setting_move_again(tmp_path):
+    moving = Moving(tmp_path, "beta", "gamma")
+    moving.tick()
+    command = store.pending(moving.state, "beta")[0]
+    store.record_result(moving.state, store.Result(command.id, "unknown command", {}, store.now_text()), 100)
+    moving.tick()
+    assert moving.waiting() == "handoff waiting: writer beta: unknown command"
+    moving.setting("beta")
+    moving.tick()
+    assert moving.writer() == "beta" and moving.waiting() is None
+
+
+def test_the_hubs_tick_hands_writers_over(tmp_path, monkeypatch):
+    moving = Moving(tmp_path, "alpha", "beta")
+    monkeypatch.setattr(hub_.lease_lifecycle, "reconcile", lambda *args: None)
+    moving.hub.tick(SimpleNamespace(loaded=moving.loaded, cache={}, log=moving.logs.append))
+    assert moving.writer() == "beta"
+
+
+def test_the_writer_machine_hands_over_and_takes_back(away):
+    away.start()
+    name = away.daemon.fleet.name
+    moving = hub_.Hub(away.hub.hub_loaded, away.hub.state, away.hub.folder / "machine.toml")
+
+    def tick(new):
+        loaded = load(away.hub.folder / f"set-{new}", hub_text(away.hub.folder, f'writer = "{new}"\n'))
+        moving.hand_over_writers(SimpleNamespace(loaded=loaded, cache={}, log=print))
+        return writers.table(away.hub.state)[APP]
+
+    store.save_machine(away.hub.state, store.Machine("alpha", "alpha", store.now_text(), None, hub=True))
+    writer = away.relay()
+    generation = away.hub.lease(machine="alpha")
+    assert writer.admit(op(generation), REF) == ledger.Granted("1" * 32)
+    eventually(lambda: tick("alpha") == name and writers.waiting(away.hub.state)[APP].endswith("open operations"))
+    writer.settle(APP, "1" * 32, "done", None)
+    eventually(lambda: tick("alpha") == "alpha")
+    assert writer.admit(op(generation, id="2" * 32), REF) == ledger.Refused("writer moved to alpha")
+    eventually(lambda: tick(name) == name)
+    eventually(lambda: ledger.handed_over(away.state, APP) is None)
+    assert away.relay().admit(op(generation, id="3" * 32), REF) == ledger.Granted("3" * 32)
+
+
+@pytest.mark.parametrize("args", [{}, {"repository": APP}, {"repository": APP, "to": 3}])
+def test_a_malformed_handoff_is_refused(tmp_path, args):
+    found = runner_.Runner(load_runner(tmp_path, "http://127.0.0.1:1"), tmp_path / "state", tmp_path / "machine.toml")
+    found.apply(SimpleNamespace(fleet=found), {"commands": [{"id": "c1", "kind": "handoff", "args": args}]})
+    assert [row["outcome"] for row in found.results] == ["refused"]
+    assert not (tmp_path / "state" / "writes").exists()
+
+
+def test_a_step_begun_before_the_lease_writes_at_the_lease_the_runner_holds_now(world):
+    writer = world.writer()
+    early = writer.admit(op((0, "", 0)), REF)              # begun on the fallback, the hub has not leased it yet
+    assert isinstance(early, ledger.Held)
+    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
+    store.folder(world.runner_state).mkdir(parents=True, exist_ok=True)
+    store.write(store.folder(world.runner_state), runner_.STATE_FILE,
+                {"leases": {REF: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}}})
+    assert writer.admit(op((0, "", 0)), REF) == ledger.Granted("1" * 32)
+
+
+def test_the_poll_answer_names_the_leases_of_the_machine(world):
+    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
+    store.grant(world.state, "owner/app#2", "gamma", LEASE_TERM)
+    row = store.machines(world.state)["beta"]
+    found = channel.answer(world.state, world.server.loaded, row, {}, routes.moment(SimpleNamespace(clock=time.time)), None)
+    assert found["leases"] == {REF: {"id": lease.id, "seq": lease.seq, "term": [1, "alpha"]}}

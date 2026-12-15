@@ -77,20 +77,20 @@ export function register(PAGES, { el, guard, notice, refresh, show, back, footer
         root.replaceChildren(el("p", { class: "muted" }, t("inbox.already_answered")));
         return;
       }
-      const row = await rowOf(item), choices = choicesOf(item), asked = item.question, seen = item.kind === "notice";
+      const row = await rowOf(item), choices = choicesOf(item), asked = item.question, seen = item.kind === "notice" && choices.some((choice) => choice.key === "e:seen");
       if (stale(root)) return;
       if (picked.qid !== qid) firstPick(qid, choices);
-      if (seen) picked.key = choices[0].key;
+      if (seen) picked.key = "e:seen";
 
       const ready = () => !!picked.key && (picked.key !== OWN || !!picked.text.trim());
       const label = seen ? t("button.seen") : t("button.send");
       const send = el("ion-button", { expand: "block", onclick: () => submit() }, el("span", {}, label));
       const sync = () => { if (ready()) send.removeAttribute("disabled"); else send.setAttribute("disabled", ""); };
-      async function submit() {
-        if (!ready()) return;
+      const submit = () => { if (ready()) return post(requestOf(qid, picked.key, picked.text, choices.find((choice) => choice.key === picked.key))); };
+      async function post(request) {
         let conflict = false;
         await guard(async () => {
-          try { await SP.post("/api/answer", requestOf(qid, picked.key, picked.text, choices.find((choice) => choice.key === picked.key))); } catch (error) { if (error.status !== 409) throw error; conflict = true; }
+          try { await SP.post("/api/answer", request); } catch (error) { if (error.status !== 409) throw error; conflict = true; }
           picked = { qid: null, key: null, text: "" };
           back();
           await refresh();
@@ -117,6 +117,19 @@ export function register(PAGES, { el, guard, notice, refresh, show, back, footer
       choices.map((choice) => radio(choice.key, labelOf(choice), detailOf(choice), choice.recommended)),
       asked ? radio(OWN, t("inbox.own_answer")) : null);
 
+      // A notice that asks for a text (`answer_text`): its other options as buttons, and a text box whose button sends the text alone.
+      const reply = () => {
+        const button = (name, onclick) => el("ion-button", { expand: "block", fill: "outline", onclick }, el("span", {}, name));
+        const sendText = button(t("button.send"), () => { if (picked.text.trim()) return post({ qid, text: picked.text.trim() }); });
+        const enable = () => { if (picked.text.trim()) sendText.removeAttribute("disabled"); else sendText.setAttribute("disabled", ""); };
+        const field = el("ion-textarea", { "auto-grow": "", fill: "outline", placeholder: t("inbox.own_placeholder"), value: picked.text,
+          onionInput: (event) => { picked.text = event.target.value || ""; enable(); } });
+        enable();
+        return el("ion-list", { inset: "true" },
+          choices.filter((choice) => choice.key !== "e:seen").map((choice) => button(labelOf(choice), () => post(requestOf(qid, choice.key)))),
+          el("ion-item", { lines: "none" }, field), sendText);
+      };
+
       sync();
       footer(send, root);
       root.replaceChildren(...[
@@ -129,6 +142,7 @@ export function register(PAGES, { el, guard, notice, refresh, show, back, footer
         seen ? null : el("ion-list", { inset: "true" },
           asked ? el("ion-list-header", {}, el("ion-label", {}, el("span", {}, asked.text))) : null, group,
           asked ? box : null),
+        item.answer_text ? reply() : null,
         item.output ? el("ion-accordion-group", { expand: "inset" }, el("ion-accordion", { value: "raw" },
           el("ion-item", { slot: "header" }, el("ion-label", {}, el("span", {}, t("inbox.raw")))),
           el("div", { slot: "content" }, el("pre", {}, item.output)))) : null].filter(Boolean));

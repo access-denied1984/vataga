@@ -12,12 +12,45 @@ A task is stepped on the hub only under the hub's lease. A task with no lease ge
 
 The hub places nothing on another machine yet: it is the only candidate, so a task it may not run waits.
 
-## The write gate
+## Protected writes
 
 Every outside write of the engine (tracker, code host, pushes) is admitted by the machine's write ledger before it is made
 (`vataga/engine/writes/`), on a single machine too. A write whose outcome is unknown (a crash or a lost answer during the call)
 stays open and is never sent again; overlapping writes wait (`write held: …`) until it is proven. The text a write posts ends with
 the hidden marker `<!-- vataga-op:<id> -->`.
+
+A held write is one state on every owner surface, under one id. Outside writes of people and integrations vataga does not
+run are not covered.
+
+- `GET /api/writes` lists, per repository, `writer`, `writer_online`, `handoff` (on the hub, `handoff waiting: <reason>`
+  while a change of writer waits; else the machine the ledger was handed to, or null) and `open`: `{id, method, reference, scopes, since, legacy, verifiable}`, never an argument of a write. `open` is what
+  this machine's own ledger holds, so the writer is the machine to ask. On a runner another machine reads as offline: only the
+  hub knows who polls. `vataga engine writes` prints the same operations.
+- `POST /api/writes/recheck {repository, id?, evidence?}` reads now and answers `{settled: {id: bool}}`.
+- An operation open longer than `writes.notice_after` seconds (fleet; at least 60, shipped 900) gets one inbox notice in the
+  repository's journal 0: `write held: <method> of <reference> waits for <id> (<reason>)`, with `recheck` and `seen`. `recheck`,
+  or a text, runs the read for that operation and adds the result to the notice; the text is the evidence (the id of the
+  review, comment, PR or issue the write made). Only a read that proves the outcome settles it, and the notice closes then.
+  `seen` closes the notice alone: the operation stays open, and no second notice comes.
+- To answer: the inbox (`POST /api/answer {qid, option?, text?}`), the bot (tap a button, or reply to the message with the
+  text), or `vataga engine answer <repository>#0 recheck [text]`. With several notices open, the notice's id takes the place
+  of `<repository>#0` (`vataga engine inbox` prints it).
+
+## When the hub is gone
+
+A runner is cut off when no poll succeeded for `hub.lease_ttl`, or none has succeeded since its start (the first failed poll starts the fallback, without waiting `hub.lease_ttl`), or the hub refused it. It then goes on by `hub.fallback`, a setting of its own machine:
+
+| `hub.fallback` | New tasks | Tasks leased to it |
+|---|---|---|
+| `own` (shipped) | of the repositories whose `machines` is exactly this runner | go on in those repositories; in a shared one the running step ends and the next waits |
+| `all` | of every repository it serves; a task may then run twice when the hub is alive behind a broken network | all go on |
+| `none` | none | as with `own` |
+
+The repositories' `machines` are read from the fleet keys last received, so the mode holds across a restart. Nothing is taken on the fallback before the first poll since the start has finished: its answer may bring a lease or a release. `repositories.<r>.on` and a workflow's `machines` do not narrow what a cut-off runner takes.
+
+Writes pass the gate as always: a repository whose writer is this machine writes (see "One writer per repository"), another one waits with `writer unreachable`.
+
+On reconnect the poll reports what the runner has begun (`begun_offsets`). The hub adopts those claims and names its leases in each poll answer (`leases`); a task taken on the fallback goes on once its lease is there, and until then it waits (`no lease`, and its writes are held). A lease named there that is newer than the one the runner holds (a task whose round ended and was taken anew while cut off) replaces it, and the task is woken; a step begun under the replaced one has its writes held and is tried again. One the hub cannot adopt, because another machine holds it, stays waiting. A `release` from the hub is applied before any further step of that task, and a released task is not taken on the fallback again.
 
 ## Answers to a question on another machine
 
@@ -35,9 +68,16 @@ Only the machine's own keys are written this way: a fleet key is refused with 40
 
 ## One writer per repository
 
-One machine admits every protected outside write of a repository, on its own write ledger. The hub resolves it at first use and keeps it in `<state>/fleet/writers.json`: `repositories.<r>.writer` when set, else the repository's only allowed machine, else the hub. A later change of the setting does not move it. Each poll answer carries the resolved table as `writers`, and a runner keeps it in `runner.json`.
+One machine admits every protected outside write of a repository, on its own write ledger. The hub resolves it at first use and keeps it in `<state>/fleet/writers.json`: `repositories.<r>.writer` when set, else the repository's only allowed machine, else the hub. When that rule later names another machine, the writer is handed over (below). Each poll answer carries the resolved table as `writers`, and a runner keeps it in `runner.json`.
 
 A runner asks the hub before each write (`POST /api/hub/write`) and reports how it ended (`POST /api/hub/write-outcome`), each waiting `hub.request_timeout`. The hub admits only an operation of the lease the runner holds now (else `refused`, `superseded`). When the hub cannot be reached or its answer cannot be read, the write is held and nothing is sent.
 
 When another machine than the hub is the writer, the hub asks it by the commands `admit`, `settle` and `fence`, both for its own writes and for a runner's, and the writer's ledger admits them. Each is waited for up to `hub.relay_wait`; with no result the write is held (`writer <m> has not answered`; a runner gets `pending`). An unanswered `admit` is withdrawn, so a writer that has not taken it never grants it; a grant the writer reports afterwards is settled `failed`, as nothing was sent; `settle` and `fence` stay queued until the writer takes them. A runner polls about every `hub.poll_wait`, so set `hub.relay_wait` above it, and `hub.request_timeout` above `hub.relay_wait`.
 
+A runner that is the writer of a repository, as the hub last said, does not wait for a hub it cannot reach: its own ledger admits and settles. A hub that answers, even with an error, is reached; a status of 502 or above is taken as the answer of a proxy or tunnel in front of a gone hub, not of the hub.
+
+### Changing the writer
+
+At each tick the hub compares the table with what the settings resolve to. For another machine it waits until the old writer is online and sends it `handoff {repository, to}` (a hub that is the old writer does the same on its own ledger). The old writer records `handed_over` only while no operation is open there, under the ledger's lock, so a write is either granted before (and the handoff waits) or refused after with `writer moved to <m>` (the task waits and the daemon tries it again at its next poll, so it asks the new writer once the table has changed); while it answers `open ops` the command is sent again at the next tick. Then the new writer is sent `handoff` with its own name (a ledger it handed over earlier admits again) and, as `fence`, the generation of every lease of the repository, and the table changes. Each step may be repeated, so a crash between them is completed at a later tick. Once the old writer may have handed over, the handoff is finished before the setting can move the writer again. A machine that has not joined the hub is neither handed from nor to. Why a handoff waits is kept in `<state>/fleet/handoffs.json`.
+
+Only fences pass to the new writer, not the recorded results of settled operations.

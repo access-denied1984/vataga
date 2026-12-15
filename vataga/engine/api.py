@@ -28,9 +28,9 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
-from .fleet import relay, roots as fleet_roots, store
+from .fleet import channel, relay, roots as fleet_roots, runner as fleet_runner, store, writers
 from .journal import Journal
-from .writes import gate
+from .writes import gate, held, ledger, verify
 
 LOCAL, PUBLIC, HUB = "local", "public", "hub"
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -235,13 +235,16 @@ def get_queue(server, query, headers, body):
 
 def post_answer(server, query, headers, body):
     """`POST /api/answer {qid, option, text?}`: an option of the question (the settings', or an action); `{qid, choice: {option?, text?}}`:
-    the choice of an option of a role's structured question, or the owner's own text. Exactly one of `option` and `choice`.
+    the choice of an option of a role's structured question, or the owner's own text. Exactly one of `option` and `choice`; a notice
+    (journal 0) also takes `{qid, text}`, and the recheck of a held write answers `settled` beside `ok`.
     409 with the reason when it is refused (`already answered`, a bad option, stale). The question of another machine is relayed
     to it: its answer, or 202 `{queued, command}` while it is offline."""
     try:
         given = json.loads(body or b"{}")
         qid, text = given["qid"], given.get("text")
-        if ("choice" in given) == ("option" in given):
+        text_alone = "choice" not in given and "option" not in given and isinstance(text, str) \
+            and inbox.parse_qid(inbox.split_machine(qid)[1])[1] == journal.NOTICES      # `~<machine>`: a replica's, relayed below
+        if ("choice" in given) == ("option" in given) and not text_alone:
             raise TypeError
         if "choice" in given:
             choice = given["choice"]
@@ -249,8 +252,8 @@ def post_answer(server, query, headers, body):
             if not isinstance(choice, dict) or set(choice) - {"option", "text"} or "text" in given:
                 raise TypeError
         else:
-            choice, option = None, given["option"]
-        if not (isinstance(qid, str) and (isinstance(option, str) or choice is not None and option is None)
+            choice, option = None, given.get("option")
+        if not (isinstance(qid, str) and (isinstance(option, str) or option is None and (choice is not None or text_alone))
                 and (text is None or isinstance(text, str))):
             raise TypeError
         args = {"option": option, "text": text} if choice is None else {"choice": option, "text": text}
@@ -268,12 +271,59 @@ def post_answer(server, query, headers, body):
     except (ValueError, KeyError, TypeError, AttributeError):
         return 400, {"error": "expected {qid, option, text?} or {qid, choice: {option?, text?}}"}
     try:
-        inbox.apply_answer(engine, qid, args)
+        found = inbox.apply_answer(engine, qid, args)
     except inbox.BadOption as error:
         return 409, {"error": str(error), "options": error.options}
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
-    return 200, {"ok": True}
+    return 200, {"ok": True, **found}
+
+
+def get_writes(server, query, headers, body):
+    """`GET /api/writes`: per repository its writer and the operations open in this machine's ledger, without any argument of a write.
+    `handoff`: on the hub, why a change of writer waits; else the machine this ledger was handed to."""
+    loaded, state = server.daemon.loaded, server.daemon.state
+    state = state if state is not None else journal.state_root()
+    me = settings.machine_name(loaded)
+    machines, table, waiting = {}, {}, {}
+    if loaded.value("hub.port"):
+        machines, table, waiting = store.machines(state), writers.table(state), writers.waiting(state)
+    elif loaded.value("hub.url"):
+        table = store.read(store.folder(state), fleet_runner.STATE_FILE, {}).get("writers") or {}
+    found = []
+    for repository in loaded.names("repositories"):
+        writer = table.get(repository, me)
+        try:
+            opened, handoff = held.rows(state, repository), ledger.handed_over(state, repository)
+        except ledger.LedgerError:
+            return 500, {"error": f"{repository}: ledger unreadable"}
+        online = writer == me or writer in machines and channel.online(machines[writer], loaded)
+        found.append({"repository": repository, "writer": writer, "writer_online": online,
+                      "handoff": waiting.get(repository, handoff), "open": opened})
+    return 200, found
+
+
+def post_writes_recheck(server, query, headers, body):
+    """`POST /api/writes/recheck {repository, id?, evidence?}`: settle now those a read proves; `{settled: {id: bool}}` of the open
+    ones looked at."""
+    try:
+        given = json.loads(body or b"{}")
+        repository, id, evidence = given["repository"], given.get("id"), given.get("evidence")
+        if not (isinstance(repository, str) and all(one is None or isinstance(one, str) for one in (id, evidence))):
+            raise TypeError
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 400, {"error": "expected {repository, id?, evidence?}"}
+    engine = server.daemon.engines().get(repository)
+    if engine is None:
+        return 404, {"error": f"unknown repository {repository!r}"}
+    try:
+        found = verify.recheck(engine, engine.state, repository, None if id is None else [id], evidence, log=server.daemon.log)
+        if any(found.values()):
+            server.daemon.notice_writes()
+    except ledger.LedgerError:
+        return 500, {"error": f"{repository}: ledger unreadable"}
+    server.daemon.kick.set()
+    return 200, {"settled": found}
 
 
 def post_stop(server, query, headers, body):
@@ -967,7 +1017,8 @@ ROUTES.update({("GET", "/api/roles/{name}/instruction"): get_instruction, ("PUT"
 
 ROUTES.update({("POST", "/api/task/stop"): post_stop, ("POST", "/api/task/restart"): post_restart, ("POST", "/api/repin"): post_repin, ("GET", "/api/providers"): get_providers, ("GET", "/api/settings"): get_settings, ("PUT", "/api/settings"): put_settings, ("POST", "/api/answer-tap"): post_answer_tap, ("GET", "/api/report"): get_report, ("POST", "/api/chat"): post_chat, ("GET", "/api/chat"): get_chat, ("PUT", "/api/queue"): put_queue, ("POST", "/api/answer"): post_answer, ("GET", "/api/tasks"): get_tasks, ("GET", "/api/task"): get_task, ("GET", "/api/inbox"): get_inbox,
                ("GET", "/api/queue"): get_queue, ("GET", "/api/look"): get_look,
-               ("PUT", "/api/queue/repositories/{name}"): put_repository_queue})
+               ("PUT", "/api/queue/repositories/{name}"): put_repository_queue,
+               ("GET", "/api/writes"): get_writes, ("POST", "/api/writes/recheck"): post_writes_recheck})
 
 
 def queue_task(server, query, headers, body):

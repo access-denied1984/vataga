@@ -693,10 +693,13 @@ that it can change nothing any more (`vataga/engine/writes/verify.py`). The daem
 ones; `vataga engine writes recheck [--id ID] [--evidence OBJ]` reads now (`OBJ`: the id of the review, comment, PR or issue the
 write made). What no read proves stays open: a read that finds nothing never closes an operation.
 
+An operation open longer than `writes.notice_after` seconds (fleet; at least 60, shipped 900) is told to the owner once, as an
+inbox notice ([fleet.md](fleet.md), "Protected writes").
+
 ## `repositories.<r>.writer`: the machine that admits a repository's writes
 
-A machine name (fleet; unset as shipped). The hub reads it when it first needs the repository's writer, and keeps the answer; a
-later change does not move the writer. Unset: the repository's only allowed machine, else the hub ([fleet.md](fleet.md), "One
+A machine name (fleet; unset as shipped). The hub reads it when it first needs the repository's writer, and keeps the answer; after a
+later change the writer moves once the old one has no open write ([fleet.md](fleet.md), "Changing the writer"). Unset: the repository's only allowed machine, else the hub ([fleet.md](fleet.md), "One
 writer per repository"). A single machine without `hub.port` and `hub.url` does not read it.
 
 ## Check by hand

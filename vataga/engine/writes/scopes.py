@@ -49,7 +49,7 @@ READS: dict[str, frozenset[str]] = {
                        "reviews_by", "first_parents", "supports")),
     # git: these may write on this machine (worktrees, local branches, a local merge), never on the remote
     "git": frozenset(("branch", "folder", "prepare", "branches", "branch_head", "worktree_of", "worktree", "checkout_detached",
-                      "sync_branch", "commit", "status_outside", "base_ahead", "merge_base", "cleanup", "conflict", "outgoing",
+                      "sync_branch", "commit", "status_outside", "base_ahead", "commits_ahead", "merge_base", "cleanup", "conflict", "outgoing",
                       "main_checkout", "integration_lock", "checkout_busy", "prepare_merge", "apply_merge", "recover_merge",
                       "checkout_state", "contains", "changed_paths", "changed_lines", "fetch", "build_merge", "merge_outgoing")),
 }
@@ -60,7 +60,8 @@ def _issue(args, resolve):
 
 
 def _epic(args, resolve):
-    return (f"epic:{args['id']}",)
+    """An epic is an issue too (`set_epic_status` and `close_epic` are `set_status` and `close` of it): both scopes."""
+    return (f"epic:{args['id']}", f"issue:{args['id']}")
 
 
 def _pr(args, resolve):
@@ -105,8 +106,15 @@ def _split(args, resolve):
 
 
 def _event(subject, name):
-    """The argument `name`, and the last event of the issue `subject` names as it was before the call."""
-    return lambda args, resolve: {name: args[name], "before_event": resolve.last_event(args[subject])}
+    """The argument `name`, and the last event of the issue `subject` names as it was before the call. When that cannot be read it
+    is None: no read proves the write, and its scopes, which need no read, stay as they are."""
+    def detail(args, resolve):
+        try:
+            before = resolve.last_event(args[subject])
+        except _Unproven:
+            before = None
+        return {name: args[name], "before_event": before}
+    return detail
 
 
 def _thread(args, resolve):

@@ -2,16 +2,20 @@
 import hashlib
 import json
 import re
+import subprocess
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
 from tests.engine.test_daemon import Held, Machine
 from vataga.engine import daemon as daemon_
+from vataga.engine.adapters.git import GitAdapter
 from vataga.engine.agent import RUNNING
-from vataga.engine.fleet import begun, clock, keys, runner as runner_
+from vataga.engine.fleet import begun, channel, clock, keys, runner as runner_, store
 from vataga.engine.fleet.ports import Here, Hold
 from vataga.engine.journal import Journal
 
@@ -838,3 +842,101 @@ def test_only_the_last_result_keep_ids_are_remembered(world, hub, handled, monke
         fleet.exchange()
     assert saved_runner(world)["done_ids"] == ["id-2", "id-3"]
     assert set(saved_runner(world)["done_results"]) == {"id-2", "id-3"}
+
+
+def real_git(root):
+    """A `GitAdapter` on a bare `origin` and its clone."""
+    origin, repo = root / "origin.git", root / "repo"
+    subprocess.run(["git", "init", "--bare", "-b", "master", str(origin)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", str(origin), str(repo)], check=True, capture_output=True)
+    git_run(repo, "checkout", "-b", "master")
+    git_commit(repo, "a.txt")
+    git_run(repo, "push", "origin", "master")
+    return GitAdapter(repo, "master", root / "work", "origin", "feat/sp-{number}/{slug}", "sp-{number}")
+
+
+def git_run(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
+
+
+def git_commit(cwd, name):
+    (Path(cwd) / name).write_text("x\n")
+    git_run(cwd, "add", name)
+    git_run(cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", f"add {name}")
+
+
+def on_branch(daemon, number, branch, **data):
+    """What the engine journals once it works on a branch."""
+    journal = Journal(REPOSITORY, number, daemon.fleet.state)
+    if data:
+        journal.append({"step": "branch", "result": "ok", "data": data, "source": "engine"})
+    journal.append({"branch": branch, "run": "taken", "source": "engine"})
+
+
+def reported(daemon, hub):
+    daemon.fleet.publish(daemon)
+    daemon.fleet.exchange()
+    return hub.polls[-1][1]["commits_ahead"]
+
+
+def test_poll_reports_commits_ahead_of_leased_tasks_with_a_worktree(world, hub, tmp_path):
+    git = world.machine.git = real_git(tmp_path / "git")
+    daemon = world.daemon()
+    first, second, third = (lease(world, daemon, number) for number in (1, 2, 3))
+    folder = git.worktree("one", "one", "origin/master")
+    git.push(folder, None)
+    git_commit(folder, "b.txt")
+    git_commit(folder, "c.txt")
+    on_branch(daemon, 1, "one", target="master")
+    git_run(git.repo, "branch", "two")          # a branch with no worktree
+    on_branch(daemon, 2, "two")
+    assert reported(daemon, hub) == {first: 2}          # the third has no branch yet
+    daemon.fleet.forget(first)
+    assert reported(daemon, hub) == {}
+
+
+def test_a_local_epic_counts_from_its_target_and_a_member_from_the_epic_branch(world, hub, tmp_path, monkeypatch):
+    git = world.machine.git = real_git(tmp_path / "git")
+    daemon = world.daemon()
+    epic, member = (lease(world, daemon, number) for number in (1, 2))
+    loaded = daemon.engine(REPOSITORY).loaded
+    value = loaded.workflow_value
+    monkeypatch.setattr(loaded, "workflow_value",
+                        lambda repository, workflow, key, default=None: "local" if key == "base_from" else value(repository, workflow, key, default))
+    folder = git.worktree("whole", "whole", "master")
+    git_commit(folder, "b.txt")
+    git_commit(folder, "c.txt")
+    on_branch(daemon, 1, "whole", target="master", epic_branch="whole")
+    folder = git.worktree("part", "part", "whole")
+    git_commit(folder, "d.txt")
+    on_branch(daemon, 2, "part", target="master", epic_branch="whole")
+    assert reported(daemon, hub) == {epic: 2, member: 1}
+
+
+def test_a_branch_git_cannot_count_is_left_out(world, hub, monkeypatch):
+    daemon = world.daemon()
+    lease(world, daemon, 1)
+    other = lease(world, daemon, 2)
+    on_branch(daemon, 1, "broken")
+    on_branch(daemon, 2, "fine")
+
+    def count(branch, base=None, base_from="remote"):
+        if branch == "broken":
+            raise subprocess.CalledProcessError(128, "git")
+        return 0
+
+    monkeypatch.setattr(world.machine.git, "commits_ahead", count)
+    daemon.fleet.log = world.logs.append
+    assert reported(daemon, hub) == {other: 0}
+    assert any("broken" in line for line in world.logs)
+
+
+def test_the_hub_stores_commits_ahead_with_the_polls_time(tmp_path):
+    store.save_machine(tmp_path, store.Machine("beta", "digest", store.now_text(), None))
+    now = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    body = {"commits_ahead": {"owner/app#1": 2, "owner/app#2": 0, "bad": -1, "worse": True, "text": "3"}}
+    channel.heartbeat(tmp_path, "beta", "digest", body, now)
+    assert store.machines(tmp_path)["beta"].ahead == {"owner/app#1": {"count": 2, "at": now.isoformat()},
+                                                     "owner/app#2": {"count": 0, "at": now.isoformat()}}
+    channel.heartbeat(tmp_path, "beta", "digest", {"commits_ahead": []}, now)
+    assert store.machines(tmp_path)["beta"].ahead == {}

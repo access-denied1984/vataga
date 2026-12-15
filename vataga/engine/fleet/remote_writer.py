@@ -3,11 +3,15 @@
 Whatever keeps the answer from being read (no connection, a refused token, an answer of another shape) holds the write:
 nothing is sent. A grant whose answer was lost stays open in the hub's ledger, so the next call of the same id is held
 there. An outcome that does not reach the hub is logged and left open the same way, for the hub's verifier.
+
+A repository whose writer is this runner does not wait for a hub it cannot reach: its own ledger, the one the hub would
+ask, admits and settles.
 """
 import http.client
 import json
+import urllib.error
 import urllib.request
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from .. import settings
 from ..journal import state_root
@@ -40,9 +44,23 @@ class HubWriter:
         self.runner = runner
 
     def admit(self, op, reference):
+        # A step begun on the fallback has no generation; the lease the hub gave since is in the runner's state.
+        if reference is not None and op.generation == context.NO_GENERATION:
+            op = replace(op, generation=self.runner.generation(reference))
         try:
-            return parsed(op.id, self._post("write", {"op": asdict(op), "reference": reference}))
+            found = parsed(op.id, self._post("write", {"op": asdict(op), "reference": reference}))
+            if reference is not None and found == ledger.Refused("superseded"):
+                if op.generation == context.NO_GENERATION:
+                    return ledger.Held("the hub has not leased the task to this machine yet", ())
+                held = self.runner.generation(reference)
+                if (held[0], held[2]) > (op.generation[0], op.generation[2]):    # term and sequence
+                    return ledger.Held("the hub has leased the task anew since this step began", ())
+            return found
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as error:
+            # An `HTTPError` is the hub's answer, except from 502 on: a proxy or tunnel in front of a gone hub.
+            answered = isinstance(error, urllib.error.HTTPError) and error.code < 502
+            if isinstance(error, OSError) and not answered and self._writes_here(op.repository):
+                return ledger.admit(self.runner.state, op, reference)
             return ledger.Held(f"writer unreachable: {self._clean(error)}", ())
 
     def settle(self, repository, id, outcome, result):
@@ -50,12 +68,22 @@ class HubWriter:
         try:
             self._post("write-outcome", {"repository": repository, "id": id, "outcome": outcome, "result": result})
         except (OSError, ValueError, TypeError, http.client.HTTPException) as error:
+            try:
+                if self._writes_here(repository) and ledger.settle(self.runner.state, repository, id, outcome, result):
+                    return
+            except (OSError, ValueError, ledger.LedgerError) as failed:
+                error = failed
             self.runner.log(f"fleet: the outcome of {id} did not reach the writer: {self._clean(error)}")
 
     def fence(self, repository, reference, generation):
         """T2: the runner's writes of a repository the hub writes are admitted by the hub's ledger, where this
         generation is already recorded at the grant; the runner keeps no record of its own to raise, so a fence
         carries nothing here."""
+
+    def _writes_here(self, repository):
+        """Whether the hub last named this machine the writer of the repository."""
+        saved = store.read(store.folder(self.runner.state), runner.STATE_FILE, {})
+        return (saved.get("writers") or {}).get(repository) == settings.machine_name(self.runner.loaded)
 
     def _post(self, route, body):
         loaded = self.runner.loaded

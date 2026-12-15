@@ -11,17 +11,19 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from ...adapters.github.issues_transport import GitHubError
+from ...adapters.github.issues_transport import MAX_PAGES, GitHubError
 from ...adapters.github.issues_transport import Transport as BaseTransport
 from ...ports.tracker import TrackerError, close_reason
 from ..ports import Comment, Epic, IncompleteRead, Mention, Pr, QueueEntry, StaleHead, Task, Thread
-from .github import Listed, by_age, checked, names, statuses_of
+from .github import Listed, after, by_age, checked, names, statuses_of
 
 PAGE_SIZE = 50              # Forgejo's largest page
 MERGE_TRIES = 5             # a merge Forgejo answers 405 "try again later" (it is still checking the PR) is asked this many times
 MERGE_PAUSE = 2             # seconds between those
 DO = {"merge": "merge", "squash": "squash", "rebase": "rebase"}        # the engine's merge_method -> Forgejo's `Do`
 REVIEW_EVENTS = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "REQUEST_CHANGES", "COMMENT": "COMMENT"}      # a review draft's event -> Forgejo's
+# timeline rows left out of the events: a comment, and what goes away with the comment or commit that made it
+NO_EVENT = frozenset({"comment", "issue_ref", "comment_ref", "commit_ref", "pull_ref"})
 CHECK_STATES = {"success": "passed", "pending": "pending", "failure": "failed", "error": "failed", "warning": "failed"}     # a warning is no pass
 HOST_METHODS = frozenset({"pr_for_branch", "open_pr", "pr", "open_prs", "edit_pr", "retarget", "merge", "checks", "branch_head", "default_branch",
                           "me", "first_parents", "threads", "reviews_by", "post_review", "reply"})      # `resolve` is not here: Forgejo has no way to resolve a comment
@@ -188,6 +190,44 @@ class ForgejoTracker:
             raise TrackerError(f"Forgejo: the comment on #{number} was accepted but is not there")
         return row["id"]
 
+    def find_comment(self, number, marker):
+        """The id of the engine account's comment of the issue that holds `marker`; None when there is none."""
+        me = self.me()
+        for row in self._list(f"/issues/{number}/comments"):
+            if (row.get("user") or {}).get("login") == me and marker in (row.get("body") or ""):
+                return row["id"]
+        return None
+
+    def _timeline(self, number):
+        """Every row of the issue's timeline. Forgejo names no next page and counts only the page in `X-Total-Count`, so
+        pages are asked until an empty one (`null`)."""
+        rows = []
+        for page in range(1, MAX_PAGES + 1):
+            chunk, _ = self.http.send("GET", self._path(f"/issues/{number}/timeline"), query={"page": page, "limit": self.http.size})
+            if not chunk:
+                return rows
+            if not isinstance(chunk, list) or not all(isinstance(row, dict) for row in chunk):
+                raise IncompleteRead(f"Forgejo: page {page} of the timeline of #{number} is not a list of rows")
+            rows += chunk
+        raise IncompleteRead(f"Forgejo: the timeline of #{number} has more than {MAX_PAGES} pages")
+
+    def events_after(self, number, event_id):
+        """The events of the issue after `event_id`, oldest first, as `{"id", "kind", "actor"}`. The kind is the row's `type`;
+        a `label` row is `labeled` (its body is "1") or `unlabeled`."""
+        found = []
+        for row in self._timeline(number):
+            kind = row.get("type")
+            if kind in NO_EVENT:
+                continue
+            if kind == "label":
+                kind = "labeled" if row.get("body") == "1" else "unlabeled"
+            found.append({"id": str(row["id"]), "kind": kind, "actor": (row.get("user") or {}).get("login") or "ghost"})
+        return after(found, event_id)
+
+    def last_event(self, number):
+        events = self.events_after(number, None)
+        return events[-1]["id"] if events else None
+
     def closing_reference(self, number):
         return f"Closes #{number}"
 
@@ -293,12 +333,16 @@ class ForgejoTracker:
             wrote = True
         return wrote
 
-    def find_marked(self, marker):
-        """The numbers of the issues (open or closed, no PR) created by the engine's account whose body holds `marker` (the server leaves PRs out: `type=issues`)."""
+    def me(self):
+        """The login of the engine's account on this tracker."""
         login = (self.http.get("/user") or {}).get("login")
         if not login:
             raise GitHubError("Forgejo: /user has no login", reason="invalid")
-        rows = self.http.pages(self._path("/issues"), {"state": "all", "type": "issues", "created_by": login})
+        return login
+
+    def find_marked(self, marker):
+        """The numbers of the issues (open or closed, no PR) created by the engine's account whose body holds `marker` (the server leaves PRs out: `type=issues`)."""
+        rows = self.http.pages(self._path("/issues"), {"state": "all", "type": "issues", "created_by": self.me()})
         return [row["number"] for row in rows if marker in (row.get("body") or "")]
 
     def mentions(self, me, since):

@@ -33,6 +33,9 @@
     ],
     "Empty": [
       "inbox/empty.json"
+    ],
+    "HeldWrite": [
+      "inbox/held_write.json"
     ]
   },
   "report": {

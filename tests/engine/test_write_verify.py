@@ -3,7 +3,9 @@ and `engine writes`.
 
 The reads replay `fixtures/github/write_verify.json`, answers of real `api.github.com` calls on the sandbox repository; a marker
 of a test is a text a recorded body holds."""
+import copy
 import json
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,9 +14,9 @@ import pytest
 
 from tests.engine import test_daemon as machine_tests
 from vataga import cli
-from vataga.engine import settings
-from vataga.engine.adapters import github
-from vataga.engine.writes import ledger, scopes, verify
+from vataga.engine import settings, trackers
+from vataga.engine.adapters import forgejo, github
+from vataga.engine.writes import context, gate, ledger, scopes, verify
 from vataga.adapters.github.issues_transport import Transport
 
 RECORDED = json.loads((Path(__file__).parent / "fixtures" / "github" / "write_verify.json").read_text())
@@ -70,7 +72,8 @@ def check(engine, port, method, detail, evidence=None):
 def test_the_entries_are_the_methods_with_a_named_guarantee():
     assert set(verify.VERIFY) == {("host", "merge"), ("git", "push"), ("git", "push_branch"), ("git", "ensure_branch"),
                                   ("git", "push_merge"), ("host", "post_review"), ("host", "reply"), ("host", "open_pr"),
-                                  ("host", "edit_pr"), ("tracker", "create_task"), ("tracker", "split")}
+                                  ("host", "edit_pr"), ("tracker", "create_task"), ("tracker", "split"), ("tracker", "comment"),
+                                  ("tracker", "set_status"), ("tracker", "close"), ("tracker", "add_blocker"), ("tracker", "attach")}
 
 
 # ---- merge and pushes
@@ -185,6 +188,217 @@ def test_evidence_of_a_reply_by_another_account_is_refused(engine):
     assert check(engine, "host", "reply", {"pr": 21, "thread": THREAD, "marker": REPLY_MARK}, REPLY) == (False, None)
 
 
+# ---- tracker writes found again: a comment by its marker, the rest by the issue's events
+
+EVENTS = {name: json.loads((Path(__file__).parent / "fixtures" / name / "write_events.json").read_text())
+          for name in ("github", "forgejo")}
+MARK = "vataga-op:" + "c" * 32
+
+
+class Recorded:
+    """`fetch` over the recorded timelines and comments of one tracker; `rows` of a path may be replaced. Nothing is written.
+    Forgejo's timeline pages by `page` without a `Link` header and ends with `null`; its comments come all at once."""
+
+    def __init__(self, name):
+        self.rows = {call["url"].partition("harness-sandbox")[2] or "/user": call["body"] for call in copy.deepcopy(EVENTS[name]["calls"])}
+        self.page_size, self.seen = None, []
+
+    def __call__(self, method, url, headers, body):
+        assert method == "GET", f"a write: {method} {url}"
+        self.seen.append(url)
+        split = urllib.parse.urlsplit(url)
+        query = dict(urllib.parse.parse_qsl(split.query))
+        path = split.path.partition("harness-sandbox")[2] or "/user"
+        if path not in self.rows:
+            return 404, {}, b"{}"
+        rows, headers = self.rows[path], {}
+        if self.page_size and isinstance(rows, list):
+            page = int(query.get("page", 1))
+            rows, more = rows[(page - 1) * self.page_size:page * self.page_size], page * self.page_size < len(rows)
+            if "api.github.com" in url:
+                headers = {"link": f'<{API}{split.path}?page={page + 1}>; rel="next"'} if more else {}
+            else:
+                rows = rows or None
+        elif "forgejo" in url and path.endswith("/timeline") and int(query.get("page", 1)) > 1:
+            rows = None
+        return 200, headers, json.dumps(rows).encode()
+
+
+class Tracked:
+    def __init__(self, name):
+        self.name, self.recorded, data = name, Recorded(name), EVENTS[name]
+        self.numbers, self.comment = data["numbers"], data["comment"]
+        if name == "github":
+            self.tracker = github.GitHubTracker(data["repository"], Transport(lambda: "t0ken", self.recorded), {}, "status/")
+        else:
+            http = forgejo.Transport(lambda: "t0ken", self.recorded, "https://forgejo.example/api/v1")
+            self.tracker = forgejo.ForgejoTracker(data["repository"], http, {}, "status/", "Part of #{number}")
+        self.engine = SimpleNamespace(tracker=self.tracker, host=None)
+
+    def timeline(self, subject):
+        return self.recorded.rows[f"/issues/{self.numbers[subject]}/timeline"]
+
+    def detail(self, method, before):
+        key = "child" if method == "attach" else "number"
+        return {key: self.numbers["child" if method == "attach" else "subject"], "before_event": before}
+
+
+@pytest.fixture(params=["github", "forgejo"])
+def tracked(request):
+    return Tracked(request.param)
+
+
+def kind_of(row):
+    return row.get("event") or {"label": "labeled" if row.get("body") == "1" else "unlabeled"}.get(row["type"], row["type"])
+
+
+# the recorded event each method makes, on each tracker
+MADE = {"set_status": ("subject", {"github": "labeled", "forgejo": "labeled"}),
+        "close": ("subject", {"github": "closed", "forgejo": "close"}),
+        "add_blocker": ("subject", {"github": "blocked_by_added", "forgejo": "add_dependency"}),
+        "attach": ("child", {"github": "parent_issue_added", "forgejo": "add_dependency"})}
+
+
+def before_the_event(tracked, method):
+    """The id of the event before the last one of the method's kind; for `attach`, whose child had none, an added one."""
+    subject, kinds = MADE[method]
+    rows = tracked.timeline(subject)
+    if method == "attach":
+        first = dict(rows[0], id=1, **({"event": "renamed"} if tracked.name == "github" else {"type": "change_title"}))
+        rows.insert(0, first)
+    rows = [row for row in rows if (row.get("event") or row.get("type")) not in ("commented", "comment")]
+    at = max(index for index, row in enumerate(rows) if kind_of(row) == kinds[tracked.name])
+    assert at, "the recording has an event before it"
+    return str(rows[at - 1]["id"])
+
+
+def test_the_event_kinds_are_those_the_recorded_answers_show():
+    for method, (subject, kinds) in MADE.items():
+        assert verify.EVENT_KINDS[method] == frozenset(kinds.values()), method
+        for name, kind in kinds.items():
+            assert kind in {kind_of(row) for row in Tracked(name).timeline(subject)}, (method, name)
+
+
+@pytest.mark.parametrize("method", list(MADE))
+def test_my_event_after_the_one_before_the_call_proves_it(tracked, method):
+    detail = tracked.detail(method, before_the_event(tracked, method))
+    assert check(tracked.engine, "tracker", method, detail) == (True, True)
+
+
+@pytest.mark.parametrize("method", list(MADE))
+def test_an_event_before_the_one_read_before_the_call_is_ignored(tracked, method):
+    before_the_event(tracked, method)
+    last = tracked.tracker.last_event(tracked.numbers[MADE[method][0]])
+    assert check(tracked.engine, "tracker", method, tracked.detail(method, last)) == (False, None)
+
+
+@pytest.mark.parametrize("method", list(MADE))
+def test_another_accounts_event_is_ignored(tracked, method):
+    detail = tracked.detail(method, before_the_event(tracked, method))
+    for row in tracked.timeline(MADE[method][0]):
+        (row.get("actor") or row["user"])["login"] = "someone-else"
+    assert check(tracked.engine, "tracker", method, detail) == (False, None)
+
+
+@pytest.mark.parametrize("method", list(MADE))
+def test_no_event_read_before_the_call_proves_nothing(tracked, method):
+    detail = tracked.detail(method, None)
+    assert check(tracked.engine, "tracker", method, detail) == (False, None)
+    assert not verify.verifiable(op("tracker", method, detail))
+
+
+def test_an_event_that_is_gone_from_the_timeline_proves_nothing(tracked):
+    assert tracked.tracker.events_after(tracked.numbers["subject"], "999999999999") == []
+
+
+def test_the_events_are_read_oldest_first_without_comments(tracked):
+    found = tracked.tracker.events_after(tracked.numbers["subject"], None)
+    rows = [row for row in tracked.timeline("subject") if (row.get("event") or row.get("type")) not in ("commented", "comment")]
+    assert [event["id"] for event in found] == [str(row["id"]) for row in rows]
+    assert [event["kind"] for event in found] == [kind_of(row) for row in rows]
+    assert {event["actor"] for event in found} == {tracked.tracker.me()}
+    assert tracked.tracker.last_event(tracked.numbers["subject"]) == found[-1]["id"]
+    assert tracked.tracker.events_after(tracked.numbers["subject"], found[1]["id"]) == found[2:]
+
+
+def test_the_events_and_the_comment_are_found_on_a_later_page(tracked):
+    whole = tracked.tracker.events_after(tracked.numbers["subject"], None)
+    path = f"/issues/{tracked.numbers['subject']}/comments"
+    tracked.recorded.rows[path] = [dict(tracked.recorded.rows[path][0], id=5, body="other"), *tracked.recorded.rows[path]]
+    if tracked.name == "github":
+        tracked.recorded.page_size = 1
+    else:
+        tracked.recorded.page_size = 2
+    assert tracked.tracker.events_after(tracked.numbers["subject"], None) == whole
+    if tracked.name == "github":                # Forgejo's comments are not paged
+        assert tracked.tracker.find_comment(tracked.numbers["subject"], MARK) == tracked.comment
+
+
+def test_events_without_an_id_are_skipped_on_every_page():
+    tracked = Tracked("github")
+    rows = tracked.timeline("subject")
+    whole = tracked.tracker.events_after(tracked.numbers["subject"], None)
+    rows[1:1] = [{"event": "cross-referenced", "created_at": "a", "actor": {"login": "x"}}]
+    rows.append({"event": "cross-referenced", "created_at": "b", "actor": {"login": "x"}})
+    tracked.recorded.page_size = 1
+    assert tracked.tracker.events_after(tracked.numbers["subject"], None) == whole
+
+
+def test_my_comment_with_the_marker(tracked):
+    detail = {"number": tracked.numbers["subject"], "marker": MARK}
+    assert check(tracked.engine, "tracker", "comment", detail) == (True, tracked.comment)
+    assert check(tracked.engine, "tracker", "comment", detail, str(tracked.comment)) == (True, tracked.comment)
+    assert check(tracked.engine, "tracker", "comment", detail, "4") == (False, None)
+    assert check(tracked.engine, "tracker", "comment", {**detail, "marker": OTHER}) == (False, None)
+
+
+def test_another_accounts_comment_is_ignored(tracked):
+    for row in tracked.recorded.rows[f"/issues/{tracked.numbers['subject']}/comments"]:
+        row["user"]["login"] = "someone-else"
+    assert tracked.tracker.find_comment(tracked.numbers["subject"], MARK) is None
+
+
+class Plain:
+    """A plugin's tracker without the optional methods."""
+
+
+@pytest.mark.parametrize("method,detail", [
+    ("comment", {"number": 3, "marker": MARK}),
+    *((method, {"child" if method == "attach" else "number": 3, "before_event": "1"}) for method in MADE),
+])
+def test_a_tracker_without_the_reads_proves_nothing(method, detail):
+    assert check(SimpleNamespace(tracker=Plain(), host=None), "tracker", method, detail) == (False, None)
+
+
+def test_a_plugin_without_me_is_matched_by_the_code_hosts_account():
+    events = [{"id": "2", "kind": "closed", "actor": "bot"}]
+    plugin = SimpleNamespace(events_after=lambda number, after: events)
+    engine = SimpleNamespace(tracker=plugin, host=SimpleNamespace(me=lambda: "bot"))
+    assert check(engine, "tracker", "close", {"number": 3, "before_event": "1"}) == (True, True)
+
+
+def test_a_plugin_without_the_reads_loads(monkeypatch):
+    plugin = SimpleNamespace(**{method: lambda *args: None for method in trackers.METHODS})
+    entry = SimpleNamespace(name="plain", load=lambda: lambda settings, repository: plugin)
+    monkeypatch.setattr(trackers, "entry_points_of", lambda: [entry])
+    configured = SimpleNamespace(repository_value=lambda repository, name: "plain:x")
+    assert trackers.connect_tracker(configured, "a/b") is plugin
+    assert not any(hasattr(plugin, name) for name in trackers.OPTIONAL)
+
+
+@pytest.mark.parametrize("events, last", [([{"id": "4"}, {"id": "9"}], "9"), ([], None)])
+def test_the_last_event_of_a_plugin_is_built_on_events_after(events, last):
+    asked = []
+    plugin = SimpleNamespace(events_after=lambda number, after: asked.append((number, after)) or events)
+    engine = SimpleNamespace(tracker=plugin, host=None, git=None)
+    assert gate._Resolve(engine).last_event(3) == last
+    assert asked == [(3, None)]
+
+
+def test_a_tracker_with_no_event_read_has_no_last_event():
+    assert gate._Resolve(SimpleNamespace(tracker=Plain(), host=None, git=None)).last_event(3) is None
+
+
 # ---- recheck
 
 def admit(state, one, reference="a/b#1"):
@@ -199,7 +413,7 @@ def settled(state, repository, id):
 def test_recheck_settles_the_proven_and_keeps_the_rest(engine, tmp_path):
     merged = op("host", "merge", {"pr": 20, "head": "h"}, ("pr:20",), "1" * 32)
     open_still = op("host", "merge", {"pr": 21, "head": "h"}, ("pr:21",), "2" * 32)
-    no_verifier = op("tracker", "comment", {"number": 3, "marker": ISSUE_MARK}, ("issue:3",), "3" * 32)
+    no_verifier = op("tracker", "set_epic_status", {"id": "3"}, ("epic:3",), "3" * 32)
     legacy = op("run", "merge", {"pr": 20}, ("pr:99",), "4" * 32)
     unread = op("host", "merge", {}, ("pr:98",), "5" * 32)              # its scope reads failed: nothing to verify by
     for one in (merged, open_still, no_verifier, legacy, unread):
@@ -342,3 +556,87 @@ def test_writes_recheck_settles_by_the_owners_command(command, capsys, monkeypat
     assert capsys.readouterr().out.splitlines() == [f"{kept.id}: still open"]
     assert run("recheck", "--id", merged.id) == 1
     assert "not an open operation" in capsys.readouterr().err
+
+
+# ---- what the gate leaves for the event and comment reads
+
+class Issue:
+    """A tracker whose issue gets the events `events`; `calls` are the writes that reached it."""
+
+    def __init__(self):
+        self.events, self.calls = ["1"], []
+
+    def last_event(self, number):
+        if isinstance(self.events, Exception):
+            raise self.events
+        return self.events[-1]
+
+    def close(self, number, reason):
+        self.calls.append(("close", number))
+
+    def comment(self, number, text):
+        self.calls.append(("comment", number))
+        raise ConnectionError("the answer was lost")
+
+
+class Meanwhile(gate.LocalWriter):
+    """The writer of this machine; `before` runs once, between the reads of a write and its grant."""
+
+    def __init__(self, state, before):
+        super().__init__(state)
+        self.before = before
+
+    def admit(self, op, reference):
+        before, self.before = self.before, lambda: None
+        before()
+        return super().admit(op, reference)
+
+
+def behind_the_gate(state, tracker, before=lambda: None):
+    engine = SimpleNamespace(repository="a/b", tracker=tracker, host=None, git=None)
+    return gate.protect(engine, Meanwhile(state, before))
+
+
+def test_an_event_made_between_the_read_and_the_grant_stops_the_write(tmp_path):
+    """It would pass for this write's own if the answer of the call were lost."""
+    tracker = Issue()
+    engine = behind_the_gate(tmp_path, tracker, lambda: tracker.events.append("2"))
+    with context.using("a/b#1", (0, "", 0), "node::0"):
+        with pytest.raises(gate.WriteHeld):
+            engine.tracker.close(3, "completed")
+    assert tracker.calls == [] and ledger.open_ops(tmp_path, "a/b") == []
+    with context.using("a/b#1", (0, "", 0), "node::0"):     # asked again: the same id, and it goes through
+        engine.tracker.close(3, "completed")
+    assert tracker.calls == [("close", 3)] and ledger.open_ops(tmp_path, "a/b") == []
+
+
+def test_a_second_read_that_fails_sends_nothing_and_holds_nothing(tmp_path):
+    tracker = Issue()
+    engine = behind_the_gate(tmp_path, tracker, lambda: setattr(tracker, "events", ConnectionError("down")))
+    with pytest.raises(ConnectionError):
+        engine.tracker.close(3, "completed")
+    assert tracker.calls == [] and ledger.open_ops(tmp_path, "a/b") == []
+
+
+def test_a_first_read_that_fails_leaves_the_write_on_its_issue_and_unprovable(tmp_path):
+    tracker = Issue()
+    tracker.events = ConnectionError("down")
+    tracker.close = lambda number, reason: (_ for _ in ()).throw(ConnectionError("lost"))
+    engine = behind_the_gate(tmp_path, tracker)
+    with pytest.raises(ConnectionError):
+        engine.tracker.close(3, "completed")
+    [found] = ledger.open_ops(tmp_path, "a/b")
+    assert found.op.scopes == ("issue:3",) and found.op.detail == {"number": 3, "before_event": None}
+    assert not verify.verifiable(found.op)
+
+
+@pytest.mark.parametrize("finds", [True, False])
+def test_an_open_comment_is_verifiable_only_with_a_tracker_that_finds_comments(tmp_path, finds):
+    tracker = Issue()
+    if finds:
+        tracker.find_comment = lambda number, marker: None
+    engine = behind_the_gate(tmp_path, tracker)
+    with pytest.raises(ConnectionError):
+        engine.tracker.comment(3, "hello")
+    [found] = ledger.open_ops(tmp_path, "a/b")
+    assert found.op.scopes == ("issue:3",) and verify.verifiable(found.op) is finds
