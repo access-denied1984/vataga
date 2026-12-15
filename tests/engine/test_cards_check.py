@@ -55,3 +55,22 @@ def test_refuse_needs_a_reason():
     assert problems("refuse", {"reason": "  "})
     assert problems("refuse", {"reason": "It fits one cycle."}) == []
     assert problems("refuse", None)
+
+
+SIZES = {"sizes": ["s", "m", "l"]}
+
+
+def test_size_outside_keys_refused_by_check():
+    assert cards_check.problems("split", {"tasks": [part(size="m"), part(size="s")]}, SIZES) == []
+    found = cards_check.problems("split", {"tasks": [part(size="m"), part(size="huge")]}, SIZES)
+    assert found and "part 1" in found[0] and "size" in found[0] and "s, m, l" in found[0]
+    assert cards_check.problems("split", {"tasks": [part(), part(size=3)]}, SIZES)
+    assert cards_check.problems("split", {"tasks": [part(), part()]}, SIZES) == []      # size is optional
+
+
+def test_select_carries_the_size_keys():
+    from types import SimpleNamespace
+    loaded = SimpleNamespace(repository_value=lambda repository, key: {"s": "size/s", "xl": "size/xl"} if key == "cards.size_labels" else None)
+    ctx = SimpleNamespace(loaded=loaded, engine=SimpleNamespace(repository="r"))
+    selection = cards_check.select(ctx, "splitter", "folder")
+    assert selection == {"sizes": ["s", "xl"]} and cards_check.record(selection, str) == selection

@@ -89,6 +89,18 @@ def test_write_in_a_sandbox_makes_a_child_sets_its_status_and_closes_it(setup):
     assert "failed" not in found.values()
 
 
+def test_write_probes_that_a_split_with_an_absent_label_raises_missing_labels(setup):
+    found = outcomes(check(setup, task=1, write=True))
+    assert found[("tracker", "split_labels")] == "passed"
+    assert [one["title"] for one in setup.tasks().values() if one.get("parent") == 1 and "labels" in one["title"]] == []
+
+
+def test_an_adapter_that_ignores_labels_fails_the_probe(setup):
+    setup.wrapper(before='''if (request.method === "tracker.split" && request.params.tasks.some((one) => one.labels)) { out({jsonrpc: "2.0", id: request.id, result: [99]}); return true; }''')
+    found = {one.method: one for one in check(setup, task=1, write=True)}
+    assert found["split_labels"].outcome == "failed" and "MissingLabels" in found["split_labels"].detail
+
+
 def test_adapter_check_covers_blocker_writes(setup):
     found = outcomes(check(setup, task=1, write=True))
     assert [found[("tracker", name)] for name in ("add_blocker", "blocking")] == ["passed"] * 2
