@@ -181,3 +181,103 @@ def test_null_follows_the_evaluator(tmp_path):
 def test_every_choice_fact_declares_its_cost():
     assert choice_facts.CHOICE_FACTS
     assert all(isinstance(fact.cost, fact_registry.Cost) for fact in choice_facts.CHOICE_FACTS.values())
+
+
+# ---- task facts (C20) -------------------------------------------------------------------------------------------------------------
+
+PRODUCERS = """
+[providers.laptop]
+kind = "local"
+url = "http://127.0.0.1:2/v1"
+timeout = 2
+
+[repositories."owner/app"]
+mode = "always"
+"""
+
+
+def started(step, model, token=None):
+    entry = {"started": step, "handle": f"h-{step}-{model}", "runs": "agent", "model": model, "head": "h0", "role": step,
+             "at": "2026-12-04T10:00:00+00:00"}
+    return {**entry, **({"token": token} if token else {})}
+
+
+def ended(step, result, head="h0", **extra):
+    return {"step": step, "result": result, "head": head, "at": "2026-12-04T10:10:00+00:00", **extra}
+
+
+def task_env(loaded, tmp_path, entries=(), labels=(), repository="owner/app", role="worker"):
+    env = env_of(loaded, tmp_path, role=role)
+    env.task = choice_facts.TaskFacts(repository, tuple(labels), tuple(entries))
+    return env
+
+
+def test_no_task_defaults(tmp_path):
+    loaded = load(tmp_path, PRODUCERS)
+    env = env_of(loaded, tmp_path)
+    assert env.name(("has_task",)) is False
+    assert env.name(("repository",)) is None
+    assert env.name(("labels",)) == []
+    assert env.call("tries", ("laptop",)) == 0
+    assert env.call("failures", ("laptop",)) == 0
+
+
+def test_labels_rule_keeps_small_on_laptop(tmp_path):
+    loaded = load(tmp_path, PRODUCERS + """
+[model_rules.small]
+when = "'small' in labels"
+action = "replace"
+models = ["laptop:qwen"]
+roles = ["worker"]
+""")
+    now = NOW
+    assert providers.plan("worker", loaded, now, tmp_path / "state").models == loaded.value("roles.worker.models")
+    task = choice_facts.TaskFacts("owner/app", ("small",), ())
+    assert providers.plan("worker", loaded, now, tmp_path / "state", task=task).models == ["laptop:qwen"]
+    other = choice_facts.TaskFacts("owner/app", ("big",), ())
+    assert providers.plan("worker", loaded, now, tmp_path / "state", task=other).models == loaded.value("roles.worker.models")
+
+
+def test_failures_counts_rejected_producer_runs(tmp_path):
+    loaded = load(tmp_path, PRODUCERS)
+    entries = [started("worker", "laptop:qwen"), ended("worker", "done"), ended("reviewer", "no_go"),
+               started("worker", "laptop:qwen"), ended("worker", "done", head="h1"), ended("reviewer", "go", head="h1")]
+    env = task_env(loaded, tmp_path, entries)
+    assert env.call("failures", ("laptop",)) == 1
+    assert env.call("tries", ("laptop",)) == 2
+    assert env.call("failures", ("claude-personal",)) == 0
+    assert env.name(("has_task",)) is True
+
+
+def test_failures_reviewer_no_go_not_counted(tmp_path):
+    loaded = load(tmp_path, PRODUCERS)
+    entries = [started("reviewer", "laptop:qwen"), ended("reviewer", "no_go")]
+    env = task_env(loaded, tmp_path, entries)
+    assert env.call("failures", ("laptop",)) == 0
+
+
+def test_failures_reviewer_crash_not_counted(tmp_path):
+    loaded = load(tmp_path, PRODUCERS)
+    entries = [started("reviewer", "laptop:qwen"), ended("reviewer", "failed"), started("reviewer", "laptop:qwen")]
+    env = task_env(loaded, tmp_path, entries)
+    assert env.call("failures", ("laptop",)) == 0
+
+
+def test_repository_literal_checked_at_load(tmp_path):
+    loaded = load(tmp_path, PRODUCERS)
+    scope = choice_facts.ChoiceScope(loaded)
+    cel.check(cel.parse("repository == 'owner/app'"), scope)
+    with pytest.raises(cel.CelError):
+        cel.check(cel.parse("repository == 'other/app'"), scope)
+    with pytest.raises(settings.SettingsError, match="other/app"):
+        load(tmp_path, PRODUCERS + "\n[model_rules.r]\nwhen = \"repository == 'other/app'\"\naction = \"remove\"\nmodels = [\"laptop:qwen\"]\n")
+
+
+def test_repository_ne_true_without_task(tmp_path):
+    loaded = load(tmp_path, PRODUCERS)
+    env = env_of(loaded, tmp_path)
+    assert run("repository != 'owner/app'", loaded, env) is True
+    assert run("repository == 'owner/app'", loaded, env) is False
+    assert run("has_task", loaded, env) is False
+    task = task_env(loaded, tmp_path)
+    assert run("repository == 'owner/app' && has_task", loaded, task) is True
