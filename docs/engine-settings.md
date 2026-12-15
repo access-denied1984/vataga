@@ -527,7 +527,8 @@ published review or reply) are never sent to a role.
 `[roles.qa]` is shipped (`writes_code = false`, verdicts `pass` and `fail`, `passes = ["pass"]`, `rounds = 3`; its prompt is
 `roles/qa.md`). A task that carries the label `qa.label` is walked once the review and the checks passed: in `task` after `open PR` (also
 when the pull request exists already), in `task local` after `checks`; the node `qa gate` sends any other task straight to
-`owner yes on merge`. `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again.
+`owner yes on merge`. `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
+stand nodes (below), and the results of `qa` route after `stands down`.
 
 - `fail` goes back to the `worker` (the findings are in the journal's entry of the step).
 - `no scenario` asks (`qa: no scenario`): one more round, accept (the owner's yes follows) or stop.
@@ -537,6 +538,28 @@ when the pull request exists already), in `task local` after `checks`; the node 
 
 `qa.label` (shipped `"qa"`; `repository_defaults.qa`, or `repositories.<r>.qa` for one repository; not empty) is that
 label. The gates of both schemes read it as `setting('qa.label')`.
+
+### The stand nodes around the walk
+
+The shipped schemes `task`, `task local`, `epic`, `epic local` and `epic close` enter the walk (`qa`, `qa again`) only through a stand
+node and leave it only through `stands down`. Each stand node has the arg `role = "qa"`; see "`stands` and `live_check.surfaces`".
+
+- `stands up` stands where the walk was entered (after `qa gate`; in `epic close` after `checkout target` or `checks`), and every way
+  back into the walk (`one more round`, `retry qa`) leads to it. It counts for what `qa` counts for (the head; in `epic close` the member
+  set, so a target that moved by other work does not run it again). `ok` and `none` (nothing to start) go on to `qa`; `no scenario` asks
+  `qa: no scenario`; `failed` asks `stands up: failed` (`retry` takes the failed stands again; `QA without it` runs `stands up again`,
+  which keeps the stands that came up and goes on to `qa`; `stop`); `no tool` asks `stands up: no tool` (`retry`, `stop`).
+- `stands down` runs when the walk is left: after a pass, a failure, `no scenario`, a second `invalid verdict` or the round limit, before
+  the worker, the owner's yes or the question. Its edges read `result('qa')` and `result('qa again')`; the default edge is
+  `stands down: done`. It leads the same way when its result is `failed` (the notice of a slot left dirty is the owner's). An edge of your
+  own that answers a result of the walk has `from = "stands down"`; overriding only its `to` keeps working. The node has the tag
+  `releases`: once reached, it runs before any interrupt or stale `per` fact.
+- An interrupt or a moved head can still take the run away between `stands up` and the end of the walk, with the stand held. The next
+  `stands up` of the round takes a stand of another head down and brings it up again.
+- A run of `qa` that itself failed (`failed`) stays at its node, with the stand held, for the owner's `retry`; a Stop or the end of the
+  round frees it.
+
+In a repository with no surface the journal reads `stands up: none`, `qa`, `stands down: ok`.
 
 ### The workflow `epic close`
 

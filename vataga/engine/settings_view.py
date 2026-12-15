@@ -218,11 +218,13 @@ def _node(schema, segments):
 
 def _present(loaded, prefix):
     """The names under the `Each` at `prefix`, in first-seen order."""
-    names = []
-    for found in loaded.segments.values():
-        if found[:len(prefix)] == prefix and len(found) > len(prefix) and found[len(prefix)] not in names:
-            names.append(found[len(prefix)])
-    return names
+    def index():
+        under = {}
+        for found in loaded.segments.values():
+            for depth, name in enumerate(found):
+                under.setdefault(found[:depth], {})[name] = None
+        return under
+    return list(loaded.derived(("present",), index).get(prefix, ()))       # one pass for every table of the view
 
 
 def _walk(loaded, node, prefix, leaves, tables):
@@ -332,10 +334,8 @@ def view(machine_path, repository, listener, now_=None, section=None, state=None
     merges = _merges(base, names, machine_path, text)
     loaded = merges[repository] if repository is not None else base
     leaves, tables = [], []
-    _walk(loaded, settings.SPEC, (), leaves, tables)
-    if section is not None:
-        leaves = [segments for segments in leaves if segments[0] == section]
-        tables = [table for table in tables if table[0][0] == section]
+    node, at = (settings.SPEC, ()) if section is None else (settings.SPEC.keys[section], (section,))
+    _walk(loaded, node, at, leaves, tables)
     schema = settings.schema()
     body = {"version": version, "repository": repository, "listener": listener,
             "editable": listener in loaded.value("web.settings_edit"),

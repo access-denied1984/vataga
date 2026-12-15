@@ -14,6 +14,19 @@ def e(step, result, head=None, source="role", **extra):
     return {"step": step, "result": result, "head": head, "source": source, **extra}
 
 
+STANDS = {"stands up": "none", "stands down": "ok"}      # what the stand nodes answer in a repository with no surface
+
+
+def through_stands(decide, journal, head, per=None):
+    """`decide(journal)` past the stand nodes: each it asks for is journalled as a repository with no surface records it."""
+    decision = decide(journal)
+    while getattr(decision, "name", None) in STANDS:
+        step = decision.name
+        journal = journal + [e(step, STANDS[step], head, "engine", **({"per": per} if per else {}))]
+        decision = decide(journal)
+    return decision
+
+
 EARLY = [e("take task", "ok"), e("branch", "ok"), e("merge base", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1")]
 REVIEWED = EARLY + [e("reviewer", "go", "h1")]
 CHECKED = REVIEWED + [e("checks", "passed", "h1")]

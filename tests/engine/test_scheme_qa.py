@@ -4,7 +4,7 @@ import pytest
 
 from vataga.engine import interpret, run, scheme_check, settings
 from vataga.engine.ports import Task
-from tests.engine.cases import CHECKED, EARLY, PR, e, facts
+from tests.engine.cases import CHECKED, EARLY, PR, e, facts, through_stands
 
 LOADED = settings.load(None, machine_text="", shipped=shipped.DIR)
 LIVE = settings.SettingsLive(LOADED, "")
@@ -15,12 +15,24 @@ LOCAL = EARLY[:3] + [e("worker", "done", "h1"), e("reviewer", "go", "h1"), e("ch
 
 
 def decide(found, journal, workflow="task"):
-    decision = interpret.decide(LOADED.scheme(None, workflow), found, journal, LIVE)[0]
+    scheme = LOADED.scheme(None, workflow)
+    decision = through_stands(lambda log: interpret.decide(scheme, found, log, LIVE)[0], journal, found.head)
     return (type(decision).__name__, getattr(decision, "name", None) or getattr(decision, "step", None) or getattr(decision, "reason", None))
 
 
 def qa_facts(task=LABELLED, **kw):
     return facts(task=task, **kw)
+
+
+@pytest.mark.parametrize("workflow,base,extra", [("task", CHECKED, PR), ("task local", LOCAL, {})])
+def test_stand_steps_surround_qa(workflow, base, extra):
+    scheme = LOADED.scheme(None, workflow)
+    found = qa_facts(**extra)
+    journal = base[:]
+    for step, result in (("stands up", "none"), ("qa", "pass"), ("stands down", "ok")):
+        assert interpret.decide(scheme, found, journal, LIVE)[0].name == step
+        journal.append(e(step, result, "h1", "role" if step == "qa" else "engine"))
+    assert interpret.decide(scheme, found, journal, LIVE)[0].step == "owner yes on merge"
 
 
 def test_task_with_qa_label_visits_qa_after_open_pr():

@@ -598,7 +598,7 @@ def test_the_shipped_epic_schemes_are_complete_disabled_and_pass_the_settings_ch
             node = next((e.to for e in edges if e.id == f"{node}: next"), None) or next(e.to for e in edges if not e.when)
         assert walked == ROAD[name] and node == "done"
         assert scheme.start == "epic start" and [e.to for e in scheme.edges_from("epic start")] == ["merge base", "epic branch"]
-        assert {id: n.max_visits for id, n in scheme.nodes.items() if n.max_visits} == {"merge base": 3, "tasks status: done": 3, "close tasks": 3, "qa": 3, "qa again": 1, "add tasks": 3}
+        assert {id: n.max_visits for id, n in scheme.nodes.items() if n.max_visits} == {"merge base": 3, "tasks status: done": 3, "close tasks": 3, "stands up": 3, "qa": 3, "qa again": 1, "add tasks": 3}
         routes = {e.id: e.to for e in scheme.edges}
         assert routes["checks: changed"] == "merge base" and routes["tasks status: done: partial"] == "tasks status: done"
         assert [scheme.nodes[gate].until for gate in ("checks gate", "merge gate")] == ["!members_not_ready"] * 2
@@ -606,7 +606,7 @@ def test_the_shipped_epic_schemes_are_complete_disabled_and_pass_the_settings_ch
         merge = "merge" if name == "epic" else "merge locally"
         assert {id: set(n.tags) for id, n in scheme.nodes.items() if n.tags} == {
             "checks": {"pr_checks"}, merge: {"delivers", "final"}, **({"push": {"publishes", "head_made"}} if name == "epic" else {}),
-            "close task": {"closes"}, "close tasks": {"closes"}, "setup": {"retries"}}
+            "close task": {"closes"}, "close tasks": {"closes"}, "setup": {"retries"}, "stands down": {"releases"}}
         assert {n.recommended for id, n in scheme.nodes.items() if id.endswith(": round limit")} == {"one more round"}
     assert loaded.scheme("demo", "epic").nodes["open PR gate"].until == "!members_not_ready"
     assert loaded.repository_value("demo", "workflows") == ["task", "pr comments", "pr review", "mention"]

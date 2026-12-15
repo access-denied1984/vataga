@@ -480,6 +480,7 @@ def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
                   members_set="", subject=Epic("10", "an epic", "open", None, body="## QA\n\nScenario: s\n  Then t\n"))
     log = [{"step": "checkout target", "result": "ok", "head": "t1", "source": "engine", "per": {"members": ""},
             "data": {"head": "t1", "folder": "/w"}},
-           {"step": "qa", "result": "fail", "head": "t1", "source": "role", "per": {"members": ""}, "data": data}]
+           {"step": "qa", "result": "fail", "head": "t1", "source": "role", "per": {"members": ""}, "data": data},
+           {"step": "stands down", "result": "ok", "head": "t1", "source": "engine", "per": {"members": ""}}]
     found = interpret.decide(loaded.scheme("demo", "epic close"), facts, log, live)[0]
     assert type(found).__name__ == goes_to
