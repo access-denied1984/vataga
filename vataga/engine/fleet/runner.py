@@ -261,6 +261,21 @@ def handle_fence(daemon, args):
     return "ok", {"status": 200, "body": {"result": "fenced"}}
 
 
+def handle_hold(daemon, args):
+    """A fleet protocol's `hold {repository, incident, runner, epoch}`: bar every later admission of the repository on this
+    writer's ledger. The result is the durable acknowledgement, written before it is sent, and a repeat of the command gets
+    the same `open` as `already`. Only a separate reconciliation releases it."""
+    repository, key = args.get("repository"), [args.get(name) for name in ("incident", "runner", "epoch")]
+    if not (isinstance(repository, str) and repository and all(isinstance(part, str) and part for part in key)):
+        return "refused", {"reason": "expected {repository, incident, runner, epoch}"}
+    try:
+        ack = write_ledger.hold(daemon.fleet.state, repository, *key)
+    except write_ledger.LedgerError:
+        return "refused", {"reason": "the write ledger cannot be read"}
+    return "ok", {"status": 200, "body": {"result": ack.status, "incident": ack.incident, "runner": ack.runner,
+                                          "epoch": ack.epoch, "open": list(ack.open)}}
+
+
 def handle_handoff(daemon, args):
     """The writer of a repository changes (W9). To another machine: this one's ledger is handed over once nothing is open
     in it. To this one: a ledger it handed over earlier admits again."""
@@ -275,7 +290,7 @@ def handle_handoff(daemon, args):
     return "ok", {"status": 200, "body": {"result": found}}
 
 
-HANDLERS = {"handoff": handle_handoff, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+HANDLERS = {"handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
             "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
 
