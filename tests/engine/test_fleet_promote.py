@@ -201,19 +201,26 @@ def test_cli_status_prints_role_term_and_url(folder, monkeypatch, capsys):
 
 # F-T2: runners follow a higher term and refuse a lower one
 
-class OldHub:
-    """A hub that answers every poll `409` with the given body (what `routes.handle_poll` answers a poll of a higher term)."""
+class RealHub:
+    """An HTTP front of the real `routes.handle_poll` over a state that holds `term` and `url`: what a hub of that term answers."""
 
-    def __init__(self, body):
+    def __init__(self, folder, name, term, url=""):
         import http.server
         import threading
+        self.state = folder / f"hub-{name}"
+        root = store.folder(self.state)
+        root.mkdir(parents=True, exist_ok=True)
+        store.write(root, "term.json", {"number": term[0], "name": term[1], "hub_url": url})
+        state = self.state
         seen = self.polls = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
-                seen.append(self.rfile.read(int(self.headers["Content-Length"])))
-                data = json.dumps(body).encode()
-                self.send_response(409)
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                seen.append(body)
+                status, answer = routes.handle_poll(SimpleNamespace(state=state), {":machine": json.loads(body)["machine"], ":machine_sha256": "x"}, body)
+                data = json.dumps(answer).encode()
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -221,6 +228,7 @@ class OldHub:
             def log_message(self, *args):
                 pass
 
+        self.handler = Handler
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -228,6 +236,23 @@ class OldHub:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+
+class FixedHub(RealHub):
+    """A hub that answers every poll 409 with a body of its own."""
+
+    def __init__(self, folder, body):
+        super().__init__(folder, f"fixed{id(body)}", (1, "x"))
+
+        def reply(handler):
+            handler.rfile.read(int(handler.headers["Content-Length"]))
+            data = json.dumps(body).encode()
+            handler.send_response(409)
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+
+        self.handler.do_POST = reply
 
 
 def follower(folder, term, url):
@@ -246,38 +271,61 @@ def hub_url_of(folder):
     return tomllib.loads((folder / "engine.toml").read_text())["hub"]["url"]
 
 
-@pytest.mark.parametrize("held, moves", [((3, "alpha"), True), ((4, "alpha"), True), ((4, "gamma"), False), ((5, "alpha"), False)])
-def test_a_409_with_a_higher_term_moves_hub_url_and_the_poll_goes_there(folder, held, moves):
-    new = OldHub({"term": [4, "beta"], "hub_url": "http://127.0.0.1:9"})
+def test_a_runner_of_alpha_is_redirected_by_the_hub_of_beta(folder):
+    beta_url = "http://127.0.0.1:9"
+    stale = RealHub(folder, "stale", (4, "beta"), beta_url)       # a hub that holds the higher term and names where it is
     try:
-        run = follower(folder, held, new.url)
-        with pytest.raises(runner_.Moved if moves else Exception):
+        run = follower(folder, (3, "alpha"), stale.url)
+        with pytest.raises(runner_.Moved):
             run.exchange()
-        assert hub_url_of(folder) == ("http://127.0.0.1:9" if moves else new.url)
-        if moves:
-            assert run.url == "http://127.0.0.1:9"
+        assert hub_url_of(folder) == beta_url and run.url == beta_url and run.term == (4, "beta")
     finally:
-        new.close()
+        stale.close()
 
 
-def test_a_runner_of_alpha_is_redirected_to_beta_and_polls_there(folder):
-    alpha = OldHub({"term": [4, "beta"], "hub_url": ""})
-    beta = OldHub({"term": [4, "beta"], "hub_url": ""})
+def test_the_poll_after_a_redirect_goes_to_the_new_hub_only(folder):
+    beta = RealHub(folder, "beta", (4, "beta"), "")
+    alpha = RealHub(folder, "alpha", (4, "beta"), beta.url)
     try:
         run = follower(folder, (3, "alpha"), alpha.url)
-        run.redirected(4, "beta", beta.url)
-        assert hub_url_of(folder) == beta.url
-        with pytest.raises(Exception):
+        with pytest.raises(runner_.Moved):
             run.exchange()
-        assert len(beta.polls) == 1 and not alpha.polls
+        with pytest.raises(Exception) as caught:
+            run.exchange()                      # beta's hub has no machine rows here: anything but a redirect
+        assert not isinstance(caught.value, runner_.Moved)
+        assert len(alpha.polls) == 1 and len(beta.polls) == 1
     finally:
         alpha.close()
         beta.close()
 
 
+def test_a_hub_of_a_lower_term_answers_a_poll_of_a_higher_term_409_and_the_runner_stays(folder):
+    old = RealHub(folder, "old", (3, "alpha"), "http://127.0.0.1:9")
+    try:
+        run = follower(folder, (4, "beta"), old.url)
+        with pytest.raises(Exception) as caught:
+            run.exchange()
+        assert not isinstance(caught.value, runner_.Moved) and hub_url_of(folder) == old.url and run.term == (4, "beta")
+    finally:
+        old.close()
+
+
+def test_a_hub_without_a_url_does_not_redirect_a_lower_term(folder, monkeypatch):
+    def stop(given):
+        raise routes.claims.InvalidClaims("stop here")
+
+    monkeypatch.setattr(routes.claims, "parse", stop)       # the poll got past the term check when it ends as 400
+    hub = RealHub(folder, "hub", (4, "beta"), "")
+    try:
+        status, _ = routes.handle_poll(SimpleNamespace(state=hub.state), {":machine": "gamma"}, json.dumps({"term": [3, "alpha"]}).encode())
+        assert status == 400
+    finally:
+        hub.close()
+
+
 def test_a_409_without_a_url_or_with_a_malformed_body_changes_nothing(folder):
     for body in ({"term": [9, "beta"], "hub_url": ""}, {"term": "x", "hub_url": "http://h"}, {"term": [9, "beta"], "hub_url": 5}, ["x"]):
-        old = OldHub(body)
+        old = FixedHub(folder, body)
         try:
             run = follower(folder, (3, "alpha"), old.url)
             with pytest.raises(Exception) as caught:
@@ -289,20 +337,20 @@ def test_a_409_without_a_url_or_with_a_malformed_body_changes_nothing(folder):
 
 
 def test_simultaneous_promotes_settle_on_the_higher_number_and_name(folder):
-    gamma = OldHub({"term": [4, "gamma"], "hub_url": "http://127.0.0.1:9"})
+    """A hub of (4, "beta") that learned (4, "gamma") sends its runners to gamma; a runner already at (4, "gamma") stays."""
+    gamma = RealHub(folder, "gamma", (4, "gamma"), "")
+    beta = RealHub(folder, "beta", (4, "gamma"), gamma.url)
     try:
-        run = follower(folder, (4, "beta"), gamma.url)
+        run = follower(folder, (4, "beta"), beta.url)
         with pytest.raises(runner_.Moved):
             run.exchange()                      # (4, "gamma") > (4, "beta")
-        run.term = (4, "gamma")
-        run.url = None
-        write_settings(folder, hub=f'url = "{gamma.url}"\n', port=False, listen="", name="gamma")
-        run.loaded = load(folder)
+        assert hub_url_of(folder) == gamma.url and run.term == (4, "gamma")
         with pytest.raises(Exception) as caught:
             run.exchange()                      # (4, "gamma") is not above (4, "gamma")
         assert not isinstance(caught.value, runner_.Moved)
     finally:
         gamma.close()
+        beta.close()
 
 
 @pytest.mark.parametrize("kind", sorted(runner_.HANDLERS))

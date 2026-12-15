@@ -808,6 +808,7 @@ class Runner:
         if self.term is not None and tuple(term) <= self.term:
             return False
         self.redirected(term[0], term[1], url)
+        self.term = (term[0], term[1])      # a term only rises, so a chain of redirects ends
         return True
 
     def redirected(self, number, name, url):
@@ -850,7 +851,7 @@ class Runner:
             sent = list(self.results)
             body = {**self.snapshot, "machine": self.name, "sent_at": datetime.now(timezone.utc).isoformat(),
                     "running": running, "readings": readings, "journal": replica.pending(self.state, store.read(store.folder(self.state), "offsets.json", {}), loaded.value("hub.replica_batch")), "results": sent,
-                    "wait": False}
+                    "wait": False, "term": list(self.term) if self.term else None}      # the term as of now, not of the last snapshot
         with self.state_lock:
             self.poll_seq += 1
             self.save()
