@@ -239,3 +239,39 @@ def test_settings_system_needs_and_refuses(tmp_path):
         load(tmp_path, "[runtimes.system.guard]\ngtt_max = 2\n")
     with pytest.raises(settings.SettingsError, match="health_interval"):
         load(tmp_path, "[runtimes]\nhealth_interval = 0\n")
+
+
+def test_run_turns_a_hung_or_absent_command_into_a_failed_result(monkeypatch):
+    def hung(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", hung)
+    assert system.run(["systemctl", "x"], 1).returncode == 124
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kwargs: (_ for _ in ()).throw(FileNotFoundError("systemctl")))
+    assert system.run(["systemctl", "x"], 1).returncode == 127
+
+
+def test_unload_raises_runtime_error_when_systemctl_is_absent(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    system.System().ensure(loaded, "box", state, later())
+    monkeypatch.setattr(system, "run", lambda argv, timeout: subprocess.CompletedProcess(argv, 127, "", "cannot run") if argv[0] == "systemctl" else None)
+    monkeypatch.setattr(system, "_alive", lambda unit: True)
+    with pytest.raises(RuntimeError):
+        system.System().unload(loaded, "box", state)
+
+
+def test_server_argv_expands_home_in_model_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "m.gguf").write_text("x")
+    loaded = load(tmp_path, provider_extra="")
+    text = (tmp_path / "machine.toml")
+    loaded = settings.load(None, text, f'[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "~/m.gguf"\nwindow = 1000\nport = 8123\ncommand = "{tmp_path / "server"} --model {{model_path}}"\n[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
+    assert system._server_argv(loaded, "box", 8123)[-1] == str(tmp_path / "m.gguf")
+
+
+def test_guard_refusal_leaves_an_attempt_record(tmp_path, machine):
+    machine.other_server()
+    state = tmp_path / "state"
+    system.System().ensure(load(tmp_path), "box", state, later())
+    assert runtimes.read(state, "box")["attempt"]["result"] == "failed"

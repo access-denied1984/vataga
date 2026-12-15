@@ -27,7 +27,12 @@ PLACEHOLDERS = ("port", "model_path", "model_id", "context", "slots")
 
 def run(argv, timeout):
     """One outside command: `CompletedProcess` with text output."""
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, "", f"{argv[0]} did not finish within {timeout} s")
+    except OSError as error:
+        return subprocess.CompletedProcess(argv, 127, "", f"{argv[0]} cannot run: {error}")
 
 
 def health(url, timeout):
@@ -58,7 +63,7 @@ def unit_name(loaded, provider) -> str:
 def _server_argv(loaded, provider, port):
     window = loaded.value(f"providers.{provider}.window")
     slots = loaded.provider_value(provider, "slots")
-    given = {"port": port, "model_path": loaded.value(f"providers.{provider}.model_path"), "model_id": _model(loaded, provider),
+    given = {"port": port, "model_path": Path(loaded.value(f"providers.{provider}.model_path")).expanduser(), "model_id": _model(loaded, provider),
              "context": window * slots, "slots": slots}
     words = []
     for word in shlex.split(_program(loaded, provider)):
@@ -156,9 +161,11 @@ class System:
         if (problem := _missing(loaded, provider)):
             return RuntimeState("failed", None, problem, at)
         found = read(state, provider)
+        limit = loaded.provider_value(provider, "check_timeout")
+        began = time.monotonic()
         if found["state"] in ("stopped", "failed") or not found["url"] or not _alive(_unit(loaded, provider)):
             return RuntimeState("stopped", None, None, at)
-        if health(found["url"], loaded.provider_value(provider, "check_timeout")):
+        if health(found["url"], max(0.1, limit - (time.monotonic() - began))):
             return RuntimeState("ready", found["url"], None, at)
         return RuntimeState("starting" if found["state"] == "starting" else "failed", found["url"],
                             None if found["state"] == "starting" else "the server does not answer /health", at)
@@ -185,11 +192,13 @@ class System:
             reason = _missing(loaded, provider) or _guard(loaded, provider, int(unit.get("MainPID") or 0) if _alive(unit) else None)
             if reason:
                 outcome["failed"] = reason
+                found["attempt"] = {"at": _now().isoformat(), "result": "failed", "reason": reason, "seconds": seconds()}
                 return found
             port = loaded.provider_value(provider, "port") or _free_port()
             started = run(argv(loaded, provider, port, os.environ), loaded.provider_value(provider, "start_timeout"))
             if started.returncode != 0:
                 outcome["failed"] = f"systemd-run failed: {(started.stderr or started.stdout).strip()}"
+                found["attempt"] = {"at": _now().isoformat(), "result": "failed", "reason": outcome["failed"], "seconds": seconds()}
                 return found
             pid = int(_unit(loaded, provider).get("MainPID") or 0)
             outcome["url"] = url = f"http://127.0.0.1:{port}"
