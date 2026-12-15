@@ -27,23 +27,23 @@ def adapter_name(loaded, provider=None):
     return (provider and loaded.value(f"providers.{provider}.agent")) or loaded.value("agent.adapter", "claude")
 
 
-def build(loaded, name, state=None) -> Agent:
+def build(loaded, name, state=None, repository=None) -> Agent:
     from .settings import SettingsError
     if name not in AGENTS:       # settings.check already refuses it; a Settings built by hand is not checked
         raise SettingsError(f"{loaded.where('agent.adapter')}: agent.adapter must be one of {', '.join(AGENTS)}, not {name!r}")
-    return AGENTS[name](loaded, state=state)
+    return AGENTS[name](loaded, state=state, repository=repository)
 
 
 class RoutedAgent:
     """The port over several adapters: a model is run by the adapter of its provider; a handle is read by the adapter that
     started it (the state folder names the model). One adapter is built at first use."""
 
-    def __init__(self, loaded, state=None):
-        self.loaded, self.state, self.built = loaded, state, {}
+    def __init__(self, loaded, state=None, repository=None):
+        self.loaded, self.state, self.repository, self.built = loaded, state, repository, {}
 
     def adapter(self, name):
         if name not in self.built:
-            self.built[name] = build(self.loaded, name, self.state)
+            self.built[name] = build(self.loaded, name, self.state, self.repository)
         return self.built[name]
 
     def home(self, handle):
@@ -89,9 +89,10 @@ class RoutedAgent:
         return "gone" if agent is None else agent.stop(handle, force)
 
 
-def connect(loaded, state=None) -> Agent:
-    """The agent the settings choose: each provider's models run on its adapter (`[agent] adapter` unless it names one)."""
-    return RoutedAgent(loaded, state=state)
+def connect(loaded, state=None, repository=None) -> Agent:
+    """The agent the settings choose: each provider's models run on its adapter (`[agent] adapter` unless it names one). `repository`:
+    whose runs these are (its suites config reaches them)."""
+    return RoutedAgent(loaded, state=state, repository=repository)
 
 
 def words_of(loaded, model, **more):

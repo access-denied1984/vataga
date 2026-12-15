@@ -27,5 +27,5 @@ def usage_of(lines):
     return total if seen else None
 
 
-def connect(loaded, state=None):
-    return processes.from_settings(loaded, "codex", session_of, usage_of, state=state)
+def connect(loaded, state=None, repository=None):
+    return processes.from_settings(loaded, "codex", session_of, usage_of, state=state, repository=repository)

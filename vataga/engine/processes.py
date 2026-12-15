@@ -24,7 +24,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import tools
+from . import test_runs, tools
 from .agent import FAILED, FINISHED, RESULT_FILE, RUNNING, UNKNOWN, AgentError, AgentResult
 
 SELF_CGROUP, CGROUP_ROOT = Path("/proc/self/cgroup"), Path("/sys/fs/cgroup")
@@ -399,13 +399,14 @@ def task_tmpdir(folder):
 class ProcessAgent:
     def __init__(self, command, session_of, usage_of=lambda lines: None, state=None, models=None, env=None, write_args="", read_args="",
                  writes_code=lambda role: False, context=lambda provider: {}, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE,
-                 clock=time.time, stop_grace=STOP_GRACE, tool_args=None, loaded=None):
+                 clock=time.time, stop_grace=STOP_GRACE, tool_args=None, loaded=None, run_env=None):
         """`command`: the command line as settings data. `session_of(lines)`: the session id of the agent's output lines, or
         None. `usage_of(lines)`: the token usage of those lines (the five counts), or None. `models`: the settings' model name -> the CLI's name. `env`: variables (templates) added to the environment.
         `writes_code(role)` picks `write_args` or `read_args`; `context(provider)`: the words the provider's settings add.
         `tool_args(tools)`: the unreplaced argument words of those tools for `{tool_args}` of `command` (None: tools are not supported).
-        `loaded`: the settings an isolated start reads its boundary from."""
-        self.tool_args, self.loaded = tool_args, loaded
+        `loaded`: the settings an isolated start reads its boundary from. `run_env`: variables every run gets (the machine's test queue,
+        vataga/engine/test_runs.py), never recorded as given values."""
+        self.tool_args, self.loaded, self.run_env = tool_args, loaded, run_env or {}
         self.command, self.session_of, self.usage_of = command, session_of, usage_of
         self.models, self.env = models or {}, env or {}
         self.write_args, self.read_args = write_args, read_args
@@ -428,7 +429,7 @@ class ProcessAgent:
         tool_words = [replaced(word, {"{folder}": folder, "{run_dir}": str(home), "{secrets_file}": str(home / SECRETS_FILE)})
                       for word in (self.tool_args(tools) if tools else [])]
         argv = command_words(self.command, words, args, tool_words)
-        added = {key: value.format(**words) for key, value in self.env.items()}
+        added = {**self.run_env, **{key: value.format(**words) for key, value in self.env.items()}}
         (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
         home.mkdir(parents=True)               # FileExistsError: the handle is used
         if env:
@@ -445,7 +446,7 @@ class ProcessAgent:
         else:
             own = {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
                    TOKEN_ENV: info["run_token"]}
-            command, environment = self.inside(argv, own, folder, home) if isolate else (argv, {**os.environ, **own})
+            command, environment = self.inside(argv, own, folder, home) if isolate else (argv, {**test_runs.inherited(os.environ), **own})
             with (home / "out.jsonl").open("wb") as out, (home / "err.txt").open("wb") as err:
                 process = subprocess.Popen(["sh", "-c", command_for(self.launch_wait), "sh", *command], cwd=folder, stdin=subprocess.DEVNULL,
                                            stdout=out, stderr=err, start_new_session=True, env=environment)
@@ -463,7 +464,7 @@ class ProcessAgent:
     def inside(self, argv, own, folder, home):
         """`(argv, env)` of the run inside the boundary: it writes its worktree and its own folder."""
         from . import isolation            # it imports this module
-        return isolation.launch(self.loaded, argv, own, [folder, home])
+        return isolation.launch(self.loaded, argv, own, [folder, home], daemon=test_runs.inherited(os.environ))
 
     def start_captured(self, home, folder, argv, added, values, info, isolate=False):
         """The run of an agent with live-check `values`, under the output capture: the values reach it over a pipe it inherits, the
@@ -492,7 +493,7 @@ class ProcessAgent:
             if isolate:
                 command, environment = self.inside(command, own, folder, home)
             else:
-                environment = {**os.environ, **added, "PYTHONPATH": path, "AGENT_DIR": str(home), TOKEN_ENV: info["run_token"]}
+                environment = {**test_runs.inherited(os.environ), **added, "PYTHONPATH": path, "AGENT_DIR": str(home), TOKEN_ENV: info["run_token"]}
             process = subprocess.Popen(["sh", "-c", capture_command_for(self.launch_wait), "sh", *command], cwd=folder,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                        start_new_session=True, pass_fds=[read], env=environment)
@@ -612,7 +613,13 @@ class ProcessAgent:
         return done
 
 
-def from_settings(loaded, name, session_of, usage_of=lambda lines: None, state=None, context=None):
+def agent_options(loaded, name, repository=None):
+    """The `ProcessAgent` arguments that come from settings, per adapter: `env` (`agents.<name>.env`) and `run_env` (the test queue and
+    the repository's suites config, vataga/engine/test_runs.py)."""
+    return {"env": loaded.table(f"agents.{name}.env"), "run_env": test_runs.run_env(loaded, repository)}
+
+
+def from_settings(loaded, name, session_of, usage_of=lambda lines: None, state=None, context=None, repository=None):
     """The `ProcessAgent` of the adapter `name`, from its table `[agents.<name>]` of the settings. `context(provider)` adds
     words to the provider's own (`config_dir`, expanded)."""
     base = f"agents.{name}"
@@ -622,7 +629,7 @@ def from_settings(loaded, name, session_of, usage_of=lambda lines: None, state=N
         return {"config_dir": str(Path(config_dir).expanduser()) if config_dir else "", **(context(provider) if context else {})}
 
     return ProcessAgent(loaded.value(f"{base}.command"), session_of, usage_of, state=state, models=loaded.table(f"{base}.models"),
-                        env=loaded.table(f"{base}.env"), write_args=loaded.value(f"{base}.write_args", ""),
+                        **agent_options(loaded, name, repository), write_args=loaded.value(f"{base}.write_args", ""),
                         read_args=loaded.value(f"{base}.read_args", ""),
                         writes_code=lambda role: bool(loaded.value(f"roles.{role}.writes_code", False)),
                         context=provider_words, loaded=loaded, launch_wait=loaded.value("daemon.launch_wait", LAUNCH_WAIT),
