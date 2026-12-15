@@ -12,6 +12,9 @@ in a fresh copy of the checked commit, and their results are reused for the same
 Further options: `--all`, `--merge`, `--rerun`, `--retry-red`, `--config`. The module docstring at the top of
 `tools/test-affected` is the reference for the options and the config format.
 
+The environment variable `TEST_AFFECTED_CONFIG=<absolute path>` names the suites config when `--config` is not given
+(`--config` wins; set and empty = unset). A relative path or an unreadable file is refused with exit 2.
+
 The identity of the tool in a saved result is the git blob id of the running file (`git hash-object tools/test-affected`),
 not a file of the checked repository: a changed tool does not take results recorded by another version.
 
