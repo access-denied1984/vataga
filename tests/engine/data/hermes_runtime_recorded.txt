@@ -1,0 +1,15 @@
+Recording P-L11 (2026-12-15 16:38-16:41, laptop, Hermes 9cabe6c1cb)
+
+Call: hermes -p <tmp> chat -Q --provider llamacpp -m Inkling-2-Mini-UD-Q4_K_M
+Setup: local_runtime.enabled = true; the hand-written model unit stopped.
+
+- The chat process itself booted the router: `llama-server router spawned pid=829445 port=39637` (port 18434 reported busy).
+- Before that it rewrote Hermes' runtimes/llamacpp/presets.ini with its own windows: `ctx-size = 1048576` for Inkling,
+  `331776` for Qwen4, although window_overrides.json says 131072 for both.
+- Every load answered `500 model name=Inkling-2-Mini-UD-Q4_K_M failed to load`; the agent retried (3 attempts, then
+  auto-recovery cycles).
+- The kernel logged `amdgpu_cs_ioctl *ERROR* Not enough memory for command submission!` from 16:39:20.
+- The desktop's GNOME Shell died with a core dump at 16:41:28.
+
+Selected branch: "cannot be used":
+hermes cannot be used: the stock router sets its own window and retries failed loads until GPU memory runs out

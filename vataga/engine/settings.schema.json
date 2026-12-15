@@ -737,6 +737,21 @@
           },
           "description": "The role steps whose first result in a round counts as the first review (accepted when it is one of the role's `passes`)."
         },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "producers": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The roles whose runs are judged by the review of the commit they produced (`accepted` / `rejected` in the models block)."
+            }
+          }
+        },
         "fix_labels": {
           "type": "array",
           "items": {
@@ -1465,6 +1480,14 @@
               "minLength": 1
             }
           },
+          "rejects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."
+          },
           "rounds": {
             "type": "integer",
             "minimum": 1
@@ -1502,6 +1525,53 @@
             "minimum": 1,
             "description": "A role with a check that shows a command's output: how many of its last lines the prompt holds."
           }
+        }
+      }
+    },
+    "provider_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtime": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: how many runs may use the model server at once."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Local: the port a managed runtime serves on; 0: a free one."
+        },
+        "idle_unload": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Local: seconds without a run after which a managed runtime unloads the model; 0: never."
+        },
+        "start_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds a managed runtime may take to bring the model up."
+        },
+        "retry_after": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds after a failed start before the next try."
+        },
+        "orphan_after": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds after which a model server nobody uses is taken for an orphan."
+        },
+        "check_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds a runtime's check may take."
         }
       }
     },
@@ -1568,6 +1638,59 @@
           "timeout": {
             "type": "integer",
             "minimum": 1
+          },
+          "runtime": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: the context window (tokens) a managed runtime starts the model with."
+          },
+          "slots": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: how many runs may use the model server at once."
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "Local: the port a managed runtime serves on; 0: a free one."
+          },
+          "idle_unload": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Local: seconds without a run after which a managed runtime unloads the model; 0: never."
+          },
+          "start_timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds a managed runtime may take to bring the model up."
+          },
+          "retry_after": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds after a failed start before the next try."
+          },
+          "orphan_after": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds after which a model server nobody uses is taken for an orphan."
+          },
+          "check_timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds a runtime's check may take."
           },
           "budget": {
             "type": "integer",
