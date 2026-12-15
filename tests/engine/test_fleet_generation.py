@@ -32,10 +32,12 @@ def machine(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _isolate():
+def _isolate(monkeypatch):
     """The grant hook and the generation source are process-wide; this test must neither leak into the next nor run
     with what an earlier test left behind."""
     saved = list(admission.on_grant)
+    from vataga.engine.fleet import channel
+    monkeypatch.setattr(channel, "SEEN", {})
     admission.on_grant[:] = []
     context.set_generation_source(None)
     yield
