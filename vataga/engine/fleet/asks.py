@@ -30,6 +30,10 @@ def ensure(state, kind, reference, machines, lease, episode, options) -> str:
     id = key_of(kind, reference, machines, lease, episode)
     with store.locked(state) as root:
         rows = _rows(root)
+        if kind == "conflict":      # one for each (reference, set of machines), whenever the conflict was noted
+            same = next((row for row in rows if row["kind"] == kind and row["reference"] == reference
+                         and sorted(row["machines"]) == sorted(machines)), None)
+            id = id if same is None else same["id"]
         if all(row["id"] != id for row in rows):
             rows.append({"id": id, "kind": kind, "reference": reference, "machines": list(machines), "lease": lease,
                          "episode": episode, "options": dict(options), "answer": None})
@@ -40,6 +44,10 @@ def ensure(state, kind, reference, machines, lease, episode, options) -> str:
 def _all(state):
     """Every ask, read without the lock and creating nothing (a machine that is no hub has no file)."""
     return _rows(store.folder(state))
+
+
+def answered(state, kind) -> list[dict]:
+    return [row for row in _all(state) if row["kind"] == kind and row["answer"] is not None]
 
 
 def open(state) -> list[dict]:
