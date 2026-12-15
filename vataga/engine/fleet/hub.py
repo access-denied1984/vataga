@@ -22,9 +22,9 @@ from ..writes import context, ledger
 from . import admission, asks, channel, claims, clock, conflicts, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
 from .ports import Elsewhere, Here, Hold
 
-# What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
 FORMER_FILE = "former-hub.json"     # {term, url}: the hub this machine replaced, told the term until it answers
 
+# What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
 UNREADABLE = (claims.ClaimStoreError, OSError, ValueError)
 
 

@@ -137,6 +137,13 @@ def test_a_notice_without_a_machine_token_is_refused(former):
     former.finish()
 
 
+def test_a_machine_cannot_send_a_term_of_another_machine(former):
+    assert call(former.url, "term", TOKEN["gamma"], {"term": [99, "gamma-x"], "hub_url": "http://evil.example"})[0] == 403
+    assert call(former.url, "term", TOKEN["gamma"], {"term": [99, "beta"], "hub_url": "http://evil.example"})[0] == 403
+    output, code = former.finish()
+    assert code == "None" and tomllib.loads((former.folder / "engine.toml").read_text())["hub"]["lease_ttl"] == 77
+
+
 def test_a_malformed_notice_is_400(former):
     assert call(former.url, "term", TOKEN["beta"], {"term": "4", "hub_url": "http://x"})[0] == 400
     former.finish()
