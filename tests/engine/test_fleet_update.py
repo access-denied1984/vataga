@@ -315,3 +315,49 @@ def test_a_lost_answer_after_the_restart_resends_the_stored_result_once(world):
     assert results(again) == [("c-1", "updated", {"commit": second})]                    # stored once, the command not run again
     third = restarted(world, None)                                                        # a second restart before the ack
     assert results(third) == [("c-1", "updated", {"commit": second})]
+
+
+def following(world, on=True):
+    if on:
+        world.machine.engine_file.write_text(world.machine.engine_file.read_text().replace("poll_wait = 1", "follow = true\npoll_wait = 1", 1))
+    return updating(world)
+
+
+def test_follow_on_updates_to_the_hub_commit_as_an_update_command(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = following(world)
+    daemon.fleet.apply(daemon, {"hub_commit": second})
+    assert daemon.exit_code == daemon_.RESTART_CODE and git(clone, "rev-parse", "HEAD") == second
+    assert update_file(daemon) == {"id": f"follow-{second}", "commit": second, "state": "waiting"}
+
+
+def test_follow_off_does_nothing(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = following(world, on=False)
+    daemon.fleet.apply(daemon, {"hub_commit": second})
+    assert daemon.exit_code is None and git(clone, "rev-parse", "HEAD") == first and update_file(daemon) is None
+
+
+def test_the_same_commit_or_none_starts_nothing(world):
+    daemon = following(world)
+    daemon.fleet.apply(daemon, {"hub_commit": daemon.started_at})
+    daemon.fleet.apply(daemon, {"hub_commit": ""})
+    daemon.fleet.apply(daemon, {})
+    assert daemon.exit_code is None and update_file(daemon) is None and results(daemon) == []
+
+
+def test_a_refused_commit_is_not_retried_until_the_hub_commit_changes(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = following(world)
+    (clone / "__init__.py").write_text("changed")           # a dirty tree: cannot update
+    daemon.fleet.apply(daemon, {"hub_commit": second})
+    assert [(i, o) for i, o, _ in results(daemon)] == [(f"follow-{second}", "cannot update")]
+    git(clone, "checkout", "--", "__init__.py")             # the tree is clean again, the hub's commit is the same
+    daemon.fleet.apply(daemon, {"hub_commit": second})
+    assert daemon.exit_code is None and git(clone, "rev-parse", "HEAD") == first
+    third = commit_file(origin, "b.txt", "b")               # the hub's commit changed
+    daemon.fleet.apply(daemon, {"hub_commit": third})
+    assert daemon.exit_code == daemon_.RESTART_CODE and git(clone, "rev-parse", "HEAD") == third

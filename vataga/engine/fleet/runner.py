@@ -393,7 +393,8 @@ class Runner:
         self.thread = None
         self.log = print
         self.daemon = None
-        self.heard = False                  # whether a poll since the start has finished: answered, refused or failed
+        self.refused = None                 # the last hub commit a followed update was refused for (`follow`)
+        self.heard = False                # whether a poll since the start has finished: answered, refused or failed
 
     # the port
 
@@ -614,6 +615,20 @@ class Runner:
                 if command.get("kind") in ("chat", "update"):
                     args = {**args, "command_id": id}
                 self.run_command(daemon, id, str(command.get("kind")), args)
+        self.follow(daemon, answer.get("hub_commit"))
+
+    def follow(self, daemon, commit):
+        """`hub.follow`: the hub's commit differs from this runner's and is not the last refused one: the update path of an
+        `update` command with id `follow-<commit>` starts. A refused commit is not tried again until the hub's commit changes."""
+        if not (isinstance(commit, str) and commit and commit != self.refused and commit != daemon.started_at and daemon.loaded.value("hub.follow")):
+            return
+        id = f"follow-{commit}"
+        if id in self.waiting:
+            return
+        self.run_command(daemon, id, "update", {"commit": commit, "command_id": id})
+        with self.lock:
+            if any(one["id"] == id and one["outcome"] != "updated" for one in self.results):
+                self.refused = commit
 
     def take_leases(self, daemon, leases):
         """Store the hub's lease of a task where this machine holds none, or an older one: the hub adopts the claim of a
