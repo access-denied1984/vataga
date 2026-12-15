@@ -17,7 +17,7 @@ from ... import shipped
 from .. import api, machine_file, settings, settings_view
 from ..writes import context, scopes
 from ..writes import ledger as write_ledger
-from . import channel, claims, clock, hub, ledger, placement, relay, remote_writer, store, writers
+from . import channel, claims, clock, hub, ledger, loss, placement, relay, remote_writer, store, writers
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -226,14 +226,17 @@ def join_code(server, query, headers, body):
 
 
 def delete_machine(server, query, headers, body):
-    """`DELETE /api/machines/{m}`: revoke a machine; its token stops working at once. The hub's own row stays."""
+    """`DELETE /api/machines/{m}`: revoke a machine; its token stops working at once, after the holds of `loss`. The hub's own row stays."""
     name = headers[":name"]
     found = store.machines(server.state).get(name)
     if found is None:
         return 404, {"error": f"no machine {name}"}
     if found.hub:
         return 409, {"error": f"{name} is this hub's own row"}
-    store.remove_machine(server.state, name)
+    # The token stops working only once every writer that may be affected holds its repository (W8); a refusal is retried.
+    outcome = loss.secure(server, name, "revocation", lambda: store.remove_machine(server.state, name))
+    if not outcome.done:
+        return 409, {"error": f"{name} is not revoked yet: {outcome.reason}", "retry": True}
     return 200, {"ok": True}
 
 
