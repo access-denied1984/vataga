@@ -190,13 +190,13 @@ def _kept(scene):
 def _runner(scene):
     import tomllib
     engine = tomllib.loads((scene.alpha / "engine.toml").read_text())
-    assert engine["hub"]["url"] == "http://beta.example:2" and engine["hub"]["port"] > 0 and "lease_ttl" not in engine["hub"]
+    assert engine["hub"]["url"] == "https://beta.example:2" and engine["hub"]["port"] > 0 and "lease_ttl" not in engine["hub"]
     assert scene.exit_code == "75"
 
 
 @then("the runners of alpha that poll it are redirected to beta by its 409 answers")
 def _redirected(scene):
-    assert scene.redirect == (409, {"term": [4, "beta"], "hub_url": "http://beta.example:2"})
+    assert scene.redirect == (409, {"term": [4, "beta"], "hub_url": "https://beta.example:2"})
 
 
 @given("a hub holds a term")
@@ -207,7 +207,7 @@ def _holds(scene, request):
 @when("a machine tells it an equal or a lower term")
 def _lower(scene):
     back = scene.back
-    scene.answers = [back.call(scene.alpha_url, "term", back.TOKEN["beta"], {"term": list(term), "hub_url": "http://beta.example:2"})
+    scene.answers = [back.call(scene.alpha_url, "term", back.TOKEN["beta"], {"term": list(term), "hub_url": "https://beta.example:2"})
                      for term in ((3, "alpha"), (2, "zed"))]
     scene.exit_code = stop_former(scene)
 

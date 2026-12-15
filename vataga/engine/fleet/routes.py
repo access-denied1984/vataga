@@ -278,6 +278,10 @@ def term_notice(server, query, headers, body):
             return 409, {"term": list(held[0])}
         if headers[":machine"] != sent[1]:
             return 403, {"error": "the term names another machine"}
+        try:
+            settings.flatten({"hub": {"url": url}}, settings.SPEC, settings.MACHINE, "notice")
+        except settings.SettingsError:
+            return 400, {"error": "invalid hub_url"}
         loaded = settings.load(None, machine_file=server.daemon.machine_file, shipped=server.loaded.shipped)
         if loaded.value("hub.url") != url:
             written = []

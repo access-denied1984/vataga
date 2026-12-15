@@ -60,10 +60,10 @@ def promoted(folder, url, term=(4, "beta")):
     """beta: the hub that replaced alpha; its record of the hub to tell is what `promote` leaves."""
     folder.mkdir(parents=True)
     (folder / "beta.token").write_text(TOKEN["beta"] + "\n")
-    (folder / "engine.toml").write_text(f'[machine]\nname = "beta"\n[hub]\nport = 1\nlisten_url = "http://beta.example:2"\ntoken_file = "{folder / "beta.token"}"\n'
+    (folder / "engine.toml").write_text(f'[machine]\nname = "beta"\n[hub]\nport = 1\nlisten_url = "https://beta.example:2"\ntoken_file = "{folder / "beta.token"}"\n'
                                         f'retry_wait = 1\n')
     state = folder / "state"
-    store.set_term(state, *term, "http://beta.example:2")
+    store.set_term(state, *term, "https://beta.example:2")
     root = store.folder(state)
     store.write(root, hub_.FORMER_FILE, {"term": list(term), "url": url})
     hub = hub_.Hub(load(folder), state, folder / "machine.toml")

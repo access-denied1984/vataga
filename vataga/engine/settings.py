@@ -765,6 +765,12 @@ def _leaf_problem(leaf, value):
     return None
 
 
+def fleet_repository_file(machine_folder, repository):
+    """Keep repository settings separate from former hub archives."""
+    folder = ".fleet-repositories" if "/" not in repository and repository.startswith("former-hub-") else "fleet"
+    return Path(machine_folder) / folder / f"{repository}.toml"
+
+
 def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
     """The `{path: value}` leaves of one layer's table, checked against `spec`. `segments`, when given, collects `{path: segments}`
     and refuses two different segment tuples with one dotted string (C0)."""
@@ -1573,10 +1579,10 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     repo = None if hub_url else settings_repo(machine_file)
     layers = [(SHIPPED, shipped / "defaults.toml")]
     if repository and hub_url:
-        layers.append((REPOSITORY, machine_file.parent / "fleet" / f"{repository}.toml"))
+        layers.append((REPOSITORY, fleet_repository_file(machine_file.parent, repository)))
     elif repository and repo is not None:
         layers.append((REPOSITORY, repo / REPOSITORY_FOLDER / f"{repository}.toml"))
-    elif repository and (promoted := machine_file.parent / "fleet" / f"{repository}.toml").is_file():
+    elif repository and (promoted := fleet_repository_file(machine_file.parent, repository)).is_file():
         layers.append((REPOSITORY, promoted))       # `hub promote`: the keys the hub sent this machine stay its repository layer
     if hub_url:
         layers.append((FLEET, machine_file.parent / "fleet.toml"))

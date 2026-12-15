@@ -53,7 +53,7 @@ def test_the_former_hub_is_demoted_and_its_leaves_are_kept(former, tmp_path):
     output, code = former.finish()
     assert code == "75"
     engine = tomllib.loads((former.folder / "engine.toml").read_text())
-    assert engine["hub"]["url"] == "http://beta.example:2" and engine["hub"]["port"] > 0 and "lease_ttl" not in engine["hub"]
+    assert engine["hub"]["url"] == "https://beta.example:2" and engine["hub"]["port"] > 0 and "lease_ttl" not in engine["hub"]
     saved = sorted((former.folder / "fleet").glob("former-hub-*.toml"))
     assert len(saved) == 1 and tomllib.loads(saved[0].read_text()) == {"hub": {"lease_ttl": 77}}
     assert store.term(former.folder / "state") == (4, "beta")
@@ -68,12 +68,12 @@ def test_runners_of_the_former_hub_are_redirected_by_its_409(former, tmp_path):
     time.sleep(0.2)
     status, body = call(former.url, "poll", TOKEN["gamma"], {"machine": "gamma", "term": [3, "alpha"]})
     former.finish()
-    assert (status, body) == (409, {"term": [4, "beta"], "hub_url": "http://beta.example:2"})
+    assert (status, body) == (409, {"term": [4, "beta"], "hub_url": "https://beta.example:2"})
 
 
 @pytest.mark.parametrize("term", [(3, "alpha"), (2, "zed"), (3, "aaa")])
 def test_an_equal_or_lower_term_is_refused_with_409(former, term):
-    answer = call(former.url, "term", TOKEN["beta"], {"term": list(term), "hub_url": "http://beta.example:2"})
+    answer = call(former.url, "term", TOKEN["beta"], {"term": list(term), "hub_url": "https://beta.example:2"})
     output, code = former.finish()
     assert answer == (409, {"term": [3, "alpha"]})
     assert code == "None" and "former-hub" not in str(list((former.folder).rglob("*")))
@@ -118,8 +118,8 @@ def test_the_saved_file_survives_the_next_write_of_fleet_keys(tmp_path):
 
 
 def test_an_equal_term_is_refused_even_if_the_url_has_not_been_changed(former):
-    store.set_term(former.folder / "state", 4, "beta", "http://beta.example:2")
-    assert call(former.url, "term", TOKEN["beta"], {"term": [4, "beta"], "hub_url": "http://beta.example:2"}) == (409, {"term": [4, "beta"]})
+    store.set_term(former.folder / "state", 4, "beta", "https://beta.example:2")
+    assert call(former.url, "term", TOKEN["beta"], {"term": [4, "beta"], "hub_url": "https://beta.example:2"}) == (409, {"term": [4, "beta"]})
     _, code = former.finish()
     assert code == "None"
 
@@ -209,14 +209,14 @@ def test_a_runner_of_the_former_hub_is_repointed(tmp_path, monkeypatch):
                 break
             time.sleep(0.05)
         url = f"http://127.0.0.1:{(folder / 'port').read_text()}"
-        status, body = call(url, "term", TOKEN["beta"], {"term": [4, "beta"], "hub_url": "http://beta.example:2"})
+        status, body = call(url, "term", TOKEN["beta"], {"term": [4, "beta"], "hub_url": "https://beta.example:2"})
         (folder / "stop").write_text("")
         process.wait(timeout=20)
     finally:
         if process.poll() is None:
             process.kill()
     assert (status, body) == (200, {"ok": True})
-    assert tomllib.loads(file.read_text())["hub"]["url"] == "http://beta.example:2"
+    assert tomllib.loads(file.read_text())["hub"]["url"] == "https://beta.example:2"
     assert (folder / "exit-code").read_text() == "75" and store.term(folder / "state") == (4, "beta")
 
 
@@ -384,3 +384,32 @@ def test_a_retry_after_a_crash_before_recording_the_term_completes_demotion(tmp_
     assert routes.term_notice(server, {}, {":machine": "beta"}, body) == (200, {"ok": True})
     assert store.term(folder / "state") == (4, "beta")
     assert len(list((folder / "fleet").glob("former-hub-*.toml"))) == 1
+
+
+@pytest.mark.parametrize("url", ["http://example.com:8080", "https://user:secret@example.com", "https://example.com/#fragment", "http://localhost:99999"])
+def test_invalid_hub_url_is_refused_without_changing_state(former, url):
+    before = (former.folder / "engine.toml").read_text()
+    status, body = call(former.url, "term", TOKEN["beta"], {"term": [4, "beta"], "hub_url": url})
+    output, code = former.finish()
+    assert status == 400
+    assert "secret" not in json.dumps(body) + output
+    assert code == "None" and (former.folder / "engine.toml").read_text() == before
+    assert store.term(former.folder / "state") == (3, "alpha")
+    assert not list((former.folder / "fleet").glob("former-hub-*.toml"))
+
+
+def test_repository_named_like_archive_does_not_overwrite_it(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    name = "former-hub-20260102T030405Z"
+    folder = tmp_path / "alpha"
+    old_hub(folder)
+    engine = folder / "engine.toml"
+    engine.write_text(engine.read_text().replace("[hub]\n", '[hub]\nurl = "https://hub.example"\n').replace("lease_ttl = 77\n", ""))
+    archive = folder / "fleet" / f"{name}.toml"
+    archive.parent.mkdir()
+    archive.write_text('hub.lease_ttl = 77\n')
+    keys.write(folder, {"": "", name: 'queue.order = ["a"]\n'})
+    assert archive.read_text() == 'hub.lease_ttl = 77\n'
+    assert settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order") == ["a"]
+    keys.write(folder, {"": ""})
+    assert archive.read_text() == 'hub.lease_ttl = 77\n'

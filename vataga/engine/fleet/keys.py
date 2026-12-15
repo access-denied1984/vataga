@@ -47,7 +47,7 @@ def sha(keys) -> str:
 
 def file_of(machine_folder, name):
     root = Path(machine_folder)
-    return root / FLEET_FILE if name == "" else root / FOLDER / f"{name}.toml"
+    return root / FLEET_FILE if name == "" else settings.fleet_repository_file(root, name)
 
 
 def put(file, text):
@@ -74,15 +74,15 @@ def write(machine_folder, keys) -> bool:
     wanted = {file_of(machine_folder, name) for name in keys}
     for name, text in keys.items():
         changed = put(file_of(machine_folder, name), text) or changed
-    root = Path(machine_folder) / FOLDER
-    if root.is_dir():
-        for file in sorted(root.rglob("*.toml")):
-            if file not in wanted and not (file.parent == root and file.name.startswith(FORMER)):
-                file.unlink()
-                changed = True
-        for folder in sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True):
-            if not any(folder.iterdir()):
-                folder.rmdir()
+    for root in (Path(machine_folder) / FOLDER, Path(machine_folder) / ".fleet-repositories"):
+        if root.is_dir():
+            for file in sorted(root.rglob("*.toml")):
+                if file not in wanted and not (root.name == FOLDER and file.parent == root and file.name.startswith(FORMER)):
+                    file.unlink()
+                    changed = True
+            for folder in sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True):
+                if not any(folder.iterdir()):
+                    folder.rmdir()
     return changed
 
 
