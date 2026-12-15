@@ -361,3 +361,29 @@ def test_a_refused_commit_is_not_retried_until_the_hub_commit_changes(world):
     third = commit_file(origin, "b.txt", "b")               # the hub's commit changed
     daemon.fleet.apply(daemon, {"hub_commit": third})
     assert daemon.exit_code == daemon_.RESTART_CODE and git(clone, "rev-parse", "HEAD") == third
+
+
+def test_a_refusal_after_a_wait_is_not_retried(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = following(world)
+    id = f"follow-{second}"
+    daemon.fleet.waiting[id] = ("update", {"commit": second, "command_id": id})      # waiting for a safe point
+    (clone / "__init__.py").write_text("changed")
+    daemon.fleet.run_command(daemon, id, "update", daemon.fleet.waiting[id][1])      # the tick loop runs it again: refused
+    assert [(i, o) for i, o, _ in results(daemon)] == [(id, "cannot update")] and id not in daemon.fleet.waiting
+    git(clone, "checkout", "--", "__init__.py")
+    daemon.fleet.apply(daemon, {"hub_commit": second})
+    assert daemon.exit_code is None and git(clone, "rev-parse", "HEAD") == first and update_file(daemon) is None
+
+
+def test_a_followed_restart_at_another_commit_is_not_followed_again(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = following(world)
+    store.folder(daemon.fleet.state).mkdir(parents=True, exist_ok=True)
+    store.write(store.folder(daemon.fleet.state), "update.json", {"id": f"follow-{second}", "commit": second, "state": "waiting"})
+    again = restarted(world, daemon)                          # the code runs at the checkout's HEAD: still the first commit
+    assert results(again)[0][1] == "cannot update"
+    again.fleet.apply(again, {"hub_commit": second})
+    assert again.exit_code is None and update_file(again) is None

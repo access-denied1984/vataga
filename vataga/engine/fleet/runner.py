@@ -394,7 +394,7 @@ class Runner:
         self.log = print
         self.daemon = None
         self.refused = None                 # the last hub commit a followed update was refused for (`follow`)
-        self.heard = False                # whether a poll since the start has finished: answered, refused or failed
+        self.heard = False                  # whether a poll since the start has finished: answered, refused or failed
 
     # the port
 
@@ -543,6 +543,7 @@ class Runner:
         with self.lock:
             if waiting["id"] not in self.done and not any(one["id"] == waiting["id"] for one in self.results):
                 self.keep_results(self.results + [{"id": waiting["id"], "outcome": outcome, "detail": detail}])
+            self.note_refusal(waiting["id"], outcome)
         (root / UPDATE_FILE).unlink(missing_ok=True)
         self.fresh.set()
 
@@ -617,6 +618,12 @@ class Runner:
                 self.run_command(daemon, id, str(command.get("kind")), args)
         self.follow(daemon, answer.get("hub_commit"))
 
+    def note_refusal(self, id, outcome):
+        """A followed update (`follow-<commit>`) that did not end `updated`, at once, after a wait or after the restart:
+        its commit is not tried again until the hub's commit changes."""
+        if id.startswith("follow-") and outcome != "updated":
+            self.refused = id[len("follow-"):]
+
     def follow(self, daemon, commit):
         """`hub.follow`: the hub's commit differs from this runner's and is not the last refused one: the update path of an
         `update` command with id `follow-<commit>` starts. A refused commit is not tried again until the hub's commit changes."""
@@ -626,9 +633,6 @@ class Runner:
         if id in self.waiting:
             return
         self.run_command(daemon, id, "update", {"commit": commit, "command_id": id})
-        with self.lock:
-            if any(one["id"] == id and one["outcome"] != "updated" for one in self.results):
-                self.refused = commit
 
     def take_leases(self, daemon, leases):
         """Store the hub's lease of a task where this machine holds none, or an older one: the hub adopts the claim of a
@@ -665,6 +669,7 @@ class Runner:
             outcome, detail = "refused", {"reason": f"{type(error).__name__}: {error}"}
         with self.lock:
             self.keep_results(self.results + [{"id": id, "outcome": outcome, "detail": detail}])
+            self.note_refusal(id, outcome)
         self.waiting.pop(id, None)
         self.fresh.set()
 
