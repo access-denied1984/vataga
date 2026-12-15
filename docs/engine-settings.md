@@ -334,7 +334,7 @@ Each check, `setup` and agent run gets the variables of the test tool
 
 A missing or wrong value is a settings error naming the key.
 
-The engine's own environment is never passed on: every name that starts with `TEST_AFFECTED_`, `VATAGA_TEST_AFFECTED` or
+From the engine's environment, every name that starts with `TEST_AFFECTED_`, `VATAGA_TEST_AFFECTED` or
 `VATAGA_HOOK_DATA` is dropped from every run (also from the environment an isolated run is built from), so a run with an
 empty test setting gets no inherited value of it. The variables above are the run's own: they survive the isolation's
 environment filter, and `agents.<a>.env` can still set any of them for one adapter. They are never recorded in

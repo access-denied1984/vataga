@@ -174,19 +174,22 @@ def test_isolated_start_gets_the_filtered_daemon_environment(tmp_path, monkeypat
     calls = []
 
     def launch(loaded, argv, own, writable, daemon=None):
-        calls.append(daemon)
+        calls.append((daemon, dict(own)))
         return argv, dict(own)
 
     monkeypatch.setattr(isolation, "launch", launch)
     (tmp_path / "work").mkdir()
-    check = CommandCheck(state=tmp_path / "checks")
+    loaded = load(tmp_path, SH)
+    check = CommandCheck(state=tmp_path / "checks", env=test_runs.run_env(loaded, REPO))
     check.start("h", tmp_path / "work", "true", isolate=True)
     wait(check, "h")
-    agent = processes.from_settings(load(tmp_path, SH), "claude", lambda lines: None, state=tmp_path / "agents", repository=REPO)
+    agent = processes.from_settings(loaded, "claude", lambda lines: None, state=tmp_path / "agents", repository=REPO)
     wait(agent, agent.start("worker", "p:m", str(tmp_path / "work"), "true", isolate=True))
     assert len(calls) == 2
-    for daemon in calls:
+    for daemon, own in calls:
         assert daemon is not None and "TEST_AFFECTED_QUEUE" not in daemon and "PATH" in daemon
+        assert own["TEST_AFFECTED_QUEUE"] == str(tmp_path / "home/.local/state/vataga/test-affected.queue")
+        assert own["TEST_AFFECTED_RESERVE_MIB"] == "8192"
 
 
 def test_hermes_run_sees_the_variables_and_its_env(tmp_path):
