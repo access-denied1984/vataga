@@ -28,7 +28,8 @@ the result line names the killed and the not started ones. A red result whose lo
 not a single failed name is not recorded: the suite fell before its tests, and the next run runs it again.
 
 Suites, the "path → suites" rules and what needs no tests are in tools/test-affected.json
-(--config overrides). A rule with diff_matches fires on a path only if its diff has an
+(--config overrides; without it the environment variable TEST_AFFECTED_CONFIG, an absolute path to a config
+file outside the commit, is read when set and not empty: a relative path is refused, so is an unreadable file). A rule with diff_matches fires on a path only if its diff has an
 added or removed line matching this regular expression (git diff -G); a rule with except does not
 fire on a path matching any of its patterns. A rule with a files field names test files of the
 suite (relative to its partial.relative_to) to which the matching path narrows the run: if by
@@ -407,9 +408,16 @@ class CommitTree:
 
 
 def load_config(root, sha, override):
+    if not override:
+        override = os.environ.get("TEST_AFFECTED_CONFIG", "")
+        if override and not os.path.isabs(override):
+            raise Refusal("TEST_AFFECTED_CONFIG: an absolute path is needed, not %s" % override)
     if override:
-        with open(override, encoding="utf-8") as handle:
-            return json.load(handle)
+        try:
+            with open(override, encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, ValueError) as error:
+            raise Refusal("config %s: %s" % (override, getattr(error, "strerror", None) or error))
     shown = subprocess.run(["git", "-C", root, "show", "%s:tools/test-affected.json" % sha],
                            capture_output=True, text=True)
     if shown.returncode != 0:
