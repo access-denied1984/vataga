@@ -1,0 +1,241 @@
+"""The `system` runtime (runtimes/system.py): fakes of `systemd-run`, `systemctl`, `/proc` and `/sys` copy tests/engine/data/systemd_recorded.txt."""
+import socket
+import subprocess
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from vataga import shipped
+from vataga.engine import runtimes, settings
+from vataga.engine.runtimes import Failed, Ready, system
+
+RECORDED = (Path(__file__).parent / "data" / "systemd_recorded.txt").read_text()
+UNIT = "vataga-model-box-box"       # machine.name "box", provider "box"
+REAL_HEALTH = system.health
+
+
+def section(title):
+    body = RECORDED.split(f"## {title}", 1)[1].split("\n## ", 1)[0].strip("\n").splitlines()
+    return [line for line in body if line.strip()]
+
+
+def later(seconds=30):
+    return datetime.now(timezone.utc) + timedelta(seconds=seconds)
+
+
+class Machine:
+    """What `run` sees: one unit that `systemd-run` starts and `systemctl stop` ends, as recorded."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.calls, self.active, self.pid, self.fail_run = [], False, 4242, False
+        self.proc, self.sys = tmp_path / "proc", tmp_path / "sys"
+        (self.proc / str(self.pid)).mkdir(parents=True)
+        (self.proc / "meminfo").write_text("\n".join(section("head -3 /proc/meminfo")) + "\n")
+        self.healthy, self.polls = True, []
+        monkeypatch.setattr(system, "run", self.run)
+        monkeypatch.setattr(system, "PROC", self.proc)
+        monkeypatch.setattr(system, "SYS", self.sys)
+        monkeypatch.setattr(system, "health", lambda url, timeout: (self.polls.append(url), self.healthy)[1])
+        monkeypatch.setattr(system, "sleep", lambda seconds: self.slept.append(seconds))
+        self.slept = []
+
+    def other_server(self, pid=777, comm="llama-server"):
+        (self.proc / str(pid)).mkdir()
+        (self.proc / str(pid) / "comm").write_text(comm + "\n")
+
+    def gtt(self, used, total):
+        card = self.sys / "class" / "drm" / "card0" / "device"
+        card.mkdir(parents=True, exist_ok=True)
+        (card / "mem_info_gtt_used").write_text(f"{used}\n")
+        (card / "mem_info_gtt_total").write_text(f"{total}\n")
+
+    def started(self):
+        return [call for call in self.calls if call[0] == "systemd-run"]
+
+    def run(self, argv, timeout):
+        self.calls.append(list(argv))
+        done = lambda out="", rc=0, err="": subprocess.CompletedProcess(argv, rc, out, err)
+        if argv[0] == "systemd-run":
+            if self.fail_run:
+                return done(rc=1, err="Failed to start transient service")
+            self.active = True
+            return done(section("systemd-run --user --unit=vataga-probe-l2a --property=Type=exec --collect --setenv=PYTHONPATH=/x --setenv=PATH=/usr/bin:/bin -- sleep 5")[0])
+        if argv[:3] == ["systemctl", "--user", "show"]:
+            return done("\n".join([f"MainPID={self.pid if self.active else 0}", "ActiveState=" + ("active" if self.active else "inactive"),
+                                   "SubState=" + ("running" if self.active else "dead")]))
+        if argv[:3] == ["systemctl", "--user", "stop"]:
+            self.active = False
+            return done()
+        raise AssertionError(f"unexpected command {argv}")
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    return Machine(tmp_path, monkeypatch)
+
+
+def load(tmp_path, extra="", provider_extra="", command=True):
+    model = tmp_path / "model.gguf"
+    model.write_text("x")
+    program = tmp_path / "server"
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
+    text = (f'[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{model}"\nwindow = 1000\nport = 8123\n'
+            + (f'command = "{program} --port {{port}} --model {{model_path}} --alias {{model_id}} --ctx-size {{context}}"\n' if command else "")
+            + provider_extra + '[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n' + extra)
+    return settings.load(None, tmp_path / "machine.toml", text, shipped=shipped.DIR)
+
+
+def test_check_failed_without_model_file(tmp_path, machine):
+    loaded = load(tmp_path)
+    (tmp_path / "model.gguf").unlink()
+    found = system.System().check(loaded, "box", tmp_path / "state")
+    assert (found.state, found.reason) == ("failed", f"model file not found: {tmp_path / 'model.gguf'}")
+    assert machine.calls == []
+
+
+def test_check_failed_without_program(tmp_path, machine):
+    loaded = load(tmp_path)
+    (tmp_path / "server").unlink()
+    found = system.System().check(loaded, "box", tmp_path / "state")
+    assert found.state == "failed" and found.reason == f"program not found: {tmp_path / 'server'}"
+    assert machine.calls == []
+
+
+def test_check_bounded_by_timeout(tmp_path, machine, monkeypatch):
+    monkeypatch.setattr(system, "health", REAL_HEALTH)         # the real poll, against a socket that never answers
+    machine.active = True
+    hung = socket.socket()
+    hung.bind(("127.0.0.1", 0))
+    hung.listen(1)
+    loaded = load(tmp_path, provider_extra="check_timeout = 1\n")
+    state = tmp_path / "state"
+    runtimes.update(state, "box", lambda found: {**found, "state": "ready", "url": f"http://127.0.0.1:{hung.getsockname()[1]}"})
+    began = time.monotonic()
+    found = system.System().check(loaded, "box", state)
+    hung.close()
+    assert found.state == "failed" and time.monotonic() - began < 3
+
+
+def test_ensure_starts_one_unit(tmp_path, machine, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "/clone")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    loaded = load(tmp_path, '[machine]\nname = "box"\n')
+    result = system.System().ensure(loaded, "box", tmp_path / "state", later())
+    assert result == Ready("http://127.0.0.1:8123", "m", result.seconds)
+    (call,) = machine.started()
+    server = str(tmp_path / "server")
+    assert call == ["systemd-run", "--user", f"--unit={UNIT}", "--property=Type=exec", "--collect", "--setenv=PYTHONPATH=/clone",
+                    "--setenv=PATH=/usr/bin:/bin", "--", server, "--port", "8123", "--model", str(tmp_path / "model.gguf"), "--alias", "m",
+                    "--ctx-size", "1000"]
+    kept = runtimes.read(tmp_path / "state", "box")
+    assert (kept["state"], kept["url"], kept["unit"], kept["starting"]) == ("ready", "http://127.0.0.1:8123", UNIT, {})
+    assert kept["engine"]["pid"] == 4242 and kept["attempt"]["result"] == "ready"
+
+
+def test_ensure_argv_carries_pythonpath_and_path(tmp_path):
+    loaded = load(tmp_path, '[machine]\nname = "box"\n')
+    argv = system.argv(loaded, "box", 9, {"PYTHONPATH": "/a:/b", "PATH": "/p"})
+    assert argv[:7] == ["systemd-run", "--user", f"--unit={UNIT}", "--property=Type=exec", "--collect", "--setenv=PYTHONPATH=/a:/b", "--setenv=PATH=/p"]
+    assert argv[7] == "--" and "9" in argv
+    assert system.unit_name(load(tmp_path), "box") == "vataga-model-local-box"
+
+
+def test_ensure_joins_start_in_progress(tmp_path, machine):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    machine.active = True
+    runtimes.update(state, "box", lambda found: {**found, "state": "starting", "url": "http://127.0.0.1:8123",
+                                                "starting": {"other": {"since": datetime.now(timezone.utc).isoformat()}}})
+    results = [system.System().ensure(loaded, "box", state, later()) for _ in range(2)]
+    assert all(isinstance(result, Ready) for result in results)
+    assert machine.started() == []
+    assert runtimes.read(state, "box")["state"] == "ready"
+
+
+def test_ensure_refuses_when_other_server_runs(tmp_path, machine):
+    machine.other_server(777)
+    result = system.System().ensure(load(tmp_path), "box", tmp_path / "state", later())
+    assert result == Failed("another model server runs: pid 777", result.seconds)
+    assert machine.started() == []
+
+
+def test_ensure_refuses_low_memory(tmp_path, machine):
+    result = system.System().ensure(load(tmp_path, provider_extra=f"min_memory = {64 * 2 ** 30}\n"), "box", tmp_path / "state", later())
+    assert isinstance(result, Failed) and result.reason == "24.6 GiB available, box needs 64.0 GiB"
+    assert machine.started() == []
+
+
+def test_ensure_refuses_gtt_over_max(tmp_path, machine):
+    used, total = [int(line.split(": ")[1]) for line in sorted(section("gtt (synthetic)"), reverse=True)]
+    machine.gtt(used, total)
+    loaded = load(tmp_path, "[runtimes.system.guard]\ngtt_max = 0.05\n")
+    result = system.System().ensure(loaded, "box", tmp_path / "state", later())
+    assert isinstance(result, Failed) and result.reason == "GPU memory 6% used" and machine.started() == []
+    assert isinstance(system.System().ensure(load(tmp_path, "[runtimes.system.guard]\ngtt_max = 0.5\n"), "box", tmp_path / "state", later()), Ready)
+
+
+def test_guard_off_by_default_for_memory(tmp_path, machine):
+    (machine.proc / "meminfo").write_text("MemAvailable:       1 kB\n")
+    machine.gtt(99, 100)
+    assert isinstance(system.System().ensure(load(tmp_path), "box", tmp_path / "state", later()), Ready)
+    machine.active = False
+    machine.other_server()
+    assert isinstance(system.System().ensure(load(tmp_path), "box", tmp_path / "state", later()), Failed)
+
+
+def test_port_zero_picks_free_and_records(tmp_path, machine):
+    load(tmp_path)                    # makes the model file and the program
+    zero = settings.load(None, tmp_path / "machine.toml", f'[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{tmp_path / "model.gguf"}"\nwindow = 5\n'
+                         f'command = "{tmp_path / "server"} {{port}}"\n[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
+    result = system.System().ensure(zero, "box", tmp_path / "state", later())
+    port = int(result.url.rsplit(":", 1)[1])
+    assert port > 0 and runtimes.read(tmp_path / "state", "box")["port"] == port
+    assert machine.started()[0][-1] == str(port)
+
+
+def test_key_args_only_with_key_file(tmp_path):
+    assert "--api-key-file" not in system.argv(load(tmp_path), "box", 1, {})
+    keyed = system.argv(load(tmp_path, provider_extra=f'key_file = "{tmp_path}/k"\n'), "box", 1, {})
+    assert keyed[-2:] == ["--api-key-file", f"{tmp_path}/k"]
+
+
+def test_shipped_command_has_no_sleep_idle(tmp_path):
+    command = load(tmp_path).value("runtimes.system.command")
+    assert "llama-server" in command and "--sleep-idle-seconds" not in command and "--models-autoload" not in command
+
+
+def test_health_polled_every_health_interval(tmp_path, machine, monkeypatch):
+    polls = iter([False, False, True])
+    monkeypatch.setattr(system, "health", lambda url, timeout: next(polls))
+    loaded = load(tmp_path, "[runtimes]\nhealth_interval = 0.25\n")
+    assert isinstance(system.System().ensure(loaded, "box", tmp_path / "state", later()), Ready)
+    assert machine.slept == [0.25, 0.25]
+
+
+def test_unload_stops_unit(tmp_path, machine):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    system.System().ensure(loaded, "box", state, later())
+    system.System().unload(loaded, "box", state)
+    assert ["systemctl", "--user", "stop", "vataga-model-local-box"] in machine.calls and not machine.active
+    assert runtimes.read(state, "box")["state"] == "stopped" and runtimes.read(state, "box")["url"] is None
+
+
+def test_ensure_fails_when_unit_does_not_start(tmp_path, machine):
+    machine.fail_run = True
+    result = system.System().ensure(load(tmp_path), "box", tmp_path / "state", later())
+    assert isinstance(result, Failed) and result.reason.startswith("systemd-run failed")
+
+
+def test_settings_system_needs_and_refuses(tmp_path):
+    with pytest.raises(settings.SettingsError, match="window"):
+        settings.load(None, tmp_path / "m.toml", '[providers.b]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "x"\n[roles.worker]\nmodels = ["b:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
+    with pytest.raises(settings.SettingsError, match="url"):
+        load(tmp_path, provider_extra='url = "http://x/v1"\n')
+    with pytest.raises(settings.SettingsError, match="gtt_max"):
+        load(tmp_path, "[runtimes.system.guard]\ngtt_max = 2\n")
+    with pytest.raises(settings.SettingsError, match="health_interval"):
+        load(tmp_path, "[runtimes]\nhealth_interval = 0\n")

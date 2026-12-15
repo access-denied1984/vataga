@@ -196,6 +196,7 @@ start_timeout = 300              # seconds a managed runtime may take to bring t
 retry_after = 600                # seconds after a failed start before the next try
 orphan_after = 900               # seconds after which a model server nobody uses is taken for an orphan
 check_timeout = 5                # seconds a runtime's check may take
+min_memory = 0                   # bytes of available memory a managed runtime needs before it starts the model; 0: not checked
 
 [models]
 banned = []                      # provider:model never used
@@ -4911,6 +4912,18 @@ roles = []                         # the roles that get them as `{live_check}` o
 [stand_defaults]
 slots = 1                          # `stands.<s>.slots` of a stand that sets none: rounds that may hold it at once
 timeout = 900                      # `stands.<s>.timeout` of a stand that sets none: seconds one `up` or `down` may take
+
+# The runtimes that keep a local provider's model server (vataga/engine/runtimes/; docs/engine-settings.md, "The `system` runtime").
+[runtimes]
+watch_interval = 30                # seconds between two looks of the daemon at the model servers its runtimes keep
+health_interval = 1                # seconds between two `/health` polls while a runtime waits for a model server
+
+[runtimes.system]
+command = "llama-server --host 127.0.0.1 --port {port} --model {model_path} --alias {model_id} --ctx-size {context} --parallel {slots}"
+
+[runtimes.system.guard]
+programs = ["llama-server"]        # a running process of one of these refuses a start: another model server is up
+# gtt_max is unset: GPU memory is not checked. A share 0..1 (0.9) refuses a start at or above it.
 
 [tools]
 check_ttl = 600                    # seconds a tool's readiness answer is reused

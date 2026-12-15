@@ -68,7 +68,7 @@ class NotHandedOver(SettingsError, ValueError):
 
 @dataclass(frozen=True)
 class Leaf:
-    kind: str                    # str | int | bool | list | table | authors | on | text_or_list
+    kind: str                    # str | int | number | bool | list | table | authors | on | text_or_list
     machine: bool = False        # allowed only in the machine layer
     enum: tuple = ()
     minimum: int | None = None
@@ -81,6 +81,7 @@ class Leaf:
     own: bool | None = None
     pattern: str = ""
     max_words: int | None = None    # list of str: each entry has at most this many words
+    above: bool = False             # number: the value must be greater than `minimum`, not only at least
 
 
 @dataclass(frozen=True)
@@ -298,6 +299,7 @@ PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` h
     "retry_after": Leaf("int", minimum=1, description="Local: seconds after a failed start before the next try."),
     "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server nobody uses is taken for an orphan."),
     "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
+    "min_memory": Leaf("int", minimum=0, description="Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."),
 }
 PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime": Leaf("str", description="The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."), **PROVIDER_VALUES}.items()}
 
@@ -352,6 +354,17 @@ SPEC = Table({
     "stand_defaults": Table({
         "slots": Leaf("int", machine=True, own=True, minimum=1, description="`stands.<s>.slots` of a stand that sets none."),
         "timeout": Leaf("int", machine=True, own=True, minimum=1, description="`stands.<s>.timeout` of a stand that sets none."),
+    }),
+    "runtimes": Table({
+        "watch_interval": Leaf("int", machine=True, own=True, minimum=1, description="Seconds between two looks of the daemon at the model servers its runtimes keep."),
+        "health_interval": Leaf("number", machine=True, own=True, minimum=0, above=True, description="Seconds between two `/health` polls while a runtime waits for a model server."),
+        "system": Table({
+            "command": Leaf("str", machine=True, own=True, description="The server command of the `system` runtime, split into arguments (no shell); {port}, {model_path}, {model_id}, {context}, {slots} are replaced."),
+            "guard": Table({
+                "programs": Leaf("list", machine=True, own=True, empty=True, description="Program names (`comm`) of which a running process refuses a start: another model server."),
+                "gtt_max": Leaf("number", machine=True, own=True, minimum=0, maximum=1, description="A start is refused when a GPU's GTT memory is used at or above this share; unset: not checked."),
+            }),
+        }),
     }),
     "tools": Table({
         "check_ttl": Leaf("int", machine=True, own=True, minimum=0, description="Seconds a tool's readiness answer is reused."),
@@ -449,6 +462,7 @@ SPEC = Table({
         "model_path": _text(),                          # local: the model file a managed runtime loads
         "model_id": _text(),                            # local: the model name a managed runtime serves
         "window": Leaf("int", minimum=1, description="Local: the context window (tokens) a managed runtime starts the model with."),
+        "command": _text(),                             # local, runtime `system`: the server command; unset: `runtimes.system.command`
         **PROVIDER_VALUES,
         "budget": Leaf("int", minimum=1),               # api_key: the spend that closes it
         "spent": Leaf("int", machine=True, minimum=0,   # api_key: the spend so far
@@ -715,6 +729,13 @@ def _leaf_problem(leaf, value):
             return f"must be at least {leaf.minimum}"
         if leaf.maximum is not None and value > leaf.maximum:
             return f"must be at most {leaf.maximum}"
+    elif leaf.kind == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return "must be a number"
+        if leaf.minimum is not None and (value <= leaf.minimum if leaf.above else value < leaf.minimum):
+            return f"must be {'above' if leaf.above else 'at least'} {leaf.minimum}"
+        if leaf.maximum is not None and value > leaf.maximum:
+            return f"must be at most {leaf.maximum}"
     elif leaf.kind == "bool":
         if not isinstance(value, bool):
             return "must be true or false"
@@ -826,6 +847,9 @@ def schema():
         if item.kind == "int":
             return {"type": "integer", **({"minimum": item.minimum} if item.minimum is not None else {}),
                                      **({"maximum": item.maximum} if item.maximum is not None else {})}
+        if item.kind == "number":
+            return {"type": "number", **({("exclusiveMinimum" if item.above else "minimum"): item.minimum} if item.minimum is not None else {}),
+                                    **({"maximum": item.maximum} if item.maximum is not None else {})}
         if item.kind == "bool":
             return {"type": "boolean"}
         if item.kind == "list":

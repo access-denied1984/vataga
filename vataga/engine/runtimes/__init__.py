@@ -55,10 +55,8 @@ class Runtime(Protocol):
 
 def _registry():
     from .external import External
-    return {"external": External()}
-
-
-RUNTIMES: dict = _registry()
+    from .system import System
+    return {"external": External(), "system": System()}
 
 
 def of(loaded, provider) -> Runtime:
@@ -155,3 +153,6 @@ def update(state, provider, fn: Callable[[dict], dict], loaded=None, now_=None) 
             json.dump(found, temporary)
         os.replace(temporary.name, path)
     return found
+
+
+RUNTIMES: dict = _registry()     # last: the runtimes import `read` and `update` from here
