@@ -235,6 +235,14 @@ settings runs no probe. A `local` provider is shown by the engine's latest check
 (`<state>/local_checks.json`, written each time the engine chooses a model of a role that names it). A provider with
 nothing stored is closed as `not read yet`.
 
+## `roles.<r>.rejects` and `report.models.producers`: judging a producer run by its review
+
+`roles.<r>.rejects` (list, a subset of `roles.<r>.verdicts`, default `[]`; shipped `roles.reviewer.rejects = ["no_go"]`) names the verdicts that send the
+reviewed work back. `report.models.producers` (list of role names, shipped `["worker", "fixer"]`) names the roles whose runs are judged. A producer run that
+ended with a result is judged by the first later result of a step in `report.review_steps` on the commit it produced (`data.commit`, else the head of its
+result): `accepted` when the result is in that role's `passes`, `rejected` when it is in its `rejects`. Any other result of the reviewer (`failed`, `escalate`)
+is skipped and the next review of that head decides; none decides: the run is not judged. A review step with no `rejects` never rejects.
+
 ## `web.first_screen_ms`
 
 The time budget in milliseconds of the reads the first screen of the Settings tab makes (`?section=look` and
@@ -732,7 +740,7 @@ Shipped: no groups, no rules, so every choice is as without them. Both are refus
 - `provider_groups.<name>`: a list of providers; every member is a key of `providers`.
 - `model_rules.<name>`: `when` (a condition, default `"true"`), `roles` (role names or `["*"]`, default every role), `action` (required: `replace`, `prepend`, `append` or `remove`), `models` (required: `provider:model` entries) and `order` (default `0`; rules apply in `order`, ties by name).
 
-`when` is the engine's CEL (single-quoted strings) over the `choice` scope and must be bool; a workflow fact such as `checks` is refused. The facts read only recorded readings, never a reader: `role`, `hour`, `weekday` (UTC), `has_reading(p)`, `used(p, w)`, `used_min(g, w)`, `used_avg(g, w)`, `used_max(g, w)`, `open(p)`, `on_credits(p)`, `credits_allowed(p)`; `p` is a provider, `g` a group, `w` is `'five_hour'` or `'week'`. `used*` is null when no member has a reading: `<`, `>`, `<=`, `>=` and `== n` are then false, so guard with `has_reading('p') && ...` when that matters.
+`when` is the engine's CEL (single-quoted strings) over the `choice` scope and must be bool; a workflow fact such as `checks` is refused. The facts read only recorded readings, never a reader: `role`, `hour`, `weekday` (UTC), `local_hour`, `local_weekday` (the machine's time zone, as `queue.schedule`; `local_weekday` is one of `mon`..`sun`, checked at load), `has_reading(p)`, `used(p, w)`, `used_min(g, w)`, `used_avg(g, w)`, `used_max(g, w)`, `open(p)`, `on_credits(p)`, `credits_allowed(p)`, `started(p, h)` (starts of provider `p` in the last `h` hours), `running(p)` (its running models); `p` is a provider, `g` a group, `w` is `'five_hour'` or `'week'`. `used*` is null when no member has a reading: `<`, `>`, `<=`, `>=` and `== n` are then false, so guard with `has_reading('p') && ...` when that matters.
 
 ```toml
 [provider_groups]
@@ -742,6 +750,11 @@ team = ["claude-personal", "codex"]
 when = "used_max('team', 'week') > 80"
 action = "remove"
 models = ["codex:terra"]
+
+[model_rules.night-only-local]
+when = "local_hour < 8 || local_hour >= 22 || local_weekday == 'sun'"   # allowed hours of the machine's own zone
+action = "prepend"
+models = ["local:big"]
 ```
 
 ## `writes`: open write operations
