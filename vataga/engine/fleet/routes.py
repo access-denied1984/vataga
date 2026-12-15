@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import threading
+from pathlib import Path
 from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
 
@@ -17,7 +18,7 @@ from ... import shipped
 from .. import api, machine_file, settings, settings_view
 from ..writes import context, scopes
 from ..writes import ledger as write_ledger
-from . import channel, claims, clock, hub, ledger, loss, placement, reconcile, relay, remote_writer, runner, store, writers
+from . import channel, claims, clock, hub, keys, ledger, loss, placement, reconcile, relay, remote_writer, runner, store, writers
 
 UNREADABLE = reconcile.UNREADABLE
 
@@ -246,6 +247,8 @@ def promote(server, query, headers, body):
     name = settings.machine_name(loaded)
     seen, tokens, table = runner.promotion(server.state)
     new = ((seen[0] if seen else 0) + 1, name)
+    with store.locked(server.state) as root:       # the former hub's URL is kept first: the new hub tells it the term until it answers
+        store.write(root, hub.FORMER_FILE, {"term": list(new), "url": loaded.value("hub.url")})
     store.set_term(server.state, *new, loaded.value("hub.listen_url"))
     known = store.machines(server.state)
     for other, sha in sorted(tokens.items()):
@@ -259,6 +262,30 @@ def promote(server, query, headers, body):
     from ..daemon import RESTART_CODE
     server.daemon.exit_code = RESTART_CODE
     return 200, {"term": list(new), "hub_url": loaded.value("hub.listen_url")}
+
+
+def term_notice(server, query, headers, body):
+    """`POST /api/hub/term {term, hub_url}` (C17): the promoted hub tells this former hub its term. Only a higher term is accepted:
+    the hub-only leaves of the machine file are set aside, `hub.url` becomes the caller's URL and the daemon restarts as a runner.
+    The file is written first and the term before the machine file, so a notice sent again after a crash finishes the same change."""
+    given = asked(body)
+    sent, url = (given or {}).get("term"), (given or {}).get("hub_url")
+    if not (isinstance(sent, list) and len(sent) == 2 and type(sent[0]) is int and isinstance(sent[1], str)) or not isinstance(url, str) or not url:
+        return 400, {"error": "expected {term: [number, name], hub_url}"}
+    held, loaded = term_of(server.state), server.loaded
+    again = held is not None and tuple(sent) == held[0] and held[1] == url and headers[":machine"] == sent[1] and not loaded.value("hub.url")
+    if held is not None and tuple(sent) <= held[0] and not again:
+        return 409, {"term": list(held[0])}
+    if not loaded.value("hub.url"):
+        folder = Path(server.daemon.machine_file).parent
+        written, _ = keys.set_aside(folder, loaded, moment(server))
+        store.set_term(server.state, *sent, url)
+        file = settings.engine_file(server.daemon.machine_file)
+        machine_file.transaction(file, machine_file.read(file)[1], lambda text: machine_file.apply(
+            text, [machine_file.Change(segments, remove=True) for segments in written] + [machine_file.Change(("hub", "url"), url)]))
+        from ..daemon import RESTART_CODE
+        server.daemon.exit_code = RESTART_CODE
+    return 200, {"ok": True}
 
 
 def delete_machine(server, query, headers, body):
@@ -437,7 +464,7 @@ def ensure_self(loaded, state):
 
 
 HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result,
-                   ("POST", "/api/hub/write"): write, ("POST", "/api/hub/write-outcome"): write_outcome})
+                   ("POST", "/api/hub/write"): write, ("POST", "/api/hub/term"): term_notice, ("POST", "/api/hub/write-outcome"): write_outcome})
 api.ROUTES.update({("POST", "/api/hub/promote"): promote, ("POST", "/api/task/move"): move, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
                    ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch,
                    ("GET", "/api/machines/{m}/settings"): get_machine_settings, ("POST", "/api/machines/{m}/update"): update_machine,

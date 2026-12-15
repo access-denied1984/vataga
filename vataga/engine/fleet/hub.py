@@ -5,6 +5,10 @@ is granted to the runner, then `send` queues one `start` for it; later wakes are
 that machine by commands (`RelayWriter`). A writer the settings change is handed its predecessor's ledger first
 (`hand_over_writers`).
 """
+import http.client
+import json
+import urllib.error
+import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -15,10 +19,12 @@ from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
-from . import admission, asks, channel, claims, conflicts, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
+from . import admission, asks, channel, claims, clock, conflicts, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
 from .ports import Elsewhere, Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
+FORMER_FILE = "former-hub.json"     # {term, url}: the hub this machine replaced, told the term until it answers
+
 UNREADABLE = (claims.ClaimStoreError, OSError, ValueError)
 
 
@@ -111,6 +117,7 @@ class Hub:
         self.loaded = loaded
         self.state = Path(state) if state is not None else state_root()
         self.name = machine_name(loaded)
+        self.noticed_at = None
 
     # the port
 
@@ -162,6 +169,10 @@ class Hub:
             daemon.log(f"fleet: the runners are not told: {error}")
         self.hand_over_writers(daemon)
         try:
+            self.tell_former(daemon)
+        except UNREADABLE as error:
+            daemon.log(f"fleet: the former hub is not told: {error}")
+        try:
             self.ask_lost(daemon)
         except (*UNREADABLE, SettingsError) as error:
             daemon.log(f"fleet: the lost machines are not asked about: {error}")
@@ -170,6 +181,37 @@ class Hub:
         except (*UNREADABLE, SettingsError) as error:
             daemon.log(f"fleet: the conflicts are not asked about: {error}")
         reconcile.step(self, self.name, daemon.log)
+
+    # the hub this machine replaced
+
+    def tell_former(self, daemon):
+        """C17: `POST <former hub url>/api/hub/term` with this machine's own token every `hub.retry_wait` seconds until the former
+        hub answers: 200 (it is a runner now) or 409 (it holds a term at least as high). An error or no answer is tried again."""
+        root = store.folder(self.state)
+        saved = store.read(root, FORMER_FILE, None)
+        if not isinstance(saved, dict) or not isinstance(saved.get("url"), str) or not saved["url"]:
+            return
+        now = clock.elapsed()
+        if self.noticed_at is not None and now - self.noticed_at < self.loaded.value("hub.retry_wait"):
+            return
+        self.noticed_at = now
+        path = settings.path_of(self.loaded, "hub.token_file", self.loaded.files[settings.MACHINE])
+        token = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+        body = {"term": saved["term"], "hub_url": self.loaded.value("hub.listen_url")}
+        request = urllib.request.Request(f"{saved['url'].rstrip('/')}/api/hub/term", data=json.dumps(body).encode(), method="POST",
+                                         headers={"Authorization": f"Machine {token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.loaded.value("hub.request_timeout")):
+                pass
+        except urllib.error.HTTPError as error:
+            if error.code != 409:
+                daemon.log(f"fleet: the former hub answered {error.code} to the term notice")
+                return
+        except (OSError, http.client.HTTPException) as error:
+            daemon.log(f"fleet: the former hub is not reached: {type(error).__name__}")
+            return
+        with store.locked(self.state) as locked:
+            (locked / FORMER_FILE).unlink(missing_ok=True)
 
     # two machines with a begun run of one task
 
