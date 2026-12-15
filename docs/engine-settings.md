@@ -148,6 +148,39 @@ its place, and a card that no name stands for is not added. When any repository 
 A task that already works against its epic's branch (`epic_branch`) keeps that epic, also when the epic leaves `queue.order` or the
 queue status. A name that is no card (a pull request, a comment) orders its own source and is not listed as unresolved.
 
+## `checks_from`: where a task's checks come from
+
+`checks_from` says who judges the head of a task's branch in step `checks`:
+
+| Value | The step |
+| --- | --- |
+| `command` | runs the repository's `check` command in the task's worktree, on this machine (the shipped `task local` workflow) |
+| `codehost` | reads the code host's result for the head; no command runs, so the machine carries no test load |
+| `both` | reads the code host first (a `failed` or `pending` result ends the step), then runs the command |
+
+Set it per repository (`[repositories."owner/app"]`) or per workflow (`[repositories."owner/app".workflows.<w>]`); the workflow's value
+wins. To move a repository to the code host, set the key in the machine's `engine.toml`:
+
+```toml
+[repositories."owner/app"]
+checks_from = "codehost"
+```
+
+Before that, make sure the host has something to report: the repository needs a workflow that runs on `pull_request` (this repository's
+is `.github/workflows/pr.yml`) and that is green on its default branch; a `check` command is no longer needed.
+
+What the engine then waits for, for the head commit of the task's PR (GitHub: check runs plus the combined commit status):
+
+- `pending`: some check run is not completed or has no passing conclusion, or the status is `pending`. The step waits ("checks are
+  pending") and reads again; it never times out by itself.
+- `passed`: every check run completed with a passing conclusion and the status is not failing. The task goes on to review.
+- `failed`: any failed check run, or a status of `failure`/`error`. The failure goes back to the worker.
+- `none`: the host reports no check at all for the head. Nothing is waited for and the head counts as unchecked, so a repository
+  whose workflow does not run on every PR (a path filter, a draft filter) is not protected by `codehost`.
+
+The result is bound to the head: a new push is a new head and is read again. A required workflow that is flaky keeps the task red, which
+is why the `pr` workflow must be trustworthy before the switch (see `tests/test_ci_python.py`: its Python is the lowest `requires-python`).
+
 ## `repositories.<r>.mode`, `.schedule`, `.parallel`: a repository's own mode, schedule and slot cap
 
 Each is optional and wins for its repository; unset, the repository follows the queue.

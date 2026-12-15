@@ -104,8 +104,9 @@ def test_retry_down_that_fails_again_asks_again(context, tmp_path):
 def test_retry_down_while_the_round_is_live_on_a_partial_failure(context, tmp_path):
     runs, broken = tmp_path / "runs", tmp_path / "broken"
     broken.write_text("")
+    down = 'import os, sys; open(sys.argv[1], "a").write("api\\n"); sys.exit(int(os.path.exists(sys.argv[2])))'   # no backslash inside an f-string: Python 3.11
     extra = (f"[stands.api]\nup = {json.dumps(python('import sys; sys.exit(1)'))}\n"
-             f"down = {json.dumps(python('import os, sys; open(sys.argv[1], \"a\").write(\"api\\n\"); sys.exit(int(os.path.exists(sys.argv[2])))', str(runs), str(broken)))}\n"
+             f"down = {json.dumps(python(down, str(runs), str(broken)))}\n"
              '[repositories."owner/app".live_check.surfaces.api]\nstand = "api"\n')
     ctx = context(down=noting(runs, "app"), extra=extra)
     found = start(ctx)
