@@ -363,6 +363,18 @@ def test_a_refused_commit_is_not_retried_until_the_hub_commit_changes(world):
     assert daemon.exit_code == daemon_.RESTART_CODE and git(clone, "rev-parse", "HEAD") == third
 
 
+def test_a_refused_commit_is_tried_again_after_the_hub_commit_moved_away_and_back(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = following(world)
+    (clone / "__init__.py").write_text("changed")
+    daemon.fleet.apply(daemon, {"hub_commit": second})
+    git(clone, "checkout", "--", "__init__.py")
+    daemon.fleet.apply(daemon, {"hub_commit": daemon.started_at})     # the hub's commit changed (to this runner's own)
+    daemon.fleet.apply(daemon, {"hub_commit": second})                # and came back
+    assert daemon.exit_code == daemon_.RESTART_CODE and git(clone, "rev-parse", "HEAD") == second
+
+
 def test_a_refusal_after_a_wait_is_not_retried(world):
     origin, clone, first = world.repos
     second = commit_file(origin, "a.txt", "a")

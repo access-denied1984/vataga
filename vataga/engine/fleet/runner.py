@@ -642,6 +642,8 @@ class Runner:
     def follow(self, daemon, commit):
         """`hub.follow`: the hub's commit differs from this runner's and is not the last refused one: the update path of an
         `update` command with id `follow-<commit>` starts. A refused commit is not tried again until the hub's commit changes."""
+        if isinstance(commit, str) and commit and commit != self.refused:
+            self.refused = None                 # the hub's commit changed: the refused one may be tried again
         if not (isinstance(commit, str) and commit and commit != self.refused and commit != daemon.started_at and daemon.loaded.value("hub.follow")):
             return
         id = f"follow-{commit}"
