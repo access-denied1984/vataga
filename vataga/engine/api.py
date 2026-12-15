@@ -143,7 +143,7 @@ def listed_rows(server):
 
 def with_holds(daemon_, rows):
     """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`)."""
-    waits = getattr(daemon_, "fleet_waits", {})
+    waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
     return [replace(row, hold=waits[row.reference]) if row.reference in waits else row for row in rows]
 
 
@@ -276,6 +276,9 @@ def post_answer(server, query, headers, body):
                 and (text is None or isinstance(text, str))):
             raise TypeError
         args = {"option": option, "text": text} if choice is None else {"choice": option, "text": text}
+        if answerer := inbox.answerer_of(qid):
+            answerer(server.daemon, qid, option, text)
+            return 200, {"ok": True}
         if relayed := relay.answer(server.daemon, qid, args):
             return relayed
         inbox.refuse_remote(qid)

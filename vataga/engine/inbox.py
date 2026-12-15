@@ -25,13 +25,14 @@ from .rounds import begun, last_ended, stopped_round
 from .vocabulary import HELD, OWNER_ACTIONS, REPIN, RESTART, RETRY, STOP
 from .journal import NOTICES, Journal, ReadOnly, state_root
 from .store import NOT_READ
-from .fleet import replica, roots, store as fleet_store
+from .fleet import asks as fleet_asks, replica, roots, store as fleet_store
 from .writes import held as held_writes, ledger
 from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
 SEEN = "seen"           # the answer to a notice that lists no options of its own
+ANSWERERS = {fleet_asks.PREFIX: fleet_asks.answer}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
 
 
 class AnswerError(Exception):
@@ -546,6 +547,19 @@ def _replica_items(state, engine_of, read):
     return items
 
 
+def answerer_of(qid):
+    """The function that answers `qid` when it is a question no journal holds (`ANSWERERS`), else None."""
+    prefix, colon, _ = qid.partition(":")
+    return ANSWERERS.get(prefix) if colon else None
+
+
+def _fleet_items(state):
+    """The open questions of the hub itself (C16): each is a row of its reference, asked as `fleet:<id>`."""
+    return [Item(row["reference"], row["reference"].rpartition("#")[2], row["reference"], f"{row['kind']}: {', '.join(row['machines'])}",
+                 list(row["options"]), None, "", None, qid=f"{fleet_asks.PREFIX}:{row['id']}")
+            for row in fleet_asks.open(state)]
+
+
 def listing(state, engine_of, read=None):
     """Every entry of the journals under `state`, then those of the replicas (`_replica_items`); `engine_of(repository)` is the repository's
     engine (None: skip it). `read(reference)` is the stored `Entry` of a reference: the facts and the PR are taken from it and the host is
@@ -586,7 +600,7 @@ def listing(state, engine_of, read=None):
             continue
         if run.runs_something(engine, ref):
             items += items_of(engine, ref, entries, read)
-    return items + _replica_items(state, engine_of, read)
+    return items + _fleet_items(state) + _replica_items(state, engine_of, read)
 
 
 def render(items):
@@ -658,6 +672,8 @@ def refuse_remote(qid):
 
 def is_open(state, qid):
     """Whether `qid` is an open question in the journal that holds it: this machine's, or the replica of its machine."""
+    if answerer_of(qid):
+        return qid.partition(":")[2] in {row["id"] for row in fleet_asks.open(state if state is not None else state_root())}
     try:
         machine, local = split_machine(qid)
     except ValueError:
@@ -735,6 +751,8 @@ def see_notice(engine, qid, option, text=None):
 
 def answer_qid(engine, qid, option, text=None):
     """The one path of an answer (API, bot, CLI): recorded only when `qid` is still an open question (see `under_question`)."""
+    if answerer_of(qid):
+        raise AnswerError("answer it through the daemon's API")
     refuse_remote(qid)
     try:
         name = parse_qid(qid)[1]

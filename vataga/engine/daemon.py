@@ -1758,6 +1758,14 @@ class Daemon:
         an engine option as it is (a bridge adapter), `text` the owner's words with it; `ok`, `already answered`, or `still open` (a
         recheck that proved nothing: the notice stays). The question of another machine is relayed to it:
         also `queued` (it has not answered yet) or its refusal."""
+        if answerer := inbox.answerer_of(qid):
+            try:
+                answerer(self, qid, option[2:] if option.startswith("e:") else option, text)
+            except inbox.AnswerError as error:
+                if str(error) == "already answered":
+                    return str(error)
+                raise
+            return "ok"
         if option.startswith("a:"):
             args = {"choice": option[2:], "text": None}
         elif option.startswith("c:"):

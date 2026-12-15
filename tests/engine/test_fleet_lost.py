@@ -1,0 +1,131 @@
+"""A lost machine asks one question per loss (C16): one `lost` ask per lease and episode, closed when the machine is back."""
+import json
+
+import pytest
+
+from tests.engine.test_daemon import Machine, REPOSITORY
+from tests.engine.test_fleet_join import free_port
+from vataga.engine import api, api_json, inbox
+from vataga.engine.fleet import asks, channel, claims, store
+
+REF = f"{REPOSITORY}#1"
+TERM = (1, "alpha")
+SEEN = "2026-12-01T10:00:00+00:00"
+
+
+def config(tmp_path, extra=""):
+    return (f'machines = ["alpha", "beta", "gamma", "delta"]\n[machine]\nname = "alpha"\n[api]\ntoken_file = "{tmp_path / "api.token"}"\n'
+            f'[hub]\nport = {free_port()}\n{extra}[queue]\nparallel = 2\n')
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    online = {"alpha": True, "beta": True, "gamma": True, "delta": False}
+    monkeypatch.setattr(channel, "online", lambda machine, loaded: online[machine.name])
+    found = Machine(tmp_path)
+    found.set(config(tmp_path))
+    found.online = online
+    return found
+
+
+def join(state):
+    for name in ("alpha", "beta", "gamma", "delta"):
+        store.save_machine(state, store.Machine(name, f"synthetic-{name}", store.now_text(), SEEN, hub=name == "alpha"))
+    store.grant(state, REF, "beta", TERM)
+
+
+def started(world):
+    join(world.state)
+    daemon = world.daemon()
+    daemon.fleet.start(daemon)
+    return daemon
+
+
+def lose(world, daemon, name="beta", seen=SEEN):
+    store.touch_machine(world.state, name, f"synthetic-{name}", {"last_seen": seen})
+    world.online[name] = False
+    daemon.fleet.tick(daemon)
+
+
+def test_a_lost_machine_asks_once_across_ticks_and_a_restart(world):
+    daemon = started(world)
+    lose(world, daemon)
+    daemon.fleet.tick(daemon)
+    [ask] = asks.open(world.state)
+    assert ask["kind"] == "lost" and ask["reference"] == REF and ask["machines"] == ["beta"]
+    assert set(ask["options"]) == {"wait", "stop", "move:alpha", "move:gamma"}      # delta is offline
+    lease = store.leases(world.state)[REF]
+    assert ask["lease"] == {"id": lease.id, "seq": lease.seq} and ask["id"].startswith(f"{lease.id}.")
+    again = world.daemon()
+    again.fleet.start(again)
+    again.fleet.tick(again)
+    assert asks.open(world.state) == [ask]
+
+
+def test_back_closes_it_and_a_later_loss_asks_again(world):
+    daemon = started(world)
+    lose(world, daemon)
+    [first] = asks.open(world.state)
+    world.online["beta"] = True
+    daemon.fleet.tick(daemon)
+    assert asks.open(world.state) == []
+    assert json.loads((store.folder(world.state) / "asks.json").read_text())["asks"][0]["answer"]["option"] == "back"
+    lose(world, daemon, seen="2026-12-02T10:00:00+00:00")
+    [second] = asks.open(world.state)
+    assert second["id"] != first["id"]
+
+
+def test_an_answer_closes_the_ask_and_it_stays_closed_in_the_episode(world):
+    daemon = started(world)
+    lose(world, daemon)
+    [ask] = asks.open(world.state)
+    inbox.ANSWERERS["fleet"](daemon, f"fleet:{ask['id']}", "wait", None)
+    daemon.fleet.tick(daemon)
+    assert asks.open(world.state) == []
+    with pytest.raises(inbox.AnswerError, match="already answered"):
+        inbox.ANSWERERS["fleet"](daemon, f"fleet:{ask['id']}", "wait", None)
+
+
+def test_wait_setting_asks_nothing_but_the_task_is_held(world):
+    world.set(config(world.root, 'on_lost = "wait"\n'))
+    daemon = started(world)
+    lose(world, daemon)
+    assert asks.open(world.state) == []
+    assert daemon.fleet.offline_holds()[REF] == f"beta offline since {SEEN}"
+
+
+def test_the_ask_is_in_the_inbox_and_answered_through_the_api(world, request):
+    daemon = started(world)
+    lose(world, daemon)
+    [ask] = asks.open(world.state)
+    qid = f"fleet:{ask['id']}"
+    [item] = [one for one in api_json.items(world.state, daemon.engines().get) if one["qid"] == qid]
+    assert item["ref"] == REF and {c["key"] for c in item["choices"]} == {f"e:{o}" for o in ask["options"]}
+    assert daemon.open_item(qid) and daemon.still_open(qid)
+    with pytest.raises(inbox.AnswerError, match="through the daemon's API"):
+        inbox.answer_qid(daemon.engine(REPOSITORY), qid, "wait")
+    server = api.Server(daemon, daemon.loaded, ports=(0, 0))
+    server.start()
+    request.addfinalizer(server.stop)
+    headers = {"host": f"127.0.0.1:{server.local_port}", "authorization": f"Bearer {server.token}"}
+    status, _, content = api.route("local", "POST", "/api/answer", {}, headers, json.dumps({"qid": qid, "option": "nonsense"}).encode())
+    assert status == 409
+    status, _, content = api.route("local", "POST", "/api/answer", {}, headers, json.dumps({"qid": qid, "option": "wait"}).encode())
+    assert status == 200 and asks.open(world.state) == [] and not daemon.still_open(qid)
+
+
+def test_a_tap_answers_it(world):
+    daemon = started(world)
+    lose(world, daemon)
+    [ask] = asks.open(world.state)
+    assert daemon.answer_tap(f"fleet:{ask['id']}", "e:stop", 1) == "ok"
+    assert asks.open(world.state) == []
+
+
+def test_ensure_is_one_ask_for_one_key(tmp_path):
+    first = asks.ensure(tmp_path, "lost", REF, ["beta"], {"id": "L1", "seq": 1}, SEEN, {"wait": "Wait"})
+    assert asks.ensure(tmp_path, "lost", REF, ["beta"], {"id": "L1", "seq": 1}, SEEN, {"wait": "Wait"}) == first
+    assert asks.close(tmp_path, first, "wait") and not asks.close(tmp_path, first, "wait")
+    assert asks.ensure(tmp_path, "lost", REF, ["beta"], {"id": "L1", "seq": 1}, SEEN, {"wait": "Wait"}) == first
+    assert asks.open(tmp_path) == []

@@ -10,12 +10,12 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import providers, settings
+from .. import providers, refs, settings
 from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
-from . import admission, channel, claims, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
+from . import admission, asks, channel, claims, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
 from .ports import Elsewhere, Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
@@ -161,7 +161,65 @@ class Hub:
         except UNREADABLE as error:
             daemon.log(f"fleet: the runners are not told: {error}")
         self.hand_over_writers(daemon)
+        try:
+            self.ask_lost(daemon)
+        except (*UNREADABLE, SettingsError) as error:
+            daemon.log(f"fleet: the lost machines are not asked about: {error}")
         reconcile.step(self, self.name, daemon.log)
+
+    # a lost machine
+
+    def lost_leases(self):
+        """`(lease, machine)` of each lease of a joined runner that is offline (C9); it is held, whatever `hub.on_lost` says."""
+        machines = store.machines(self.state)
+        return [(lease, machines[lease.machine]) for lease in store.leases(self.state).values()
+                if lease.machine != self.name and lease.releasing is None and lease.machine in machines
+                and not channel.online(machines[lease.machine], self.loaded)]
+
+    def offline_holds(self):
+        """`{reference: why}` of the tasks leased to an offline machine: the hold their rows show."""
+        try:
+            return {lease.reference: f"{machine.name} offline since {machine.last_seen or machine.joined_at}"
+                    for lease, machine in self.lost_leases()}
+        except UNREADABLE:
+            return {}
+
+    def ask_lost(self, daemon):
+        """One `lost` ask for each lease and episode (the episode is when the machine was last seen, which a hub restart keeps) while
+        `hub.on_lost` is `ask`; an ask whose machine is back is closed with `back`, one whose lease is gone with `gone`."""
+        leases, machines = store.leases(self.state), store.machines(self.state)
+        changed = False
+        for row in asks.open(self.state):
+            lease, machine = leases.get(row["reference"]), machines.get(row["machines"][0])
+            if row["kind"] != "lost":
+                continue
+            if machine is not None and lease is not None and lease.id == row["lease"]["id"] and lease.machine == machine.name:
+                if channel.online(machine, self.loaded):
+                    changed |= asks.close(self.state, row["id"], "back")
+            else:
+                changed |= asks.close(self.state, row["id"], "gone")
+        if self.loaded.value("hub.on_lost") == "ask":
+            for lease, machine in self.lost_leases():
+                before = {row["id"] for row in asks.open(self.state)}
+                id = asks.ensure(self.state, "lost", lease.reference, [machine.name], {"id": lease.id, "seq": lease.seq},
+                                 machine.last_seen or machine.joined_at, self.lost_options(daemon, lease, machines))
+                changed |= id not in before and any(row["id"] == id for row in asks.open(self.state))
+        if changed:
+            daemon.inbox_changed = True
+
+    def lost_options(self, daemon, lease, machines):
+        """`wait`, `stop` and `move:<m>` for each online machine the settings let run the task."""
+        options = {"wait": f"Wait for {lease.machine} to come back", "stop": "Stop the task"}
+        try:
+            ref = refs.parse(self.loaded, lease.reference)
+            engine = daemon.engine(ref.repository)
+            permitted = placement.permitted_for(self.loaded, self.name, ref, self.roles_models(engine, ref)) if engine is not None else []
+        except (ValueError, SettingsError, OSError):
+            return options
+        for name in permitted:
+            if name != lease.machine and (name == self.name or name in machines and channel.online(machines[name], self.loaded)):
+                options[f"move:{name}"] = f"Move the task to {name}"
+        return options
 
     def dispatch_remote(self, daemon):
         """A woken task leased to a runner is woken there (`wake`, one pending for each); a lease this hub started whose runner does
