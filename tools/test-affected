@@ -1084,7 +1084,11 @@ def related_selection(config, paths, matching, comments):
             if not ((seen or rule.get("despite_ignore")) and rule_hits(rule, path, matching)):
                 continue
             for name in rule["suites"]:
-                if name not in readers_of or (quiet and readers_of[name] is not None):
+                if name not in readers_of:
+                    continue
+                if quiet and readers_of[name] is not None:
+                    named.setdefault(name, set()).update(
+                        reader for reader, globs in readers_of[name]["readers"].items() if ignored(path, globs))
                     continue
                 if rule_restrict[index] is None:
                     if path not in changed.setdefault(name, []):
@@ -1714,7 +1718,7 @@ def related_names(copy, job, selection, base, values):
     done = run_logged(cmd, cwd, dict(child_env(copy.others_env), **values), log, copy.scoped(), copy.children, out)
     if done.code != 0:
         raise RuntimeError(done.code)
-    with open(out, encoding="utf-8", errors="replace") as handle:
+    with open(out, encoding="utf-8") as handle:
         listed = RELATED_OUTPUTS[spec["output"]](handle.read())
     homes = [os.path.abspath(copy.path), os.path.realpath(copy.path)]
     names = []
@@ -3862,6 +3866,9 @@ def run(root, tree, config, label, planned, rerun=False, fail_fast=False, retry_
         related: dict[str, dict] | None = None, base: str | None = None):
     head = tree.sha
     order, modules, restrict = planned
+    if rerun:
+        restrict = {name: None if config["suites"][name].get("related") else paths
+                    for name, paths in restrict.items()}
     if not order:
         return finish(root, ["nothing to run: the changes touch no tests"], True, order, head, None)
     slots = Queue(root, config, label)

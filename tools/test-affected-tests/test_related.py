@@ -116,6 +116,15 @@ class Related(SnapshotTestCase):
         self.assertIn("suite not run", self.line(result.stdout))
         self.assertFalse(ran.exists())
 
+    def test_invalid_utf8_listing_fails_without_recording(self):
+        repo, cfg, ran = self.repo_with(related=self.related("printf '\\377\\n'"))
+        for _ in range(2):
+            result = self.run_range(repo, cfg)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("output not readable", self.line(result.stdout))
+            self.assertNotIn("taken from run", result.stdout)
+        self.assertFalse(ran.exists())
+
     def test_names_outside_the_test_files_are_dropped(self):
         repo, cfg, ran = self.repo_with(related=self.related("echo src/a.test.ts; echo README.md"))
         result = self.run_range(repo, cfg)
@@ -148,6 +157,14 @@ class Related(SnapshotTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(self.line(result.stdout).startswith("OK"), result.stdout)
 
+    def test_rerun_ignores_a_rule_file_restriction_for_related_suite(self):
+        rules = [{"glob": "docs/*", "suites": ["a"], "files": ["src/a.test.ts"]},
+                 {"glob": "src/*", "suites": ["a"]}]
+        repo, cfg, ran = self.repo_with(related=self.related("exit 3"), rules=rules, change=("docs/x.md",))
+        result = self.run_range(repo, cfg, "--rerun")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(ran.read_text().strip(), "")
+
     def test_green_related_files_are_taken_next_time(self):
         repo, cfg, ran = self.repo_with()
         self.assertEqual(self.run_range(repo, cfg).returncode, 0)
@@ -160,6 +177,18 @@ class Related(SnapshotTestCase):
         rules = [{"glob": "docs/*", "suites": ["a"], "files": ["src/b.test.ts"]},
                  {"glob": "src/*", "suites": ["a"]}]
         repo, cfg, ran = self.repo_with(rules=rules, change=("docs/x.md", "src/a.ts"))
+        result = self.run_range(repo, cfg)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(ran.read_text().split(), ["src/a.test.ts", "src/b.test.ts"])
+
+    def test_broad_rule_keeps_comment_only_readers(self):
+        suite = {"comment_only": {"readers": {"src/b.test.ts": ["src/b.ts"]}}}
+        config = {"comment_lines": {"languages": {"typescript": {"globs": ["*.ts"], "marker": "//"}}}}
+        repo, cfg, ran = self.repo_with(suite=suite, config=config, change=("src/a.ts", "src/b.ts"),
+                                       extra={"src/b.ts": "// old\ncode\n"})
+        write(repo, "src/b.ts", "// new\ncode\n")
+        git(repo, "add", "src/b.ts")
+        git(repo, "commit", "--amend", "--no-edit", "-q")
         result = self.run_range(repo, cfg)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(ran.read_text().split(), ["src/a.test.ts", "src/b.test.ts"])
