@@ -24,6 +24,17 @@ def qa_facts(task=LABELLED, **kw):
     return facts(task=task, **kw)
 
 
+@pytest.mark.parametrize("workflow,base,extra", [("task", CHECKED, PR), ("task local", LOCAL, {})])
+def test_stand_steps_surround_qa(workflow, base, extra):
+    scheme = LOADED.scheme(None, workflow)
+    found = qa_facts(**extra)
+    journal = base[:]
+    for step, result in (("stands up", "none"), ("qa", "pass"), ("stands down", "ok")):
+        assert interpret.decide(scheme, found, journal, LIVE)[0].name == step
+        journal.append(e(step, result, "h1", "role" if step == "qa" else "engine"))
+    assert interpret.decide(scheme, found, journal, LIVE)[0].step == "owner yes on merge"
+
+
 def test_task_with_qa_label_visits_qa_after_open_pr():
     assert decide(qa_facts(**PR), CHECKED) == ("Step", "qa")
     assert decide(qa_facts(pr=None), CHECKED) == ("Step", "open PR")

@@ -119,8 +119,8 @@ def harness(home, tmp_path, monkeypatch):
 @pytest.mark.parametrize("workflow", sorted(LOADED.names("workflows")))
 def test_scheme_check_clean(workflow):
     scheme = LOADED.scheme(None, workflow)
-    if scheme is not None:
-        assert [p for p in scheme_check.check(scheme, LIVE) if p.level == "error"] == []
+    assert scheme is not None
+    assert [p for p in scheme_check.check(scheme, LIVE) if p.level == "error"] == []
 
 
 @pytest.mark.parametrize("workflow", SHIPPED)
@@ -179,6 +179,15 @@ def test_fail_goes_through_stands_down_to_worker(harness, tmp_path):
     assert h.results()[:4] == [("stands up", "ok"), ("qa", "fail"), ("stands down", "ok"), ("worker", "done")]
     assert h.results()[-3:] == [("stands up", "ok"), ("qa", "pass"), ("stands down", "ok")]
     assert h.claims() == []
+
+
+@pytest.mark.parametrize("qa_result, target", [(PASS, "owner yes on merge"), (FAIL, "worker")])
+def test_failed_down_preserves_qa_destination(harness, tmp_path, qa_result, target):
+    h = harness(script(qa_result), surfaces(tmp_path, down="false"))
+    h.until(lambda d: any(x.get("step") == "stands down" and x.get("result") == "failed" for x in h.entries())
+            and ((isinstance(d, Wait) and d.step == target) or (isinstance(d, Step) and d.name == target)))
+    assert h.results()[-2:] == [("qa", qa_result[0]), ("stands down", "failed")]
+    assert h.claims() == [("demo#7", "dirty")]
 
 
 def test_one_more_round_retakes_stand(harness, tmp_path):

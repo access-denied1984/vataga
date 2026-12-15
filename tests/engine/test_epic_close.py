@@ -74,6 +74,16 @@ def test_an_epic_with_no_task_at_all_waits():
 
 # ---- an epic with QA
 
+def test_stand_steps_surround_closing_qa():
+    scheme = LOADED.scheme(None, WORKFLOW)
+    found = facts(head=TARGET)
+    journal = [checkout()]
+    for step, result in (("stands up", "none"), ("qa", "pass"), ("stands down", "ok")):
+        assert interpret.decide(scheme, found, journal, LIVE)[0].name == step
+        journal.append(e(step, result, TARGET, "role" if step == "qa" else "engine", per={"members": SET}))
+    assert interpret.decide(scheme, found, journal, LIVE)[0].name == "epic status: done"
+
+
 def test_epic_with_qa_runs_on_target_head():
     assert read(facts(open_=(12,), members="11:closed,12:open"), []) == ("Wait", "members gate")
     assert read(facts(), []) == ("Step", "checkout target")

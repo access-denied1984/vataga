@@ -35,6 +35,19 @@ def flow(request):
     return request.param, base + opened
 
 
+def test_stand_steps_surround_epic_qa(flow):
+    workflow, journal = flow
+    got, live = loaded()
+    scheme = got.scheme(None, workflow)
+    found = Facts(task=None, subject=WITH, head="h1", base="master", checks="passed", closed=False,
+                  epic_branch_ready=True, **READY, **FLOWS[workflow][1])
+    journal = journal[:]
+    for step, result in (("stands up", "none"), ("qa", "pass"), ("stands down", "ok")):
+        assert interpret.decide(scheme, found, journal, live)[0].name == step
+        journal.append(e(step, result, "h1", "role" if step == "qa" else "engine"))
+    assert interpret.decide(scheme, found, journal, live)[0].step == "owner yes on merge"
+
+
 def test_epic_with_qa_section_visits_qa(flow):
     workflow, base = flow
     assert decide(workflow, WITH, base) == ("Step", "qa")
