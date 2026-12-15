@@ -291,6 +291,17 @@ QUEUE_MODES = ("always", "schedule", "pause")     # `queue.mode`
 BUDGET_PAGES = ("inbox", "tasks", "queue", "report", "settings", "providers")      # the pages `web.budget_kb` names
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
 
+PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` holds a shipped value of (`Settings.provider_value`)
+    "slots": Leaf("int", minimum=1, description="Local: how many runs may use the model server at once."),
+    "port": Leaf("int", minimum=0, maximum=65535, description="Local: the port a managed runtime serves on; 0: a free one."),
+    "idle_unload": Leaf("int", minimum=0, description="Local: seconds without a run after which a managed runtime unloads the model; 0: never."),
+    "start_timeout": Leaf("int", minimum=1, description="Local: seconds a managed runtime may take to bring the model up."),
+    "retry_after": Leaf("int", minimum=1, description="Local: seconds after a failed start before the next try."),
+    "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server nobody uses is taken for an orphan."),
+    "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
+}
+PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime": Leaf("str", description="The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."), **PROVIDER_VALUES}.items()}
+
 SPEC = Table({
     "tiers": Leaf("list", description="The model tiers, the strongest first; the last one is the tier of every model of a `local` provider."),
     "model_tiers": Each(Leaf("str", description="The tier (one of `tiers`) of the model of this name, whichever provider or account runs it.")),
@@ -423,6 +434,7 @@ SPEC = Table({
         "tools": Leaf("list", machine=True, own=True, empty=True, description="The tools the role is given: keys of `tools.TOOLS`."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
+    "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
         "kind": _text(enum=("subscription", "api_key", "local")),
@@ -434,6 +446,11 @@ SPEC = Table({
         "url": _text(),                                 # local: the OpenAI-compatible base URL that must answer
         "key_file": Leaf("str", machine=True),          # local: file with the bearer key of the check
         "timeout": Leaf("int", minimum=1),              # local: seconds the check may take
+        "runtime": _text(),                             # local: the key of `runtimes.RUNTIMES` that keeps the model server; unset: `provider_defaults.runtime`
+        "model_path": _text(),                          # local: the model file a managed runtime loads
+        "model_id": _text(),                            # local: the model name a managed runtime serves
+        "window": Leaf("int", minimum=1, description="Local: the context window (tokens) a managed runtime starts the model with."),
+        **PROVIDER_VALUES,
         "budget": Leaf("int", minimum=1),               # api_key: the spend that closes it
         "spent": Leaf("int", machine=True, minimum=0,   # api_key: the spend so far
                       description="Entered by hand until a spend reader exists: nothing measures or writes it."),
@@ -613,6 +630,7 @@ def _mark_own(node):
 
 
 SPEC.keys["providers"] = _mark_own(SPEC.keys["providers"])
+SPEC.keys["provider_defaults"] = _mark_own(SPEC.keys["provider_defaults"])
 
 
 def toml_key(segments):
@@ -921,6 +939,10 @@ class Settings:
         """`repositories.<name>.<key>`, else the shipped `repository_defaults.<key>`."""
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
 
+    def provider_value(self, provider, key):
+        """`providers.<p>.<key>`, else the shipped `provider_defaults.<key>`, else None."""
+        return self.value(f"providers.{provider}.{key}", self.value(f"provider_defaults.{key}"))
+
     def workflow_value(self, repository, workflow, key, default=None):
         """`repositories.<repository>.workflows.<workflow>.<key>`, else `workflows.<workflow>.<key>` (C5). A leaf is replaced
         whole; a table key (`per`, `on`, `passes`, `limits`) is the shipped table with the repository's leaves laid over it."""
@@ -1226,7 +1248,7 @@ class Settings:
         self.check_live_check()
         self.check_surfaces()
         self.check_tools()
-        from . import refs      # refs reads settings
+        from . import refs, runtimes        # both read settings      # refs reads settings
         for repository in ["", *self.names("repositories")]:
             refs.prefixes(self, repository)
         providers = self.names("providers")
@@ -1242,6 +1264,7 @@ class Settings:
         from . import model_rules
         model_rules.check(self)
         self.check_tiers()
+        runtimes.check_settings(self)
         for step in self.value("report.review_steps", []):
             if step not in roles:
                 self.fail("report.review_steps", f"names {step!r}, which is not a role")

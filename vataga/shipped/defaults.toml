@@ -186,6 +186,17 @@ five_hour_max = 85
 weekly_max = 95
 weekly_buffer = 10
 
+# The shipped value of each key of a `local` provider that `[providers.<p>]` may override (read by Settings.provider_value).
+[provider_defaults]
+runtime = "external"             # the runtime that keeps the model server: external (somebody else runs it) | a managed one
+slots = 1                        # runs that may use the model server at once
+port = 0                         # the port a managed runtime serves on; 0: a free one
+idle_unload = 900                # seconds without a run after which a managed runtime unloads the model; 0: never
+start_timeout = 300              # seconds a managed runtime may take to bring the model up
+retry_after = 600                # seconds after a failed start before the next try
+orphan_after = 900               # seconds after which a model server nobody uses is taken for an orphan
+check_timeout = 5                # seconds a runtime's check may take
+
 [models]
 banned = []                      # provider:model never used
 

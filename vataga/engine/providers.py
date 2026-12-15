@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 from ..accounts import endpoint, usage
 from ..accounts.governor import Limits, _blocking_window, pool_verdict
+from . import runtimes
 from .journal import state_root
 from .settings import SettingsError
 
@@ -295,7 +296,16 @@ def _reopening(windows, limits):
     return max(w.resets_at for w in over)
 
 
-def _subscription(loaded, provider, now_, read, record=None, reuse=None):
+@dataclass(frozen=True)
+class KindContext:
+    """What a kind's verdict may need besides the settings: the `state` root (None: none), the handle of a run that is starting
+    its model server (`starting_of`), and whether the readings come from `stored` alone."""
+    state: Path | None = None
+    starting_of: str | None = None
+    stored: bool = False
+
+
+def _subscription(loaded, provider, now_, read, record=None, reuse=None, context=None):
     client = _need(loaded, provider, "client", "a subscription says whether it is claude or codex")
     limits = _limits(loaded, provider)
     credits = _need(loaded, provider, "credits", "whether a codex account may draw paid credits past its plan") if client != "claude" else None
@@ -311,7 +321,14 @@ def _subscription(loaded, provider, now_, read, record=None, reuse=None):
     return is_open, reason, None if is_open else _reopening(reading, limits)
 
 
-def _local(loaded, provider, read, record=None):
+def _local(loaded, provider, now_, read, record=None, reuse=None, context=None):
+    runtime = runtimes.of(loaded, provider).name
+    if runtime not in LOCAL_RUNTIMES:
+        raise SettingsError(f"providers.{provider}.runtime is {runtime!r}, whose verdict is not decided here")
+    return LOCAL_RUNTIMES[runtime](loaded, provider, read, record)
+
+
+def _external(loaded, provider, read, record=None):
     pool = SimpleNamespace(check_url=_need(loaded, provider, "url", "where the local model answers"),
                            check_key_file=loaded.value(f"providers.{provider}.key_file"),
                            check_timeout=_need(loaded, provider, "timeout", "seconds the endpoint check may take"))
@@ -321,7 +338,10 @@ def _local(loaded, provider, read, record=None):
     return reading.up, reading.reason, None
 
 
-def _api_key(loaded, provider):
+LOCAL_RUNTIMES = {"external": _external}        # runtime name -> its verdict `(loaded, provider, read, record)`
+
+
+def _api_key(loaded, provider, now_=None, read=None, record=None, reuse=None, context=None):
     budget = _need(loaded, provider, "budget", "an api_key provider needs a spend budget")
     spent = _need(loaded, provider, "spent", "the spend so far, entered by hand")
     if spent >= budget:
@@ -364,14 +384,14 @@ def _reuse(loaded, now_, state):
     return lambda provider, client: cached_reading(state, provider, client, now_, seconds, loaded)
 
 
-def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None):
+KINDS = {"subscription": _subscription, "local": _local, "api_key": _api_key}
+
+
+def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None, context=None):
+    if kind not in KINDS:
+        return Verdict(model, False, f"unknown kind {kind!r}")
     try:
-        if kind == "subscription":
-            is_open, reason, reopens = _subscription(loaded, provider, now_, read, record, reuse)
-        elif kind == "local":
-            is_open, reason, reopens = _local(loaded, provider, read, record)
-        else:
-            is_open, reason, reopens = _api_key(loaded, provider)
+        is_open, reason, reopens = KINDS[kind](loaded, provider, now_, read, record, reuse, context or KindContext())
     except NotRead:
         is_open, reason, reopens = False, "not read yet", None
     except (usage.UsageError, OSError, ValueError) as error:
@@ -387,7 +407,7 @@ def provider_status(loaded, name, now_, readers=None, stored=None):
         return Verdict(name, False, f"incomplete: providers.{name}.kind is not set")
     try:
         read = _only(stored) if stored else _reader(readers)
-        return _verdict(name, loaded, name, kind, now_, read, reuse=stored)
+        return _verdict(name, loaded, name, kind, now_, read, reuse=stored, context=KindContext(None, None, bool(stored)))
     except SettingsError as error:
         return Verdict(name, False, f"incomplete: {error}")
 
@@ -402,7 +422,7 @@ def plan(role, loaded, now_, state=None, stored=None):
     return model_rules.evaluate(loaded, role, loaded.value(f"roles.{role}.models", []), env, state)
 
 
-def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None):
+def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None):
     """A `Verdict` for each model of `role` (after its model rules), in order. Each provider is read once; with a `state`, each
     subscription's reading is recorded there (`record_reading`), and a recorded one younger than `report.reading_reuse` seconds
     is taken instead of running its reader (`cached_reading`). With `stored` (`stored_readings`) no reader runs. `edited` is a
@@ -414,6 +434,7 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
     read, record, reuse = _reader(readers), _recorder(loaded, now_, state), _reuse(loaded, now_, state)
     if stored:
         read, record, reuse = _only(stored), None, stored
+    context = KindContext(Path(state) if state is not None else None, starting_of, bool(stored))
     banned = loaded.value("models.banned")
     found = []
     for model in edited.models:
@@ -430,17 +451,17 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
         if not meets(loaded, role, model):
             found.append(Verdict(model, False, f"tier {tier_of(loaded, model)} is below tier_min {loaded.value(f'roles.{role}.tier_min')}"))
             continue
-        found.append(_verdict(model, loaded, provider, kind, now_, read, record, reuse))
+        found.append(_verdict(model, loaded, provider, kind, now_, read, record, reuse, context))
     return found
 
 
-def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None):
+def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None):
     """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
         edited = plan(role, loaded, now_, state, stored)
-    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks)
+    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of)
     for verdict in verdicts:
         if verdict.open:
             return Pick(verdict.model, edited.matched, edited.commits)
