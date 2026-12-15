@@ -211,6 +211,8 @@ def _admit(ledger, op, reference):
         incident = next(iter(ledger.holds))[0]      # the first installed
         return Held(f"repository held after loss {incident}", tuple(ledger.open))
     if op.port == "run":        # a legacy write is recorded when granted; a legacy caller must not begin on `Held`
+        if op.id in ledger.open:        # registered again: it is open already
+            return Granted(op.id)
         ledger.append({"t": "legacy", **record})
         return Granted(op.id)
     if reference is not None:

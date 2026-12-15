@@ -94,6 +94,7 @@ RATE_LIMITED = "GitHub rate limit"
 IDLE = "the queue stands still"
 RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartForceExitStatus=75` of the unit starts it again
 NOT_UPDATED = "daemon: cannot update"
+LEGACY_EVERY = 5            # seconds between the sweeps of the runs started without isolation
 STEPS_AT_MOST = 1000        # one tick never loops longer than this (a step that always leads to another)
 
 
@@ -383,6 +384,7 @@ class Daemon:
         self.deliveries = webhooks.Deliveries(folder(state) / "deliveries")
         self.event_log = None           # the event log (`serve` hands it over); made when a wake is first written without one
         self.next_safety = self.clock() + self.loaded.value("daemon.safety_interval")
+        self.next_legacy = 0.0          # when the runs started without isolation are next swept
         self.next_recheck = 0.0         # when open write operations are next looked at (`writes.recheck_after`)
         self.seen = self.signature()
         self.kick = threading.Event()
@@ -1695,8 +1697,23 @@ class Daemon:
             except (ledger.LedgerError, OSError) as error:
                 self.log(f"engine: {repository}: the open writes were not rechecked: {error}")
 
+    def sweep_legacy_runs(self, now):
+        """The unprotected runs registered here, also of a reference whose round has ended: settled once their processes are gone (`writes/legacy.py`)."""
+        if now < self.next_legacy:
+            return
+        self.next_legacy = now + LEGACY_EVERY
+        for repository in self.served():
+            engine = self.engine(repository)
+            if engine is None:
+                continue
+            try:
+                run.settle_legacy(engine)
+            except Exception as error:      # one repository's runs must not stop the others
+                self.log(f"engine: {repository}: its runs without isolation were not swept: {error}")
+
     def notice_writes(self):
         """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""
+        self.sweep_legacy_runs(self.clock())
         for repository in self.served():
             try:
                 if held.sync(self.state, repository, self.value("writes.notice_after"), self.clock()):

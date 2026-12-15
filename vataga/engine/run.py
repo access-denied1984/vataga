@@ -58,7 +58,7 @@ from . import pin, vocabulary, surfaces, take
 from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from .scheme_flow import SchemeFlow
-from .writes import context, gate, ledger
+from .writes import context, gate, ledger, legacy
 from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
@@ -81,6 +81,7 @@ class Engine:
     now: object = providers.now
     workflow: object = None     # a `Flow` that stands for the workflow of every reference; None: the scheme the settings hold for it
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
+    writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
 
     def __post_init__(self):
@@ -2560,7 +2561,39 @@ def writing(ctx, step):
     return context.using(reference, context.generation_of(reference), step)
 
 
+def legacy_homes(engine):
+    """The state folders of the runs this machine's engine launches, by kind (what `legacy.sweep` looks a handle up in)."""
+    agent = getattr(engine.agent, "state", None) or processes.STATE      # an agent built without a folder runs in the default one
+    command = getattr(command_runner(engine), "state", None) or processes.STATE
+    return {"agent": agent, "command": command}
+
+
+def sweep_legacy(engine, ref, entries):
+    """Register the unprotected runs of `ref` that hold their repository's writes, and settle those whose processes are gone."""
+    return legacy.sweep(engine, ref.text(), entries, legacy_homes(engine))
+
+
+def settle_legacy(engine):
+    """Settle the registered unprotected runs of the repository whose processes are gone (no journal is read)."""
+    legacy.settle_open(engine, legacy_homes(engine))
+
+
 def advance(ctx):
+    """The step itself, under the reference's lock: the runs started without isolation are registered before and after it."""
+    try:
+        sweep_legacy(ctx.engine, ctx.ref, ctx.entries)
+    except (OSError, ValueError, ledger.LedgerError):       # an unregistered run is asked again the next time; it must not block the step
+        pass
+    try:
+        return advance_step(ctx)
+    finally:
+        try:
+            sweep_legacy(ctx.engine, ctx.ref, ctx.journal.read())      # a run this step started
+        except (OSError, ValueError, ledger.LedgerError):       # the step's own result or error stands; the next tick sweeps again
+            pass
+
+
+def advance_step(ctx):
     """The step itself, under the reference's lock: recover what was started, else decide and do one thing."""
     engine, ref, journal, entries, facts, workflow = ctx.engine, ctx.ref, ctx.journal, ctx.entries, ctx.facts, ctx.flow
     found = recover(ctx)
