@@ -782,6 +782,34 @@ The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read
 `runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
 drops `starting` entries older than `start_timeout` and `using` entries whose process is gone.
 
+### The `system` runtime
+
+`runtime = "system"` runs the model server as a transient user unit (`systemd-run --user --unit=vataga-model-<machine.name or local>-<p>
+--property=Type=exec --collect --setenv=PYTHONPATH=… --setenv=PATH=… -- <server argv>`; the two variables are the daemon's own)
+and stops it with `systemctl --user stop`. It needs `providers.<p>.models`, `model_path` and `window`, and refuses `url`. The server
+command is split into arguments, never run by a shell; `{port}`, `{model_path}`, `{model_id}` (`model_id`, else the first of `models`),
+`{context}` (`window` × `slots`) and `{slots}` are replaced. `--api-key-file <key_file>` is added only when `providers.<p>.key_file`
+is set. The server answers at `http://127.0.0.1:<port>`; `ensure` polls `GET <url>/health` every `runtimes.health_interval` until the
+deadline. A start that did not answer in time stops the unit it started; a second `ensure` while a start is in progress joins it.
+
+Before `systemd-run`, under the provider's runtime lock, `ensure` refuses a start (`Failed`, no unit) when another process of a
+`runtimes.system.guard.programs` name runs that is not this provider's unit (`another model server runs: pid <n>`), when
+`MemAvailable` is below `min_memory` (`<x> GiB available, <p> needs <y> GiB`), or when a GPU's GTT memory is at or above
+`gtt_max` (`GPU memory <z>% used`; unreadable telemetry refuses when `gtt_max` is set). By hand: `vataga engine runtime
+check|ensure|unload <provider>`.
+
+| Key | Type | Shipped | Meaning |
+|---|---|---|---|
+| `providers.<p>.command` | str | – | The server command of this provider; unset: `runtimes.system.command`. |
+| `runtimes.system.command` | str | `llama-server --host 127.0.0.1 --port {port} --model {model_path} --alias {model_id} --ctx-size {context} --parallel {slots}` | The server command (no idle sleep, no model autoload: the engine decides both). |
+| `runtimes.watch_interval` | int ≥ 1 | `30` | Seconds between two looks of the daemon at the servers its runtimes keep. |
+| `runtimes.health_interval` | number > 0 | `1` | Seconds between two `/health` polls while waiting for a server. |
+| `runtimes.system.guard.programs` | list of str | `["llama-server"]` | Process names whose running refuses a start. |
+| `runtimes.system.guard.gtt_max` | number 0..1 | unset | GTT share at which a start is refused; unset: not checked. |
+| `provider_defaults.min_memory` / `providers.<p>.min_memory` | int ≥ 0 (bytes) | `0` | Available memory a start needs; 0: not checked. |
+
+All are the machine's own keys, so a runner's machine file may set them.
+
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
 Shipped: no groups, no rules, so every choice is as without them. Both are refused at load, naming the path and the key.

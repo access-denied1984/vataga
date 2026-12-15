@@ -30,7 +30,7 @@ def test_hermes_refused_through_the_default(tmp_path):
 
 
 def test_other_runtimes_unchanged(tmp_path):
-    assert set(runtimes.RUNTIMES) == {"external", "hermes"}
+    assert set(runtimes.RUNTIMES) == {"external", "hermes", "system"}
     loaded = load(tmp_path, '[providers.l]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\ntimeout = 5\n[roles.worker]\nmodels = ["l:q"]\n')
     assert runtimes.of(loaded, "l").name == "external"
     with pytest.raises(settings.SettingsError, match="providers.l.runtime"):
