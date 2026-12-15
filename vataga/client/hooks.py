@@ -14,6 +14,8 @@ def _then_ok(main):
     return run
 
 
+ARGUMENTS = {"command-gate": command_gate.rule_problems}  # a hook not listed is not checked
+
 HOOKS = {
     "command-gate": command_gate.main,
     "output-gate": output_gate.main,
