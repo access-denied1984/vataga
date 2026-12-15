@@ -158,7 +158,7 @@ def test_machines_online_from_last_seen(server, monkeypatch):
 def test_answer_tokens_are_hashes(server):
     token = joined(server)
     status, body = hub(server, "/api/hub/poll", {"machine": "beta"}, token)
-    assert token not in json.dumps(body) and store.machines(server.state)["beta"].token_sha256 in body["tokens"]
+    assert token not in json.dumps(body) and store.machines(server.state)["beta"].token_sha256 in body["tokens"].values()
 
 
 def test_keys_render_non_own_only(folder):
