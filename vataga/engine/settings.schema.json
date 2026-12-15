@@ -574,6 +574,25 @@
         }
       }
     },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "queue": {
+          "type": "string",
+          "description": "The lock the test tool of every run on this machine queues on (`TEST_AFFECTED_QUEUE`); `~` expanded, then absolute. Empty: no machine queue, each repository keeps the tool's own default."
+        },
+        "reserve_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The memory reserve in MiB of the machine queue (`TEST_AFFECTED_RESERVE_MIB`); used only with a set `tests.queue`."
+        },
+        "tool": {
+          "type": "string",
+          "description": "The test tool (`VATAGA_TEST_AFFECTED`): an executable file of any name; empty: `tools/test-affected` beside the running vataga package."
+        }
+      }
+    },
     "adapter_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -2307,6 +2326,16 @@
             }
           }
         },
+        "tests": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "config": {
+              "type": "string",
+              "description": "The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."
+            }
+          }
+        },
         "questions": {
           "type": "object",
           "additionalProperties": false,
@@ -2795,6 +2824,16 @@
                     }
                   }
                 }
+              }
+            }
+          },
+          "tests": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "config": {
+                "type": "string",
+                "description": "The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."
               }
             }
           },

@@ -358,6 +358,11 @@ SPEC = Table({
         "check_ttl": Leaf("int", machine=True, own=True, minimum=0, description="Seconds a tool's readiness answer is reused."),
         "check_timeout": Leaf("int", machine=True, own=True, minimum=1, description="Seconds a tool's `check` may take."),
     }),
+    "tests": Table({
+        "queue": Leaf("str", machine=True, empty=True, description="The lock the test tool of every run on this machine queues on (`TEST_AFFECTED_QUEUE`); `~` expanded, then absolute. Empty: no machine queue, each repository keeps the tool's own default."),
+        "reserve_mib": Leaf("int", machine=True, minimum=0, description="The memory reserve in MiB of the machine queue (`TEST_AFFECTED_RESERVE_MIB`); used only with a set `tests.queue`."),
+        "tool": Leaf("str", machine=True, empty=True, description="The test tool (`VATAGA_TEST_AFFECTED`): an executable file of any name; empty: `tools/test-affected` beside the running vataga package."),
+    }),
     "adapter_defaults": Table(PROCESS_KNOBS),
     "adapters": Each(PROCESS),
     "api": Table({
@@ -544,6 +549,7 @@ SPEC = Table({
         "languages": LANGUAGES,
         "setup": Leaf("str", machine=True, empty=True, description="A shell command run in the new worktree before any role (step `setup`); unset or empty: no step."),
         "live_check": LIVE_CHECK,
+        "tests": Table({"config": Leaf("str", own=True, empty=True, description="The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit.")}),
         "questions": QUESTIONS,
         "findings": FINDINGS,
         "cards": CARDS,
@@ -601,6 +607,7 @@ SPEC = Table({
         "languages": LANGUAGES,
         "setup": Leaf("str", machine=True, empty=True, description="A shell command run in the new worktree before any role (step `setup`); unset or empty: no step."),
         "live_check": LIVE_CHECK,
+        "tests": Table({"config": Leaf("str", own=True, empty=True, description="The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit.")}),
         "questions": QUESTIONS,
         **CHECK_TABLES,
         "findings": FINDINGS,
@@ -1252,6 +1259,8 @@ class Settings:
         self.check_live_check()
         self.check_surfaces()
         self.check_tools()
+        from . import test_runs
+        test_runs.check(self)
         from . import refs, runtimes        # both read settings      # refs reads settings
         for repository in ["", *self.names("repositories")]:
             refs.prefixes(self, repository)

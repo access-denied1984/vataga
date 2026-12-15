@@ -47,7 +47,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, tools
+from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FINISHED, RESULT_FILE, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -993,7 +993,8 @@ def command_runner(engine):
     if engine.command is None:
         from .adapters.command_check import CommandCheck
         engine.command = CommandCheck(launch_wait=engine.loaded.value("daemon.launch_wait", 30),
-                                      launch_grace=engine.loaded.value("daemon.launch_grace", 5), loaded=engine.loaded)
+                                      launch_grace=engine.loaded.value("daemon.launch_grace", 5), loaded=engine.loaded,
+                                      env=test_runs.run_env(engine.loaded, engine.repository))
     return engine.command
 
 
@@ -2804,6 +2805,6 @@ def connect(loaded, repository):
     from . import agents
     settings.require_handed_over(loaded, repository)
     tracker, host = trackers.connect(loaded, repository)
-    engine = Engine(loaded, repository, tracker, host, git.connect(loaded, repository, host), agents.connect(loaded))
+    engine = Engine(loaded, repository, tracker, host, git.connect(loaded, repository, host), agents.connect(loaded, repository=repository))
     gate.protect(engine, writer_for(loaded, repository, engine.state))     # every outside write; the forbidden-words guard is outside it
     return guard.protect(engine) if loaded.value(f"repositories.{repository}.public", False) else engine

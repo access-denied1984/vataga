@@ -319,6 +319,27 @@ read only the changed files (`<state>/isolation/scan.json`, which holds paths an
 `vataga engine isolation probe` tries the boundary on this machine and prints one JSON object (`adapter`, `ok`,
 `reason`, `checks`); it exits 0 only when every check passes.
 
+## `tests`: the machine's test queue, the tool and a repository's suites
+
+Each check, `setup` and agent run gets the variables of the test tool
+(`tools/test-affected`) from these keys, so all repositories on a machine queue their tests on one lock.
+`command` nodes receive only their explicitly selected environment variables.
+
+| Key | Variable | Meaning | Whose |
+|---|---|---|---|
+| `tests.queue` | `TEST_AFFECTED_QUEUE` | The lock file (`~` expanded; it must be absolute; its folder is created). Shipped `~/.local/state/vataga/test-affected.queue`. Empty: no machine queue, each repository keeps the tool's own default. | the machine's |
+| `tests.reserve_mib` | `TEST_AFFECTED_RESERVE_MIB` | The memory reserve of that queue, in MiB (shipped `8192`); set only with a set `tests.queue`. It wins over a config's `queue.reserve_mib`, so every process on one queue counts one capacity. | the machine's |
+| `tests.tool` | `VATAGA_TEST_AFFECTED` | The tool: an executable file of any name. Empty (shipped): `tools/test-affected` beside the running `vataga` package. | the machine's |
+| `repository_defaults.tests.config`, `repositories.<r>.tests.config` | `TEST_AFFECTED_CONFIG` | The repository's suites config: an existing file; a relative path is relative to the machine settings folder. Empty (shipped): the tool reads the repository's own `tools/test-affected.json` of the checked commit. | the repository's own |
+
+A missing or wrong value is a settings error naming the key.
+
+From the engine's environment, every name that starts with `TEST_AFFECTED_`, `VATAGA_TEST_AFFECTED` or
+`VATAGA_HOOK_DATA` is dropped from every run (also from the environment an isolated run is built from), so a run with an
+empty test setting gets no inherited value of it. The variables above are the run's own: they survive the isolation's
+environment filter, and `agents.<a>.env` can still set any of them for one adapter. They are never recorded in
+`hidden.json` or the secrets file.
+
 ## `token_file`: the key of the tracker
 
 `repositories.<r>.token_file` (machine layer) is the file with the key of the repository's tracker. It is the GitHub token
