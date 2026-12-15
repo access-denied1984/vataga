@@ -199,6 +199,36 @@ def _agrees(body, writer, id, row) -> bool:
             and (body.get("incident"), body.get("runner"), body.get("epoch")) == (id, row["machine"], row["epoch"]))
 
 
+def moved(state, loaded, hub_name, machine, reference) -> None:
+    """The owner moves `reference` away from `machine` (C15): the handles its last kept report shows unprotected for it are
+    registered, as in a reconciliation, as open legacy operations at the repository's writer, so that they hold the overlapping
+    writes of the new holder until `_settle` sees the old machine confirm them stopped. A report of an earlier ask is all there is
+    to go on: with none, or none unprotected, nothing is registered. Raises what the ledger raises; the caller holds `admission`."""
+    report = load(state)["reports"].get(machine)
+    repository = reference.rpartition("#")[0]
+    ops = [] if report is None else [(op_of(repository, one["reference"], one["handle"], one["generation"]), reference)
+                                     for one in report["handles"] if one["reference"] == reference and not one["stopped"]]
+    if not ops:
+        return
+    incident = f"move:{reference}:{report['seq']}"
+    key = {"machine": machine, "epoch": report["epoch"]}
+    _note(state, ops, machine, report, incident)
+    writer = loss._writer(state, loaded, repository, hub_name)
+    if writer == hub_name:
+        write_ledger.hold(state, repository, incident, machine, report["epoch"])
+        write_ledger.reconcile(state, repository, incident, machine, report["epoch"], ops)
+    else:       # in the order queued: the writer takes the hold before the reconciliation
+        args = _args(incident, key, repository, ops)
+        store.enqueue(state, writer, "hold", {name: args[name] for name in ("repository", "incident", "runner", "epoch")})
+        store.enqueue(state, writer, "reconcile", args)
+
+    def confirm(data):
+        for rec in data["registered"].values():
+            if rec["incident"] == incident:
+                rec["confirmed"] = True
+    _change(state, confirm)
+
+
 def _reconcile_one(server, hub_name, id, row, repository, report, log):
     state = server.state
     if repository in writers.handoffs(state):
