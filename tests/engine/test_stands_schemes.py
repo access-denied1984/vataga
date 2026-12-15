@@ -373,3 +373,53 @@ def test_changed_members_release_held_stand_before_wait_or_checkout(context, tmp
     assert stands.read(stands.folder(ctx.loaded)) == []
     ctx.journal.append(e("stands down", "ok", "abc", "engine"))
     assert interpret.decide(scheme, found, ctx.journal.read(), LIVE)[0] == after
+
+
+@pytest.mark.parametrize("members,open_members,after", [
+    ("11:closed,12:closed,14:open", (14,), Wait("members gate")),
+    (GREW, (), Step("checkout target")),
+])
+@pytest.mark.parametrize("answer", ["retry", "QA without it"])
+def test_changed_members_release_partial_start_after_answer(context, tmp_path, members, open_members, after, answer):
+    from tests.engine.test_stands_reconcile import reconcile
+
+    extra = ('[stands.bad]\nup = "false"\ndown = "true"\n'
+             '[repositories."owner/app".live_check.surfaces.api]\nstand = "bad"\n')
+    ctx = context(up="true", down="sh stand.sh", extra=extra)
+    marker = tmp_path / "down-ran"
+    (ctx.worktree / "version").write_text("old")
+    (ctx.worktree / "stand.sh").write_text(f'cat version > {marker}\n')
+    ctx.journal.append(e("checkout target", "ok", "abc", "engine", per={"members": SET},
+                         data={"head": "abc", "folder": str(ctx.worktree)}))
+    ctx.entries = ctx.journal.read()
+    result = run.ACTIONS["stands up"].run(ctx, "stands up")
+    for _ in range(300):
+        reconcile(ctx)
+        ctx.entries = ctx.journal.read()
+        if not isinstance(result, run.Pending):
+            break
+        result = run.ACTIONS["stands up"].recover(ctx, "stands up", ctx.entries)
+        time.sleep(0.05)
+    assert result.result == "failed"
+    assert [(c.stand, c.state) for c in stands.read(stands.folder(ctx.loaded))] == [("app", "held")]
+    ctx.journal.append(e("stands up", "failed", "abc", "engine", per={"members": SET}, data=result.data))
+    ctx.journal.append(e("stands up: failed", answer, "abc", "owner"))
+    subject = Epic("10", "an epic", "open", None, body=SCENARIOS)
+    found = Facts(task=None, head="abc", base="master", pr=None, checks="none", closed=False, subject=subject,
+                  target="master", members_open=open_members, members_set=members, commit="abc")
+    scheme = LOADED.scheme(None, "epic close")
+    ctx.entries = ctx.journal.read()
+    assert interpret.decide(scheme, found, ctx.entries, LIVE)[0] == Step("stands down")
+    result = run.ACTIONS["stands down"].run(ctx, "stands down")
+    for _ in range(300):
+        reconcile(ctx)
+        ctx.entries = ctx.journal.read()
+        result = run.ACTIONS["stands down"].recover(ctx, "stands down", ctx.entries)
+        if not isinstance(result, run.Pending):
+            break
+        time.sleep(0.05)
+    assert result.result == "ok"
+    assert marker.read_text() == "old"
+    assert stands.read(stands.folder(ctx.loaded)) == []
+    ctx.journal.append(e("stands down", "ok", "abc", "engine"))
+    assert interpret.decide(scheme, found, ctx.journal.read(), LIVE)[0] == after
