@@ -2,8 +2,12 @@
 
 `<state>/writes/<sha1(repository)[:16]>.jsonl`: append-only JSON lines under `fcntl.flock` on the file, the first
 `{"repository": r}`. Records: `grant` and `legacy` (`op`, `reference`), `settle` (`id`, `outcome`, `result`, `by`),
-`fence` (`reference`, `generation`), `handed_over` (`to`; null: the writer is here again); each with `at`. State is rebuilt from the file on every call,
+`fence` (`reference`, `generation`), `handed_over` (`to`; null: the writer is here again), `hold` (`incident`, `runner`,
+`epoch`, `open`: the ids open when it was installed) and `release` (`incident`, `runner`, `epoch`); each with `at`. State is rebuilt from the file on every call,
 and a call returns only after what it appended is on disk.
+
+A hold bars every later admission of the repository, legacy ones included, until a `release` of the same key; settling
+operations, a handover and a restart leave it. It is a record of its own: it makes no operation up.
 
 An operation is open from its grant line until it is settled: it counts as possibly sent. A last line cut short is
 ignored (and dropped by the next append); any other line that cannot be read is `LedgerError`, and `admit` then holds
@@ -59,6 +63,17 @@ class LedgerError(Exception):
     """A line of the ledger cannot be read: what was admitted is not known."""
 
 
+@dataclass(frozen=True)
+class HoldAck:
+    """The durable acknowledgement of a hold: on disk before it is returned. `open` is what was granted and unsettled
+    when the hold was first installed; `status` is `held` for that call and `already` for a repeat."""
+    status: Literal["held", "already"]
+    incident: str
+    runner: str
+    epoch: str
+    open: tuple[str, ...]
+
+
 class _Ledger:
     """The state the file's lines give, and the append to it; lives as long as the lock."""
 
@@ -69,6 +84,7 @@ class _Ledger:
         self.done = {}          # id -> the recorded result
         self.fences = {}        # reference -> generation
         self.moved_to = None
+        self.holds = {}         # (incident, runner, epoch) -> the ids open at its installation
         data = os.pread(fd, os.fstat(fd).st_size, 0)
         self.size = data.rfind(b"\n") + 1       # what follows was cut short
         self.torn = len(data) > self.size
@@ -99,6 +115,16 @@ class _Ledger:
                 self.done[id] = record["result"]
         elif kind == "fence":
             self.fences[record["reference"]] = tuple(record["generation"])
+        elif kind in ("hold", "release"):
+            key = tuple(record[name] for name in ("incident", "runner", "epoch"))
+            if not all(isinstance(part, str) and part for part in key):
+                raise ValueError("a hold without its key")
+            if kind == "hold":
+                if not all(isinstance(id, str) for id in record["open"]):
+                    raise ValueError("a hold's open ids")
+                self.holds.setdefault(key, tuple(record["open"]))
+            else:
+                self.holds.pop(key, None)
         elif kind == "handed_over":
             self.moved_to = record["to"]
         else:
@@ -170,7 +196,12 @@ def _admit(ledger, op, reference):
     if ledger.moved_to is not None:
         return Refused(f"{MOVED}{ledger.moved_to}")
     record = {"op": asdict(op), "reference": reference}
-    if op.port == "run":        # a legacy write is under way whatever is answered: recorded, never held back
+    if ledger.holds:        # under the same lock as the hold's record: an admission is before it or held by it
+        if op.id in ledger.done and ledger.ops[op.id].digest == op.digest:
+            return Done(op.id, ledger.done[op.id])      # nothing is written: the recorded result is all there is
+        incident = next(iter(ledger.holds))[0]      # the first installed
+        return Held(f"repository held after loss {incident}", tuple(ledger.open))
+    if op.port == "run":        # a legacy write is recorded when granted; a legacy caller must not begin on `Held`
         ledger.append({"t": "legacy", **record})
         return Granted(op.id)
     if reference is not None:
@@ -240,3 +271,42 @@ def handed_over(state, repository) -> str | None:
     """The machine the repository's writer moved to; None while it is here."""
     with _locked(state, repository) as ledger:
         return None if ledger is None else ledger.moved_to
+
+
+def _key(incident, runner, epoch):
+    key = (incident, runner, epoch)
+    if not all(isinstance(part, str) and part for part in key):
+        raise ValueError("a hold is keyed by non-empty text: incident, runner, epoch")
+    return key
+
+
+def hold(state, repository, incident: str, runner: str, epoch: str) -> HoldAck:
+    """Bar every later admission of `repository` (a loss of `runner` at `epoch`, named by the stable `incident`).
+    Idempotent per key: a repeat appends nothing and returns the first acknowledgement's `open`, `status` `already`.
+    The record is written with the grants it accounts for under one lock: every grant is before it or is held.
+    `LedgerError` when the ledger cannot be read: nothing is acknowledged."""
+    key = _key(incident, runner, epoch)
+    with _locked(state, repository, create=True) as ledger:
+        if key in ledger.holds:
+            return HoldAck("already", *key, ledger.holds[key])
+        found = tuple(ledger.open)
+        ledger.append({"t": "hold", "incident": incident, "runner": runner, "epoch": epoch, "open": list(found)})
+        ledger.holds[key] = found
+        return HoldAck("held", *key, found)
+
+
+def release_hold(state, repository, incident: str, runner: str, epoch: str) -> bool:
+    """The authoritative reconciliation's release of one hold; False when it is not held. Nothing else releases a hold."""
+    key = _key(incident, runner, epoch)
+    with _locked(state, repository) as ledger:
+        if ledger is None or key not in ledger.holds:
+            return False
+        ledger.append({"t": "release", "incident": incident, "runner": runner, "epoch": epoch})
+        del ledger.holds[key]
+        return True
+
+
+def holds(state, repository) -> list[HoldAck]:
+    """The holds in force, in the order of their keys."""
+    with _locked(state, repository) as ledger:
+        return [] if ledger is None else [HoldAck("held", *key, found) for key, found in sorted(ledger.holds.items())]

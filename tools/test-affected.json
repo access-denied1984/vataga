@@ -67,6 +67,7 @@
           "tests/engine/test_store.py",
           "tests/engine/test_telegram_auth.py",
           "tests/engine/test_telegram_bot.py",
+          "tests/engine/test_write_ledger.py",
           "{files}"
         ],
         "except": [
@@ -117,7 +118,8 @@
           "tests/engine/test_stands_reconcile.py",
           "tests/engine/test_store.py",
           "tests/engine/test_telegram_auth.py",
-          "tests/engine/test_telegram_bot.py"
+          "tests/engine/test_telegram_bot.py",
+          "tests/engine/test_write_ledger.py"
         ]
       },
       "comment_only": {
