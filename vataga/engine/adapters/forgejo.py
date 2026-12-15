@@ -14,7 +14,7 @@ from pathlib import Path
 from ...adapters.github.issues_transport import MAX_PAGES, GitHubError
 from ...adapters.github.issues_transport import Transport as BaseTransport
 from ...ports.tracker import TrackerError, close_reason
-from ..ports import Comment, Epic, IncompleteRead, Mention, Pr, QueueEntry, StaleHead, Task, Thread
+from ..ports import Comment, Epic, IncompleteRead, Mention, MissingLabels, Pr, QueueEntry, StaleHead, Task, Thread
 from .github import Listed, after, by_age, checked, names, statuses_of
 
 PAGE_SIZE = 50              # Forgejo's largest page
@@ -275,6 +275,7 @@ class ForgejoTracker:
         child with the title of a task (among `number`'s dependencies, or an issue whose line names `number`) is taken as made;
         what it lacks (the line, the edge) is added, and each write is read back, so a cut-off call is completed by the next."""
         line = self._line_for(number)
+        known = self._known_labels(tasks)
         made = []
         for task in tasks:
             title = task["title"]
@@ -285,15 +286,25 @@ class ForgejoTracker:
                 child = found[0]
             else:
                 body = task.get("body", "")
-                child = self._create(title, f"{line}\n\n{body}" if body else line)
+                child = self._create(title, f"{line}\n\n{body}" if body else line, task.get("labels") or (), known)
             self._link(number, child, deps)
             made.append(child["number"])
         return made
 
-    def _create(self, title, body, labels=()):
+    def _known_labels(self, tasks):
+        """`{name: id}` of the repository's labels, read once, when the tasks want any; `MissingLabels` for the wanted ones it lacks (none is created)."""
+        wanted = list(dict.fromkeys(name for task in tasks for name in task.get("labels") or ()))
+        if not wanted:
+            return None
+        known = {label["name"]: label["id"] for label in self._list("/labels")}
+        if absent := [name for name in wanted if name not in known]:
+            raise MissingLabels(absent)
+        return known
+
+    def _create(self, title, body, labels=(), known=None):
         ids = []
         if labels:
-            known = {label["name"]: label["id"] for label in self._list("/labels")}
+            known = known or {label["name"]: label["id"] for label in self._list("/labels")}
             if missing := [name for name in labels if name not in known]:
                 raise GitHubError(f"Forgejo: the label {missing[0]!r} does not exist in {self.repo}; it is not created from here", reason="invalid")
             ids = [known[name] for name in labels]

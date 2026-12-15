@@ -11,7 +11,9 @@ CUTTING = ("split", "remainder")
 
 
 def select(ctx, role, folder):
-    return {}
+    """`{"sizes": [keys of cards.size_labels]}`: what a part's `size` is checked against; empty without a settings view."""
+    loaded = getattr(ctx, "loaded", None)
+    return {"sizes": sorted(loaded.repository_value(ctx.engine.repository, "cards.size_labels") or {})} if loaded is not None else {}
 
 
 def refusal(ctx, selection):
@@ -23,7 +25,7 @@ def prompt(ctx, selection, last_checks, tail_lines):
 
 
 def record(selection, mask):
-    return {}
+    return dict(selection)
 
 
 def _text(value):
@@ -81,6 +83,11 @@ def problems(verdict, data, record):
             found += [f"part {i}: {key} is a text that is not empty" for key in ("title", "body", "result") if not _text(one.get(key))]
     if found:
         return found
+    sizes = record.get("sizes") if isinstance(record, dict) else None
+    if verdict == "split" and sizes is not None:
+        found += [f"part {i}: size is one of {', '.join(sizes)}" for i, one in enumerate(parts) if "size" in one and one["size"] not in sizes]
+        if found:
+            return found
     if verdict == "remainder":
         return [f"part {i}: a remainder's part has no needs" for i, one in enumerate(parts) if "needs" in one]
     return _needs(parts)

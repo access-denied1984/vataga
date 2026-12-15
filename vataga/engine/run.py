@@ -63,7 +63,7 @@ from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
-from .ports import LockTimeout, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
+from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
 
@@ -249,12 +249,13 @@ def part_body(item):
 
 
 def split_tasks(entries):
-    """The tasks the last `split` verdict listed: `[{title, body}]` (a plain string is a title); [] when it listed none."""
+    """The tasks the last `split` verdict listed: `[{title, body, needs, size?}]` (a plain string is a title); [] when it listed none."""
     for entry in reversed(entries):
         found = (entry.get("data") or {}).get("tasks") if entry.get("result") == "split" else None
         if isinstance(found, list):
             tasks = [{"title": item, "body": "", "needs": []} if isinstance(item, str) else
-                     {"title": item.get("title"), "body": part_body(item), "needs": needs_of(item)} for item in found
+                     {"title": item.get("title"), "body": part_body(item), "needs": needs_of(item),
+                      **({"size": item["size"]} if isinstance(item.get("size"), str) else {})} for item in found
                      if isinstance(item, str) or isinstance(item, dict)]
             return [task for task in tasks if isinstance(task["title"], str) and task["title"].strip()]
     return []
@@ -300,13 +301,30 @@ def write_members(ctx, what):
 PART_QUEUED = "queue"      # the event of the settings' status of a part: the queue itself holds a task back while a blocker is open, so a part that needs others is queued too
 
 
+def split_with_sizes(ctx, tasks):
+    """`(numbers, unlabelled)`: the parts made through the tracker, each with the label `cards.size_labels` gives its `size`. A label the
+    repository lacks (`MissingLabels`, nothing made yet) is left off the parts that want it, which are then made without labels: their titles are
+    `unlabelled` and one notice names the labels. A size that is no key of the setting gives no label."""
+    sizes = ctx.loaded.repository_value(ctx.engine.repository, "cards.size_labels")
+    sizes = sizes if isinstance(sizes, dict) else {}
+    sent = [{key: value for key, value in task.items() if key != "size"} | ({"labels": [sizes[task["size"]]]} if sizes.get(task.get("size")) else {}) for task in tasks]
+    try:
+        return ctx.tracker.split(ctx.task.number, sent), []
+    except MissingLabels as error:
+        absent = set(error.names)
+        unlabelled = [one["title"] for one in sent if absent & set(one.get("labels", ()))]
+        notice(ctx, f"size labels missing in {ctx.engine.repository}: {', '.join(error.names)}")
+        return ctx.tracker.split(ctx.task.number, [{key: value for key, value in one.items() if key != "labels"} if one["title"] in unlabelled else one for one in sent]), unlabelled
+
+
 def run_split(ctx, node):
     """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
     again at the next step: what is already as wanted is skipped), and the split task stays open until every write stands."""
     tasks = split_tasks(ctx.entries)
     if not tasks:
         return Aborted("the split lists no tasks: data.tasks of the role's verdict is empty")
-    parts = ctx.tracker.split(ctx.task.number, tasks)
+    parts, unlabelled = split_with_sizes(ctx, tasks)
+    extra = {"unlabelled": unlabelled} if unlabelled else {}
     edges = [(parts[i], parts[need]) for i, task in enumerate(tasks) for need in task["needs"] if 0 <= need < len(parts) and need != i]
     edges += [(dependent, part) for dependent in ctx.tracker.blocking(ctx.task.number) for part in parts]
     failed = []
@@ -328,14 +346,14 @@ def run_split(ctx, node):
         attempt(f"#{part} status", lambda part=part: ctx.tracker.set_status(part, PART_QUEUED),
                 lambda part=part: ctx.tracker.task(part).status == ctx.tracker.statuses[PART_QUEUED])
     if failed:
-        return Done("partial", {"tasks": parts, "failed": failed}, note=f"{len(failed)} writes of the split were not made")
+        return Done("partial", {"tasks": parts, "failed": failed, **extra}, note=f"{len(failed)} writes of the split were not made")
     attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker), lambda: True)
     if failed:
-        return Done("partial", {"tasks": parts, "failed": failed}, note="the split parts were not admitted")
+        return Done("partial", {"tasks": parts, "failed": failed, **extra}, note="the split parts were not admitted")
     said = "split into " + ", ".join(f"#{part}" for part in parts)       # for the note and the journal entry: the tracker is sent only the word of the setting
     reason = ctx.loaded.repository_value(ctx.engine.repository, "close_reason")
     attempt("the split task closed", lambda: ctx.tracker.close(ctx.task.number, reason), lambda: ctx.tracker.task(ctx.task.number).state == "closed")
-    return Done("partial", {"tasks": parts, "failed": failed}, note=f"{said}; the split task was not closed") if failed else Done("ok", {"tasks": parts}, note=said)
+    return Done("partial", {"tasks": parts, "failed": failed, **extra}, note=f"{said}; the split task was not closed") if failed else Done("ok", {"tasks": parts, **extra}, note=said)
 
 
 ADD_MARKER = "<!-- vataga add-tasks {subject} {generation} {index} -->"      # in the body of the task of one finding: how a retry finds it

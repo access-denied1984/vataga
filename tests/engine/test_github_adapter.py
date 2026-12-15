@@ -453,6 +453,26 @@ def test_split_creates_the_missing_sub_issues_and_not_those_already_there():
                              ("POST", url("/issues/9/sub_issues"), {"sub_issue_id": 555})]
 
 
+def test_split_labels_a_part_with_an_existing_label():
+    tracker, _, replay = make({("GET", url("/issues/9/sub_issues?per_page=100")): (200, []),
+                               ("GET", url("/labels?per_page=100")): (200, [{"id": 1, "name": "size/s"}]),
+                               ("POST", url("/issues")): (201, {"id": 555, "number": 31}),
+                               ("POST", url("/issues/9/sub_issues")): (201, {})})
+    assert tracker.split(9, [{"title": "part", "body": "", "labels": ["size/s"]}]) == [31]
+    assert replay.writes[0] == ("POST", url("/issues"), {"title": "part", "body": "", "labels": ["size/s"]})
+
+
+def test_github_unknown_label_not_created():
+    from vataga.engine.ports import MissingLabels
+    tracker, _, replay = make({("GET", url("/issues/9/sub_issues?per_page=100")): (200, []),
+                               ("GET", url("/labels?per_page=100")): (200, [{"id": 1, "name": "size/s"}])})
+    with pytest.raises(MissingLabels) as raised:
+        tracker.split(9, [{"title": "a", "body": "", "labels": ["size/s"]}, {"title": "b", "body": "", "labels": ["size/l", "size/xl"]}])
+    assert raised.value.names == ["size/l", "size/xl"]
+    assert replay.writes == []                                                  # nothing created, no label either
+    assert len([call for call in replay.seen if call[1].endswith("/labels?per_page=100")]) == 1
+
+
 # ---- the login token is asked for once for a while, not by every request (`gh auth token` is a process each time)
 
 def test_the_login_token_is_asked_once_within_its_lifetime(home, monkeypatch):

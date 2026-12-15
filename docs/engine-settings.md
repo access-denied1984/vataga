@@ -406,6 +406,11 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 
 - `confirm` (shipped `owner`): `owner` means the owner confirms the cards a role proposes before they are filed; `none` means they are filed
   without asking. Any other value stops the load, naming the key. A scheme reads it as `setting('cards.confirm')`.
+- `size_labels` (table `{key: label}`, shipped `{s = "size/s", m = "size/m", l = "size/l"}`; any layer replaces the whole table): the splitter
+  gives each part of a `split` an optional `size`, a key of this table (the check `cards` refuses any other key), and `split task` makes the part with
+  the label the key names. The repository's labels are read once per split and no label is ever created: when one is absent the parts that wanted it
+  are made without labels, their titles are in `unlabelled` of the step's result, and one notice says `size labels missing in <repo>: <names>`.
+  A part without `size` is made as before.
 
 ### The role `splitter` in the scheme `task`
 

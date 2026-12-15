@@ -2278,6 +2278,10 @@
                 "none"
               ],
               "description": "`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."
+            },
+            "size_labels": {
+              "type": "object",
+              "description": "`{key: label}`: the size a splitter gives a part (`size`, a key) and the tracker label the part is made with. A label the repository lacks is not created: the part is made without it and a notice says so."
             }
           }
         },
@@ -2753,6 +2757,10 @@
                   "none"
                 ],
                 "description": "`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."
+              },
+              "size_labels": {
+                "type": "object",
+                "description": "`{key: label}`: the size a splitter gives a part (`size`, a key) and the tracker label the part is made with. A label the repository lacks is not created: the part is made without it and a notice says so."
               }
             }
           },
