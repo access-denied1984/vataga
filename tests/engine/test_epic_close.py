@@ -5,7 +5,7 @@ import pytest
 
 from vataga.engine import interpret, scheme_check, settings
 from vataga.engine.ports import Epic, Facts
-from tests.engine.cases import e
+from tests.engine.cases import e, through_stands
 
 WORKFLOW = "epic close"
 LOADED = settings.load(None, machine_text="", shipped=shipped.DIR)
@@ -26,7 +26,9 @@ def facts(body=QA, members=SET, open_=(), head=None, **kw):
 
 
 def read(found, journal, loaded=LOADED):
-    decision = interpret.decide(loaded.scheme(None, WORKFLOW), found, journal, settings.SettingsLive(loaded, ""))[0]
+    scheme, live = loaded.scheme(None, WORKFLOW), settings.SettingsLive(loaded, "")
+    decision = through_stands(lambda log: interpret.decide(scheme, found, log, live)[0], journal, found.head,
+                              {"members": found.members_set})
     return (type(decision).__name__, getattr(decision, "name", None) or getattr(decision, "step", None) or getattr(decision, "reason", None))
 
 
@@ -71,6 +73,16 @@ def test_an_epic_with_no_task_at_all_waits():
 
 
 # ---- an epic with QA
+
+def test_stand_steps_surround_closing_qa():
+    scheme = LOADED.scheme(None, WORKFLOW)
+    found = facts(head=TARGET)
+    journal = [checkout()]
+    for step, result in (("stands up", "none"), ("qa", "pass"), ("stands down", "ok")):
+        assert interpret.decide(scheme, found, journal, LIVE)[0].name == step
+        journal.append(e(step, result, TARGET, "role" if step == "qa" else "engine", per={"members": SET}))
+    assert interpret.decide(scheme, found, journal, LIVE)[0].name == "epic status: done"
+
 
 def test_epic_with_qa_runs_on_target_head():
     assert read(facts(open_=(12,), members="11:closed,12:open"), []) == ("Wait", "members gate")

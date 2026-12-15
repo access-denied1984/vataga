@@ -349,7 +349,7 @@ def test_again_when_starts_when_and_waits_name_what_exists(home):
 
 def test_the_shipped_task_workflow_has_per_head_and_per_commit_and_the_push_node(home):
     scheme = home.load().scheme(None, "task")
-    assert {n for n, node in scheme.nodes.items() if "head" in getattr(node, "per")} == {"reviewer", "checks", "qa", "qa again", "owner yes on merge"}
+    assert {n for n, node in scheme.nodes.items() if "head" in getattr(node, "per")} == {"reviewer", "checks", "stands up", "stands up again", "qa", "qa again", "owner yes on merge"}
     assert {n for n, node in scheme.nodes.items() if "commit" in getattr(node, "per")} == {"push"}
     assert [e.to for e in scheme.edges_from("push") if e.when == "result == 'moved'"] == ["worker"]
 

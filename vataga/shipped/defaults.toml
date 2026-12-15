@@ -415,7 +415,7 @@ role = "qa"
 per = ["head"]
 max_visits = 3
 on_limit = "qa: round limit"
-next = "owner yes on merge"
+next = "stands down"
 
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."task".nodes."qa again"]
@@ -423,7 +423,130 @@ kind = "role"
 role = "qa"
 per = ["head"]
 max_visits = 1
-next = "owner yes on merge"
+next = "stands down"
+
+# The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
+# with no surface answers `none` and takes nothing.
+[workflows."task".nodes."stands up"]
+kind = "action"
+do = "stands up"
+args = { role = "qa" }
+passes = ["ok", "none"]
+per = ["head"]
+max_visits = 3
+on_limit = "stands up: failed"
+next = "qa"
+
+[workflows."task".nodes."stands up again"]
+kind = "action"
+do = "stands up"
+args = { role = "qa", without = true }
+passes = ["ok", "none"]
+per = ["head"]
+next = "qa"
+
+# Its edges read the result of the walk, which decides where the token goes; `stands down` itself leads the same way whether it
+# failed or not (the notice of a slot left dirty is the owner's).
+[workflows."task".nodes."stands down"]
+kind = "action"
+do = "stands down"
+args = { role = "qa" }
+passes = ["ok"]
+tags = ["releases"]
+
+[workflows."task".nodes."stands up: failed"]
+kind = "ask"
+options = ["retry", "QA without it", "stop"]
+recommended = "retry"
+
+[workflows."task".nodes."stands up: no tool"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."task".edges."stands down: done"]
+from = "stands down"
+to = "owner yes on merge"
+
+[workflows."task".edges."qa: walked"]
+from = "qa"
+to = "stands down"
+when = "result in ['fail', 'no scenario']"
+order = 2
+
+[workflows."task".edges."qa again: walked"]
+from = "qa again"
+to = "stands down"
+when = "result in ['fail', 'no scenario', 'invalid verdict']"
+order = 2
+
+[workflows."task".edges."stands up: no scenario"]
+from = "stands up"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows."task".edges."stands up: failed"]
+from = "stands up"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows."task".edges."stands up: no tool"]
+from = "stands up"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+[workflows."task".edges."stands up: failed: retry"]
+from = "stands up: failed"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task".edges."stands up: failed: QA without it"]
+from = "stands up: failed"
+to = "stands up again"
+when = "result == 'QA without it'"
+order = 2
+
+[workflows."task".edges."stands up: failed: stop"]
+from = "stands up: failed"
+to = "stop"
+when = "result == 'stop'"
+order = 3
+
+[workflows."task".edges."stands up: failed: owner"]
+from = "stands up: failed"
+to = "@owner"
+
+[workflows."task".edges."stands up: failed: orchestrator"]
+from = "stands up: failed"
+to = "orchestrator"
+when = "role_answers('stands up: failed')"
+order = 0
+
+[workflows."task".edges."stands up: no tool: retry"]
+from = "stands up: no tool"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task".edges."stands up: no tool: stop"]
+from = "stands up: no tool"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."stands up: no tool: owner"]
+from = "stands up: no tool"
+to = "@owner"
+
+[workflows."task".edges."stands up: no tool: orchestrator"]
+from = "stands up: no tool"
+to = "orchestrator"
+when = "role_answers('stands up: no tool')"
+order = 0
 
 [workflows."task".nodes."qa: round limit"]
 kind = "ask"
@@ -791,35 +914,37 @@ to = "@owner"
 
 [workflows."task".edges."qa gate: to qa"]
 from = "qa gate"
-to = "qa"
+to = "stands up"
 when = "setting('qa.label') in labels"
 order = 1
 
 [workflows."task".edges."qa: fail"]
-from = "qa"
+from = "stands down"
 to = "worker"
-when = "result == 'fail'"
+when = "result('qa') == 'fail'"
 order = 1
 limit_of = "qa"
 
 [workflows."task".edges."qa: no scenario"]
-from = "qa"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa') == 'no scenario'"
 order = 2
+limit_of = "qa"
 
 [workflows."task".edges."qa again: fail"]
-from = "qa again"
+from = "stands down"
 to = "worker"
-when = "result == 'fail'"
+when = "result('qa again') == 'fail'"
 order = 1
 limit_of = "qa"
 
 [workflows."task".edges."qa again: no scenario"]
-from = "qa again"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa again') == 'no scenario'"
 order = 2
+limit_of = "qa again"
 
 [workflows."task".edges."qa: invalid verdict"]
 from = "qa"
@@ -828,14 +953,15 @@ when = "result == 'invalid verdict'"
 order = 3
 
 [workflows."task".edges."qa again: invalid verdict"]
-from = "qa again"
+from = "stands down"
 to = "qa: invalid verdict"
-when = "result == 'invalid verdict'"
+when = "result('qa again') == 'invalid verdict'"
 order = 3
+limit_of = "qa again"
 
 [workflows."task".edges."qa: round limit: one more round"]
 from = "qa: round limit"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -857,7 +983,7 @@ to = "@owner"
 
 [workflows."task".edges."qa: no scenario: one more round"]
 from = "qa: no scenario"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -879,7 +1005,7 @@ to = "@owner"
 
 [workflows."task".edges."qa: invalid verdict: one more round"]
 from = "qa: invalid verdict"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -903,19 +1029,19 @@ to = "@owner"
 [workflows.task.edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit')"
+when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.task.edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario')"
+when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.task.edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict')"
+when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.task.edges."worker: round limit: orchestrator"]
@@ -963,7 +1089,7 @@ order = 0
 # worker of a conflict), and again after a failure, until the daemon gives up.
 [workflows."task".interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && visits('split task') == 0 && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && visits('split task') == 0 && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
 to = "setup"
 order = 0
 return = true
@@ -971,7 +1097,7 @@ return = true
 # A pull request on another base than wanted (the blocker merged) is retargeted until the work is delivered.
 [workflows."task".interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
 to = "retarget"
 order = 0
 return = true
@@ -979,7 +1105,7 @@ via = "retarget"
 
 [workflows."task".interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict && (result('splitter') != 'split' || result('worker: split') == 'no')"
 to = "merge base"
 order = 4
 return = true
@@ -1010,19 +1136,19 @@ reset_on = { node = "merge base", result = "ok", clean = true }
 # A conflict goes to the worker before the merge of the base is redone, even while a gate holds the run.
 [workflows."task".interrupts."conflict: redo limit"]
 phase = "before"
-when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
 to = "base conflict: round limit"
 order = 1
 
 [workflows."task".interrupts."conflict: redo worker limit"]
 phase = "before"
-when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
 to = "worker: round limit"
 order = 2
 
 [workflows."task".interrupts."conflict: redo worker"]
 phase = "before"
-when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
 to = "worker"
 order = 3
 return = true
@@ -1109,7 +1235,7 @@ role = "qa"
 per = ["head"]
 max_visits = 3
 on_limit = "qa: round limit"
-next = "owner yes on merge"
+next = "stands down"
 
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."task local".nodes."qa again"]
@@ -1117,7 +1243,130 @@ kind = "role"
 role = "qa"
 per = ["head"]
 max_visits = 1
-next = "owner yes on merge"
+next = "stands down"
+
+# The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
+# with no surface answers `none` and takes nothing.
+[workflows."task local".nodes."stands up"]
+kind = "action"
+do = "stands up"
+args = { role = "qa" }
+passes = ["ok", "none"]
+per = ["head"]
+max_visits = 3
+on_limit = "stands up: failed"
+next = "qa"
+
+[workflows."task local".nodes."stands up again"]
+kind = "action"
+do = "stands up"
+args = { role = "qa", without = true }
+passes = ["ok", "none"]
+per = ["head"]
+next = "qa"
+
+# Its edges read the result of the walk, which decides where the token goes; `stands down` itself leads the same way whether it
+# failed or not (the notice of a slot left dirty is the owner's).
+[workflows."task local".nodes."stands down"]
+kind = "action"
+do = "stands down"
+args = { role = "qa" }
+passes = ["ok"]
+tags = ["releases"]
+
+[workflows."task local".nodes."stands up: failed"]
+kind = "ask"
+options = ["retry", "QA without it", "stop"]
+recommended = "retry"
+
+[workflows."task local".nodes."stands up: no tool"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."task local".edges."stands down: done"]
+from = "stands down"
+to = "owner yes on merge"
+
+[workflows."task local".edges."qa: walked"]
+from = "qa"
+to = "stands down"
+when = "result in ['fail', 'no scenario']"
+order = 2
+
+[workflows."task local".edges."qa again: walked"]
+from = "qa again"
+to = "stands down"
+when = "result in ['fail', 'no scenario', 'invalid verdict']"
+order = 2
+
+[workflows."task local".edges."stands up: no scenario"]
+from = "stands up"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows."task local".edges."stands up: failed"]
+from = "stands up"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows."task local".edges."stands up: no tool"]
+from = "stands up"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+[workflows."task local".edges."stands up: failed: retry"]
+from = "stands up: failed"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task local".edges."stands up: failed: QA without it"]
+from = "stands up: failed"
+to = "stands up again"
+when = "result == 'QA without it'"
+order = 2
+
+[workflows."task local".edges."stands up: failed: stop"]
+from = "stands up: failed"
+to = "stop"
+when = "result == 'stop'"
+order = 3
+
+[workflows."task local".edges."stands up: failed: owner"]
+from = "stands up: failed"
+to = "@owner"
+
+[workflows."task local".edges."stands up: failed: orchestrator"]
+from = "stands up: failed"
+to = "orchestrator"
+when = "role_answers('stands up: failed')"
+order = 0
+
+[workflows."task local".edges."stands up: no tool: retry"]
+from = "stands up: no tool"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task local".edges."stands up: no tool: stop"]
+from = "stands up: no tool"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."stands up: no tool: owner"]
+from = "stands up: no tool"
+to = "@owner"
+
+[workflows."task local".edges."stands up: no tool: orchestrator"]
+from = "stands up: no tool"
+to = "orchestrator"
+when = "role_answers('stands up: no tool')"
+order = 0
 
 [workflows."task local".nodes."qa: round limit"]
 kind = "ask"
@@ -1363,35 +1612,37 @@ to = "@owner"
 
 [workflows."task local".edges."qa gate: to qa"]
 from = "qa gate"
-to = "qa"
+to = "stands up"
 when = "setting('qa.label') in labels"
 order = 1
 
 [workflows."task local".edges."qa: fail"]
-from = "qa"
+from = "stands down"
 to = "worker"
-when = "result == 'fail'"
+when = "result('qa') == 'fail'"
 order = 1
 limit_of = "qa"
 
 [workflows."task local".edges."qa: no scenario"]
-from = "qa"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa') == 'no scenario'"
 order = 2
+limit_of = "qa"
 
 [workflows."task local".edges."qa again: fail"]
-from = "qa again"
+from = "stands down"
 to = "worker"
-when = "result == 'fail'"
+when = "result('qa again') == 'fail'"
 order = 1
 limit_of = "qa"
 
 [workflows."task local".edges."qa again: no scenario"]
-from = "qa again"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa again') == 'no scenario'"
 order = 2
+limit_of = "qa again"
 
 [workflows."task local".edges."qa: invalid verdict"]
 from = "qa"
@@ -1400,14 +1651,15 @@ when = "result == 'invalid verdict'"
 order = 3
 
 [workflows."task local".edges."qa again: invalid verdict"]
-from = "qa again"
+from = "stands down"
 to = "qa: invalid verdict"
-when = "result == 'invalid verdict'"
+when = "result('qa again') == 'invalid verdict'"
 order = 3
+limit_of = "qa again"
 
 [workflows."task local".edges."qa: round limit: one more round"]
 from = "qa: round limit"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -1429,7 +1681,7 @@ to = "@owner"
 
 [workflows."task local".edges."qa: no scenario: one more round"]
 from = "qa: no scenario"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -1451,7 +1703,7 @@ to = "@owner"
 
 [workflows."task local".edges."qa: invalid verdict: one more round"]
 from = "qa: invalid verdict"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -1507,19 +1759,19 @@ to = "@owner"
 [workflows."task local".edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit')"
+when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."task local".edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario')"
+when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."task local".edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict')"
+when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."task local".edges."worker: round limit: orchestrator"]
@@ -1555,14 +1807,14 @@ order = 0
 # worker of a conflict), and again after a failure, until the daemon gives up.
 [workflows."task local".interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && visits('split task') == 0 && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && visits('split task') == 0 && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "setup"
 order = 0
 return = true
 
 [workflows."task local".interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
+when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
 to = "merge base"
 order = 4
 return = true
@@ -1593,19 +1845,19 @@ reset_on = { node = "merge base", result = "ok", clean = true }
 # A conflict goes to the worker before the merge of the base is redone, even while a gate holds the run.
 [workflows."task local".interrupts."conflict: redo limit"]
 phase = "before"
-when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "base conflict: round limit"
 order = 1
 
 [workflows."task local".interrupts."conflict: redo worker limit"]
 phase = "before"
-when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "worker: round limit"
 order = 2
 
 [workflows."task local".interrupts."conflict: redo worker"]
 phase = "before"
-when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "worker"
 order = 3
 return = true
@@ -1800,7 +2052,7 @@ role = "qa"
 per = ["head"]
 max_visits = 3
 on_limit = "qa: round limit"
-next = "owner yes on merge"
+next = "stands down"
 
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows.epic.nodes."qa again"]
@@ -1808,7 +2060,130 @@ kind = "role"
 role = "qa"
 per = ["head"]
 max_visits = 1
-next = "owner yes on merge"
+next = "stands down"
+
+# The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
+# with no surface answers `none` and takes nothing.
+[workflows.epic.nodes."stands up"]
+kind = "action"
+do = "stands up"
+args = { role = "qa" }
+passes = ["ok", "none"]
+per = ["head"]
+max_visits = 3
+on_limit = "stands up: failed"
+next = "qa"
+
+[workflows.epic.nodes."stands up again"]
+kind = "action"
+do = "stands up"
+args = { role = "qa", without = true }
+passes = ["ok", "none"]
+per = ["head"]
+next = "qa"
+
+# Its edges read the result of the walk, which decides where the token goes; `stands down` itself leads the same way whether it
+# failed or not (the notice of a slot left dirty is the owner's).
+[workflows.epic.nodes."stands down"]
+kind = "action"
+do = "stands down"
+args = { role = "qa" }
+passes = ["ok"]
+tags = ["releases"]
+
+[workflows.epic.nodes."stands up: failed"]
+kind = "ask"
+options = ["retry", "QA without it", "stop"]
+recommended = "retry"
+
+[workflows.epic.nodes."stands up: no tool"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."stands down: done"]
+from = "stands down"
+to = "owner yes on merge"
+
+[workflows.epic.edges."qa: walked"]
+from = "qa"
+to = "stands down"
+when = "result in ['fail', 'no scenario']"
+order = 2
+
+[workflows.epic.edges."qa again: walked"]
+from = "qa again"
+to = "stands down"
+when = "result in ['fail', 'no scenario', 'invalid verdict']"
+order = 2
+
+[workflows.epic.edges."stands up: no scenario"]
+from = "stands up"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows.epic.edges."stands up: failed"]
+from = "stands up"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows.epic.edges."stands up: no tool"]
+from = "stands up"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+[workflows.epic.edges."stands up: failed: retry"]
+from = "stands up: failed"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."stands up: failed: QA without it"]
+from = "stands up: failed"
+to = "stands up again"
+when = "result == 'QA without it'"
+order = 2
+
+[workflows.epic.edges."stands up: failed: stop"]
+from = "stands up: failed"
+to = "stop"
+when = "result == 'stop'"
+order = 3
+
+[workflows.epic.edges."stands up: failed: owner"]
+from = "stands up: failed"
+to = "@owner"
+
+[workflows.epic.edges."stands up: failed: orchestrator"]
+from = "stands up: failed"
+to = "orchestrator"
+when = "role_answers('stands up: failed')"
+order = 0
+
+[workflows.epic.edges."stands up: no tool: retry"]
+from = "stands up: no tool"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."stands up: no tool: stop"]
+from = "stands up: no tool"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."stands up: no tool: owner"]
+from = "stands up: no tool"
+to = "@owner"
+
+[workflows.epic.edges."stands up: no tool: orchestrator"]
+from = "stands up: no tool"
+to = "orchestrator"
+when = "role_answers('stands up: no tool')"
+order = 0
 
 [workflows.epic.nodes."add tasks"]
 kind = "action"
@@ -2013,7 +2388,7 @@ to = "@owner"
 
 [workflows.epic.edges."qa: round limit: one more round"]
 from = "qa: round limit"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -2067,7 +2442,7 @@ to = "@owner"
 
 [workflows.epic.edges."qa: invalid verdict: one more round"]
 from = "qa: invalid verdict"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -2089,7 +2464,7 @@ to = "@owner"
 
 [workflows.epic.edges."qa: no scenario: one more round"]
 from = "qa: no scenario"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -2111,33 +2486,37 @@ to = "@owner"
 
 [workflows.epic.edges."qa gate: to qa"]
 from = "qa gate"
-to = "qa"
+to = "stands up"
 when = "'QA' in sections"
 order = 1
 
 [workflows.epic.edges."qa: fail"]
-from = "qa"
+from = "stands down"
 to = "qa: fail"
-when = "result == 'fail'"
+when = "result('qa') == 'fail'"
 order = 1
+limit_of = "qa"
 
 [workflows.epic.edges."qa: no scenario"]
-from = "qa"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa') == 'no scenario'"
 order = 2
+limit_of = "qa"
 
 [workflows.epic.edges."qa again: fail"]
-from = "qa again"
+from = "stands down"
 to = "qa: fail"
-when = "result == 'fail'"
+when = "result('qa again') == 'fail'"
 order = 1
+limit_of = "qa again"
 
 [workflows.epic.edges."qa again: no scenario"]
-from = "qa again"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa again') == 'no scenario'"
 order = 2
+limit_of = "qa again"
 
 [workflows.epic.edges."qa: invalid verdict"]
 from = "qa"
@@ -2146,10 +2525,11 @@ when = "result == 'invalid verdict'"
 order = 3
 
 [workflows.epic.edges."qa again: invalid verdict"]
-from = "qa again"
+from = "stands down"
 to = "qa: invalid verdict"
-when = "result == 'invalid verdict'"
+when = "result('qa again') == 'invalid verdict'"
 order = 3
+limit_of = "qa again"
 
 [workflows.epic.edges."add tasks: none"]
 from = "add tasks"
@@ -2199,13 +2579,13 @@ order = 0
 [workflows.epic.edges."qa: fail: orchestrator"]
 from = "qa: fail"
 to = "orchestrator"
-when = "role_answers('qa: fail')"
+when = "role_answers('qa: fail') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit')"
+when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.edges."qa: no tasks: orchestrator"]
@@ -2223,13 +2603,13 @@ order = 0
 [workflows.epic.edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict')"
+when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario')"
+when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.interrupts.closed]
@@ -2240,7 +2620,7 @@ to = "task closed"
 # A pull request on another base than the epic's target (opened by hand, or edited on the code host) is retargeted before anything else is done.
 [workflows.epic.interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop'"
+when = "pr != null && wanted != '' && base != wanted && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "retarget"
 order = 0
 return = true
@@ -2250,7 +2630,7 @@ via = "retarget"
 # merge of the base and a question about its conflict, and again after a failure, until the daemon gives up.
 [workflows.epic.interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop'"
+when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "setup"
 order = 0
 return = true
@@ -2258,13 +2638,13 @@ return = true
 # A conflict is asked about before the merge of the base is redone.
 [workflows.epic.interrupts."conflict: redo"]
 phase = "before"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop'"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "base conflict"
 order = 1
 
 [workflows.epic.interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop'"
+when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "merge base"
 order = 2
 return = true
@@ -2450,7 +2830,7 @@ role = "qa"
 per = ["head"]
 max_visits = 3
 on_limit = "qa: round limit"
-next = "owner yes on merge"
+next = "stands down"
 
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."epic local".nodes."qa again"]
@@ -2458,7 +2838,130 @@ kind = "role"
 role = "qa"
 per = ["head"]
 max_visits = 1
-next = "owner yes on merge"
+next = "stands down"
+
+# The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
+# with no surface answers `none` and takes nothing.
+[workflows."epic local".nodes."stands up"]
+kind = "action"
+do = "stands up"
+args = { role = "qa" }
+passes = ["ok", "none"]
+per = ["head"]
+max_visits = 3
+on_limit = "stands up: failed"
+next = "qa"
+
+[workflows."epic local".nodes."stands up again"]
+kind = "action"
+do = "stands up"
+args = { role = "qa", without = true }
+passes = ["ok", "none"]
+per = ["head"]
+next = "qa"
+
+# Its edges read the result of the walk, which decides where the token goes; `stands down` itself leads the same way whether it
+# failed or not (the notice of a slot left dirty is the owner's).
+[workflows."epic local".nodes."stands down"]
+kind = "action"
+do = "stands down"
+args = { role = "qa" }
+passes = ["ok"]
+tags = ["releases"]
+
+[workflows."epic local".nodes."stands up: failed"]
+kind = "ask"
+options = ["retry", "QA without it", "stop"]
+recommended = "retry"
+
+[workflows."epic local".nodes."stands up: no tool"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic local".edges."stands down: done"]
+from = "stands down"
+to = "owner yes on merge"
+
+[workflows."epic local".edges."qa: walked"]
+from = "qa"
+to = "stands down"
+when = "result in ['fail', 'no scenario']"
+order = 2
+
+[workflows."epic local".edges."qa again: walked"]
+from = "qa again"
+to = "stands down"
+when = "result in ['fail', 'no scenario', 'invalid verdict']"
+order = 2
+
+[workflows."epic local".edges."stands up: no scenario"]
+from = "stands up"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows."epic local".edges."stands up: failed"]
+from = "stands up"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows."epic local".edges."stands up: no tool"]
+from = "stands up"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+[workflows."epic local".edges."stands up: failed: retry"]
+from = "stands up: failed"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic local".edges."stands up: failed: QA without it"]
+from = "stands up: failed"
+to = "stands up again"
+when = "result == 'QA without it'"
+order = 2
+
+[workflows."epic local".edges."stands up: failed: stop"]
+from = "stands up: failed"
+to = "stop"
+when = "result == 'stop'"
+order = 3
+
+[workflows."epic local".edges."stands up: failed: owner"]
+from = "stands up: failed"
+to = "@owner"
+
+[workflows."epic local".edges."stands up: failed: orchestrator"]
+from = "stands up: failed"
+to = "orchestrator"
+when = "role_answers('stands up: failed')"
+order = 0
+
+[workflows."epic local".edges."stands up: no tool: retry"]
+from = "stands up: no tool"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic local".edges."stands up: no tool: stop"]
+from = "stands up: no tool"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."stands up: no tool: owner"]
+from = "stands up: no tool"
+to = "@owner"
+
+[workflows."epic local".edges."stands up: no tool: orchestrator"]
+from = "stands up: no tool"
+to = "orchestrator"
+when = "role_answers('stands up: no tool')"
+order = 0
 
 [workflows."epic local".nodes."add tasks"]
 kind = "action"
@@ -2641,7 +3144,7 @@ to = "@owner"
 
 [workflows."epic local".edges."qa: round limit: one more round"]
 from = "qa: round limit"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -2695,7 +3198,7 @@ to = "@owner"
 
 [workflows."epic local".edges."qa: invalid verdict: one more round"]
 from = "qa: invalid verdict"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -2717,7 +3220,7 @@ to = "@owner"
 
 [workflows."epic local".edges."qa: no scenario: one more round"]
 from = "qa: no scenario"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -2739,33 +3242,37 @@ to = "@owner"
 
 [workflows."epic local".edges."qa gate: to qa"]
 from = "qa gate"
-to = "qa"
+to = "stands up"
 when = "'QA' in sections"
 order = 1
 
 [workflows."epic local".edges."qa: fail"]
-from = "qa"
+from = "stands down"
 to = "qa: fail"
-when = "result == 'fail'"
+when = "result('qa') == 'fail'"
 order = 1
+limit_of = "qa"
 
 [workflows."epic local".edges."qa: no scenario"]
-from = "qa"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa') == 'no scenario'"
 order = 2
+limit_of = "qa"
 
 [workflows."epic local".edges."qa again: fail"]
-from = "qa again"
+from = "stands down"
 to = "qa: fail"
-when = "result == 'fail'"
+when = "result('qa again') == 'fail'"
 order = 1
+limit_of = "qa again"
 
 [workflows."epic local".edges."qa again: no scenario"]
-from = "qa again"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa again') == 'no scenario'"
 order = 2
+limit_of = "qa again"
 
 [workflows."epic local".edges."qa: invalid verdict"]
 from = "qa"
@@ -2774,10 +3281,11 @@ when = "result == 'invalid verdict'"
 order = 3
 
 [workflows."epic local".edges."qa again: invalid verdict"]
-from = "qa again"
+from = "stands down"
 to = "qa: invalid verdict"
-when = "result == 'invalid verdict'"
+when = "result('qa again') == 'invalid verdict'"
 order = 3
+limit_of = "qa again"
 
 [workflows."epic local".edges."add tasks: none"]
 from = "add tasks"
@@ -2827,13 +3335,13 @@ order = 0
 [workflows."epic local".edges."qa: fail: orchestrator"]
 from = "qa: fail"
 to = "orchestrator"
-when = "role_answers('qa: fail')"
+when = "role_answers('qa: fail') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit')"
+when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".edges."qa: no tasks: orchestrator"]
@@ -2851,13 +3359,13 @@ order = 0
 [workflows."epic local".edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict')"
+when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario')"
+when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".interrupts.closed]
@@ -2869,7 +3377,7 @@ to = "task closed"
 # merge of the base and a question about its conflict, and again after a failure, until the daemon gives up.
 [workflows."epic local".interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop'"
+when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "setup"
 order = 0
 return = true
@@ -2877,13 +3385,13 @@ return = true
 # A conflict is asked about before the merge of the base is redone.
 [workflows."epic local".interrupts."conflict: redo"]
 phase = "before"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop'"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "base conflict"
 order = 1
 
 [workflows."epic local".interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop'"
+when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "merge base"
 order = 2
 return = true
@@ -2937,7 +3445,7 @@ kind = "action"
 do = "checkout target"
 passes = ["ok"]
 per = ["members"]
-next = "qa"
+next = "stands up"
 
 [workflows."epic close".nodes.checks]
 kind = "action"
@@ -2945,7 +3453,7 @@ do = "checks"
 passes = ["passed"]
 per = ["members"]
 disabled = true
-next = "qa"
+next = "stands up"
 
 [workflows."epic close".nodes."qa"]
 kind = "role"
@@ -2953,7 +3461,7 @@ role = "qa"
 per = ["members"]
 max_visits = 3
 on_limit = "qa: round limit"
-next = "close gate"
+next = "stands down"
 
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."epic close".nodes."qa again"]
@@ -2961,7 +3469,132 @@ kind = "role"
 role = "qa"
 per = ["members"]
 max_visits = 1
-next = "close gate"
+next = "stands down"
+
+# The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
+# with no surface answers `none` and takes nothing.
+[workflows."epic close".nodes."stands up"]
+kind = "action"
+do = "stands up"
+args = { role = "qa" }
+passes = ["ok", "none"]
+per = ["members"]
+max_visits = 3
+on_limit = "stands up: failed"
+next = "qa"
+
+[workflows."epic close".nodes."stands up again"]
+kind = "action"
+do = "stands up"
+args = { role = "qa", without = true }
+passes = ["ok", "none"]
+per = ["members"]
+next = "qa"
+
+# Its edges read the result of the walk, which decides where the token goes; `stands down` itself leads the same way whether it
+# failed or not (the notice of a slot left dirty is the owner's).
+[workflows."epic close".nodes."stands down"]
+kind = "action"
+do = "stands down"
+args = { role = "qa" }
+passes = ["ok"]
+tags = ["releases"]
+
+[workflows."epic close".nodes."stands up: failed"]
+kind = "ask"
+options = ["retry", "QA without it", "stop"]
+recommended = "retry"
+per = ["members"]
+
+[workflows."epic close".nodes."stands up: no tool"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+per = ["members"]
+
+[workflows."epic close".edges."stands down: done"]
+from = "stands down"
+to = "close gate"
+
+[workflows."epic close".edges."qa: walked"]
+from = "qa"
+to = "stands down"
+when = "result in ['fail', 'no scenario']"
+order = 2
+
+[workflows."epic close".edges."qa again: walked"]
+from = "qa again"
+to = "stands down"
+when = "result in ['fail', 'no scenario', 'invalid verdict']"
+order = 2
+
+[workflows."epic close".edges."stands up: no scenario"]
+from = "stands up"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows."epic close".edges."stands up: failed"]
+from = "stands up"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows."epic close".edges."stands up: no tool"]
+from = "stands up"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+[workflows."epic close".edges."stands up: failed: retry"]
+from = "stands up: failed"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic close".edges."stands up: failed: QA without it"]
+from = "stands up: failed"
+to = "stands up again"
+when = "result == 'QA without it'"
+order = 2
+
+[workflows."epic close".edges."stands up: failed: stop"]
+from = "stands up: failed"
+to = "stop"
+when = "result == 'stop'"
+order = 3
+
+[workflows."epic close".edges."stands up: failed: owner"]
+from = "stands up: failed"
+to = "@owner"
+
+[workflows."epic close".edges."stands up: failed: orchestrator"]
+from = "stands up: failed"
+to = "orchestrator"
+when = "role_answers('stands up: failed')"
+order = 0
+
+[workflows."epic close".edges."stands up: no tool: retry"]
+from = "stands up: no tool"
+to = "stands up"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic close".edges."stands up: no tool: stop"]
+from = "stands up: no tool"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic close".edges."stands up: no tool: owner"]
+from = "stands up: no tool"
+to = "@owner"
+
+[workflows."epic close".edges."stands up: no tool: orchestrator"]
+from = "stands up: no tool"
+to = "orchestrator"
+when = "role_answers('stands up: no tool')"
+order = 0
 
 [workflows."epic close".nodes."close gate"]
 kind = "xor"
@@ -3044,30 +3677,33 @@ disabled = true
 # A check that did not pass is what the walk is told, not a stop.
 [workflows."epic close".edges."checks: not passed"]
 from = "checks"
-to = "qa"
+to = "stands up"
 when = "result != 'passed'"
 order = 1
 disabled = true
 
 # The third walk that fails asks (`max_visits` of `qa`); a fail before it asks what to do with the findings: a user who wants no question sets
-# `"qa: fail" = { from = "qa", to = "add tasks" }`.
+# `"qa: fail" = { to = "add tasks" }`.
 [workflows."epic close".edges."qa: round limit"]
-from = "qa"
+from = "stands down"
 to = "qa: round limit"
-when = "result == 'fail' && visits('qa') >= 3"
+when = "result('qa') == 'fail' && visits('qa') >= 3"
 order = 1
+limit_of = "qa"
 
 [workflows."epic close".edges."qa: fail"]
-from = "qa"
+from = "stands down"
 to = "qa: fail"
-when = "result == 'fail'"
+when = "result('qa') == 'fail'"
 order = 2
+limit_of = "qa"
 
 [workflows."epic close".edges."qa: no scenario"]
-from = "qa"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa') == 'no scenario'"
 order = 3
+limit_of = "qa"
 
 [workflows."epic close".edges."qa: invalid verdict"]
 from = "qa"
@@ -3076,22 +3712,25 @@ when = "result == 'invalid verdict'"
 order = 4
 
 [workflows."epic close".edges."qa again: fail"]
-from = "qa again"
+from = "stands down"
 to = "qa: fail"
-when = "result == 'fail'"
+when = "result('qa again') == 'fail'"
 order = 1
+limit_of = "qa again"
 
 [workflows."epic close".edges."qa again: no scenario"]
-from = "qa again"
+from = "stands down"
 to = "qa: no scenario"
-when = "result == 'no scenario'"
+when = "result('qa again') == 'no scenario'"
 order = 2
+limit_of = "qa again"
 
 [workflows."epic close".edges."qa again: invalid verdict"]
-from = "qa again"
+from = "stands down"
 to = "qa: invalid verdict"
-when = "result == 'invalid verdict'"
+when = "result('qa again') == 'invalid verdict'"
 order = 3
+limit_of = "qa again"
 
 [workflows."epic close".edges."add tasks: none"]
 from = "add tasks"
@@ -3123,7 +3762,7 @@ to = "@owner"
 
 [workflows."epic close".edges."add tasks: none: retry qa"]
 from = "add tasks: none"
-to = "qa"
+to = "stands up"
 when = "result == 'retry qa'"
 order = 1
 
@@ -3145,7 +3784,7 @@ to = "@owner"
 
 [workflows."epic close".edges."qa: round limit: one more round"]
 from = "qa: round limit"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -3167,7 +3806,7 @@ to = "@owner"
 
 [workflows."epic close".edges."qa: no scenario: one more round"]
 from = "qa: no scenario"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -3189,7 +3828,7 @@ to = "@owner"
 
 [workflows."epic close".edges."qa: invalid verdict: one more round"]
 from = "qa: invalid verdict"
-to = "qa"
+to = "stands up"
 when = "result == 'one more round'"
 order = 1
 
@@ -3221,7 +3860,7 @@ to = "@owner"
 [workflows."epic close".edges."qa: fail: orchestrator"]
 from = "qa: fail"
 to = "orchestrator"
-when = "role_answers('qa: fail')"
+when = "role_answers('qa: fail') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic close".edges."add tasks: none: orchestrator"]
@@ -3233,19 +3872,19 @@ order = 0
 [workflows."epic close".edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit')"
+when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic close".edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario')"
+when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic close".edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict')"
+when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 # The epic closed by hand ends the run.
@@ -3253,6 +3892,12 @@ order = 0
 phase = "first"
 when = "closed && !passed_any('final')"
 to = "task closed"
+
+# Retire the old deployment before a stale checkout can be replaced or the members gate can hold the run.
+[workflows."epic close".interrupts."members: release stands"]
+phase = "before"
+when = "stale('checkout target') && (result('stands up') == 'ok' || result('stands up again') == 'ok' || (result('stands up') == 'failed' && (result('stands up: failed') == 'retry' || result('stands up: failed') == 'QA without it'))) && result('stands down') == ''"
+to = "stands down"
 
 # A set of members that changed since the walk (or since the status was written) holds the run at the wait while a task is open; with none open the
 # path cut back by `per` runs `checkout target` at once.

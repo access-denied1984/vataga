@@ -4,7 +4,7 @@ import pytest
 
 from vataga.engine import interpret, scheme_check, settings
 from vataga.engine.ports import Epic, Facts
-from tests.engine.cases import e
+from tests.engine.cases import e, through_stands
 
 FINDINGS = {"findings": [{"title": "t", "body": "b", "scenario": "s", "step": "a step"}]}
 WITH = Epic("10", "an epic", "open", "queue", body="intro\n\n## QA\n\n- a scenario\n")
@@ -24,7 +24,8 @@ def decide(workflow, subject, journal, text="", **kw):
     got, live = loaded(text)
     found = Facts(**{**dict(task=None, subject=subject, head="h1", base="master", checks="passed", closed=False, epic_branch_ready=True),
                      **READY, **FLOWS[workflow][1], **kw})
-    decision = interpret.decide(got.scheme(None, workflow), found, journal, live)[0]
+    scheme = got.scheme(None, workflow)
+    decision = through_stands(lambda log: interpret.decide(scheme, found, log, live)[0], journal, found.head)
     return (type(decision).__name__, getattr(decision, "name", None) or getattr(decision, "step", None) or getattr(decision, "reason", None))
 
 
@@ -32,6 +33,19 @@ def decide(workflow, subject, journal, text="", **kw):
 def flow(request):
     base, _, opened = FLOWS[request.param]
     return request.param, base + opened
+
+
+def test_stand_steps_surround_epic_qa(flow):
+    workflow, journal = flow
+    got, live = loaded()
+    scheme = got.scheme(None, workflow)
+    found = Facts(task=None, subject=WITH, head="h1", base="master", checks="passed", closed=False,
+                  epic_branch_ready=True, **READY, **FLOWS[workflow][1])
+    journal = journal[:]
+    for step, result in (("stands up", "none"), ("qa", "pass"), ("stands down", "ok")):
+        assert interpret.decide(scheme, found, journal, live)[0].name == step
+        journal.append(e(step, result, "h1", "role" if step == "qa" else "engine"))
+    assert interpret.decide(scheme, found, journal, live)[0].step == "owner yes on merge"
 
 
 def test_epic_with_qa_section_visits_qa(flow):

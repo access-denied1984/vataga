@@ -936,11 +936,18 @@ class Settings:
         `repositories.<repository>.workflows.<workflow>`; None when the workflow has no `nodes`. Leaves are gathered by their segments (an id holds
         spaces and `:`), and only the keys of a scheme are taken (the old `steps` keys are not)."""
         heads = [("workflows", workflow)] + ([("repositories", repository, "workflows", workflow)] if repository else [])
+
+        def index():
+            found = {}
+            for path, parts in self.segments.items():
+                at = 2 if parts[0] == "workflows" else 4 if parts[0] == "repositories" and parts[2:3] == ("workflows",) else None
+                if at is not None and len(parts) > at and parts[at] in schemes.TOP_KEYS:
+                    found.setdefault(parts[:at], []).append((path, parts))
+            return found
+        held = self.derived(("scheme_paths",), index)           # one pass for every workflow and repository
         table = {}
         for head in heads:
-            for path, parts in self.segments.items():
-                if parts[:len(head)] != head or len(parts) == len(head) or parts[len(head)] not in schemes.TOP_KEYS:
-                    continue
+            for path, parts in held.get(head, ()):
                 node = table
                 for part in parts[len(head):-1]:
                     node = node.setdefault(part, {})

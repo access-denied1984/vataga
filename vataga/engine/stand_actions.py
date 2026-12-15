@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import isolation, journal, processes, providers, rounds, settings, settings_view, stands, surfaces, tools, walk
+from . import epics, isolation, journal, processes, providers, rounds, settings, settings_view, stands, surfaces, tools, walk
 from .adapters.command_check import FINISHED, RUNNING, TAIL, UNKNOWN
 from .per import PER, recorded_value
 
@@ -260,6 +260,18 @@ def _advance(ctx, step, record, started, data):
     return done("failed", {"failed": [failed[name] for name in sorted(failed)]})
 
 
+def _retire(ctx, owner):
+    """The head of the code in the run's folder; the round's claims brought up from another head are moved to `stopping`."""
+    checked = epics.checkout_entry(ctx.entries)      # a checked out target stays while the target moves
+    head = checked["head"] if checked else ctx.facts.head
+    where = stands.folder(ctx.loaded)
+    if (where / stands.FILE).exists():
+        for claim in stands.claims_of(where, owner):
+            if claim.context.get("head", head) != head:
+                stands.update(where, claim.stand, claim.slot, owner=owner, states=("starting", "held"), state="stopping")
+    return head
+
+
 def up_run(ctx, step):
     from . import run
     role = ctx.args['role']
@@ -283,6 +295,7 @@ def up_run(ctx, step):
                 for claim in held]
         return done('ok', {'surfaces': previous.get('surfaces', []), 'check': previous.get('check'),
                                'stands': kept, 'unavailable': sorted({item['stand'] for item in previous.get('failed', [])})})
+    head = _retire(ctx, (repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1))     # built from other code: not walked
     folder = run.workspace(ctx)
     selection = walk.select(ctx, role, folder)
     errors = walk.refusal(ctx, selection)
@@ -319,7 +332,7 @@ def up_run(ctx, step):
     wanted = {name: ctx.loaded.value(f'stands.{name}.slots', ctx.loaded.value('stand_defaults.slots')) for name in names}
     ref = ctx.ref.text()
     owner = (repository, ref, rounds.last_ended(ctx.entries) + 1)
-    context = {name: {'folder': str(folder), 'head': ctx.facts.head, 'branch': ctx.branch, 'ref': ref,
+    context = {name: {'folder': str(folder), 'head': head, 'branch': ctx.branch, 'ref': ref,
                       'checkout': ctx.loaded.repository_value(repository, 'path'),
                       'down': ctx.loaded.value(f'stands.{name}.down')} for name in names}
     if wanted and (hide(list(owner)) != list(owner) or hide(context) != context):
@@ -338,7 +351,7 @@ def up_run(ctx, step):
                 occupying = [claim for claim in existing if claim.stand == name]
                 own_blocked = any((c.repository, c.ref, c.round) == owner and c.state in ('stopping', 'dirty') for c in occupying)
                 if own_blocked or len(occupying) >= wanted[name]:
-                    holder = next((c.ref for c in occupying), None)
+                    holder = next((c.ref for c in occupying if (c.repository, c.ref) != (repository, ref)), None)
                     note = f'waiting for stand {name}' + (f' (held by {holder})' if holder else '')
                     return run.Pending(hide(note))
             return run.Pending('waiting for stand')
