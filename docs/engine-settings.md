@@ -164,7 +164,13 @@ wins. To move a repository to the code host, set the key in the machine's `engin
 ```toml
 [repositories."owner/app"]
 checks_from = "codehost"
+
+[repositories."owner/app".workflows."task local"]
+checks_from = "codehost"
 ```
+
+The shipped `task local` workflow sets `checks_from = "command"`, so the workflow override above is required for it.
+Set the same override for every other workflow that explicitly sets `checks_from`; a repository-level value alone does not replace those values.
 
 Before that, make sure the host has something to report: the repository needs a workflow that runs on `pull_request` (this repository's
 is `.github/workflows/pr.yml`) and that is green on its default branch; a `check` command is no longer needed.

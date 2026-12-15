@@ -71,12 +71,20 @@ class World:
     def __init__(self, root, extra=f'writer = "alpha"\n'):
         self.hub_folder, self.folder = root / "hub", root / "runner"
         self.state, self.runner_state = root / "hub-state", root / "runner-state"
-        port = free_port()
-        self.hub_loaded = load(self.hub_folder, hub_text(self.hub_folder, extra, port))
+        self.hub_loaded = load(self.hub_folder, hub_text(self.hub_folder, extra, 1))
         self.server = api.Server(SimpleNamespace(state=self.state), self.hub_loaded, ports=(0, 0))
-        self.server.start()
+        class EphemeralPort(int):
+            def __bool__(self):
+                return True
+
+        value = self.hub_loaded.value
+        self.hub_loaded.value = lambda key: EphemeralPort(0) if key == "hub.port" else value(key)
+        try:
+            self.server.start()
+        finally:
+            self.hub_loaded.value = value
         store.save_machine(self.state, store.Machine("beta", hashlib.sha256(TOKEN.encode()).hexdigest(), store.now_text(), None))
-        self.url = f"http://127.0.0.1:{port}"
+        self.url = f"http://127.0.0.1:{self.server.hub_port}"
         self.loaded = load_runner(self.folder, self.url)
         (self.folder / "hub-token").write_text(TOKEN + "\n")
         self.logs = []
@@ -88,6 +96,19 @@ class World:
     def writer(self, loaded=None):
         link = remote_writer.Link(loaded or self.loaded, self.runner_state, log=self.logs.append)
         return remote_writer.HubWriter(link)
+
+
+def test_world_starts_even_if_a_previously_selected_port_is_taken(tmp_path, monkeypatch):
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        monkeypatch.setattr(__import__(__name__, fromlist=["free_port"]), "free_port", lambda: occupied.getsockname()[1])
+        world = World(tmp_path)
+        try:
+            assert world.server.hub_port != occupied.getsockname()[1]
+            assert world.writer().admit(op(context.NO_GENERATION), None) == ledger.Granted("1" * 32)
+        finally:
+            world.server.stop()
 
 
 @pytest.fixture
