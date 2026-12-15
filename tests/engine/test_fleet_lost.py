@@ -1,11 +1,11 @@
 """A lost machine asks one question per loss (C16): one `lost` ask per lease and episode, closed when the machine is back."""
+from tests.engine.fleet_test_ports import start_hub
 import json
 from datetime import datetime, timezone
 
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from tests.engine.test_fleet_join import free_port
 from vataga.engine import api, api_json, inbox
 from vataga.engine.fleet import asks, channel, claims, store
 
@@ -16,7 +16,7 @@ SEEN = "2026-12-01T10:00:00+00:00"
 
 def config(tmp_path, extra=""):
     return (f'machines = ["alpha", "beta", "gamma", "delta"]\n[machine]\nname = "alpha"\n[api]\ntoken_file = "{tmp_path / "api.token"}"\n'
-            f'[hub]\nport = {free_port()}\n{extra}[queue]\nparallel = 2\n')
+            f'[hub]\nport = 1\n{extra}[queue]\nparallel = 2\n')
 
 
 @pytest.fixture
@@ -107,7 +107,7 @@ def test_the_ask_is_in_the_inbox_and_answered_through_the_api(world, request):
     with pytest.raises(inbox.AnswerError, match="through the daemon's API"):
         inbox.answer_qid(daemon.engine(REPOSITORY), qid, "wait")
     server = api.Server(daemon, daemon.loaded, ports=(0, 0))
-    server.start()
+    start_hub(server)
     request.addfinalizer(server.stop)
     headers = {"host": f"127.0.0.1:{server.local_port}", "authorization": f"Bearer {server.token}"}
     status, _, content = api.route("local", "POST", "/api/answer", {}, headers, json.dumps({"qid": qid, "option": "nonsense"}).encode())
@@ -194,7 +194,7 @@ def test_a_move_the_hub_refuses_leaves_the_ask_open(world, monkeypatch):
 
 def by_api(daemon, world, request, qid, option):
     server = api.Server(daemon, daemon.loaded, ports=(0, 0))
-    server.start()
+    start_hub(server)
     request.addfinalizer(server.stop)
     headers = {"host": f"127.0.0.1:{server.local_port}", "authorization": f"Bearer {server.token}"}
     status, _, _ = api.route("local", "POST", "/api/answer", {}, headers, json.dumps({"qid": qid, "option": option}).encode())

@@ -1,4 +1,5 @@
 """The Machines switch (S1): `PUT /api/machines/{m}/repositories/{r}` edits `repositories.<r>.on` on the hub."""
+from tests.engine.fleet_test_ports import start_hub
 import json
 import tomllib
 from urllib.parse import quote
@@ -6,7 +7,6 @@ from urllib.parse import quote
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from tests.engine.test_fleet_join import free_port
 from vataga import cli
 from vataga.engine import api, machine_file
 from vataga.engine.fleet import store
@@ -16,7 +16,7 @@ from vataga.engine.fleet import store
 def machine(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     found = Machine(tmp_path)
-    found.hub = f'[machine]\nname = "alpha"\n[api]\ntoken_file = "{tmp_path / "api.token"}"\n[hub]\nport = {free_port()}\n[queue]\nparallel = 2\n'
+    found.hub = f'[machine]\nname = "alpha"\n[api]\ntoken_file = "{tmp_path / "api.token"}"\n[hub]\nport = 1\n[queue]\nparallel = 2\n'
     found.set(found.hub)
     return found
 
@@ -27,7 +27,7 @@ def server(machine):
         store.save_machine(machine.state, store.Machine(name, f"synthetic-{name}", store.now_text(), None, hub=name == "alpha"))
     daemon = machine.daemon()
     found = api.Server(daemon, daemon.loaded, ports=(0, 0))
-    found.start()
+    start_hub(found)
     yield found
     found.stop()
 
