@@ -207,7 +207,7 @@ def test_the_writer_command_acknowledges_a_hold_and_repeats_it(tmp_path):
     admit(tmp_path, op("a"))
     first = runner_.handle_hold(daemon, args)
     again = runner_.handle_hold(daemon, args)
-    assert first == ("ok", {"status": 200, "body": {"result": "held", "open": ["a"], "incident": "loss-1", "runner": "beta", "epoch": "e1"}})
+    assert first == ("ok", {"status": 200, "body": {"result": "held", "open": ["a"], "incident": "loss-1", "runner": "beta", "epoch": "e1", "writer": "alpha"}})
     assert again[1]["body"]["result"] == "already" and again[1]["body"]["open"] == ["a"]
     assert isinstance(admit(tmp_path, op("b", ("issue:2",))), ledger.Held)
 
