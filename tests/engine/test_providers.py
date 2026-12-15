@@ -266,7 +266,7 @@ def test_provider_status_reads_one_provider_whatever_the_roles(tmp_path):
 
 
 def test_provider_status_closes_a_provider_with_a_missing_field(tmp_path):
-    loaded = load(tmp_path, '[providers.mine]\nkind = "local"\n')
+    loaded = load(tmp_path, '[providers.mine]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\n')      # no timeout; a missing url is refused at load (runtime external needs it)
     verdict = providers.provider_status(loaded, "mine", NOW, readers())
     assert not verdict.open and verdict.reason.startswith("incomplete: ")
     assert providers.choose("worker", loaded, NOW, readers(claude=windows(10, 10), codex=windows(0, 0))).model == "claude:sonnet"
