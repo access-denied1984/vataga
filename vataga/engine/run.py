@@ -2563,8 +2563,8 @@ def writing(ctx, step):
 
 def legacy_homes(engine):
     """The state folders of the runs this machine's engine launches, by kind (what `legacy.sweep` looks a handle up in)."""
-    return {kind: state for kind, state in (("agent", getattr(engine.agent, "state", None)),
-                                            ("command", getattr(command_runner(engine), "state", None))) if state is not None}
+    agent = getattr(engine.agent, "state", None) or processes.STATE      # an agent built without a folder runs in the default one
+    return {"agent": agent, "command": command_runner(engine).state}
 
 
 def sweep_legacy(engine, ref, entries):
@@ -2583,7 +2583,10 @@ def advance(ctx):
     try:
         return advance_step(ctx)
     finally:
-        sweep_legacy(ctx.engine, ctx.ref, ctx.journal.read())      # a run this step started
+        try:
+            sweep_legacy(ctx.engine, ctx.ref, ctx.journal.read())      # a run this step started
+        except (OSError, ValueError, ledger.LedgerError):       # the step's own result or error stands; the next tick sweeps again
+            pass
 
 
 def advance_step(ctx):

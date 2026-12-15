@@ -292,3 +292,48 @@ def test_a_registered_run_is_settled_without_its_journal_once_its_tree_is_gone(t
     child.kill(); child.wait()
     until(lambda: not ledger.open_ops(eng.state, REPOSITORY), lambda: legacy.settle_open(eng, homes(tmp_path)))
     assert ledger.open_ops(eng.state, REPOSITORY) == [] and (home / legacy.SETTLED).exists()
+
+
+def test_legacy_homes_name_the_default_agent_folder_when_the_agent_has_none(tmp_path):
+    from vataga.engine import run
+    from vataga.engine.adapters.command_check import CommandCheck
+    eng = SimpleNamespace(agent=SimpleNamespace(state=None), command=CommandCheck(state=tmp_path / "checks"))
+    assert run.legacy_homes(eng) == {"agent": processes.STATE, "command": tmp_path / "checks"}
+    eng = SimpleNamespace(agent=SimpleNamespace(state=tmp_path / "agents"), command=eng.command)
+    assert run.legacy_homes(eng)["agent"] == tmp_path / "agents"
+
+
+def test_settle_legacy_settles_through_the_run_wiring_without_a_journal(tmp_path):
+    from vataga.engine import run
+    from vataga.engine.adapters.command_check import CommandCheck
+    eng = engine(tmp_path)
+    eng.agent, eng.command = SimpleNamespace(state=tmp_path / "agents"), CommandCheck(state=tmp_path / "checks")
+    leader = spawn("pass")
+    leader.wait()
+    home = record(tmp_path, leader)
+    legacy.sweep(eng, REFERENCE, [started()], run.legacy_homes(eng))
+    until(lambda: (home / legacy.SETTLED).exists(), lambda: run.settle_legacy(eng))
+    assert ledger.open_ops(eng.state, REPOSITORY) == [] and (home / legacy.SETTLED).exists()
+
+
+def test_a_remote_registration_is_settled_after_its_round_ended(tmp_path):
+    remote = Remote()
+    eng = engine(tmp_path, writer=remote)
+    context.set_generation_source(lambda reference: GENERATION)
+    child = spawn("import time; time.sleep(30)")
+    home = record(tmp_path, child)
+    try:
+        sweep(tmp_path, eng)
+        legacy.settle_open(eng, homes(tmp_path))
+        assert remote.settled == []
+    finally:
+        child.kill(); child.wait()
+    until(lambda: remote.settled, lambda: legacy.settle_open(eng, homes(tmp_path)))
+    assert remote.settled == [(f"legacy:{REFERENCE}:{HANDLE}", "done")] and (home / legacy.SETTLED).exists()
+
+
+def test_a_folder_without_its_record_is_not_stopped_while_it_is_new(tmp_path):
+    home = homes(tmp_path)["agent"] / HANDLE
+    home.mkdir(parents=True)
+    assert legacy.stopped(home, "agent.json", time.time()) is False
+    assert legacy.stopped(home, "agent.json", time.time() + 3600) is True

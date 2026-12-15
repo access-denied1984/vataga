@@ -22,6 +22,7 @@ from .scopes import REPOSITORY, Op
 
 REGISTERED, SETTLED = "legacy_registered", "legacy_settled"      # files in the handle's folder
 FILES = {"agent": "agent.json", "command": "run.json"}
+_FRESH = 60.0          # seconds a folder without its record may still be about to get one
 _LOCK = threading.Lock()
 _UNPROVEN: dict[str, dict[str, str]] = {}       # repository -> {operation id: why it is not registered}
 
@@ -57,7 +58,11 @@ def stopped(home: Path, name: str, now: float) -> bool:
     try:
         info = json.loads((home / name).read_text())
     except FileNotFoundError:
-        return True             # nothing was ever started under the handle
+        # nothing was ever started under the handle, unless the folder is being made right now (the record follows it)
+        try:
+            return now - home.stat().st_mtime > _FRESH
+        except OSError:
+            return False
     except (OSError, ValueError):
         return False
     try:
@@ -120,7 +125,7 @@ def sweep(engine, reference, entries, homes, now=None) -> list[str]:
                 reasons.append(reason)
                 _note(repository, id, reason)
                 continue
-            (home / REGISTERED).touch()
+            (home / REGISTERED).write_text(json.dumps({"id": id, "repository": repository}))
         _note(repository, id, None)
         if done:
             try:
@@ -132,21 +137,41 @@ def sweep(engine, reference, entries, homes, now=None) -> list[str]:
 
 
 def settle_open(engine, homes, now=None) -> None:
-    """Settle the legacy operations this machine's ledger holds open for runs that are confirmed stopped, whatever became of the
-    round that started them: no journal is read, the handle is in the operation's id."""
-    if not _local(getattr(engine, "writer", None)):
+    """Settle the legacy operations registered here for runs that are confirmed stopped, whatever became of the round that started
+    them: no journal is read. On this machine's ledger the open operations name the handle; for another writer the marker left in
+    the handle's folder at registration names the operation and its repository."""
+    writer = getattr(engine, "writer", None)
+    if writer is None:
         return
     now = time.time() if now is None else now
-    for found in ledger.open_ops(engine.state, engine.repository):
-        if not found.legacy or not found.op.id.startswith("legacy:"):
+    if _local(writer):
+        for found in ledger.open_ops(engine.state, engine.repository):
+            if not found.legacy or not found.op.id.startswith("legacy:"):
+                continue
+            handle = found.op.detail.get("handle")
+            for kind, state in homes.items():
+                home = Path(state) / handle if isinstance(handle, str) and handle else None
+                if home is not None and home.is_dir() and stopped(home, FILES[kind], now):
+                    ledger.settle(engine.state, engine.repository, found.op.id, "done", None)
+                    (home / SETTLED).touch()
+                    break
+        return
+    for kind, state in homes.items():
+        try:
+            folders = [one for one in Path(state).iterdir() if (one / REGISTERED).is_file() and not (one / SETTLED).exists()]
+        except OSError:
             continue
-        handle = found.op.detail.get("handle")
-        for kind, state in homes.items():
-            home = Path(state) / handle if isinstance(handle, str) and handle else None
-            if home is not None and home.is_dir() and stopped(home, FILES[kind], now):
-                ledger.settle(engine.state, engine.repository, found.op.id, "done", None)
-                (home / SETTLED).touch()
-                break
+        for home in folders:
+            try:
+                mark = json.loads((home / REGISTERED).read_text())
+                id = mark["id"]
+                if mark["repository"] != engine.repository or not isinstance(id, str) or not id.startswith("legacy:"):
+                    continue
+                if stopped(home, FILES[kind], now):
+                    writer.settle(engine.repository, id, "done", None)
+                    (home / SETTLED).touch()
+            except (OSError, ValueError, KeyError, TypeError, ledger.LedgerError):
+                continue        # still open: settled the next time
 
 
 def _local(writer):
