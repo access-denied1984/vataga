@@ -187,8 +187,7 @@ def test_ensure_refuses_low_memory(tmp_path, machine):
 
 
 def test_ensure_refuses_gtt_over_max(tmp_path, machine):
-    used, total = [int(line.split(": ")[1]) for line in sorted(section("gtt (synthetic)"), reverse=True)]
-    machine.gtt(used, total)
+    machine.gtt(1073741824, 17179869184)
     loaded = load(tmp_path, "[runtimes.system.guard]\ngtt_max = 0.05\n")
     result = system.System().ensure(loaded, "box", tmp_path / "state", later())
     assert isinstance(result, Failed) and result.reason == "GPU memory 6% used" and machine.started() == []
@@ -337,10 +336,11 @@ def test_starter_timeout_keeps_unit_for_other_waiter(tmp_path, machine, monkeypa
             found["starting"]["other"] = {"since": datetime.now(timezone.utc).isoformat()}
             return found
         runtimes.update(state, "box", add, loaded)
+        time.sleep(0.04)
         return False
 
     monkeypatch.setattr(system, "health", other_waiter)
-    result = system.System().ensure(loaded, "box", state, later(-1))
+    result = system.System().ensure(loaded, "box", state, later(0.03))
     assert isinstance(result, Failed)
     assert machine.active
     assert runtimes.read(state, "box")["state"] == "starting"
@@ -353,3 +353,120 @@ def test_guard_refuses_when_one_gpu_has_unreadable_telemetry(tmp_path, machine):
     result = system.System().ensure(loaded, "box", tmp_path / "state", later())
     assert isinstance(result, Failed) and result.reason == "GPU memory is unreadable"
     assert machine.started() == []
+
+
+def test_expired_deadline_does_not_start_unit(tmp_path, machine):
+    result = system.System().ensure(load(tmp_path), "box", tmp_path / "state", later(-1))
+    assert isinstance(result, Failed)
+    assert machine.started() == []
+
+
+def test_expired_handle_stops_timed_out_unit(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path, provider_extra="start_timeout = 1\n")
+    state = tmp_path / "state"
+
+    def expired(url, timeout):
+        def age(found):
+            for entry in found["starting"].values():
+                entry["since"] = later(-10).isoformat()
+            return found
+        runtimes.update(state, "box", age)
+        return False
+
+    monkeypatch.setattr(system, "health", expired)
+    result = system.System().ensure(loaded, "box", state, later(0.03))
+    assert isinstance(result, Failed)
+    assert not machine.active
+    assert runtimes.read(state, "box")["state"] == "failed"
+
+
+def test_failed_timeout_stop_preserves_unit(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    real_run = machine.run
+    def run(argv, timeout):
+        if argv[:3] == ["systemctl", "--user", "stop"]:
+            return subprocess.CompletedProcess(argv, 1, "", "stop failed")
+        return real_run(argv, timeout)
+    monkeypatch.setattr(system, "run", run)
+    monkeypatch.setattr(system, "health", lambda url, timeout: False)
+    result = system.System().ensure(loaded, "box", state, later(0.03))
+    found = runtimes.read(state, "box")
+    assert isinstance(result, Failed)
+    assert machine.active and found["unit"] and found["engine"]
+
+
+def test_health_cannot_succeed_after_deadline(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    def late_health(url, timeout):
+        time.sleep(0.04)
+        return True
+    monkeypatch.setattr(system, "health", late_health)
+    result = system.System().ensure(loaded, "box", tmp_path / "state", later(0.02))
+    assert isinstance(result, Failed)
+    assert not machine.active
+
+
+def test_check_shares_timeout_between_show_and_health(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path, provider_extra="check_timeout = 1\n")
+    state = tmp_path / "state"
+    runtimes.update(state, "box", lambda found: {**found, "state": "ready", "url": "http://127.0.0.1:1"})
+    def slow_show(argv, timeout):
+        time.sleep(timeout)
+        return subprocess.CompletedProcess(argv, 0, "MainPID=42\nActiveState=active\nSubState=running\n", "")
+    monkeypatch.setattr(system, "run", slow_show)
+    monkeypatch.setattr(system, "health", lambda url, timeout: (time.sleep(timeout), False)[1])
+    start = time.monotonic()
+    result = system.System().check(loaded, "box", state)
+    assert result.state == "failed"
+    assert time.monotonic() - start < 1.07
+
+
+def test_concurrent_providers_cannot_pass_guard_together(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    original_value = loaded.value
+    original_provider_value = loaded.provider_value
+    monkeypatch.setattr(loaded, "value", lambda key, *args: original_value(key.replace("providers.other.", "providers.box."), *args))
+    monkeypatch.setattr(loaded, "provider_value", lambda p, key: original_provider_value("box", key))
+    original_guard = system._guard
+    first_entered = threading.Event()
+    second_entered = threading.Event()
+    def guard(loaded, provider, pid):
+        if not first_entered.is_set():
+            first_entered.set()
+            second_entered.wait(0.3)
+        else:
+            second_entered.set()
+        return original_guard(loaded, provider, pid)
+    original_run = machine.run
+    def run(argv, timeout):
+        if argv[0] == "systemd-run":
+            (machine.proc / str(machine.pid) / "comm").write_text("llama-server\n")
+        if argv[:3] == ["systemctl", "--user", "show"] and "other" in argv[3]:
+            return subprocess.CompletedProcess(argv, 0, "MainPID=0\nActiveState=inactive\nSubState=dead\n", "")
+        return original_run(argv, timeout)
+    monkeypatch.setattr(system, "_guard", guard)
+    monkeypatch.setattr(system, "run", run)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(system.System().ensure, loaded, "box", tmp_path / "state", later())
+        if not first_entered.wait(2):
+            a.result(timeout=1)
+            pytest.fail("first guard was not reached")
+        b = pool.submit(system.System().ensure, loaded, "other", tmp_path / "state", later())
+        results = [a.result(timeout=5), b.result(timeout=5)]
+    assert sum(isinstance(result, Ready) for result in results) == 1
+    assert len(machine.started()) == 1
+
+
+def test_untracked_live_unit_stop_failure_does_not_start_another(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    machine.active = True
+    real_run = machine.run
+    def run(argv, timeout):
+        if argv[:3] == ["systemctl", "--user", "stop"]:
+            return subprocess.CompletedProcess(argv, 1, "", "stop failed")
+        return real_run(argv, timeout)
+    monkeypatch.setattr(system, "run", run)
+    result = system.System().ensure(loaded, "box", tmp_path / "state", later())
+    assert isinstance(result, Failed)
+    assert machine.active and machine.started() == []

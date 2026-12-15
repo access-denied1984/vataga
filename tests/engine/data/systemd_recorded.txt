@@ -2,8 +2,7 @@
 # The laptop's own recording (systemd 259) is quoted in the task: `Running as unit: vataga-probe-plan.service`,
 # ActiveState=active SubState=running, after stop with --collect LoadState=not-found ActiveState=inactive. The lines below agree with it.
 # NOT recorded here: `llama-server --help` (the program is not installed on this machine; the flags --host, --port, --alias,
-# --api-key-file are the ones the task names, to be checked by the owner's acceptance run) and `mem_info_gtt_*` (no amdgpu card here;
-# the [gtt] section is synthetic, in the shape of the kernel's sysfs files: a byte count and a newline).
+# --api-key-file are the ones the task names) and `mem_info_gtt_*` (no GTT telemetry is present here).
 
 ## systemd-run --user --unit=vataga-probe-l2a --property=Type=exec --collect --setenv=PYTHONPATH=/x --setenv=PATH=/usr/bin:/bin -- sleep 5
 Running as unit: vataga-probe-l2a.service; invocation ID: 9774cbfa27174af686309bb720052e8c
@@ -27,7 +26,3 @@ ActiveState=inactive
 MemTotal:       50331648 kB
 MemFree:        22738860 kB
 MemAvailable:   25750951 kB
-
-## gtt (synthetic)
-mem_info_gtt_total: 17179869184
-mem_info_gtt_used: 1073741824

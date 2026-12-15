@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import Failed, Ready, RuntimeState, read, update
+from . import Failed, Ready, RuntimeState, locked, read, update
 
 PROC = Path("/proc")
 SYS = Path("/sys")
@@ -80,10 +80,10 @@ def argv(loaded, provider, port, env) -> list:
             "--", *_server_argv(loaded, provider, port)]
 
 
-def _unit(loaded, provider):
+def _unit(loaded, provider, timeout=None):
     """`{"ActiveState", "SubState", "MainPID"}` of the provider's unit; None when `systemctl` fails (a unit that is not found is reported with rc 0)."""
     found = run(["systemctl", "--user", "show", unit_name(loaded, provider), "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"],
-                loaded.provider_value(provider, "check_timeout"))
+                loaded.provider_value(provider, "check_timeout") if timeout is None else timeout)
     return dict(line.partition("=")[::2] for line in found.stdout.splitlines()) if found.returncode == 0 else None
 
 
@@ -164,12 +164,14 @@ class System:
         began = time.monotonic()
         if found["state"] in ("stopped", "failed") or not found["url"]:
             return RuntimeState("stopped", None, None, at)
-        unit = _unit(loaded, provider)
+        remaining = limit - (time.monotonic() - began)
+        unit = _unit(loaded, provider, remaining) if remaining > 0 else None
         if unit is None:
             return RuntimeState("failed", found["url"], "systemctl cannot report the unit", at)
         if not _alive(unit):
             return RuntimeState("stopped", None, None, at)
-        if health(found["url"], max(0.1, limit - (time.monotonic() - began))):
+        remaining = limit - (time.monotonic() - began)
+        if remaining > 0 and health(found["url"], remaining) and time.monotonic() - began < limit:
             return RuntimeState("ready", found["url"], None, at)
         return RuntimeState("starting" if found["state"] == "starting" else "failed", found["url"],
                             None if found["state"] == "starting" else "the server does not answer /health", at)
@@ -185,21 +187,33 @@ class System:
         def failure(reason):
             return Failed(reason, seconds())
 
+        def remaining():
+            return (deadline - _now()).total_seconds()
+
         def start(found):
-            unit = _unit(loaded, provider) or {}
+            if remaining() <= 0:
+                outcome["failed"] = "the server did not answer /health before the deadline"
+                return found
+            unit = _unit(loaded, provider, min(remaining(), loaded.provider_value(provider, "check_timeout"))) or {}
             if found["state"] in ("starting", "ready") and found["url"] and _alive(unit):
                 outcome["url"], outcome["joined"] = found["url"], True
                 found["starting"][handle] = {"since": _now().isoformat()}
                 return found
             if _alive(unit):                # a unit of ours the state file does not know: start from nothing
-                run(["systemctl", "--user", "stop", unit_name(loaded, provider)], loaded.provider_value(provider, "check_timeout"))
+                stopped = run(["systemctl", "--user", "stop", unit_name(loaded, provider)], min(remaining(), loaded.provider_value(provider, "check_timeout")))
+                if stopped.returncode != 0:
+                    outcome["failed"] = f"systemctl stop failed: {(stopped.stderr or stopped.stdout).strip()}"
+                    return found
             reason = _missing(loaded, provider) or _guard(loaded, provider, int(unit.get("MainPID") or 0) if _alive(unit) else None)
             if reason:
                 outcome["failed"] = reason
                 found["attempt"] = {"at": _now().isoformat(), "result": "failed", "reason": reason, "seconds": seconds()}
                 return found
+            if remaining() <= 0:
+                outcome["failed"] = "the server did not answer /health before the deadline"
+                return found
             port = loaded.provider_value(provider, "port") or _free_port()
-            started = run(argv(loaded, provider, port, os.environ), loaded.provider_value(provider, "start_timeout"))
+            started = run(argv(loaded, provider, port, os.environ), min(remaining(), loaded.provider_value(provider, "start_timeout")))
             if started.returncode != 0:
                 outcome["failed"] = f"systemd-run failed: {(started.stderr or started.stdout).strip()}"
                 found["attempt"] = {"at": _now().isoformat(), "result": "failed", "reason": outcome["failed"], "seconds": seconds()}
@@ -210,38 +224,51 @@ class System:
                     "engine": {"pid": pid, "started": _started(pid)}, "starting": {handle: {"since": _now().isoformat()}}}
 
         def finish(found, ready, reason=None, stop=False):
-            if handle not in found["starting"] or found["url"] != outcome["url"]:
+            if found["url"] != outcome["url"] or found["state"] not in ("starting", "ready"):
+                outcome["interrupted"] = True
+                return found
+            if handle not in found["starting"] and found["state"] == "ready":
                 outcome["interrupted"] = True
                 return found
             found["starting"].pop(handle, None)
-            if stop and not found["starting"]:
-                run(["systemctl", "--user", "stop", unit_name(loaded, provider)], loaded.provider_value(provider, "check_timeout"))
-                found.update(state="failed", port=None, url=None, unit=None, engine=None)
+            if stop and not found["starting"] and found["state"] == "starting":
+                stopped = run(["systemctl", "--user", "stop", unit_name(loaded, provider)], loaded.provider_value(provider, "check_timeout"))
+                if stopped.returncode == 0:
+                    found.update(state="failed", port=None, url=None, unit=None, engine=None)
+                else:
+                    found["state"] = "failed"
+                    reason = f"{reason}; systemctl stop failed: {(stopped.stderr or stopped.stdout).strip()}"
+                    outcome["stop_failed"] = reason
             elif ready:
                 found.update(state="ready", ready_at=found["ready_at"] or _now().isoformat())
             found["attempt"] = {"at": _now().isoformat(), "result": "ready" if ready else "failed", "reason": reason, "seconds": seconds()}
             return found
 
-        update(state, provider, start, loaded)
+        with locked(state, ".system-guard"):
+            update(state, provider, start, loaded)
         if "failed" in outcome:
             return failure(outcome["failed"])
         url, interval = outcome["url"], loaded.value("runtimes.health_interval")
         timeout = loaded.provider_value(provider, "check_timeout")
         while True:
-            if health(url, timeout):
+            left = remaining()
+            if left > 0 and health(url, min(timeout, left)) and remaining() > 0:
                 update(state, provider, lambda found: finish(found, True), loaded)
                 if outcome.get("interrupted"):
                     return failure("the unit was unloaded while starting")
                 return Ready(url, _model(loaded, provider), seconds())
-            if not _alive(_unit(loaded, provider)):
+            left = remaining()
+            if left <= 0:
+                reason = "the server did not answer /health before the deadline"
+                update(state, provider, lambda found: finish(found, False, reason, stop=True), loaded)
+                return failure(outcome.get("stop_failed", reason))
+            if not _alive(_unit(loaded, provider, min(timeout, left))):
                 reason = "the unit stopped before the server answered"
                 update(state, provider, lambda found: finish(found, False, reason, stop=True), loaded)
-                return failure(reason)
-            if _now() >= deadline:
-                reason = "the server did not answer /health before the deadline"
-                update(state, provider, lambda found: finish(found, False, reason, stop=not outcome.get("joined")), loaded)
-                return failure(reason)
-            sleep(interval)
+                return failure(outcome.get("stop_failed", reason))
+            left = remaining()
+            if left > 0:
+                sleep(min(interval, left))
 
     def unload(self, loaded, provider, state):
         name = unit_name(loaded, provider)
