@@ -38,6 +38,7 @@ class WriteRefused(Exception):
 class Writer(Protocol):
     def admit(self, op: scopes.Op, reference: str | None) -> ledger.Granted | ledger.Done | ledger.Held | ledger.Refused: ...
     def settle(self, repository: str, id: str, outcome: str, result: object) -> None: ...
+    def fence(self, repository: str, reference: str, generation: tuple[int, str, int]) -> None: ...
 
 
 class LocalWriter:
@@ -51,6 +52,10 @@ class LocalWriter:
 
     def settle(self, repository, id, outcome, result):
         ledger.settle(self.state, repository, id, outcome, result)
+
+    def fence(self, repository, reference, generation):
+        """T2: a move takes effect for writes when the writer records the new generation; the old one is fenced here."""
+        ledger.fence(self.state, repository, reference, generation)
 
 
 class _Resolve:

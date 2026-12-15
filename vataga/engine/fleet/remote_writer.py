@@ -52,6 +52,11 @@ class HubWriter:
         except (OSError, ValueError, TypeError, http.client.HTTPException) as error:
             self.runner.log(f"fleet: the outcome of {id} did not reach the writer: {self._clean(error)}")
 
+    def fence(self, repository, reference, generation):
+        """T2: the runner's writes of a repository the hub writes are admitted by the hub's ledger, where this
+        generation is already recorded at the grant; the runner keeps no record of its own to raise, so a fence
+        carries nothing here."""
+
     def _post(self, route, body):
         loaded = self.runner.loaded
         request = urllib.request.Request(f"{loaded.value('hub.url').rstrip('/')}/api/hub/{route}", data=json.dumps(body).encode(),

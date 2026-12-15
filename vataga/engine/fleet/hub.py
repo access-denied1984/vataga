@@ -11,7 +11,7 @@ from .. import providers
 from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
-from ..writes import ledger
+from ..writes import context, ledger
 from . import admission, claims, lease_lifecycle, placement, remote_writer, replica, store
 from .ports import Here, Hold
 
@@ -81,7 +81,7 @@ class Hub:
     def discovers(self, repository): return True
     def notifies(self): return True
     def send(self, daemon, reference, placement): raise AssertionError("the hub cannot send tasks yet")
-    def stop(self): pass
+    def stop(self): context.set_generation_source(None)
 
     def here(self, reference):
         return self.holder(reference) in (None, self.name)
@@ -93,6 +93,9 @@ class Hub:
     def start(self, daemon):
         from . import routes       # routes imports the API, which imports this package
         self.loaded = daemon.loaded
+        self.log = daemon.log
+        context.set_generation_source(self.generation)
+        admission.on_grant.append(self.fence_writer)
         routes.ensure_self(daemon.loaded, self.state)
         term = self.term()
         try:
@@ -134,6 +137,21 @@ class Hub:
             found = (1, self.name)
             store.set_term(self.state, *found, self.loaded.value("hub.listen_url") or "")
         return found
+
+    def generation(self, reference):
+        """F13: the generation of the lease of `reference` this hub holds: `(0, "", 0)` when it holds no lease for it."""
+        return store.generation(store.leases(self.state).get(reference))
+
+    def fence_writer(self, state, lease):
+        """T2: record the new generation of `lease` at the repository's writer, so the old generation is fenced there.
+        A fence that cannot be delivered (the writer unreachable) does not stop the grant: the new generation's first
+        write carries it (C11 rule 2), and the hub refuses the old generation's requests (C12)."""
+        repository = lease.reference.rpartition("#")[0]
+        try:
+            from .. import run
+            run.writer_for(self.loaded, repository, state).fence(repository, lease.reference, store.generation(lease))
+        except Exception as error:
+            self.log(f"fleet: the fence of {lease.reference} did not reach the writer: {error}")
 
     def choose(self, daemon, reference, local_slots):
         ref = daemon.known[reference].ref
