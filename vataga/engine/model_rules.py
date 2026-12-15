@@ -5,6 +5,7 @@ This module reads and checks the settings; a rule is refused at load through `lo
 import hashlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -54,6 +55,14 @@ def _applies(rule, role):
 def adding(loaded, role):
     """The rules for `role` that may put a model on its list, in order."""
     return [rule for rule in rules(loaded) if rule.action in ADDING and _applies(rule, role)]
+
+
+TASK_FACTS = re.compile(r"\b(has_task|repository|labels|tries|failures)\b")
+
+
+def reads_task(loaded, role):
+    """Whether a rule for `role` may read a fact of the task (`when` names one): only then a choice needs the task's facts."""
+    return any(TASK_FACTS.search(rule.when) for rule in rules(loaded) if _applies(rule, role))
 
 
 def reachable(loaded, role):
