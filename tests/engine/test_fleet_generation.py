@@ -8,6 +8,8 @@ grant: the new generation's first write carries it.
 """
 import hashlib
 import json
+import multiprocessing
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -87,24 +89,60 @@ def test_a_new_lease_generation_fences_the_previous_one_at_the_writer(machine):
     assert fenced(machine) == [(REF, GEN1), (REF, GEN2)]
 
 
+def writer_process(state, connection):
+    writer = gate.LocalWriter(state)
+    while True:
+        command = connection.recv()
+        if command[0] == "stop":
+            return
+        connection.send(getattr(writer, command[0])(*command[1:]))
+
+
 def test_the_fence_survives_a_writer_restart_between_the_steps(machine):
-    """The same move with the writer restarted between the steps: the ledger lives on disk, so the outcome is kept."""
     found = machine.daemon()
     hub = found.fleet
     hub.start(found)
-    admission.grant_if_clear(machine.state, REF, "beta", TERM)
-    assert isinstance(ledger.admit(machine.state, op("beta-open", "comment", ("issue:1",), GEN1), REF), ledger.Granted)
-    # The writer restarts: a fresh LocalWriter reads the same ledger from disk.
-    writer = gate.LocalWriter(machine.state)
-    store.drop_lease(machine.state, REF, "beta")
-    admission.grant_if_clear(machine.state, REF, "gamma", TERM)
-    assert isinstance(writer.admit(op("beta-late", "comment", ("issue:1",), GEN1), REF), ledger.Refused)
-    held = writer.admit(op("gamma-overlap", "comment", ("issue:1",), GEN2), REF)
-    assert isinstance(held, ledger.Held) and held.blocking == ("beta-open",)
-    assert isinstance(writer.admit(op("gamma-disjoint", "comment", ("issue:2",), GEN2), REF), ledger.Granted)
-    writer.settle(REPOSITORY, "beta-open", "done", None)
-    assert isinstance(writer.admit(op("gamma-overlap", "comment", ("issue:1",), GEN2), REF), ledger.Granted)
-    assert fenced(machine) == [(REF, GEN1), (REF, GEN2)]
+    processes = []
+    def start_writer():
+        process_context = multiprocessing.get_context("spawn")
+        parent, child = process_context.Pipe()
+        process = process_context.Process(target=writer_process, args=(machine.state, child))
+        process.start()
+        child.close()
+        processes.append((process, parent))
+        return parent
+    def call(connection, *command):
+        connection.send(command)
+        assert connection.poll(5)
+        return connection.recv()
+    try:
+        admission.grant_if_clear(machine.state, REF, "beta", TERM)
+        first = start_writer()
+        assert isinstance(call(first, "admit", op("beta-open", "comment", ("issue:1",), GEN1), REF), ledger.Granted)
+        first.send(("stop",))
+        processes[0][0].join(5)
+        assert processes[0][0].exitcode == 0
+        writer = start_writer()
+        store.drop_lease(machine.state, REF, "beta")
+        admission.grant_if_clear(machine.state, REF, "gamma", TERM)
+        refused = call(writer, "admit", op("beta-late", "comment", ("issue:1",), GEN1), REF)
+        assert isinstance(refused, ledger.Refused) and "superseded" in refused.reason
+        held = call(writer, "admit", op("gamma-overlap", "comment", ("issue:1",), GEN2), REF)
+        assert isinstance(held, ledger.Held) and held.blocking == ("beta-open",)
+        assert isinstance(call(writer, "admit", op("gamma-disjoint", "comment", ("issue:2",), GEN2), REF), ledger.Granted)
+        call(writer, "settle", REPOSITORY, "beta-open", "done", None)
+        assert isinstance(call(writer, "admit", op("gamma-overlap", "comment", ("issue:1",), GEN2), REF), ledger.Granted)
+        assert fenced(machine) == [(REF, GEN1), (REF, GEN2)]
+    finally:
+        for process, connection in processes:
+            if process.is_alive():
+                connection.send(("stop",))
+                process.join(5)
+            if process.is_alive():
+                process.terminate()
+                process.join()
+            connection.close()
+        hub.stop()
 
 
 def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fences(tmp_path, monkeypatch):
@@ -279,3 +317,34 @@ def test_grant_resolves_writer_from_repository_layer(machine, monkeypatch):
     monkeypatch.setattr(hub, "_layer", lambda repository: Layer(found.loaded))
     admission.grant_if_clear(machine.state, REF, "gamma", TERM)
     assert writers.table(machine.state)[REPOSITORY] == "beta"
+
+
+def test_engine_creation_keeps_live_runner_generation_during_lease_save(tmp_path, monkeypatch):
+    from tests.engine.test_fleet_writers import load_runner, connected, Tracker
+    loaded = load_runner(tmp_path, "http://localhost:12345")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    runner = runner_mod.Runner(loaded, tmp_path / "xdg" / "vataga", tmp_path / "machine.toml")
+    runner.lease(REF, {"id": "old", "seq": 1, "term": [1, "alpha"]})
+    daemon = SimpleNamespace(loaded=loaded, log=lambda text: None, add=lambda ref, why: None)
+    monkeypatch.setattr(runner_mod.Runner, "publish", lambda self, daemon: None)
+    monkeypatch.setattr(runner_mod.Runner, "poll_loop", lambda self, daemon: None)
+    monkeypatch.setattr(runner_mod, "parse", lambda daemon, reference: reference)
+    runner.start(daemon)
+    entered, release = threading.Event(), threading.Event()
+    save = runner.save
+    def paused_save():
+        entered.set()
+        assert release.wait(5)
+        save()
+    monkeypatch.setattr(runner, "save", paused_save)
+    thread = threading.Thread(target=runner.lease, args=(REF, {"id": "new", "seq": 2, "term": [1, "alpha"]}))
+    try:
+        connected(monkeypatch, loaded, Tracker())
+        thread.start()
+        assert entered.wait(5)
+        assert context.generation_of(REF) == GEN2
+    finally:
+        release.set()
+        if thread.ident is not None:
+            thread.join(5)
+        runner.stop()

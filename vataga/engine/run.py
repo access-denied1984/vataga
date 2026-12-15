@@ -2726,7 +2726,7 @@ def writer_for(loaded, repository, state):
     kind = fleet.kind(loaded)
     if kind == "runner":
         link = remote_writer.Link(loaded, state)
-        context.set_generation_source(link.generation)
+        context.fallback_generation_source(link.generation)
         return remote_writer.HubWriter(link)
     if kind == "hub":
         name = settings.machine_name(loaded)
