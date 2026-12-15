@@ -470,3 +470,19 @@ def test_untracked_live_unit_stop_failure_does_not_start_another(tmp_path, machi
     result = system.System().ensure(loaded, "box", tmp_path / "state", later())
     assert isinstance(result, Failed)
     assert machine.active and machine.started() == []
+
+
+def test_shipped_command_uses_published_llama_flags(tmp_path):
+    published = {line.split()[0].split(",")[-1] if not line.startswith("-a,") else "--alias"
+                 for line in section("contract: llama-server flags") if line.startswith("-")}
+    command = load(tmp_path).value("runtimes.system.command").split()
+    assert {word for word in command if word.startswith("--")} - {"--model", "--ctx-size", "--parallel"} <= published
+    assert "--api-key-file" in published
+
+
+def test_gtt_files_follow_published_contract(tmp_path, machine):
+    counts = dict(line.split(": ") for line in section("contract: amdgpu mem_info_gtt") if not line.startswith("#"))
+    machine.gtt(int(counts["mem_info_gtt_used"]), int(counts["mem_info_gtt_total"]))
+    loaded = load(tmp_path, "[runtimes.system.guard]\ngtt_max = 0.05\n")
+    failed = system.System().ensure(loaded, "box", tmp_path / "state", later())
+    assert isinstance(failed, Failed) and "GPU memory 6" in failed.reason
