@@ -235,6 +235,14 @@ settings runs no probe. A `local` provider is shown by the engine's latest check
 (`<state>/local_checks.json`, written each time the engine chooses a model of a role that names it). A provider with
 nothing stored is closed as `not read yet`.
 
+## `roles.<r>.rejects` and `report.models.producers`: judging a producer run by its review
+
+`roles.<r>.rejects` (list, a subset of `roles.<r>.verdicts`, default `[]`; shipped `roles.reviewer.rejects = ["no_go"]`) names the verdicts that send the
+reviewed work back. `report.models.producers` (list of role names, shipped `["worker", "fixer"]`) names the roles whose runs are judged. A producer run that
+ended with a result is judged by the first later result of a step in `report.review_steps` on the commit it produced (`data.commit`, else the head of its
+result): `accepted` when the result is in that role's `passes`, `rejected` when it is in its `rejects`. Any other result of the reviewer (`failed`, `escalate`)
+is skipped and the next review of that head decides; none decides: the run is not judged. A review step with no `rejects` never rejects.
+
 ## `web.first_screen_ms`
 
 The time budget in milliseconds of the reads the first screen of the Settings tab makes (`?section=look` and
