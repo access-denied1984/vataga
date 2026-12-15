@@ -67,6 +67,15 @@ def sweep(tmp_path, eng, entries=None):
     return legacy.sweep(eng, REFERENCE, entries or [started()], homes(tmp_path))
 
 
+def until(done, step):
+    """`step` again until `done()`: a scan that meets a process in the middle of exec cannot tell, and then settles nothing yet."""
+    for _ in range(100):
+        step()
+        if done():
+            return
+        time.sleep(0.1)
+
+
 def write(eng, **changes):
     return ledger.admit(eng.state, op(**changes), REFERENCE)
 
@@ -133,7 +142,7 @@ def test_a_surviving_child_keeps_the_hold_after_the_leader_ended(tmp_path):
         if not processes.owned_left({"run_token": TOKEN, "created": time.time()}):
             break
         time.sleep(0.05)
-    sweep(tmp_path, eng)
+    until(lambda: not ledger.open_ops(eng.state, REPOSITORY), lambda: sweep(tmp_path, eng))
     assert ledger.open_ops(eng.state, REPOSITORY) == []
     assert isinstance(write(eng, id="w"), ledger.Granted)
 
@@ -143,7 +152,7 @@ def test_a_stopped_tree_is_settled_done_by_call(tmp_path):
     leader = spawn("pass")
     leader.wait()
     record(tmp_path, leader)
-    assert sweep(tmp_path, eng) == []
+    until(lambda: not ledger.open_ops(eng.state, REPOSITORY), lambda: sweep(tmp_path, eng))
     assert ledger.open_ops(eng.state, REPOSITORY) == []
     lines = [json.loads(line) for line in (next((eng.state / "writes").glob("*.jsonl"))).read_text().splitlines()]
     assert [line.get("t") for line in lines[1:]] == ["legacy", "settle"]
@@ -257,7 +266,7 @@ def test_a_remote_settle_is_made_only_after_the_tree_stopped(tmp_path):
     leader = spawn("pass")
     leader.wait()
     record(tmp_path, leader)
-    sweep(tmp_path, eng)
+    until(lambda: remote.settled, lambda: sweep(tmp_path, eng))
     assert remote.settled == [(f"legacy:{REFERENCE}:{HANDLE}", "done")]
 
 
@@ -272,3 +281,14 @@ def test_a_run_that_cannot_be_registered_because_of_a_hold_is_asked_again(tmp_pa
         assert sweep(tmp_path, eng) == [] and len(ledger.open_ops(eng.state, REPOSITORY)) == 1
     finally:
         child.kill(); child.wait()
+
+
+def test_a_registered_run_is_settled_without_its_journal_once_its_tree_is_gone(tmp_path):
+    eng, child = engine(tmp_path), spawn("import time; time.sleep(30)")
+    home = record(tmp_path, child)
+    sweep(tmp_path, eng)
+    legacy.settle_open(eng, homes(tmp_path))
+    assert len(ledger.open_ops(eng.state, REPOSITORY)) == 1
+    child.kill(); child.wait()
+    until(lambda: not ledger.open_ops(eng.state, REPOSITORY), lambda: legacy.settle_open(eng, homes(tmp_path)))
+    assert ledger.open_ops(eng.state, REPOSITORY) == [] and (home / legacy.SETTLED).exists()

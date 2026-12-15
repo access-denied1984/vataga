@@ -131,6 +131,24 @@ def sweep(engine, reference, entries, homes, now=None) -> list[str]:
     return reasons
 
 
+def settle_open(engine, homes, now=None) -> None:
+    """Settle the legacy operations this machine's ledger holds open for runs that are confirmed stopped, whatever became of the
+    round that started them: no journal is read, the handle is in the operation's id."""
+    if not _local(getattr(engine, "writer", None)):
+        return
+    now = time.time() if now is None else now
+    for found in ledger.open_ops(engine.state, engine.repository):
+        if not found.legacy or not found.op.id.startswith("legacy:"):
+            continue
+        handle = found.op.detail.get("handle")
+        for kind, state in homes.items():
+            home = Path(state) / handle if isinstance(handle, str) and handle else None
+            if home is not None and home.is_dir() and stopped(home, FILES[kind], now):
+                ledger.settle(engine.state, engine.repository, found.op.id, "done", None)
+                (home / SETTLED).touch()
+                break
+
+
 def _local(writer):
     from .gate import LocalWriter
     return isinstance(writer, LocalWriter)

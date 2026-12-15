@@ -1699,21 +1699,18 @@ class Daemon:
                 self.log(f"engine: {repository}: the open writes were not rechecked: {error}")
 
     def sweep_legacy_runs(self, now):
-        """The unprotected runs of every reference here, also of one whose round has ended: registered, and settled once their processes
-        are gone (`writes/legacy.py`)."""
+        """The unprotected runs registered here, also of a reference whose round has ended: settled once their processes are gone (`writes/legacy.py`)."""
         if now < self.next_legacy:
             return
         self.next_legacy = now + LEGACY_EVERY
-        for reference, known in list(self.known.items()):
-            if not self.fleet.here(reference) or self.failed_migration(reference) or reference in self.busy:
-                continue
-            engine = self.engine(known.repository)
+        for repository in self.served():
+            engine = self.engine(repository)
             if engine is None:
                 continue
             try:
-                run.sweep_legacy(engine, known.ref, Journal(known.repository, known.ref.name(), self.state).read())
-            except Exception as error:      # one reference's runs must not stop the others
-                self.log(f"engine: {reference}: its runs without isolation were not swept: {error}")
+                run.settle_legacy(engine)
+            except Exception as error:      # one repository's runs must not stop the others
+                self.log(f"engine: {repository}: its runs without isolation were not swept: {error}")
 
     def notice_writes(self):
         """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""

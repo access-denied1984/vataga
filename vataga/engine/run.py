@@ -2572,6 +2572,11 @@ def sweep_legacy(engine, ref, entries):
     return legacy.sweep(engine, ref.text(), entries, legacy_homes(engine))
 
 
+def settle_legacy(engine):
+    """Settle the registered unprotected runs of the repository whose processes are gone (no journal is read)."""
+    legacy.settle_open(engine, legacy_homes(engine))
+
+
 def advance(ctx):
     """The step itself, under the reference's lock: the runs started without isolation are registered before and after it."""
     sweep_legacy(ctx.engine, ctx.ref, ctx.entries)
