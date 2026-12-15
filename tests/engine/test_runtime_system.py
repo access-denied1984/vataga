@@ -256,9 +256,27 @@ def test_unload_raises_runtime_error_when_systemctl_is_absent(tmp_path, machine,
     state = tmp_path / "state"
     system.System().ensure(loaded, "box", state, later())
     monkeypatch.setattr(system, "run", lambda argv, timeout: subprocess.CompletedProcess(argv, 127, "", "cannot run") if argv[0] == "systemctl" else None)
-    monkeypatch.setattr(system, "_alive", lambda unit: True)
     with pytest.raises(RuntimeError):
         system.System().unload(loaded, "box", state)
+    assert system.read(state, "box")["state"] != "stopped"
+
+
+def test_unload_raises_when_stop_and_show_hang(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    system.System().ensure(loaded, "box", state, later())
+    monkeypatch.setattr(system, "run", lambda argv, timeout: subprocess.CompletedProcess(argv, 124, "", "did not finish"))
+    with pytest.raises(RuntimeError):
+        system.System().unload(loaded, "box", state)
+    assert system.read(state, "box")["state"] != "stopped"
+
+
+def test_check_fails_when_show_hangs(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    system.System().ensure(loaded, "box", state, later())
+    monkeypatch.setattr(system, "run", lambda argv, timeout: subprocess.CompletedProcess(argv, 124, "", "did not finish"))
+    assert system.System().check(loaded, "box", state).state == "failed"
 
 
 def test_server_argv_expands_home_in_model_path(tmp_path, monkeypatch):

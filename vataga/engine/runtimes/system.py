@@ -10,7 +10,6 @@ import shutil
 import socket
 import subprocess
 import time
-import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -40,7 +39,7 @@ def health(url, timeout):
     try:
         with urllib.request.urlopen(f"{url}/health", timeout=timeout) as answer:
             return answer.status == 200
-    except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
+    except (OSError, ValueError, http.client.HTTPException):
         return False
 
 
@@ -82,14 +81,14 @@ def argv(loaded, provider, port, env) -> list:
 
 
 def _unit(loaded, provider):
-    """`{"ActiveState", "SubState", "MainPID"}` of the provider's unit; empty when `systemctl` fails."""
+    """`{"ActiveState", "SubState", "MainPID"}` of the provider's unit; None when `systemctl` fails (a unit that is not found is reported with rc 0)."""
     found = run(["systemctl", "--user", "show", unit_name(loaded, provider), "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"],
                 loaded.provider_value(provider, "check_timeout"))
-    return dict(line.partition("=")[::2] for line in found.stdout.splitlines()) if found.returncode == 0 else {}
+    return dict(line.partition("=")[::2] for line in found.stdout.splitlines()) if found.returncode == 0 else None
 
 
 def _alive(unit):
-    return unit.get("ActiveState") in ("active", "activating")
+    return bool(unit) and unit.get("ActiveState") in ("active", "activating")
 
 
 def _started(pid):
@@ -163,7 +162,12 @@ class System:
         found = read(state, provider)
         limit = loaded.provider_value(provider, "check_timeout")
         began = time.monotonic()
-        if found["state"] in ("stopped", "failed") or not found["url"] or not _alive(_unit(loaded, provider)):
+        if found["state"] in ("stopped", "failed") or not found["url"]:
+            return RuntimeState("stopped", None, None, at)
+        unit = _unit(loaded, provider)
+        if unit is None:
+            return RuntimeState("failed", found["url"], "systemctl cannot report the unit", at)
+        if not _alive(unit):
             return RuntimeState("stopped", None, None, at)
         if health(found["url"], max(0.1, limit - (time.monotonic() - began))):
             return RuntimeState("ready", found["url"], None, at)
@@ -182,7 +186,7 @@ class System:
             return Failed(reason, seconds())
 
         def start(found):
-            unit = _unit(loaded, provider)
+            unit = _unit(loaded, provider) or {}
             if found["state"] in ("starting", "ready") and found["url"] and _alive(unit):
                 outcome["url"], outcome["joined"] = found["url"], True
                 found["starting"][handle] = {"since": _now().isoformat()}
@@ -200,7 +204,7 @@ class System:
                 outcome["failed"] = f"systemd-run failed: {(started.stderr or started.stdout).strip()}"
                 found["attempt"] = {"at": _now().isoformat(), "result": "failed", "reason": outcome["failed"], "seconds": seconds()}
                 return found
-            pid = int(_unit(loaded, provider).get("MainPID") or 0)
+            pid = int((_unit(loaded, provider) or {}).get("MainPID") or 0)
             outcome["url"] = url = f"http://127.0.0.1:{port}"
             return {**found, "runtime": self.name, "state": "starting", "port": port, "url": url, "unit": unit_name(loaded, provider),
                     "engine": {"pid": pid, "started": _started(pid)}, "starting": {handle: {"since": _now().isoformat()}}}
@@ -239,7 +243,8 @@ class System:
 
         def stop(found):
             stopped = run(["systemctl", "--user", "stop", name], loaded.provider_value(provider, "check_timeout"))
-            if stopped.returncode != 0 and _alive(_unit(loaded, provider)):
+            unit = _unit(loaded, provider) if stopped.returncode != 0 else {}
+            if stopped.returncode != 0 and (unit is None or _alive(unit)):
                 raise RuntimeError(f"systemctl stop {name} failed: {stopped.stderr.strip()}")
             return {**found, "state": "stopped", "port": None, "url": None, "unit": None, "engine": None, "starting": {}}
 
