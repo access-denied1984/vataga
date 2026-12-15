@@ -30,6 +30,11 @@ The suites and rules are in `tools/test-affected.json`. The suites run `python3`
   `VATAGA_DENY_TERMS_REQUIRED`, changed since: use `--rerun` after such a change.
 - The tool has no TypeScript parser here (`tools/coverage/units.mjs`): a change of a TypeScript source runs every test
   file of its suite, and the two tests of that map are skipped.
+- Queue capacity is the machine's memory minus a reserve; `TEST_AFFECTED_RESERVE_MIB` (an integer) replaces
+  `queue.reserve_mib` of the config, so that configs of several repositories under one `TEST_AFFECTED_QUEUE` count the
+  same capacity (`TEST_AFFECTED_CAPACITY` still wins).
+- A suite field `cores: {"env": "NAME", "share": 0.25}` takes CPU seats `ceil(share × capacity)` and runs with `NAME`
+  set to the cores of the seats it holds (`{NAME}` in its command is filled too); changing it does not discard results.
 - `--dry-run` prints limits for `tools/run-until`, which is not part of this repository.
 
 The tool's own tests are a separate suite (Linux; a few minutes):
