@@ -196,3 +196,23 @@ def test_hermes_run_sees_the_variables_and_its_env(tmp_path):
     wait(agent, agent.start("worker", "p:m", str(tmp_path / "work"), f"env > {tmp_path}/work/seen.txt"))
     lines = seen(tmp_path)
     assert any(line.startswith("TEST_AFFECTED_QUEUE=") for line in lines) and "B=1" in lines
+
+
+def test_relative_machine_file_produces_absolute_repository_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "suites.json").write_text("{}")
+    loaded = settings.load(None, Path("machine.toml"), BASE + f'[repositories."{REPO}".tests]\nconfig = "suites.json"\n', shipped=shipped.DIR)
+    assert test_runs.run_env(loaded, REPO)[test_runs.CONFIG_VAR] == str(tmp_path / "suites.json")
+
+
+def test_relative_tool_is_usable_from_the_run_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    tool = tmp_path / "run-tests"
+    tool.write_text('#!/bin/sh\nprintf "works" > tool-result\n')
+    tool.chmod(0o755)
+    loaded = load(tmp_path, '[tests]\ntool = "run-tests"\n')
+    (tmp_path / "work").mkdir()
+    check = CommandCheck(state=tmp_path / "checks", env=test_runs.run_env(loaded, REPO))
+    check.start("h", tmp_path / "work", '"$VATAGA_TEST_AFFECTED"')
+    wait(check, "h")
+    assert (tmp_path / "work" / "tool-result").read_text() == "works"

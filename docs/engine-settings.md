@@ -321,8 +321,9 @@ read only the changed files (`<state>/isolation/scan.json`, which holds paths an
 
 ## `tests`: the machine's test queue, the tool and a repository's suites
 
-Every run the engine starts (a check, `setup`, a `command` node, an agent) gets the variables of the test tool
+Each check, `setup` and agent run gets the variables of the test tool
 (`tools/test-affected`) from these keys, so all repositories on a machine queue their tests on one lock.
+`command` nodes receive only their explicitly selected environment variables.
 
 | Key | Variable | Meaning | Whose |
 |---|---|---|---|

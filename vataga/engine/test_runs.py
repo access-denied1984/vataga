@@ -22,7 +22,7 @@ def engine_tool_path() -> Path:
 
 def tool_path(loaded) -> Path:
     """`tests.tool` (`~` expanded), else the tool of the engine's own source tree."""
-    return Path(loaded.value("tests.tool", "")).expanduser() if loaded.value("tests.tool", "") else engine_tool_path()
+    return Path(loaded.value("tests.tool", "")).expanduser().absolute() if loaded.value("tests.tool", "") else engine_tool_path()
 
 
 def queue_path(loaded) -> Path | None:
@@ -38,7 +38,7 @@ def config_path(loaded, repository: str | None) -> Path | None:
 
 def resolve(loaded, value: str) -> Path:
     path = Path(value).expanduser()
-    return path if path.is_absolute() else Path(loaded.machine_file).parent / path
+    return path if path.is_absolute() else (Path(loaded.machine_file).parent / path).absolute()
 
 
 def run_env(loaded, repository: str | None) -> dict[str, str]:
