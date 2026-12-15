@@ -388,6 +388,9 @@ SPEC = Table({
         "reading_reuse": Leaf("int", minimum=0),                             # seconds: a recorded reading this young is used for a choice instead of running the reader; 0 reads every time
         "readings_keep": Leaf("int", minimum=1),                             # days of providers.jsonl kept
         "review_steps": Leaf("list", description="The role steps whose first result in a round counts as the first review (accepted when it is one of the role's `passes`)."),
+        "models": Table({
+            "producers": Leaf("list", description="The roles whose runs are judged by the review of the commit they produced (`accepted` / `rejected` in the models block)."),
+        }),
         "fix_labels": Leaf("list", empty=True, description="The tracker labels that mark a task as a fix; the report counts the ones opened in its period."),
         "calibration_days": Leaf("int", minimum=1, description="Days of provider readings (ending at the report's end) a tokens-per-1% rate is measured from."),
         "causes": Each(Leaf("table", description="`{step, result}`, `{aborted}` or `{waiting_prefix}`: the journal entries the report counts under this name.")),
@@ -439,6 +442,7 @@ SPEC = Table({
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
         "passes": Leaf("list"),
+        "rejects": Leaf("list", empty=True, description="The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."),
         "rounds": Leaf("int", minimum=1),
         "inputs": Leaf("list", empty=True, description="The input blocks the role is told at its start: keys of the registry `INPUTS` (inputs.py), in this order."),
         "skills": Leaf("list", empty=True),             # the practices the role is told to load (names in the skill set)
@@ -1299,6 +1303,13 @@ class Settings:
             for result in self.value(path, []):
                 if result not in self.value(f"roles.{role}.verdicts", []):
                     self.fail(path, f"names {result!r}, which is not one of the role's verdicts")
+            path = f"roles.{role}.rejects"
+            for result in self.value(path, []):
+                if result not in self.value(f"roles.{role}.verdicts", []):
+                    self.fail(path, f"names {result!r}, which is not one of the role's verdicts")
+        for role in self.value("report.models.producers", []):
+            if role not in roles:
+                self.fail("report.models.producers", f"names {role!r}, which is not a role")
         for workflow in self.names("workflows"):
             self.check_workflow(workflow, "")
         for repository in self.names("repositories"):

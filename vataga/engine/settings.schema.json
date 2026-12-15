@@ -784,6 +784,21 @@
           },
           "description": "The role steps whose first result in a round counts as the first review (accepted when it is one of the role's `passes`)."
         },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "producers": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The roles whose runs are judged by the review of the commit they produced (`accepted` / `rejected` in the models block)."
+            }
+          }
+        },
         "fix_labels": {
           "type": "array",
           "items": {
@@ -1511,6 +1526,14 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "rejects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."
           },
           "rounds": {
             "type": "integer",
