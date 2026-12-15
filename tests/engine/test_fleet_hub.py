@@ -236,11 +236,12 @@ def test_a_runner_with_no_free_slot_or_clone_is_not_chosen(machine):
 
 
 def test_a_task_begun_here_is_not_started_on_a_runner(machine):
-    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB)
+    machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
     FakeRunner(machine).poll()
     found = known(machine)
     placed = found.fleet.place(found, REF, True, 1)
-    assert isinstance(placed, Hold) and holder(machine) is None
+    assert isinstance(placed, Here) and holder(machine) == "alpha"
+    assert kinds(machine) == []
 
 
 def test_later_wakes_are_wakes_one_pending_each(machine):

@@ -320,11 +320,9 @@ class Hub:
             if holder is not None:
                 return Here() if holder == self.name else Hold(f"on {holder}")
             try:
-                chosen = self.choose(daemon, reference, local_slots)
+                chosen = self.choose(daemon, reference, local_slots, begun)
                 if isinstance(chosen, Hold):
                     return chosen
-                if isinstance(chosen, Elsewhere) and begun:
-                    return Hold(f"begun here, placed on {chosen.machine}")      # a task begun here is adopted, never started twice
                 granted = admission.grant_if_clear(self.state, reference, chosen.machine if isinstance(chosen, Elsewhere) else self.name,
                                                    self.term())
             except (claims.ClaimStoreError, SettingsError) as error:
@@ -363,7 +361,7 @@ class Hub:
         except Exception as error:
             self.log(f"fleet: the fence of {lease.reference} did not reach the writer: {error}")
 
-    def choose(self, daemon, reference, local_slots):
+    def choose(self, daemon, reference, local_slots, begun=False):
         ref = daemon.known[reference].ref
         engine = daemon.engine(ref.repository)
         roles = self.roles_models(engine, ref)
@@ -371,7 +369,8 @@ class Hub:
         slots = local_slots if daemon.takes_slot(reference) else max(local_slots, 1)
         here = placement.Candidate(self.name, True, frozenset(daemon.served()), slots,
                                    frozenset(model for models in roles.values() for model in models))
-        return placement.choose(engine.loaded, self.name, ref, roles, [here, *self.runners()])
+        # A task begun here stays here (it is adopted, never started twice): only this machine is a candidate for it.
+        return placement.choose(engine.loaded, self.name, ref, roles, [here] if begun else [here, *self.runners()])
 
     def runners(self):
         """The joined runners as candidates: online (C9), the repositories, the models (`provider:model` of a provider that is
