@@ -337,3 +337,57 @@ def test_a_folder_without_its_record_is_not_stopped_while_it_is_new(tmp_path):
     home.mkdir(parents=True)
     assert legacy.stopped(home, "agent.json", time.time()) is False
     assert legacy.stopped(home, "agent.json", time.time() + 3600) is True
+
+
+def test_an_unproven_note_is_cleared_once_the_tree_stopped_without_any_round(tmp_path):
+    remote = Remote()
+    eng, child = engine(tmp_path, writer=remote), spawn("import time; time.sleep(30)")
+    home = record(tmp_path, child)
+    try:
+        sweep(tmp_path, eng)
+        assert legacy.unproven(REPOSITORY)
+        legacy.settle_open(eng, homes(tmp_path))
+        assert legacy.unproven(REPOSITORY)          # the tree is alive: still held
+        with pytest.raises(gate.WriteHeld):
+            _held(remote)
+    finally:
+        child.kill(); child.wait()
+    until(lambda: not legacy.unproven(REPOSITORY), lambda: legacy.settle_open(eng, homes(tmp_path)))
+    assert not legacy.unproven(REPOSITORY) and (home / legacy.SETTLED).exists() and remote.admitted == []
+    _held(remote)
+
+
+def test_an_unproven_note_of_a_handle_without_a_folder_is_cleared(tmp_path):
+    eng = engine(tmp_path, writer=Remote())
+    legacy._note(REPOSITORY, legacy.op_id(REFERENCE, HANDLE), "no lease")
+    legacy.settle_open(eng, homes(tmp_path))
+    assert not legacy.unproven(REPOSITORY)
+
+
+def test_advance_registers_before_and_after_the_step_and_a_sweep_error_does_not_block_it(tmp_path, monkeypatch):
+    from vataga.engine import run
+    calls = []
+    monkeypatch.setattr(run, "sweep_legacy", lambda engine, ref, entries: calls.append(list(entries)))
+    monkeypatch.setattr(run, "advance_step", lambda ctx: "stepped")
+    ctx = SimpleNamespace(engine=None, ref=None, entries=[1], journal=SimpleNamespace(read=lambda: [1, 2]))
+    assert run.advance(ctx) == "stepped" and calls == [[1], [1, 2]]
+
+    def broken(engine, ref, entries):
+        raise OSError("disk")
+    monkeypatch.setattr(run, "sweep_legacy", broken)
+    assert run.advance(ctx) == "stepped"
+
+
+def test_the_daemon_pass_settles_through_sweep_legacy_runs(tmp_path, monkeypatch):
+    from vataga.engine import daemon, run
+    seen = []
+    monkeypatch.setattr(run, "settle_legacy", lambda engine: seen.append(engine))
+    fake = SimpleNamespace(next_legacy=0.0, served=lambda: ["a", "b"], engine=lambda repository: None if repository == "b" else repository,
+                           log=lambda text: None)
+    daemon.Daemon.sweep_legacy_runs(fake, 1000.0)
+    assert seen == ["a"] and fake.next_legacy > 1000.0
+    daemon.Daemon.sweep_legacy_runs(fake, 1000.0)
+    assert seen == ["a"]
+    fake.next_legacy = 0.0
+    monkeypatch.setattr(run, "settle_legacy", lambda engine: 1 / 0)
+    daemon.Daemon.sweep_legacy_runs(fake, 2000.0)      # one failing repository is logged, not raised

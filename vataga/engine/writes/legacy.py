@@ -156,6 +156,7 @@ def settle_open(engine, homes, now=None) -> None:
                     (home / SETTLED).touch()
                     break
         return
+    _clear_unproven(engine.repository, homes, now)
     for kind, state in homes.items():
         try:
             folders = [one for one in Path(state).iterdir() if (one / REGISTERED).is_file() and not (one / SETTLED).exists()]
@@ -172,6 +173,25 @@ def settle_open(engine, homes, now=None) -> None:
                     (home / SETTLED).touch()
             except (OSError, ValueError, KeyError, TypeError, ledger.LedgerError):
                 continue        # still open: settled the next time
+
+
+def _clear_unproven(repository, homes, now):
+    """Drop the unproven notes of the runs confirmed stopped, whatever became of the round that noted them. A handle with a folder
+    is cleared only when its tree is confirmed stopped (otherwise the hold stays); a handle with no folder anywhere never ran."""
+    for id in unproven(repository):
+        handle = id.rsplit(":", 1)[-1]
+        found = [(kind, Path(state) / handle) for kind, state in homes.items() if (Path(state) / handle).is_dir()]
+        if not found:
+            _note(repository, id, None)
+            continue
+        if all(stopped(home, FILES[kind], now) for kind, home in found):
+            for _, home in found:
+                if not (home / REGISTERED).exists():
+                    try:
+                        (home / SETTLED).touch()
+                    except OSError:
+                        pass
+            _note(repository, id, None)
 
 
 def _local(writer):

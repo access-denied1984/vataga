@@ -2580,7 +2580,10 @@ def settle_legacy(engine):
 
 def advance(ctx):
     """The step itself, under the reference's lock: the runs started without isolation are registered before and after it."""
-    sweep_legacy(ctx.engine, ctx.ref, ctx.entries)
+    try:
+        sweep_legacy(ctx.engine, ctx.ref, ctx.entries)
+    except (OSError, ValueError, ledger.LedgerError):       # an unregistered run is asked again the next time; it must not block the step
+        pass
     try:
         return advance_step(ctx)
     finally:
