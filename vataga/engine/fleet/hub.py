@@ -202,7 +202,8 @@ class Hub:
             for lease, machine in self.lost_leases():
                 before = {row["id"] for row in asks.open(self.state)}
                 id = asks.ensure(self.state, "lost", lease.reference, [machine.name], {"id": lease.id, "seq": lease.seq},
-                                 machine.last_seen or machine.joined_at, self.lost_options(daemon, lease, machines))
+                                 machine.last_seen or machine.joined_at, self.lost_options(daemon, lease, machines),
+                                 (machine.ahead.get(lease.reference) or {}).get("count", 0))
                 changed |= id not in before and any(row["id"] == id for row in asks.open(self.state))
         if changed:
             daemon.inbox_changed = True
