@@ -1673,7 +1673,6 @@ class Daemon:
             self.next_recheck = now + self.value("writes.recheck_after")
             self.recheck_writes(now)
         self.notice_writes()
-        self.sweep_legacy_runs(now)
         self.fleet.tick(self)
         self.watch_agents()
         self.reconcile_stands()
@@ -1714,6 +1713,7 @@ class Daemon:
 
     def notice_writes(self):
         """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""
+        self.sweep_legacy_runs(self.clock())
         for repository in self.served():
             try:
                 if held.sync(self.state, repository, self.value("writes.notice_after"), self.clock()):
