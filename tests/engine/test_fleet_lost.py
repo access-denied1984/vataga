@@ -1,5 +1,6 @@
 """A lost machine asks one question per loss (C16): one `lost` ask per lease and episode, closed when the machine is back."""
 import json
+from datetime import datetime, timezone
 
 import pytest
 
@@ -187,3 +188,64 @@ def test_a_move_the_hub_refuses_leaves_the_ask_open(world, monkeypatch):
     with pytest.raises(inbox.AnswerError, match="ahead changed"):
         inbox.ANSWERERS["fleet"](daemon, qid, "move:gamma", None)
     assert [row["id"] for row in asks.open(world.state)] == [ask["id"]]
+
+
+# each option through the API and through a bot tap
+
+def by_api(daemon, world, request, qid, option):
+    server = api.Server(daemon, daemon.loaded, ports=(0, 0))
+    server.start()
+    request.addfinalizer(server.stop)
+    headers = {"host": f"127.0.0.1:{server.local_port}", "authorization": f"Bearer {server.token}"}
+    status, _, _ = api.route("local", "POST", "/api/answer", {}, headers, json.dumps({"qid": qid, "option": option}).encode())
+    return status == 200
+
+
+def by_tap(daemon, world, request, qid, option):
+    return daemon.answer_tap(qid, f"e:{option}", 1) == "ok"
+
+
+@pytest.mark.parametrize("way", [by_api, by_tap])
+def test_wait_closes_the_ask_through_either_way(world, request, way):
+    daemon = started(world)
+    ask, qid = ask_of(world, daemon)
+    assert way(daemon, world, request, qid, "wait")
+    assert asks.open(world.state) == []
+    daemon.fleet.tick(daemon)
+    assert asks.open(world.state) == [] and store.leases(world.state)[REF].releasing is None      # no new ask in this episode
+
+
+@pytest.mark.parametrize("way", [by_api, by_tap])
+def test_move_runs_the_move_through_either_way(world, request, monkeypatch, way):
+    daemon = started(world)
+    store.touch_machine(world.state, "beta", "synthetic-beta", {"ahead": {REF: {"count": 4, "at": SEEN}}})
+    ask, qid = ask_of(world, daemon)
+    calls = []
+    monkeypatch.setattr(type(daemon.fleet), "move", lambda self, d, engine, ref, target, seen: calls.append((target, seen)) or (200, {"ok": True}))
+    assert way(daemon, world, request, qid, "move:gamma")
+    assert calls == [("gamma", 4)] and asks.open(world.state) == []
+
+
+@pytest.mark.parametrize("way", [by_api, by_tap])
+def test_stop_through_either_way_and_release_comes_first_on_return(world, request, way):
+    daemon = started(world)
+    ask, qid = ask_of(world, daemon)
+    assert way(daemon, world, request, qid, "stop")
+    assert store.leases(world.state)[REF].releasing
+    world.online["beta"] = True             # the machine is back and polls
+    beta = store.machines(world.state)["beta"]
+    answer = channel.answer(world.state, daemon.loaded, beta, {}, datetime.now(timezone.utc), None)
+    assert [one["kind"] for one in answer["commands"]] == ["release"] and answer["commands"][0]["args"] == {"reference": REF}
+    assert answer["leases"] == {}           # nothing is leased to it to start
+
+
+def test_a_move_answered_after_the_task_left_leaves_no_wrong_close(world, monkeypatch):
+    daemon = started(world)
+    ask, qid = ask_of(world, daemon)
+
+    def gone(self, d, engine, ref, target, seen):
+        asks.close(world.state, ask["id"], "gone")      # the change the move made closed the ask already
+        return 200, {"ok": True}
+    monkeypatch.setattr(type(daemon.fleet), "move", gone)
+    inbox.ANSWERERS["fleet"](daemon, qid, "move:gamma", None)
+    assert asks.open(world.state) == []
