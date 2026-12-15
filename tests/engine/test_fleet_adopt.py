@@ -2,7 +2,6 @@
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from tests.engine.test_fleet_join import free_port
 from vataga.engine.fleet import asks, channel, claims, conflicts, lease_lifecycle, store
 
 REF = f"{REPOSITORY}#1"
@@ -17,7 +16,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(channel, "online", lambda machine, loaded: True)
     found = Machine(tmp_path)
     found.set(f'machines = ["alpha", "beta", "gamma"]\n[machine]\nname = "alpha"\n[api]\ntoken_file = "{tmp_path / "api.token"}"\n'
-              f'[hub]\nport = {free_port()}\n[queue]\nparallel = 2\n')
+              f'[hub]\nport = 1\n[queue]\nparallel = 2\n')
     for name in ("alpha", "beta", "gamma"):
         store.save_machine(found.state, store.Machine(name, f"synthetic-{name}", store.now_text(), SEEN, hub=name == "alpha"))
     return found

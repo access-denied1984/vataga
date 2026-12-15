@@ -19,9 +19,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: .python-version
       - run: pip install -e .[test]
-      - run: python -m pytest -q
+      - run: python -m pytest -q -n auto
   stories:
     runs-on: ubuntu-latest
     steps:
