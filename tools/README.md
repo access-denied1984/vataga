@@ -12,6 +12,9 @@ in a fresh copy of the checked commit, and their results are reused for the same
 Further options: `--all`, `--merge`, `--rerun`, `--retry-red`, `--config`. The module docstring at the top of
 `tools/test-affected` is the reference for the options and the config format.
 
+The identity of the tool in a saved result is the git blob id of the running file (`git hash-object tools/test-affected`),
+not a file of the checked repository: a changed tool does not take results recorded by another version.
+
 The suites and rules are in `tools/test-affected.json`. The suites run `python3` of the caller's `PATH`: it needs the
 `test` extra of `pyproject.toml`.
 
