@@ -237,6 +237,37 @@ class Related(SnapshotTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(seen.read_text().strip(), "4")
 
+    def test_related_receives_suite_environment_and_cleans_it_up(self):
+        for listing in ('echo src/a.test.ts', ':', 'exit 3'):
+            with self.subTest(listing=listing):
+                events = self.tmp / ("events-" + str(len(list(self.tmp.iterdir()))))
+                seen = self.tmp / ("seen-" + str(len(list(self.tmp.iterdir()))))
+                env = {"db": {"var": "TEST_DB", "id": "env-{ulid}", "scope": "suite",
+                              "up": ["sh", "-c", f'echo "up $1" >> {events}', "sh", "{TEST_DB}"],
+                              "down": ["sh", "-c", f'echo "down $1" >> {events}', "sh", "{TEST_DB}"]}}
+                script = f'echo "$TEST_DB" > {seen}; {listing}'
+                repo, cfg, ran = self.repo_with(related=self.related(script), suite={"env": "db"},
+                                                config={"environments": env})
+                result = self.run_range(repo, cfg)
+                self.assertEqual(result.returncode, 1 if listing == 'exit 3' else 0, result.stdout + result.stderr)
+                self.assertTrue(events.exists(), "environment was not raised")
+                lines = events.read_text().splitlines()
+                self.assertEqual(len(lines), 2)
+                ident = lines[0].split()[1]
+                self.assertEqual(seen.read_text().strip(), ident)
+                self.assertEqual(lines, ["up " + ident, "down " + ident])
+
+    def test_dry_run_does_not_take_red_whole_result_for_rule_files(self):
+        ran = self.tmp / "ran.txt"
+        rules = [{"glob": "docs/*", "suites": ["a"], "files": ["src/a.test.ts"]},
+                 {"glob": "src/*", "suites": ["a"]}]
+        repo, cfg, _ = self.repo_with(suite=self.red_whole_suite(ran), ran=ran, rules=rules, change=("docs/x.md",))
+        self.assertEqual(self.invoke(repo, "--all", config=cfg).returncode, 1)
+        result = self.run_range(repo, cfg, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("the suite already has a result", result.stdout)
+        self.assertIn("files a: run 1 of 1", result.stdout)
+
     def test_related_waits_for_seats(self):
         started, release, listed = self.tmp / "started", self.tmp / "release", self.tmp / "listed.txt"
         hold = f"echo x > {started}; while [ ! -f {release} ]; do sleep 0.05; done"

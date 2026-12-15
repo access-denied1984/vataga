@@ -1774,19 +1774,20 @@ def run_suite(copy, name, suite, modules, only=None, results=None, files=(), rel
         return "FAIL %-14s %s — suite not run" % (name, problem), False, False
     values = {needed: os.environ.get(needed, "")} if needed else {}
     values.update(copy.slots.cores_values(name, copy.slots.weight(name)))
-    if related is not None:
-        early, only, files = related(values)
-        if early:
-            return early
     environment = suite_environment(copy.config, name)
-    if environment is None:
-        return run_command(copy, name, suite, modules, only, values, results, files)
-    env_name, spec = environment
-    ident, problem, drop = copy.environment(name, env_name, spec)
-    try:
+    ident, drop = None, False
+    if environment:
+        env_name, spec = environment
+        ident, problem, drop = copy.environment(name, env_name, spec)
         if problem:
             return "FAIL %-14s %s — suite not run" % (name, problem), False, False
-        return run_command(copy, name, suite, modules, only, dict(values, **{spec["var"]: ident}), results, files)
+        values[spec["var"]] = ident
+    try:
+        if related is not None:
+            early, only, files = related(values)
+            if early:
+                return early
+        return run_command(copy, name, suite, modules, only, values, results, files)
     finally:
         if drop and ident:
             copy.finish_environment(ident)
@@ -4500,7 +4501,8 @@ def file_lines(root, tree, config, order, restrict, modules=None, related=None):
         if not isinstance(suite.get("partial"), dict) or suite.get("container_modules"):
             continue
         entry = results.entry(name, suite)
-        if results.found(entry, name, None, green_only=name in (related or {})):
+        if results.found(entry, name, None,
+                         green_only=name in (related or {}) or (restrict or {}).get(name) is not None):
             lines.append("files %s: the suite already has a result for these inputs — it does not run" % name)
             continue
         if name in (related or {}):
