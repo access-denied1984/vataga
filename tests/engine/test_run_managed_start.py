@@ -42,7 +42,7 @@ class FakeRuntime:
     needs, refuses = (), ()
 
     def __init__(self):
-        self.ensured, self.outcome, self.during = [], Ready(URL, "q", 2.5), None
+        self.ensured, self.outcome, self.during, self.after = [], Ready(URL, "q", 2.5), None, None
 
     def check(self, loaded, provider, state):
         found = runtimes.read(state, provider)
@@ -53,7 +53,12 @@ class FakeRuntime:
         if self.during:
             self.during(state, provider)
         if isinstance(self.outcome, Ready):
-            runtimes.update(state, provider, lambda found: {**found, "state": "ready", "url": self.outcome.url})
+            # like System.ensure: its own handle joins `starting`, the others stay
+            runtimes.update(state, provider, lambda found: {**found, "state": "ready", "url": self.outcome.url,
+                                                            "starting": {**found["starting"], "ensure": {"since": "2026-12-15T00:00:00+00:00"}}})
+            if self.after:
+                self.after(state, provider)
+            runtimes.update(state, provider, lambda found: {**found, "starting": {h: v for h, v in found["starting"].items() if h != "ensure"}})
         return self.outcome
 
     def unload(self, loaded, provider, state):
@@ -139,6 +144,19 @@ def test_two_starts_one_slot(tmp_path, fake, monkeypatch):
     run.step(engine_of(loaded, tmp_path, other), ref(other))
     assert starts(tmp_path, other) == ["cloud:c"]
     assert (runtimes.read(tmp_path / "state", "laptop")["attempt"] or {}).get("result") != "failed"
+
+
+def test_reservation_survives_ensure(tmp_path, fake):
+    loaded = load(tmp_path)
+    seen = []
+
+    def after(state, provider):
+        seen.append(runtimes.reserve(loaded, state, provider, "other", 0))
+
+    fake.after = after
+    worker_step(loaded, tmp_path)
+    assert seen == [False]
+    assert starts(tmp_path, 7) == ["laptop:q"]
 
 
 def test_failed_start_closes_for_retry_after(tmp_path, fake):
