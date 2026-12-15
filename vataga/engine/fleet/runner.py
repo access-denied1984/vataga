@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from .. import events, model_use, providers as provider_checks, refs, settings
 from ..agents import AGENTS
 from ..journal import Journal
+from ..writes import context
 from ..writes import ledger as write_ledger
 from . import begun as begun_, clock, keys, ledger, replica, store
 from .ports import Here, Hold
@@ -424,6 +425,13 @@ class Runner:
         row = self.leases.get(reference)
         return None if row is None else dict(row)
 
+    def generation(self, reference):
+        """F13: the generation of this machine's lease row of `reference`: `(0, "", 0)` when no task of it is leased here."""
+        row = self.leases.get(reference)
+        if row is None:
+            return context.NO_GENERATION
+        return (*row["term"], row["seq"])
+
     def forget(self, reference):
         self.releasing.discard(reference)
         if reference in self.leases:
@@ -435,6 +443,7 @@ class Runner:
     def start(self, daemon):
         self.daemon, self.log = daemon, daemon.log
         self.loaded = daemon.loaded
+        context.set_generation_source(self.generation)
         for reference in sorted(self.leases):       # a restart: the tasks leased before it come back without a second `start`
             try:
                 daemon.add(parse(daemon, reference), "leased")
@@ -445,6 +454,7 @@ class Runner:
         self.thread.start()
 
     def stop(self):
+        context.set_generation_source(None)
         self.stopping.set()
         self.drained.set()
         self.fresh.set()

@@ -75,6 +75,11 @@ class HubWriter:
                 error = failed
             self.runner.log(f"fleet: the outcome of {id} did not reach the writer: {self._clean(error)}")
 
+    def fence(self, repository, reference, generation):
+        """T2: the runner's writes of a repository the hub writes are admitted by the hub's ledger, where this
+        generation is already recorded at the grant; the runner keeps no record of its own to raise, so a fence
+        carries nothing here."""
+
     def _writes_here(self, repository):
         """Whether the hub last named this machine the writer of the repository."""
         saved = store.read(store.folder(self.runner.state), runner.STATE_FILE, {})
