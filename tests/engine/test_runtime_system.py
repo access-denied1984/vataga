@@ -1,6 +1,8 @@
 """The `system` runtime (runtimes/system.py): fakes of `systemd-run`, `systemctl`, `/proc` and `/sys` copy tests/engine/data/systemd_recorded.txt."""
 import socket
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -143,15 +145,31 @@ def test_ensure_argv_carries_pythonpath_and_path(tmp_path):
     assert system.unit_name(load(tmp_path), "box") == "vataga-model-local-box"
 
 
-def test_ensure_joins_start_in_progress(tmp_path, machine):
+def test_ensure_joins_start_in_progress(tmp_path, machine, monkeypatch):
     loaded = load(tmp_path)
     state = tmp_path / "state"
-    machine.active = True
-    runtimes.update(state, "box", lambda found: {**found, "state": "starting", "url": "http://127.0.0.1:8123",
-                                                "starting": {"other": {"since": datetime.now(timezone.utc).isoformat()}}})
-    results = [system.System().ensure(loaded, "box", state, later()) for _ in range(2)]
+    both_polling = threading.Barrier(2, timeout=5)
+    release = threading.Event()
+
+    def health(url, timeout):
+        both_polling.wait()
+        assert release.wait(5)
+        return True
+
+    monkeypatch.setattr(system, "health", health)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(system.System().ensure, loaded, "box", state, later())
+        second = pool.submit(system.System().ensure, loaded, "box", state, later())
+        # Both calls must reach health before either can finish.
+        for _ in range(500):
+            if len(runtimes.read(state, "box")["starting"]) == 2:
+                break
+            time.sleep(0.01)
+        assert len(runtimes.read(state, "box")["starting"]) == 2
+        release.set()
+        results = [first.result(timeout=5), second.result(timeout=5)]
     assert all(isinstance(result, Ready) for result in results)
-    assert machine.started() == []
+    assert len(machine.started()) == 1
     assert runtimes.read(state, "box")["state"] == "ready"
 
 
@@ -293,3 +311,45 @@ def test_guard_refusal_leaves_an_attempt_record(tmp_path, machine):
     state = tmp_path / "state"
     system.System().ensure(load(tmp_path), "box", state, later())
     assert runtimes.read(state, "box")["attempt"]["result"] == "failed"
+
+
+def test_unload_during_health_does_not_restore_ready(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    runtime = system.System()
+
+    def unload_during_health(url, timeout):
+        runtime.unload(loaded, "box", state)
+        return True
+
+    monkeypatch.setattr(system, "health", unload_during_health)
+    result = runtime.ensure(loaded, "box", state, later())
+    assert isinstance(result, Failed)
+    assert runtimes.read(state, "box")["state"] == "stopped"
+
+
+def test_starter_timeout_keeps_unit_for_other_waiter(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+
+    def other_waiter(url, timeout):
+        def add(found):
+            found["starting"]["other"] = {"since": datetime.now(timezone.utc).isoformat()}
+            return found
+        runtimes.update(state, "box", add, loaded)
+        return False
+
+    monkeypatch.setattr(system, "health", other_waiter)
+    result = system.System().ensure(loaded, "box", state, later(-1))
+    assert isinstance(result, Failed)
+    assert machine.active
+    assert runtimes.read(state, "box")["state"] == "starting"
+
+
+def test_guard_refuses_when_one_gpu_has_unreadable_telemetry(tmp_path, machine):
+    machine.gtt(1, 100)
+    (machine.sys / "class" / "drm" / "card1" / "device").mkdir(parents=True)
+    loaded = load(tmp_path, "[runtimes.system.guard]\ngtt_max = 0.5\n")
+    result = system.System().ensure(loaded, "box", tmp_path / "state", later())
+    assert isinstance(result, Failed) and result.reason == "GPU memory is unreadable"
+    assert machine.started() == []

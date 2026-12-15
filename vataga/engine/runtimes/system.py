@@ -135,7 +135,7 @@ def _guard(loaded, provider, own_pid):
             try:
                 shares.append(int((card / "mem_info_gtt_used").read_text()) / int((card / "mem_info_gtt_total").read_text()))
             except (OSError, ValueError, ZeroDivisionError):
-                continue
+                return "GPU memory is unreadable"
         if not shares:
             return "GPU memory is unreadable"
         if (worst := max(shares)) >= limit:
@@ -210,8 +210,11 @@ class System:
                     "engine": {"pid": pid, "started": _started(pid)}, "starting": {handle: {"since": _now().isoformat()}}}
 
         def finish(found, ready, reason=None, stop=False):
+            if handle not in found["starting"] or found["url"] != outcome["url"]:
+                outcome["interrupted"] = True
+                return found
             found["starting"].pop(handle, None)
-            if stop:
+            if stop and not found["starting"]:
                 run(["systemctl", "--user", "stop", unit_name(loaded, provider)], loaded.provider_value(provider, "check_timeout"))
                 found.update(state="failed", port=None, url=None, unit=None, engine=None)
             elif ready:
@@ -227,6 +230,8 @@ class System:
         while True:
             if health(url, timeout):
                 update(state, provider, lambda found: finish(found, True), loaded)
+                if outcome.get("interrupted"):
+                    return failure("the unit was unloaded while starting")
                 return Ready(url, _model(loaded, provider), seconds())
             if not _alive(_unit(loaded, provider)):
                 reason = "the unit stopped before the server answered"
