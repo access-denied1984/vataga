@@ -189,6 +189,6 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
             "keys": sent, "keys_sha": keys.sha(sent),
             "writers": writers.table(state), "leases": leases,
             "unprotected": {"asks": reconcile.asks(state, loaded, machine.name)},
-            "tokens": sorted(one.token_sha256 for one in store.machines(state).values()),
+            "tokens": {one.name: one.token_sha256 for one in store.machines(state).values()},    # hashes only: a promoted runner rebuilds the rows
             "acks": {"journal": replica.append(state, machine.name, body.get("journal")), "readings": newest},
             "ledger": {"latest": ledger.latest(state, loaded), "running": ledger.running(state, loaded), "at": now.isoformat()}}

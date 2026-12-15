@@ -107,6 +107,10 @@
           "minimum": 0,
           "maximum": 65535
         },
+        "listen_url": {
+          "type": "string",
+          "description": "The URL runners reach this hub at; `vataga hub promote` needs it."
+        },
         "token_file": {
           "type": "string",
           "minLength": 1

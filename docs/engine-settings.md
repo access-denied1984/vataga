@@ -737,7 +737,7 @@ runs no probe and shows the `local` one as `not read yet`. On the public listene
 
 ## Fleet
 
-A machine joins a hub by setting `hub.url` in its own `engine.toml`. The URL is HTTPS, or HTTP on `localhost` or `127.0.0.1` with a port. An empty URL keeps the standalone settings layers. `machine.name` is a lowercase name of at most 32 letters, digits or hyphens, starting with a letter or digit; empty uses the local host name. `hub.port = 0` disables the hub listener. `hub.token_file` is relative to the machine folder unless absolute; `~` is expanded.
+A machine joins a hub by setting `hub.url` in its own `engine.toml`. The URL is HTTPS, or HTTP on `localhost` or `127.0.0.1` with a port. An empty URL keeps the standalone settings layers. `machine.name` is a lowercase name of at most 32 letters, digits or hyphens, starting with a letter or digit; empty uses the local host name. `hub.port = 0` disables the hub listener. `hub.token_file` is relative to the machine folder unless absolute; `~` is expanded. `hub.listen_url` (machine's own file, empty by default) is the URL runners reach this hub at; `vataga hub promote` needs it with `hub.port`.
 
 The runner loads shipped defaults, then the hub's `fleet/<repository>.toml`, then the hub's `fleet.toml`, then its own `engine.toml`. Missing hub files are empty until received. Its own settings repository is ignored. Machine-specific keys belong in its own file; fleet keys belong in the hub files. The loader rejects a misplaced key and identifies its file and key. A standalone machine keeps the existing settings repository layers.
 
