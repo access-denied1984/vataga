@@ -25,6 +25,8 @@ from . import begun as begun_, clock, keys, ledger, reconcile, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
+UPDATE_FILE = "update.json"             # the `update` command being carried out: {id, commit, state}; removed once its result is kept
+COMMIT = re.compile("[0-9a-f]{40}")
 RESULTS_FILE = "results.json"           # results the hub does not have yet
 REVOKED = "this hub refused the machine"
 UNKNOWN = "unknown command"
@@ -323,9 +325,31 @@ def handle_reconcile(daemon, args):
     return "ok", {"status": 200, "body": {"result": found, "incident": key[0], "runner": key[1], "epoch": key[2], "writer": daemon.fleet.name}}
 
 
+def handle_update(daemon, args):
+    """`update <commit>` (U2): no new step starts; once none runs the checkout is fast-forwarded to the commit and the daemon exits
+    with `RESTART_CODE`. The command is recorded first in `update.json`; the restarted runner reports its result (`Runner.finish_update`).
+    Pending until then; `cannot update` when the checkout cannot reach the commit, `updated` when it was there already."""
+    from ..daemon import CannotUpdate
+    runner, commit, id = daemon.fleet, args.get("commit"), args.get("command_id")
+    if not (isinstance(commit, str) and COMMIT.fullmatch(commit) and isinstance(id, str)):
+        return "refused", {"reason": "expected {commit}: a full commit hash"}
+    root = store.folder(runner.state)
+    root.mkdir(parents=True, exist_ok=True)
+    if store.read(root, UPDATE_FILE, {}).get("id") != id:
+        store.write(root, UPDATE_FILE, {"id": id, "commit": commit, "state": "waiting"})
+    try:
+        if not daemon.update_to(commit):
+            raise Pending()
+    except CannotUpdate as error:
+        (root / UPDATE_FILE).unlink(missing_ok=True)
+        return "cannot update", {"reason": str(error)}
+    (root / UPDATE_FILE).unlink(missing_ok=True)
+    return "updated", {"commit": commit}
+
+
 HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
-            "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
+            "update": handle_update, "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
 
 
 class Runner:
@@ -498,9 +522,28 @@ class Runner:
                 daemon.add(parse(daemon, reference), "leased")
             except ValueError as error:
                 self.log(f"fleet: {error}")
+        self.finish_update(daemon)
         self.publish(daemon)
         self.thread = threading.Thread(target=self.poll_loop, args=(daemon,), daemon=True, name="hub-poll")
         self.thread.start()
+
+    def finish_update(self, daemon):
+        """After a restart: the result of the `update` that caused it, kept for the first poll, then `update.json` is removed.
+        `updated` when the code runs at its commit, else `cannot update` with the reason."""
+        root = store.folder(self.state)
+        waiting = store.read(root, UPDATE_FILE, {})
+        if not (isinstance(waiting.get("id"), str) and isinstance(waiting.get("commit"), str)):
+            (root / UPDATE_FILE).unlink(missing_ok=True)
+            return
+        if daemon.started_at == waiting["commit"]:
+            outcome, detail = "updated", {"commit": waiting["commit"]}
+        else:
+            outcome, detail = "cannot update", {"reason": f"the daemon restarted at {(daemon.started_at or 'no commit')[:12]}, not {waiting['commit'][:12]}"}
+        with self.lock:
+            if waiting["id"] not in self.done and not any(one["id"] == waiting["id"] for one in self.results):
+                self.keep_results(self.results + [{"id": waiting["id"], "outcome": outcome, "detail": detail}])
+        (root / UPDATE_FILE).unlink(missing_ok=True)
+        self.fresh.set()
 
     def stop(self):
         context.set_generation_source(None)
@@ -568,7 +611,7 @@ class Runner:
                     self.fresh.set()
             if isinstance(id, str) and not known and done is None:
                 args = command.get("args") if isinstance(command.get("args"), dict) else {}
-                if command.get("kind") == "chat":
+                if command.get("kind") in ("chat", "update"):
                     args = {**args, "command_id": id}
                 self.run_command(daemon, id, str(command.get("kind")), args)
 
