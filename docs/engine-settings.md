@@ -726,8 +726,11 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 Load refuses a `local` provider whose keys do not fit its runtime, naming the key and the runtime: a key the runtime `needs`
 that is unset (`external` needs `url`), a key it `refuses` (`external`: `model_path`, `model_id`), and `window`, `slots`,
 `port` or `idle_unload` written under `providers.<p>` for a runtime that cannot use it (`external` can use none). Only keys
-written under `providers.<p>` count, never the `provider_defaults` fallback. Under `hermes`, `providers.<p>.idle_unload`
-may only be 900 (Hermes unloads after its own 900 s).
+written under `providers.<p>` count, never the `provider_defaults` fallback.
+
+`hermes` is a known runtime name that load always refuses: `hermes cannot be used: the stock router sets its own window and
+retries failed loads until GPU memory runs out` (recorded in `tests/engine/data/hermes_runtime_recorded.txt`). Use `external`
+(or a managed runtime) instead.
 
 The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read`, `runtimes.update` under
 `runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
