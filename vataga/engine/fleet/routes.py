@@ -86,8 +86,8 @@ def handle_poll(server, headers, body):
         return 400, {"error": "term is [number, name]"}
     if any(given.get(key) is not None and type(given[key]) is not int for key in ("slots_free", "slots_total")):
         return 400, {"error": "slots_free and slots_total are integers"}
-    if sent is not None and held is not None and tuple(sent) > held[0]:
-        return 409, {"term": list(held[0]), "hub_url": held[1]}
+    if sent is not None and held is not None and (tuple(sent) > held[0] or (tuple(sent) < held[0] and held[1])):
+        return 409, {"term": list(held[0]), "hub_url": held[1]}      # a higher poller: this hub is stale; a lower one: it follows the URL
     try:
         report = claims.parse(given)
     except claims.InvalidClaims as error:
