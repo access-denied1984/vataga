@@ -92,7 +92,7 @@ def record(state, loaded, machine, results):
 
 def take(state, name, result, keep):
     """Store a result of the machine `name`. A grant of an `admit` the hub gave up on is settled `failed`: the hub sent
-    nothing. Only that answer says the command opened the grant; a legacy write (`run`) was made whatever was answered."""
+    nothing. Only that answer says the command opened the grant; a legacy write (`run`) is begun only on `granted`, so its grant stays open."""
     store.record_result(state, result, keep)
     command = store.take_withdrawn(state, name, result.id)      # after the record: `withdraw` sees one or the other
     body = result.detail.get("body")

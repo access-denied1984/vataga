@@ -223,3 +223,18 @@ def test_the_writer_command_refuses_what_has_no_key(tmp_path, bad):
 
 def test_the_command_is_registered(tmp_path):
     assert runner_.HANDLERS["hold"] is runner_.handle_hold
+
+
+def test_a_legacy_write_begins_only_when_granted_and_is_recorded_then(tmp_path):
+    hold(tmp_path)
+    assert isinstance(admit(tmp_path, op("r", port="run"), REFERENCE), ledger.Held)
+    assert "legacy" not in kinds(tmp_path)
+    assert ledger.release_hold(tmp_path, REPOSITORY, **HOLD) is True
+    assert admit(tmp_path, op("r", port="run"), REFERENCE) == ledger.Granted("r")
+    assert "legacy" in kinds(tmp_path)
+
+
+def test_the_hold_named_is_the_first_installed(tmp_path):
+    hold(tmp_path, incident="loss-9")
+    hold(tmp_path, incident="loss-1")
+    assert "loss-9" in admit(tmp_path, op()).reason

@@ -199,9 +199,9 @@ def _admit(ledger, op, reference):
     if ledger.holds:        # under the same lock as the hold's record: an admission is before it or held by it
         if op.id in ledger.done and ledger.ops[op.id].digest == op.digest:
             return Done(op.id, ledger.done[op.id])      # nothing is written: the recorded result is all there is
-        incident = min(ledger.holds)[0]
+        incident = next(iter(ledger.holds))[0]      # the first installed
         return Held(f"repository held after loss {incident}", tuple(ledger.open))
-    if op.port == "run":        # a legacy write is under way whatever is answered: recorded, never held back
+    if op.port == "run":        # a legacy write is recorded when granted; a legacy caller must not begin on `Held`
         ledger.append({"t": "legacy", **record})
         return Granted(op.id)
     if reference is not None:
