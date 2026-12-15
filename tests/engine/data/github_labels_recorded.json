@@ -1,0 +1,178 @@
+[
+ {
+  "id": 13149228540,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FN_A",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/accessibility",
+  "name": "accessibility",
+  "color": "f143ab",
+  "default": true,
+  "description": "Barrier affecting people with disabilities",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228527,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FN7w",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/bug",
+  "name": "bug",
+  "color": "d73a4a",
+  "default": true,
+  "description": "Something isn't working",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228553,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FOCQ",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/documentation",
+  "name": "documentation",
+  "color": "0075ca",
+  "default": true,
+  "description": "Improvements or additions to documentation",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228569,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FOGQ",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/duplicate",
+  "name": "duplicate",
+  "color": "cfd3d7",
+  "default": true,
+  "description": "This issue or pull request already exists",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228585,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FOKQ",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/enhancement",
+  "name": "enhancement",
+  "color": "a2eeef",
+  "default": true,
+  "description": "New feature or request",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13408745712,
+  "node_id": "LA_kwDOV0xIv88AAAADHzk48A",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/finding",
+  "name": "finding",
+  "color": "d93f0b",
+  "default": false,
+  "description": null,
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228622,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FOTg",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/good%20first%20issue",
+  "name": "good first issue",
+  "color": "7057ff",
+  "default": true,
+  "description": "Good for newcomers",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228606,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FOPg",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/help%20wanted",
+  "name": "help wanted",
+  "color": "008672",
+  "default": true,
+  "description": "Extra attention is needed",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228638,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FOXg",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/invalid",
+  "name": "invalid",
+  "color": "e4e669",
+  "default": true,
+  "description": "This doesn't seem right",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228654,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FObg",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/question",
+  "name": "question",
+  "color": "d876e3",
+  "default": true,
+  "description": "Further information is requested",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13346430397,
+  "node_id": "LA_kwDOV0xIv88AAAADG4JdvQ",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/status/done",
+  "name": "status/done",
+  "color": "ededed",
+  "default": false,
+  "description": null,
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13345750550,
+  "node_id": "LA_kwDOV0xIv88AAAADG3f-Fg",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/status/in-progress",
+  "name": "status/in-progress",
+  "color": "ededed",
+  "default": false,
+  "description": null,
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13388416326,
+  "node_id": "LA_kwDOV0xIv88AAAADHgMFRg",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/status/q11b",
+  "name": "status/q11b",
+  "color": "ededed",
+  "default": false,
+  "description": null,
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13346191453,
+  "node_id": "LA_kwDOV0xIv88AAAADG364XQ",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/status/ready",
+  "name": "status/ready",
+  "color": "ededed",
+  "default": false,
+  "description": "",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13407343551,
+  "node_id": "LA_kwDOV0xIv88AAAADHyPTvw",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/status/working",
+  "name": "status/working",
+  "color": "ededed",
+  "default": false,
+  "description": "",
+  "archived_at": null,
+  "archived_by": null
+ },
+ {
+  "id": 13149228672,
+  "node_id": "LA_kwDOV0xIv88AAAADD8FOgA",
+  "url": "https://api.github.com/repos/access-denied1984/harness-sandbox/labels/wontfix",
+  "name": "wontfix",
+  "color": "ffffff",
+  "default": true,
+  "description": "This will not be worked on",
+  "archived_at": null,
+  "archived_by": null
+ }
+]
