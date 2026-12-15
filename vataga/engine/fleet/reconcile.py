@@ -210,8 +210,13 @@ def _reconcile_one(server, hub_name, id, row, repository, report, log):
     machine = row["machine"]
     if writer == hub_name:
         if not any((held.incident, held.runner, held.epoch) == (id, machine, row["epoch"]) for held in write_ledger.holds(state, repository)):
-            if row.get("released", {}).get(repository) != writer:
-                loss._update(state, id, lambda one: one.setdefault("released", {}).__setitem__(repository, writer))
+            # released already: a crash after the release and before the confirmation leaves the noted operations open on the
+            # ledger and unconfirmed, so confirm those that are really there (never one the ledger does not hold)
+            on_ledger = {found.op.id for found in write_ledger.open_ops(state, repository)}
+            noted = [one for one, rec in data["registered"].items()
+                     if (rec["incident"], rec["repository"], rec["confirmed"]) == (id, repository, False) and one in on_ledger]
+            if noted or row.get("released", {}).get(repository) != writer:
+                _confirm(state, id, repository, writer)
             return
         ops = _ops(data, report, machine, repository)
         _note(state, ops, machine, report, id)     # first: a crash after the release still finds what to settle
@@ -260,7 +265,8 @@ def _settle(server, hub_name, data, log):
         if writer == hub_name:
             write_ledger.settle(state, repository, id, "done", None)
         elif writer in store.machines(state):
-            RelayWriter(state, writer, server.loaded, log=log).settle(repository, id, "done", None)
+            if not RelayWriter(state, writer, server.loaded, log=log).settle(repository, id, "done", None):
+                continue        # not queued: the record stays and the next pass asks again
         else:
             continue
         _change(state, lambda found: found["registered"].pop(id, None))

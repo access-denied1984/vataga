@@ -52,8 +52,8 @@ class RelayWriter:
             return Unanswered(f"{silent}: {type(error).__name__}: {error}", ())
 
     def settle(self, repository, id, outcome, result):
-        """Never raises: the call it reports was made already."""
-        self._tell("settle", {"repository": repository, "id": id, "outcome": outcome, "result": result})
+        """Never raises: the call it reports was made already. True when the settle reached the writer or its queue."""
+        return self._tell("settle", {"repository": repository, "id": id, "outcome": outcome, "result": result})
 
     def fence(self, repository, reference, generation):
         try:
@@ -69,6 +69,7 @@ class RelayWriter:
             status, body = None, {"error": f"{type(error).__name__}: {error}"}
         if status not in (200, 202):
             self.log(f"fleet: {kind} did not reach the writer {self.machine}: {body.get('error')}")
+        return status in (200, 202)
 
     def _call(self, kind, args, queue=False):
         from . import relay       # relay imports the inbox, which imports this package

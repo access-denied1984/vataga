@@ -268,6 +268,26 @@ def test_a_repeated_pass_and_a_crash_before_the_release_change_nothing_twice(fle
     assert fleet.open_ids() == []
 
 
+def test_a_crash_between_the_release_and_its_confirmation_still_settles_the_handle_when_its_runner_confirms(fleet, monkeypatch):
+    fleet.lost()
+    fleet.report([handle()])
+
+    def crash(*args):
+        raise OSError("crash")
+    real = reconcile._confirm
+    monkeypatch.setattr(reconcile, "_confirm", crash)
+    fleet.step()
+    assert fleet.holds() == [] and fleet.open_ids() == [ID]
+    assert reconcile.load(fleet.state)["registered"][ID]["confirmed"] is False
+    monkeypatch.setattr(reconcile, "_confirm", real)
+    fleet.report([handle()])
+    fleet.step()
+    assert reconcile.load(fleet.state)["registered"][ID]["confirmed"] is True
+    fleet.report([handle(stopped=True)])
+    fleet.step()
+    assert fleet.open_ids() == [] and reconcile.load(fleet.state)["registered"] == {}
+
+
 def test_a_confirmation_in_the_report_that_registered_it_settles_nothing_and_a_replaced_epoch_does_not_settle(fleet):
     fleet.lost()
     fleet.report([handle()])
@@ -337,6 +357,22 @@ def test_a_remote_writer_is_told_to_register_and_release_and_settles_on_its_runn
     settles = [args for kind, args in remote.commands() if kind == "settle"]
     assert settles == [{"repository": APP, "id": ID, "outcome": "done", "result": None}]
     assert reconcile.load(remote.state)["registered"] == {}
+
+
+def test_a_settle_that_did_not_reach_the_remote_writer_keeps_the_record_and_is_asked_again(remote, monkeypatch):
+    from vataga.engine.fleet import hub
+    installed(remote)
+    remote.report([handle()])
+    remote.step()
+    reconcile._change(remote.state, lambda data: [rec.__setitem__("confirmed", True) for rec in data["registered"].values()])
+    remote.report([handle(stopped=True)])
+    monkeypatch.setattr(hub.RelayWriter, "_call", lambda self, *args, **kw: (500, {"error": "down"}))
+    remote.step()
+    assert list(reconcile.load(remote.state)["registered"]) == [ID]
+    monkeypatch.undo()
+    remote.step()
+    assert reconcile.load(remote.state)["registered"] == {}
+    assert [args["id"] for kind, args in remote.commands() if kind == "settle"] == [ID]
 
 
 def test_a_remote_writer_that_refuses_is_asked_again_and_answering_for_another_hold_releases_nothing(remote):
