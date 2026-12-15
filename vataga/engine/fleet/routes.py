@@ -267,27 +267,28 @@ def promote(server, query, headers, body):
 def term_notice(server, query, headers, body):
     """`POST /api/hub/term {term, hub_url}` (C17): the promoted hub tells this former hub its term. Only a higher term is accepted:
     the hub-only leaves of the machine file are set aside, `hub.url` becomes the caller's URL and the daemon restarts as a runner.
-    The file is written first and the term before the machine file, so a notice sent again after a crash finishes the same change."""
+    The settings change precedes the term, so a retry after a crash can finish recording the higher term."""
     given = asked(body)
     sent, url = (given or {}).get("term"), (given or {}).get("hub_url")
     if not (isinstance(sent, list) and len(sent) == 2 and type(sent[0]) is int and isinstance(sent[1], str)) or not isinstance(url, str) or not url:
         return 400, {"error": "expected {term: [number, name], hub_url}"}
-    held, loaded = term_of(server.state), server.loaded
-    again = held is not None and tuple(sent) == held[0] and held[1] == url and loaded.value("hub.url") != url
-    if held is not None and tuple(sent) <= held[0] and not again:
-        return 409, {"term": list(held[0])}
-    if headers[":machine"] != sent[1]:          # the notice carries the caller's own term: a machine speaks only for itself
-        return 403, {"error": "the term names another machine"}
-    if loaded.value("hub.url") != url:      # a former hub sets its hub-only leaves aside; a runner of the former hub is only repointed
-        written = []
-        if not loaded.value("hub.url"):
-            written, _ = keys.set_aside(Path(server.daemon.machine_file).parent, loaded, moment(server))
+    with claims.admission(server.state):
+        held = term_of(server.state)
+        if held is not None and tuple(sent) <= held[0]:
+            return 409, {"term": list(held[0])}
+        if headers[":machine"] != sent[1]:
+            return 403, {"error": "the term names another machine"}
+        loaded = settings.load(None, machine_file=server.daemon.machine_file, shipped=server.loaded.shipped)
+        if loaded.value("hub.url") != url:
+            written = []
+            if not loaded.value("hub.url"):
+                written, _ = keys.set_aside(Path(server.daemon.machine_file).parent, loaded, moment(server))
+            file = settings.engine_file(server.daemon.machine_file)
+            machine_file.transaction(file, machine_file.read(file)[1], lambda text: machine_file.apply(
+                text, [machine_file.Change(segments, remove=True) for segments in written] + [machine_file.Change(("hub", "url"), url)]))
+            from ..daemon import RESTART_CODE
+            server.daemon.exit_code = RESTART_CODE
         store.set_term(server.state, *sent, url)
-        file = settings.engine_file(server.daemon.machine_file)
-        machine_file.transaction(file, machine_file.read(file)[1], lambda text: machine_file.apply(
-            text, [machine_file.Change(segments, remove=True) for segments in written] + [machine_file.Change(("hub", "url"), url)]))
-        from ..daemon import RESTART_CODE
-        server.daemon.exit_code = RESTART_CODE
     return 200, {"ok": True}
 
 
