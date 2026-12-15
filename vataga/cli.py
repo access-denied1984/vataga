@@ -686,6 +686,21 @@ def run_machine_switch(args):
     return 0
 
 
+def run_machine_update(args):
+    """`machine update <m>`: have the machine install the hub's commit (the local daemon, a hub, answers; it refuses a commit whose
+    checks have not passed)."""
+    from urllib.parse import quote
+    from .engine import api, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        answer = api.ask_local(loaded, f"/api/machines/{quote(args.name, safe='')}/update", {})
+    except (settings.SettingsError, OSError) as error:
+        print(f"machine: {error}", file=sys.stderr)
+        return 1
+    print(f"update of {args.name} sent (command {answer['command']})")
+    return 0
+
+
 def run_machine_move(args):
     """`machine move <ref> <machine> [--yes]`: move a leased task to another machine, which starts it at once (the local daemon, a
     hub, answers). It prints the commits the task's worktree holds that the remote has not (they stay on the old machine) and
@@ -1095,6 +1110,8 @@ def run(argv=None):
     machine_move.add_argument("ref", help="<repository>#<task>")
     machine_move.add_argument("name", metavar="machine", help="the machine to take the task")
     machine_move.add_argument("--yes", action="store_true", help="move after seeing the commits that stay behind")
+    machine_update = machine_actions.add_parser("update", help="have a machine install the hub's commit, when its checks passed (the local daemon, a hub, answers)")
+    machine_update.add_argument("name", metavar="machine")
     hub = commands.add_parser("hub", help="this machine's place in the fleet: promote it to the hub, show its role")
     hub_actions = hub.add_subparsers(dest="hub_action", required=True)
     hub_actions.add_parser("promote", help="make this machine the hub with a higher term (needs hub.port and hub.listen_url; the daemon restarts)")
@@ -1105,7 +1122,7 @@ def run(argv=None):
     if args.command == "engine":
         return run_engine_command(args)
     if args.command == "machine":
-        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move}[args.machine_action](args)
+        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update}[args.machine_action](args)
     if args.command == "hub":
         return {"promote": run_hub_promote, "status": run_hub_status}[args.hub_action](args)
     if args.command == "hook":

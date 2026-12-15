@@ -136,6 +136,11 @@
       "409": {"$ref": "#/$defs/refused"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "POST /api/machines/{m}/update": {
+      "202": {"type": "object", "additionalProperties": false, "required": ["command"], "properties": {"command": {"type": "string"}}},
+      "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "GET /api/machines/{m}/settings": {
       "200": {
         "anyOf": [
