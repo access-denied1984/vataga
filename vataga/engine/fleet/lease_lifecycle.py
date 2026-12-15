@@ -4,7 +4,7 @@ from datetime import datetime
 
 from .. import refs
 from ..journal import Journal
-from . import admission, begun, channel, claims, conflicts, replica, store
+from . import admission, begun, channel, claims, conflicts, loss, replica, store
 from .ports import Hold
 
 
@@ -12,6 +12,8 @@ def adopt(state, reference: str, machine: str, term) -> bool:
     """Lease `reference` to `machine`; when another machine has claimed or holds it, note a conflict instead.
     No command is enqueued."""
     with claims.admission(state):       # the holders noted are the ones that refused the grant
+        if loss.blocked(state, machine) is not None:
+            return False                # a machine being lost is adopted nothing; that is no conflict
         if isinstance(admission.grant_if_clear(state, reference, machine, term), Hold):
             held = store.leases(state).get(reference)
             holders = [*claims.holders(state, reference), *([] if held is None else [held.machine])]
