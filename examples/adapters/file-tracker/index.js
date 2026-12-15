@@ -232,11 +232,15 @@ const methods = {
     split: ({number, tasks}) => {
       const data = load();
       task(data, number);
+      // a label no task or epic carries is absent from the repository: nothing is made and none is created
+      const known = new Set([...data.tasks, ...data.epics].flatMap((one) => one.labels || []));
+      const absent = [...new Set(tasks.flatMap((wanted) => wanted.labels || []))].filter((name) => !known.has(name));
+      if (absent.length) throw Object.assign(new Error(`the repository lacks the labels ${absent.join(", ")}`), {kind: "missing_labels", labels: absent});
       const made = tasks.map((wanted) => {
         let child = data.tasks.find((one) => one.parent === number && one.title === wanted.title);
         if (!child) {
           child = {number: Math.max(0, ...data.tasks.map((one) => one.number)) + 1, title: wanted.title, state: "open",
-                   status: null, url: "", body: wanted.body || "", updated: "", blockers: [], epic: null, parent: number};
+                   status: null, url: "", body: wanted.body || "", updated: "", labels: wanted.labels || [], blockers: [], epic: null, parent: number};
           data.tasks.push(child);
         }
         return child.number;
@@ -292,7 +296,7 @@ function serve(table, hooks = {}) {
       out({jsonrpc: "2.0", id: request.id, result});
     } catch (error) {
       const kind = error instanceof NotFound ? "not_found" : error.kind || "other";
-      out({jsonrpc: "2.0", id: request.id, error: {code: -32000, message: String(error.message), data: {kind}}});
+      out({jsonrpc: "2.0", id: request.id, error: {code: -32000, message: String(error.message), data: {kind, ...(error.labels ? {labels: error.labels} : {})}}});
     }
   });
 }

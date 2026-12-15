@@ -26,7 +26,8 @@ chat_send = "hermes -p {profile} chat -Q --resume {session} -q {text}"
 profiles = { claude = "claude", codex = "codex" }     # provider -> the Hermes profile that runs it (default: the provider's name)
 
 [agents.claude]
-command = "claude -p --output-format stream-json --verbose --model {model} --effort {effort} --permission-mode {permission_mode} --name {role} -- {prompt}"
+command = "claude -p --output-format stream-json --verbose --model {model} --effort {effort} --permission-mode {permission_mode} --name {role} {hooks_args} -- {prompt}"
+hooks_args = ["--settings", "{hooks_file}"]     # the client reads the hooks of the run from this file (the engine writes it)
 chat = "claude --resume {session}"
 chat_send = "claude -p --resume {session} {text}"
 write_args = "bypassPermissions"         # --permission-mode: acceptEdits | auto | bypassPermissions | manual | dontAsk | plan
@@ -4895,6 +4896,7 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
+size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the `size` a splitter gives a part and the tracker label the part is made with; a label the repository lacks is not created (the part is made without it, with a notice)
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`
@@ -4929,6 +4931,21 @@ check_timeout = 60                 # seconds a tool's `check` may take
 queue = "~/.local/state/vataga/test-affected.queue"    # the lock every run queues its tests on; "" = no machine queue
 reserve_mib = 8192                 # the memory reserve of that queue, MiB
 tool = ""                          # the test tool; "" = tools/test-affected beside the running vataga package
+
+# What an agent run of every repository may not do (vataga/engine/agent_hooks.py; docs/engine-settings.md, "`hooks` and `tests.forbid`").
+[repository_defaults.hooks."command gate"]
+event = "PreToolUse"
+matcher = "Bash"
+command = "command-gate git-add wait test-run"       # the words after `vataga hook`
+timeout = 10
+
+[repository_defaults.tests.forbid."test-affected"]     # the test tool: `{tool}` is its name whatever `tests.tool` is
+program = "{tool}"
+value_options = ["--range", "--config"]
+pass_options = ["--dry-run", "--status", "--help", "-h"]
+refuse_options = ["--all", "--rerun", "--merge"]
+need_options = ["--range"]
+instead = "\"$VATAGA_TEST_AFFECTED\" --range <target>...HEAD (<target>: the branch the work merges into)"
 
 [machine]
 name = ""

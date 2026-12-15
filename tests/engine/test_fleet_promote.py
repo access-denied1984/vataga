@@ -78,6 +78,7 @@ def test_promote_sets_term_rows_writers_and_unsets_hub_url(folder):
         status, body = promote(server)
         assert status == 200 and body["term"] == [4, "beta"]
         assert store.term(server.state) == (4, "beta")
+        assert store.read(store.folder(server.state), "former-hub.json", None) == {"term": [4, "beta"], "url": "http://127.0.0.1:9"}
         machines = store.machines(server.state)
         assert {name: row.token_sha256 for name, row in machines.items() if name != "beta"} == {"alpha": SHA["alpha"], "gamma": SHA["gamma"]}
         assert writers.table(server.state) == {"owner/app": "gamma"}

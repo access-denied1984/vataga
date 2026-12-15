@@ -13,7 +13,7 @@ from pathlib import Path
 from ...adapters.github.gh_login import gh_token, repo_slug
 from ...adapters.github.issues_transport import GitHubError, Stats, Transport
 from ...ports.tracker import close_reason
-from ..ports import Comment, Epic, IncompleteRead, Mention, Pr, QueueEntry, StaleHead, Task, Thread, host_methods
+from ..ports import Comment, Epic, IncompleteRead, Mention, MissingLabels, Pr, QueueEntry, StaleHead, Task, Thread, host_methods
 
 FAILED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 PASSED = {"success", "neutral", "skipped"}
@@ -296,14 +296,24 @@ class GitHubTracker:
     def split(self, number, tasks):
         """The tasks as sub-issues of `number`; a sub-issue with the title of one is taken as made already."""
         have = {row.get("title"): row["number"] for row in self._members(number)}
+        self._require_labels(tasks)
         made = []
         for task in tasks:
             if task["title"] not in have:
-                row, _ = self.http.send("POST", f"/repos/{self.repo}/issues", {"title": task["title"], "body": task.get("body", "")})
+                labels = task.get("labels")
+                row, _ = self.http.send("POST", f"/repos/{self.repo}/issues", {"title": task["title"], "body": task.get("body", ""), **({"labels": list(labels)} if labels else {})})
                 self.http.send("POST", f"/repos/{self.repo}/issues/{number}/sub_issues", {"sub_issue_id": row["id"]})
                 have[task["title"]] = row["number"]
             made.append(have[task["title"]])
         return made
+
+    def _require_labels(self, tasks):
+        """`MissingLabels` for the labels the tasks want that the repository lacks: one read of its labels, none is created."""
+        wanted = list(dict.fromkeys(name for task in tasks for name in task.get("labels") or ()))
+        if wanted:
+            known = {row["name"] for row in self.http.pages(f"/repos/{self.repo}/labels")}
+            if absent := [name for name in wanted if name not in known]:
+                raise MissingLabels(absent)
 
     def create_task(self, title, body, labels=()):
         row, _ = self.http.send("POST", f"/repos/{self.repo}/issues", {"title": title, "body": body, **({"labels": list(labels)} if labels else {})})

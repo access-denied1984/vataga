@@ -42,3 +42,8 @@ this
 to
 week
 lets
+former   # the hub that was replaced
+returns
+higher
+term     # the number a hub holds
+demotes

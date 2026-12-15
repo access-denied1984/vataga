@@ -341,6 +341,14 @@
                 }
               }
             },
+            "hooks_args": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
+            },
             "models": {
               "type": "object",
               "additionalProperties": {
@@ -415,6 +423,14 @@
                 }
               }
             },
+            "hooks_args": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
+            },
             "models": {
               "type": "object",
               "additionalProperties": {
@@ -488,6 +504,14 @@
                   }
                 }
               }
+            },
+            "hooks_args": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
             },
             "models": {
               "type": "object",
@@ -2333,6 +2357,104 @@
             "config": {
               "type": "string",
               "description": "The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."
+            },
+            "forbid": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "program": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The program name; `{tool}` is the test tool (`tests.tool`)."
+                  },
+                  "forms": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Positional word sequences (`run test`) that are a whole run."
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Repository paths whose run is a whole run."
+                  },
+                  "bare": {
+                    "type": "boolean",
+                    "description": "true: the program with no positional word is a whole run."
+                  },
+                  "value_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options that take a value."
+                  },
+                  "pass_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options that make the command no run."
+                  },
+                  "refuse_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options that make the command a whole run."
+                  },
+                  "need_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options the command must have."
+                  },
+                  "instead": {
+                    "type": "string",
+                    "description": "What to run instead, shown in the refusal."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "hooks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "event": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The client's hook event (`PreToolUse`)."
+              },
+              "matcher": {
+                "type": "string",
+                "description": "The tools the hook applies to (`Bash`); empty: every tool."
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The words after `vataga hook`: a hook of `client.hooks.HOOKS` and its arguments."
+              },
+              "timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds the hook may take."
+              }
             }
           }
         },
@@ -2430,6 +2552,10 @@
                 "none"
               ],
               "description": "`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."
+            },
+            "size_labels": {
+              "type": "object",
+              "description": "`{key: label}`: the size a splitter gives a part (`size`, a key) and the tracker label the part is made with. A label the repository lacks is not created: the part is made without it and a notice says so."
             }
           }
         },
@@ -2830,6 +2956,104 @@
               "config": {
                 "type": "string",
                 "description": "The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."
+              },
+              "forbid": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "program": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The program name; `{tool}` is the test tool (`tests.tool`)."
+                    },
+                    "forms": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Positional word sequences (`run test`) that are a whole run."
+                    },
+                    "paths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Repository paths whose run is a whole run."
+                    },
+                    "bare": {
+                      "type": "boolean",
+                      "description": "true: the program with no positional word is a whole run."
+                    },
+                    "value_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options that take a value."
+                    },
+                    "pass_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options that make the command no run."
+                    },
+                    "refuse_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options that make the command a whole run."
+                    },
+                    "need_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options the command must have."
+                    },
+                    "instead": {
+                      "type": "string",
+                      "description": "What to run instead, shown in the refusal."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "hooks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The client's hook event (`PreToolUse`)."
+                },
+                "matcher": {
+                  "type": "string",
+                  "description": "The tools the hook applies to (`Bash`); empty: every tool."
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The words after `vataga hook`: a hook of `client.hooks.HOOKS` and its arguments."
+                },
+                "timeout": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Seconds the hook may take."
+                }
               }
             }
           },
@@ -2915,6 +3139,10 @@
                   "none"
                 ],
                 "description": "`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."
+              },
+              "size_labels": {
+                "type": "object",
+                "description": "`{key: label}`: the size a splitter gives a part (`size`, a key) and the tracker label the part is made with. A label the repository lacks is not created: the part is made without it and a notice says so."
               }
             }
           },

@@ -662,3 +662,61 @@ def test_splitter_session_label_is_splitter(env):
     tmp_path, folder = env
     _, argv = run_agent(tmp_path, folder, "", "splitter", "claude:sonnet")
     assert argv[argv.index("--name") + 1] == "splitter"
+
+
+class LabelTracker(Tracker):
+    """A tracker whose `split` takes `labels` and raises `MissingLabels` for the ones in `lacks`."""
+
+    def __init__(self, lacks=(), **kwargs):
+        super().__init__(**kwargs)
+        self.lacks, self.calls = set(lacks), []
+
+    def split(self, number, tasks):
+        from vataga.engine.ports import MissingLabels
+        self.calls.append(tasks)
+        if absent := sorted({name for task in tasks for name in task.get("labels", []) if name in self.lacks}):
+            raise MissingLabels(absent)
+        return super().split(number, tasks)
+
+
+def sized(*sizes):
+    return [{"title": f"part {i}", "body": "", **({"size": size} if size else {})} for i, size in enumerate(sizes)]
+
+
+def test_split_part_gets_size_label():
+    tracker = LabelTracker()
+    assert run.run_split(ctx_for(tracker, sized("s", "l", None)), "split task").result == "ok"
+    assert [task.get("labels") for task in tracker.calls[0]] == [["size/s"], ["size/l"], None]
+
+
+def test_split_without_size_unchanged():
+    tracker = LabelTracker()
+    run.run_split(ctx_for(tracker, tasks(None, [0])), "split task")
+    assert all("labels" not in task for task in tracker.calls[0])
+
+
+def test_missing_labels_part_made_without_and_notice(monkeypatch):
+    tracker = LabelTracker(lacks={"size/l"})
+    said = []
+    monkeypatch.setattr(run, "notice", lambda ctx, text: said.append(text))
+    ctx = ctx_for(tracker, sized("s", "l"))
+    result = run.run_split(ctx, "split task")
+    assert result.result == "ok" and result.data["unlabelled"] == ["part 1"]
+    assert said == ["size labels missing in r: size/l"]
+    assert [task.get("labels") for task in tracker.calls[-1]] == [["size/s"], None]
+
+
+def test_split_unknown_size_key_is_made_without_labels():
+    tracker = LabelTracker()
+    run.run_split(ctx_for(tracker, sized("xxl")), "split task")
+    assert "labels" not in tracker.calls[0][0]
+
+
+def test_size_label_that_is_not_a_non_empty_string_is_not_sent():
+    sizes = {"s": "", "m": 5, "l": "size/l"}
+    ctx = SimpleNamespace(
+        loaded=SimpleNamespace(repository_value=lambda repository, key: sizes),
+        engine=SimpleNamespace(repository="demo"), task=SimpleNamespace(number=1),
+        tracker=SimpleNamespace(split=lambda number, tasks: tasks))
+    sent, _ = run.split_with_sizes(ctx, [{"title": "a", "size": "s"}, {"title": "b", "size": "m"}, {"title": "c", "size": "l"}])
+    assert [one.get("labels") for one in sent] == [None, None, ["size/l"]]
