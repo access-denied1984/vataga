@@ -467,19 +467,19 @@ class SnapshotTestCase(ToolTestCase):
         env.update(extra)
         return env
 
-    def tool_cmd(self, *args, config=None):
-        cmd = [sys.executable, str(TOOL)]
+    def tool_cmd(self, *args, config=None, tool=TOOL):
+        cmd = [sys.executable, str(tool)]
         if config is not None:
             cmd += ["--config", str(config)]
         return cmd + list(args)
 
-    def invoke(self, cwd, *args, config=None, env=None, timeout=60):
+    def invoke(self, cwd, *args, config=None, env=None, timeout=60, tool=TOOL):
         return subprocess.run(
-            self.tool_cmd(*args, config=config), cwd=str(cwd), capture_output=True, text=True,
+            self.tool_cmd(*args, config=config, tool=tool), cwd=str(cwd), capture_output=True, text=True,
             timeout=timeout, env=self.env(**(env or {})),
         )
 
-    def launch(self, cwd, *args, config=None, env=None, ignored=()):
+    def launch(self, cwd, *args, config=None, env=None, ignored=(), tool=TOOL):
         out_path = self.tmp / f"launch-{len(self.launched)}.out"
 
         def inherit_ignored():
@@ -487,7 +487,7 @@ class SnapshotTestCase(ToolTestCase):
                 signal.signal(signum, signal.SIG_IGN)
         with open(out_path, "w") as out:
             proc = Launched(
-                self.tool_cmd(*args, config=config), cwd=str(cwd), stdout=out, stderr=subprocess.STDOUT,
+                self.tool_cmd(*args, config=config, tool=tool), cwd=str(cwd), stdout=out, stderr=subprocess.STDOUT,
                 text=True, env=self.env(**(env or {})), start_new_session=True, preexec_fn=inherit_ignored,
             )
         proc.out_path = out_path
