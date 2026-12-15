@@ -62,7 +62,7 @@ class GitAddGate(unittest.TestCase):
         self.assertEqual(run("git add a.ts", "git-add", "wait").returncode, 0)
 
     def test_unknown_rule_is_an_error(self):
-        self.assertEqual(run("ls", "nope").returncode, 1)
+        self.assertEqual(run("ls", "nope").returncode, 2)
 
 
 if __name__ == "__main__":
