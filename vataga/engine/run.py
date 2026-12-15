@@ -2564,7 +2564,8 @@ def writing(ctx, step):
 def legacy_homes(engine):
     """The state folders of the runs this machine's engine launches, by kind (what `legacy.sweep` looks a handle up in)."""
     agent = getattr(engine.agent, "state", None) or processes.STATE      # an agent built without a folder runs in the default one
-    return {"agent": agent, "command": command_runner(engine).state}
+    command = getattr(command_runner(engine), "state", None) or processes.STATE
+    return {"agent": agent, "command": command}
 
 
 def sweep_legacy(engine, ref, entries):
