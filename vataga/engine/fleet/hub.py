@@ -3,7 +3,7 @@
 It places a task on itself or on a runner that is online, has the repository, a model for each role and a free slot: the lease
 is granted to the runner, then `send` queues one `start` for it; later wakes are `wake` commands (`tick`). A repository another machine writes to is asked of
 that machine by commands (`RelayWriter`). A writer the settings change is handed its predecessor's ledger first
-(`hand_over_writers`).
+(`hand_over_writers`). It also tells the former hub of a promotion until it answers (`tell_former`).
 """
 import http.client
 import json
@@ -191,7 +191,7 @@ class Hub:
         hub answers: 200 (it is a runner now) or 409 (it holds a term at least as high). An error or no answer is tried again."""
         root = store.folder(self.state)
         saved = store.read(root, FORMER_FILE, None)
-        if not isinstance(saved, dict) or not isinstance(saved.get("url"), str) or not saved["url"]:
+        if not isinstance(saved, dict) or not isinstance(saved.get("url"), str) or not saved["url"] or "term" not in saved:
             return
         now = clock.elapsed()
         if self.noticed_at is not None and now - self.noticed_at < self.loaded.value("hub.retry_wait"):
@@ -205,10 +205,10 @@ class Hub:
         request = urllib.request.Request(f"{saved['url'].rstrip('/')}/api/hub/term", data=json.dumps(body).encode(), method="POST",
                                          headers={"Authorization": f"Machine {token}", "Content-Type": "application/json"})
         timeout = self.loaded.value("hub.request_timeout")
-        self.notice = threading.Thread(target=self.send_notice, args=(daemon, request, timeout), name="former-hub-notice", daemon=True)
+        self.notice = threading.Thread(target=self.send_notice, args=(daemon, request, timeout, saved), name="former-hub-notice", daemon=True)
         self.notice.start()
 
-    def send_notice(self, daemon, request, timeout):
+    def send_notice(self, daemon, request, timeout, saved):
         try:
             with urllib.request.urlopen(request, timeout=timeout):
                 pass
@@ -221,7 +221,8 @@ class Hub:
             return
         try:
             with store.locked(self.state) as locked:
-                (locked / FORMER_FILE).unlink(missing_ok=True)
+                if store.read(locked, FORMER_FILE, None) == saved:
+                    (locked / FORMER_FILE).unlink(missing_ok=True)
         except UNREADABLE as error:
             daemon.log(f"fleet: the former hub is not told: {error}")
 

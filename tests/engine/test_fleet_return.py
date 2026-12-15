@@ -147,6 +147,38 @@ def test_the_step_does_not_wait_for_the_former_hub(tmp_path, monkeypatch):
     hub.notice.join(20)
 
 
+def test_an_answer_to_an_old_notice_keeps_a_new_promotion(former, tmp_path, monkeypatch):
+    import threading
+    release = threading.Event()
+    opened = threading.Event()
+    urlopen = urllib.request.urlopen
+
+    def delayed(*args, **kwargs):
+        opened.set()
+        assert release.wait(20)
+        return urlopen(*args, **kwargs)
+
+    hub, state, daemon = promoted(tmp_path / "beta", former.url)
+    monkeypatch.setattr(hub_.urllib.request, "urlopen", delayed)
+    hub.tell_former(daemon)
+    assert opened.wait(10)
+    newer = {"term": [5, "beta"], "url": "http://new-former.example:1"}
+    with store.locked(state) as root:
+        store.write(root, hub_.FORMER_FILE, newer)
+    release.set()
+    hub.notice.join(20)
+    former.finish()
+    assert store.read(store.folder(state), hub_.FORMER_FILE, None) == newer
+
+
+def test_a_notice_with_a_missing_term_does_not_interrupt_the_hub(tmp_path):
+    hub, state, daemon = promoted(tmp_path / "beta", "http://127.0.0.1:9")
+    with store.locked(state) as root:
+        store.write(root, hub_.FORMER_FILE, {"url": "http://127.0.0.1:9"})
+    hub.tell_former(daemon)
+    assert hub.notice is None
+
+
 def test_a_runner_of_the_former_hub_is_repointed(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     folder = tmp_path / "alpha"
