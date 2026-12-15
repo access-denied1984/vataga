@@ -71,6 +71,10 @@ the launcher ignored them, as sh does for a background job) and on SIGHUP, unles
 links and does not touch a worktree on a branch. Preparing the copy is the prepare registry of the config, a suite
 names the steps it needs in its prepare field: a step runs once per copy, its time is in the result. Files outside
 git are the suite's untracked field: the copy takes them from the working tree of the run, else from the main one.
+Its linked field is a list of paths inside the tree (files or directories, e.g. installed dependencies): after untracked
+and before prepare the copy gets a symlink to each, to the same path in the working tree of the run, else in the main
+one; neither has it — a FAIL of the suite, not recorded. Removing the copy does not follow the links. The list is in
+the fingerprint, what a linked folder holds is not. Environments have no linked.
 A failed step or a missing file is a FAIL of the suite with the reason.
 
 The environment of a suite is the env field, a name from the environments registry of the config: var (variable with the
@@ -1565,6 +1569,10 @@ class Copy:
             problem = self.once(("untracked", rel), lambda: self.bring(rel))
             if problem:
                 return problem
+        for rel in suite.get("linked", []):
+            problem = self.once(("linked", rel), lambda: self.link(rel))
+            if problem:
+                return problem
         for step in suite.get("prepare", []):
             problem = self.once(("prepare", step), lambda: self.prepare(step))
             if problem:
@@ -1586,6 +1594,23 @@ class Copy:
                     shutil.copy2(found, target)
                 except OSError as exc:
                     return "untracked %s: %s" % (rel, exc.strerror or exc)
+                return None
+        return "no %s outside git in %s" % (rel, ", nor in ".join(sources))
+
+    def link(self, rel):
+        """A symlink in the copy to the same path in the run's working tree, else in the main one (a file or a directory)."""
+        target = os.path.join(self.path, rel)
+        if os.path.lexists(target):
+            return None
+        sources = list(dict.fromkeys([self.root, main_worktree(self.root)]))
+        for source in sources:
+            found = os.path.join(source, rel)
+            if os.path.exists(found):
+                try:
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    os.symlink(found, target)
+                except OSError as exc:
+                    return "linked %s: %s" % (rel, exc.strerror or exc)
                 return None
         return "no %s outside git in %s" % (rel, ", nor in ".join(sources))
 
@@ -2911,6 +2936,16 @@ def suite_coverage(config, name):
     collector = collectors[spec["collector"]]
     return {"collector": spec["collector"], "languages": list(collector["languages"]),
             "prepend": dict(collector.get("prepend", {})), "whole": whole, "inert": sorted(inert)}
+
+
+def suite_linked(config, name):
+    """The linked field of a suite: relative paths inside the tree that the copy links to the working tree."""
+    linked = config["suites"][name].get("linked", [])
+    if (not isinstance(linked, list)
+            or not all(isinstance(rel, str) and rel and not os.path.isabs(rel) and ".." not in rel.split("/")
+                       for rel in linked)):
+        raise Refusal("suite %s: linked is a list of paths inside the tree, not %r" % (name, linked))
+    return linked
 
 
 def suite_split(config, name):
@@ -4377,6 +4412,7 @@ def dispatch(root, args):
         suite_environment(config, name)
         suite_coverage(config, name)
         suite_split(config, name)
+        suite_linked(config, name)
         suite_cores(config, name)
     if args.merge:
         merged = merge_plan(root, tree, config)

@@ -38,6 +38,10 @@ The suites and rules are in `tools/test-affected.json`. The suites run `python3`
   same capacity (`TEST_AFFECTED_CAPACITY` still wins).
 - A suite field `cores: {"env": "NAME", "share": 0.25}` takes CPU seats `ceil(share × capacity)` and runs with `NAME`
   set to the cores of the seats it holds (`{NAME}` in its command is filled too); changing it does not discard results.
+- A suite field `linked: ["deps"]` lists paths inside the tree (files or directories) outside git: the copy gets a symlink
+  to each, to the same path in the working tree of the run, else in the main worktree, before `prepare`. A path found in
+  neither fails the suite, unrecorded. Removing the copy leaves the linked folders alone. The list is part of the suite
+  definition and so of the fingerprint; what a linked folder holds is not hashed. Environments have no `linked`.
 - `--dry-run` prints limits for `tools/run-until`, which is not part of this repository.
 
 The tool's own tests are a separate suite (Linux; a few minutes):
