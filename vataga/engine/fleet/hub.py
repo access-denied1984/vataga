@@ -26,8 +26,8 @@ class Unanswered(ledger.Held):
 
 
 class RelayWriter:
-    """`gate.Writer` over the commands `admit`, `settle` and `fence` (C7) to the writer `machine`, each waited for up to
-    `hub.relay_wait`. An `admit` not answered in time is withdrawn: one the machine has not taken yet grants nothing later;
+    """`gate.Writer` over the commands `admit`, `settle` and `fence` (C7) to the writer `machine`. Fence is queued
+    without waiting; other commands wait up to `hub.relay_wait`. An `admit` not answered in time is withdrawn: one the machine has not taken yet grants nothing later;
     one it took may be granted, and that late grant is settled `failed` when
     its result arrives (`channel.take`). `settle` and `fence` stay queued until the
     machine takes them."""
@@ -56,7 +56,11 @@ class RelayWriter:
         self._tell("settle", {"repository": repository, "id": id, "outcome": outcome, "result": result})
 
     def fence(self, repository, reference, generation):
-        self._tell("fence", {"repository": repository, "reference": reference, "generation": list(generation)})
+        try:
+            store.enqueue(self.state, self.machine, "fence",
+                          {"repository": repository, "reference": reference, "generation": list(generation)})
+        except (OSError, ValueError, TypeError) as error:
+            self.log(f"fleet: fence did not reach the writer {self.machine}: {type(error).__name__}: {error}")
 
     def _tell(self, kind, args):
         try:
@@ -82,7 +86,10 @@ class Hub:
     def discovers(self, repository): return True
     def notifies(self): return True
     def send(self, daemon, reference, placement): raise AssertionError("the hub cannot send tasks yet")
-    def stop(self): context.set_generation_source(None)
+    def stop(self):
+        if self.fence_writer in admission.on_grant:
+            admission.on_grant.remove(self.fence_writer)
+        context.set_generation_source(None)
 
     def here(self, reference):
         return self.holder(reference) in (None, self.name)
@@ -96,7 +103,8 @@ class Hub:
         self.loaded = daemon.loaded
         self.log = daemon.log
         context.set_generation_source(self.generation)
-        admission.on_grant.append(self.fence_writer)
+        if self.fence_writer not in admission.on_grant:
+            admission.on_grant.append(self.fence_writer)
         routes.ensure_self(daemon.loaded, self.state)
         term = self.term()
         try:
@@ -236,10 +244,12 @@ class Hub:
         """T2: record the new generation of `lease` at the repository's writer, so the old generation is fenced there.
         A fence that cannot be delivered (the writer unreachable) does not stop the grant: the new generation's first
         write carries it (C11 rule 2), and the hub refuses the old generation's requests (C12)."""
+        if Path(state) != self.state:
+            return
         repository = lease.reference.rpartition("#")[0]
         try:
             from .. import run
-            run.writer_for(self.loaded, repository, state).fence(repository, lease.reference, store.generation(lease))
+            run.writer_for(self._layer(repository), repository, state).fence(repository, lease.reference, store.generation(lease))
         except Exception as error:
             self.log(f"fleet: the fence of {lease.reference} did not reach the writer: {error}")
 

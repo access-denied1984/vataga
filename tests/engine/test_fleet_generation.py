@@ -13,8 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from vataga.engine import run
-from vataga.engine.fleet import admission, runner as runner_mod, store
+from vataga.engine.fleet import admission, runner as runner_mod, store, writers
+from tests.engine.test_fleet_writers import APP, Away, online
 from vataga.engine.fleet.ports import Hold
 from vataga.engine.writes import context, gate, ledger, scopes
 
@@ -97,31 +97,49 @@ def test_the_fence_survives_a_writer_restart_between_the_steps(machine):
     store.drop_lease(machine.state, REF, "beta")
     admission.grant_if_clear(machine.state, REF, "gamma", TERM)
     assert isinstance(writer.admit(op("beta-late", "comment", ("issue:1",), GEN1), REF), ledger.Refused)
+    held = writer.admit(op("gamma-overlap", "comment", ("issue:1",), GEN2), REF)
+    assert isinstance(held, ledger.Held) and held.blocking == ("beta-open",)
+    assert isinstance(writer.admit(op("gamma-disjoint", "comment", ("issue:2",), GEN2), REF), ledger.Granted)
+    writer.settle(REPOSITORY, "beta-open", "done", None)
+    assert isinstance(writer.admit(op("gamma-overlap", "comment", ("issue:1",), GEN2), REF), ledger.Granted)
     assert fenced(machine) == [(REF, GEN1), (REF, GEN2)]
 
 
-def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fences(machine, monkeypatch):
-    """A fence that cannot be delivered (the writer unreachable) does not stop the grant; the new generation's first
-    write carries it (C11 rule 2)."""
-    found = machine.daemon()
-    hub = found.fleet
-    tried = []
+def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fences(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from vataga.engine.fleet import hub as hub_module
 
-    class Unreachable:
-        def fence(self, repository, reference, generation):
-            tried.append((repository, reference, generation))
-            raise OSError("the writer is unreachable")
-
-    monkeypatch.setattr(run, "writer_for", lambda loaded, repository, state: Unreachable())
-    hub.start(found)
-    lease = admission.grant_if_clear(machine.state, REF, "beta", TERM)
-    # The grant went through although the fence could not be delivered.
-    assert not isinstance(lease, Hold) and store.leases(machine.state)[REF].machine == "beta"
-    assert tried == [(REPOSITORY, REF, GEN1)]
-    # Nothing was fenced at the ledger yet; beta's first write of the new generation carries the fence.
-    assert fenced(machine) == []
-    assert isinstance(ledger.admit(machine.state, op("beta-open", "comment", ("issue:1",), GEN1), REF), ledger.Granted)
-    assert fenced(machine) == [(REF, GEN1)]
+    away = Away(tmp_path)
+    reference = f"{APP}#1"
+    hub = hub_module.Hub(away.hub.hub_loaded, away.hub.state, None)
+    daemon = SimpleNamespace(loaded=away.hub.hub_loaded, log=lambda text: None, served=lambda: [])
+    try:
+        hub.start(daemon)
+        admission.grant_if_clear(away.hub.state, reference, "beta", TERM)
+        remote = gate.LocalWriter(away.state)
+        beta = replace(op("beta-open", "comment", ("issue:1",), GEN1), repository=APP)
+        assert isinstance(remote.admit(beta, reference), ledger.Granted)
+        store.drop_lease(away.hub.state, reference, "beta")
+        real_enqueue = store.enqueue
+        def unreachable(state, machine, kind, args):
+            if kind == "fence":
+                raise OSError("writer unreachable")
+            return real_enqueue(state, machine, kind, args)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "enqueue", unreachable)
+            lease = admission.grant_if_clear(away.hub.state, reference, "gamma", TERM)
+        assert not isinstance(lease, Hold) and lease.machine == "gamma"
+        away.start()
+        gamma = replace(op("gamma-overlap", "comment", ("issue:1",), GEN2), repository=APP)
+        answer = away.relay().admit(gamma, reference)
+        assert isinstance(answer, ledger.Held) and answer.blocking == ("beta-open",)
+        late = replace(op("beta-late", "comment", ("issue:2",), GEN1), repository=APP)
+        assert isinstance(remote.admit(late, reference), ledger.Refused)
+        remote.settle(APP, "beta-open", "done", None)
+        assert isinstance(away.relay().admit(gamma, reference), ledger.Granted)
+    finally:
+        hub.stop()
+        away.stop()
 
 
 def test_the_hub_takes_a_reference_generation_from_its_lease_row(machine):
@@ -157,3 +175,39 @@ def test_the_runner_sets_its_generation_source_at_start_and_clears_it_at_stop(ma
     assert context.generation_of(REF) == (2, "beta", 4)
     runner.stop()
     assert context.generation_of(REF) == context.NO_GENERATION
+
+def test_stopped_hub_does_not_fence_later_grants(machine):
+    found = machine.daemon()
+    found.fleet.start(found)
+    found.fleet.stop()
+    admission.grant_if_clear(machine.state, REF, "beta", TERM)
+    assert fenced(machine) == []
+
+
+def test_remote_fence_is_queued_without_waiting_under_admission(tmp_path, monkeypatch):
+    from vataga.engine.fleet import channel
+    away = Away(tmp_path)
+    try:
+        online(away.hub.state)
+        writer = away.relay()
+        def no_wait(*args):
+            raise AssertionError("fence waited for a poll while admission is held")
+        monkeypatch.setattr(channel, "await_result", no_wait)
+        writer.fence(REPOSITORY, REF, GEN2)
+        assert [c.kind for c in store.pending(away.hub.state, "beta")] == ["fence"]
+    finally:
+        away.stop()
+
+
+def test_grant_resolves_writer_from_repository_layer(machine, monkeypatch):
+    found = machine.daemon()
+    hub = found.fleet
+    hub.start(found)
+    class Layer:
+        def __init__(self, original): self.original = original
+        def __getattr__(self, name): return getattr(self.original, name)
+        def value(self, key):
+            return "beta" if key == f"repositories.{REPOSITORY}.writer" else self.original.value(key)
+    monkeypatch.setattr(hub, "_layer", lambda repository: Layer(found.loaded))
+    admission.grant_if_clear(machine.state, REF, "gamma", TERM)
+    assert writers.table(machine.state)[REPOSITORY] == "beta"
