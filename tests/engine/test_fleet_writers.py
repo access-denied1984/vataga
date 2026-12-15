@@ -325,7 +325,7 @@ class Tracker:
 def connected(monkeypatch, loaded, tracker):
     monkeypatch.setattr(trackers, "connect", lambda *args: (tracker, SimpleNamespace()))
     monkeypatch.setattr(git_, "connect", lambda *args: SimpleNamespace(repo="."))
-    monkeypatch.setattr(agents_, "connect", lambda *args: SimpleNamespace())
+    monkeypatch.setattr(agents_, "connect", lambda loaded, state=None, repository=None: SimpleNamespace())
     return run.connect(loaded, APP)
 
 
