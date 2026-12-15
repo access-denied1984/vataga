@@ -247,6 +247,35 @@ def delete_machine(server, query, headers, body):
     return 200, {"ok": True}
 
 
+def update_machine(server, query, headers, body):
+    """`POST /api/machines/{m}/update` (U1): queue `update <commit>` for the machine, the commit being the hub's own. `409` when the
+    machine is offline or, with `hub.update_requires_checks`, when the checks of that commit on the code host of
+    `daemon.code_repository` do not read `passed` (a read that fails is refused too)."""
+    name = headers[":name"]
+    rows = store.machines(server.state)
+    found = rows.get(name)
+    if found is None:
+        return 404, {"error": f"no machine {name}"}
+    if not channel.online(found, server.loaded):
+        return 409, {"error": f"{name} offline"}
+    own = rows.get(settings.machine_name(server.loaded))
+    commit = own.commit if own else None
+    if not commit:
+        return 409, {"error": "the hub's commit is not known"}
+    if server.loaded.value("hub.update_requires_checks"):
+        repository = server.loaded.value("daemon.code_repository")
+        engine = server.daemon.engine(repository) if repository else None
+        if engine is None:
+            return 409, {"error": f"checks of {commit} are unreadable: daemon.code_repository is not served"}
+        try:
+            state = engine.host.checks(commit)
+        except Exception as error:      # the host may fail in any way; an unreadable read is a refusal
+            return 409, {"error": f"checks of {commit} are unreadable: {type(error).__name__}"}
+        if state != "passed":
+            return 409, {"error": f"checks of {commit} are {state}"}
+    return 202, {"command": store.enqueue(server.state, name, "update", {"commit": commit}).id}
+
+
 def switch(server, query, headers, body):
     """`PUT /api/machines/{m}/repositories/{r} {on, version}`: put the machine into `repositories.<r>.on` or take it out, in the
     machine's engine.toml; the answer is the machine's row of `GET /api/machines`. Only new placements follow: a leased task stays."""
@@ -382,8 +411,9 @@ HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): p
                    ("POST", "/api/hub/write"): write, ("POST", "/api/hub/write-outcome"): write_outcome})
 api.ROUTES.update({("POST", "/api/task/move"): move, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
                    ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch,
-                   ("GET", "/api/machines/{m}/settings"): get_machine_settings,
+                   ("GET", "/api/machines/{m}/settings"): get_machine_settings, ("POST", "/api/machines/{m}/update"): update_machine,
                    ("PUT", "/api/machines/{m}/settings"): put_machine_settings})
 api.NAMED_ROUTES.extend([(re.compile(r"/api/machines/([^/]+)"), "/api/machines/{m}"),
                          (re.compile(r"/api/machines/([^/]+)/repositories/([^/]+)"), "/api/machines/{m}/repositories/{r}"),
-                         (re.compile(r"/api/machines/([^/]+)/settings"), "/api/machines/{m}/settings")])
+                         (re.compile(r"/api/machines/([^/]+)/settings"), "/api/machines/{m}/settings"),
+                         (re.compile(r"/api/machines/([^/]+)/update"), "/api/machines/{m}/update")])
