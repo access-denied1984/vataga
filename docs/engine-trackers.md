@@ -61,8 +61,9 @@ An epic's id is the id of a reference (`<repository>#epic-<id>`) and names journ
 `epic` and `epic local` workflows (shipped `[1-9][0-9]*`) is what a tracker with other ids changes, e.g. `[A-Za-z0-9][A-Za-z0-9_-]*`.
 The settings check refuses an `id_pattern` that can match `/`, start with `.` or be `..`. An epic's branch and folder are named by the id
 (`{number}` of `epic_branch_name` and `epic_folder`); its PR and its prompt carry its title and body.
-- `split(number, tasks) -> list[int]`: create `tasks` (`{title, body}`) as sub-tasks of `number` and return their numbers; a sub-task
-  with the same title is not made again. Look before writing.
+- `split(number, tasks) -> list[int]`: create `tasks` (`{title, body}` and, only when set, `labels`: names) as sub-tasks of `number` and return their numbers; a sub-task
+  with the same title is not made again. Look before writing. Read the repository's labels once, and when a wanted label is absent raise
+  `MissingLabels(names)` before making anything; a label is never created.
 
 Two further reads are optional (`trackers.OPTIONAL`); a plugin without them loads as before, and its open comment and issue
 writes are not settled by `engine writes recheck` or the daemon:

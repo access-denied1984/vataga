@@ -31,7 +31,7 @@ the `body` of the part that depends on it.
 - `split`: `data.tasks` lists at least two parts, each
   `{"title": "...", "body": "...", "result": "...", "needs": [0]}`. `title` and `body` make the card (the body holds what
   to do and how it is accepted, enough for a worker who has not seen this card); `result` is one sentence: what is true when
-  the part is done, and the owner reads it beside the title; `needs` is optional: the 0-based indices in this list of the
+  the part is done, and the owner reads it beside the title; `size` is optional: a key of `cards.size_labels` (shipped `s`, `m`, `l`), how big the part is; `needs` is optional: the 0-based indices in this list of the
   parts it waits for.
 - `refuse`: `data.reason` says in a few lines why the card stays whole. The worker is told it.
 

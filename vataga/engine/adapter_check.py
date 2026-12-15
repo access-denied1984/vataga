@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from . import bridge, guard, trackers
+from .ports import MissingLabels
 from ..ports.tracker import TrackerError
 
 PASSED, FAILED, SKIPPED = "passed", "failed", "not exercised"
@@ -147,6 +148,7 @@ def _tracker_writes(out, loaded, repository, tracker, task, event):
             out.add("tracker", method, SKIPPED, "there is no child")
         return
     child = made[0]
+    out.step("tracker", "split_labels", lambda: _absent_label_refused(tracker, task))
     named = f"the check's child is #{child}: close it by hand if it is open"
     wanted = bridge.statuses_of(loaded, repository)[event]
 
@@ -174,6 +176,18 @@ def _tracker_writes(out, loaded, repository, tracker, task, event):
         out.step("tracker", method, call)
         if out.lines[before].outcome == FAILED:
             out.lines[before] = Line("tracker", method, FAILED, f"{out.lines[before].detail}; {named}")
+
+
+def _absent_label_refused(tracker, task):
+    """A split that wants a label the repository lacks must raise `MissingLabels` naming it, before anything is made."""
+    absent = f"adapter-check-absent-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+    try:
+        made = tracker.split(task, [{"title": f"adapter check labels {absent}", "body": "", "labels": [absent]}])
+    except MissingLabels as error:
+        if absent not in error.names:
+            raise TrackerError(f"MissingLabels names {error.names}, not {absent!r}")
+        return True
+    raise TrackerError(f"a split with the absent label {absent!r} was made (#{made}) instead of raising MissingLabels: close it by hand")
 
 
 def _notify(out, loaded, name, write):

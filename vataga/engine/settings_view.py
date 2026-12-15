@@ -305,10 +305,13 @@ def _roles(loaded, now_, stored, state=None):
 def _merges(base, names, machine_path, text):
     """`{repository: its merge}`; a repository without a file of its own in the settings repository has the layers of `base`,
     which is not merged again for it."""
-    own = (machine_path.parent / "fleet" if base.value("hub.url") else
-           None if base.repo is None else base.repo / settings.REPOSITORY_FOLDER)
-    return {name: settings.load(name, machine_path, text, shipped=shipped.DIR) if own is not None and (own / f"{name}.toml").is_file() else base
-            for name in names}
+    if base.value("hub.url"):
+        has = lambda name: settings.fleet_repository_to_read(machine_path.parent, name).is_file()
+    elif base.repo is None:
+        has = lambda name: False
+    else:
+        has = lambda name: (base.repo / settings.REPOSITORY_FOLDER / f"{name}.toml").is_file()
+    return {name: settings.load(name, machine_path, text, shipped=shipped.DIR) if has(name) else base for name in names}
 
 
 def index(machine_path):

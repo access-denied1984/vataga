@@ -449,7 +449,8 @@ class Daemon:
         if repo is not None:
             files += [repo / settings.REPOSITORY_FOLDER / f"{name}.toml" for name in self.loaded.names("repositories")]
         root = self.machine_file.parent
-        files += [root / "fleet.toml", *sorted((root / "fleet").rglob("*.toml"))]      # what the hub sent a runner
+        files += [root / "fleet.toml", *sorted((root / "fleet").rglob("*.toml")),      # what the hub sent a runner
+                  *sorted((root / ".fleet-repositories").rglob("*.toml"))]      # its repositories named like a former hub's archive
         return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
 
     def reload(self, force=False):
@@ -1393,7 +1394,7 @@ class Daemon:
             return None if engine is None else (engine.loaded, run.command_runner(engine))
         try:
             # every engine runs commands in the same folder; with none connected, the runner of the settings does
-            engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded))
+            engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded, repository=None))
             for reference in stands.reconcile(self.loaded, journal_of, run.command_runner(engine), self.clock(), log=self.log,
                                               repository_of=repository_of,
                                               notices_of=lambda repository: Journal(repository, 0, self.state),

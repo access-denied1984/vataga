@@ -7,7 +7,17 @@ looks whether it is already done (a status already set, a PR already open, a PR 
 from dataclasses import dataclass
 from typing import Protocol
 
+from ..ports.tracker import TrackerError
+
 CHECKS = ("passed", "failed", "pending", "none")
+
+
+class MissingLabels(TrackerError):
+    """`Tracker.split` wanted labels the repository lacks (`names`, in the order asked); nothing was created, no label either."""
+
+    def __init__(self, names):
+        self.names = list(names)
+        super().__init__("the repository lacks the labels " + ", ".join(repr(name) for name in self.names))
 
 
 class StaleHead(Exception):
@@ -226,7 +236,7 @@ class Tracker(Protocol):
     def epic_of(self, number: int) -> str | None: ...                # the id of the epic the task is a sub-task of; None for a task in none; TrackerError on a failed read
     def set_epic_status(self, id: str, event: str) -> bool: ...      # as `set_status`, for an epic
     def close_epic(self, id: str, reason: str) -> bool: ...          # as `close`, for an epic
-    def split(self, number: int, tasks: list[dict]) -> list[int]: ...   # create `tasks` ({title, body}) as sub-tasks of `number`; one already there (same title) is not made again; their numbers
+    def split(self, number: int, tasks: list[dict]) -> list[int]: ...   # create `tasks` ({title, body, labels?: [name]}) as sub-tasks of `number`; one already there (same title) is not made again; their numbers; MissingLabels(names) before anything is made when the repository lacks a wanted label (one read of its labels; none is created)
     def create_task(self, title: str, body: str, labels: tuple = ()) -> int: ...   # create a task with these label names, whatever tasks have this title; its number; TrackerError on failure (a label the tracker does not know too)
     def attach(self, parent: int | str, child: int) -> bool: ...           # make `child` a sub-task of `parent`; False when it is one already; TrackerError on failure
     def mentions(self, me: str, since: str) -> list[Mention]: ...     # the comments changed since `since` that name `@me`, not mine, not bots'
