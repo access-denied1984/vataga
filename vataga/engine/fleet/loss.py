@@ -15,7 +15,7 @@ three steps, so that no lock is held across a wait on another machine:
    against the writer the table names now, and the handoffs pending; only then run `transition` and close the incident.
 
 Anything else is a refusal with a reason and the transition is not run; calling again resumes. A hold is never released
-here: only the authoritative reconciliation releases one. A hold carries no token and nothing here writes one.
+here: only the authoritative reconciliation (`reconcile`) releases one. A hold carries no token and nothing here writes one.
 """
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -244,7 +244,8 @@ def secure(server, machine: str, kind: str, transition: Callable[[], Any]) -> Ou
                 return Outcome(False, reason)
             # Closed first: a crash after the transition must not leave a barrier for a machine that is gone; a crash before it
             # leaves the machine to be secured again under a new incident, whose holds the ledgers repeat (`already`).
-            _update(state, id, lambda one: one.update(state="done", ended=store.now_text()))
+            # `ask` is made after every hold is in place: only a report that echoes it was sampled after them (`reconcile`).
+            _update(state, id, lambda one: one.update(state="done", ended=store.now_text(), ask=uuid.uuid4().hex))
             try:
                 return Outcome(True, value=transition())
             except BaseException:

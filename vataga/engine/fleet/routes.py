@@ -17,7 +17,9 @@ from ... import shipped
 from .. import api, machine_file, settings, settings_view
 from ..writes import context, scopes
 from ..writes import ledger as write_ledger
-from . import channel, claims, clock, hub, ledger, loss, placement, relay, remote_writer, store, writers
+from . import channel, claims, clock, hub, ledger, loss, placement, reconcile, relay, remote_writer, store, writers
+
+UNREADABLE = reconcile.UNREADABLE
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -96,6 +98,11 @@ def handle_poll(server, headers, body):
         if row is None:
             return 401, {"error": "refused"}
         registered = claims.register(server.state, name, sha, report)
+        if registered in ("new", "new epoch") and isinstance(report, claims.Report):
+            try:        # only a report accepted as new is kept: a stale, replayed or reordered one decides nothing
+                reconcile.keep(server.state, name, report, given.get("unprotected"))
+            except UNREADABLE as error:
+                server.daemon.log(f"fleet: the unprotected handles of {name} are not kept: {error}")
     if registered == "revoked":
         return 401, {"error": "refused"}
     # F12 (#822): a "new epoch" answer moves the machine's replica aside inside `claims.register`, under the same

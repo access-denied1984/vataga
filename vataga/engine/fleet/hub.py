@@ -13,7 +13,7 @@ from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
-from . import admission, channel, claims, lease_lifecycle, placement, remote_writer, replica, store, writers
+from . import admission, channel, claims, lease_lifecycle, placement, reconcile, remote_writer, replica, store, writers
 from .ports import Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
@@ -147,6 +147,7 @@ class Hub:
         except UNREADABLE as error:
             daemon.log(f"fleet: the leases are not reconciled: {error}")
         self.hand_over_writers(daemon)
+        reconcile.step(self, self.name, daemon.log)
 
     # a changed writer
 

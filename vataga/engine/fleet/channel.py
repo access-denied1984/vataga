@@ -130,6 +130,7 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
             break
         signal.clear()
         commands = store.pending(state, machine.name)
+    from . import reconcile       # reconcile imports loss, which imports this module
     hubs = [one for one in store.machines(state).values() if one.hub]
     row = term_row(state)
     sent = sent_keys(loaded)
@@ -142,6 +143,7 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
             "commands": [vars(command) for command in commands],
             "keys": sent, "keys_sha": keys.sha(sent),
             "writers": writers.table(state), "leases": leases,
+            "unprotected": {"asks": reconcile.asks(state, loaded, machine.name)},
             "tokens": sorted(one.token_sha256 for one in store.machines(state).values()),
             "acks": {"journal": replica.append(state, machine.name, body.get("journal")), "readings": newest},
             "ledger": {"latest": ledger.latest(state, loaded), "running": ledger.running(state, loaded), "at": now.isoformat()}}
