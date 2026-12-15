@@ -180,7 +180,19 @@ def get_task(server, query, headers, body):
                 for held in inbox.sessions(engine, daemon.fleet_roots.journal_of(one).listed())]
     return 200, {**api_json.detail(engine, ref, entries, step, pr, facts), "row": api_json.task(row) if row is not None else None,
                  "sessions": sessions,
-                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source)}
+                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source),
+                 **({} if (ahead := ahead_of(server, lease)) is None else {"ahead": ahead})}
+
+
+def ahead_of(server, lease):
+    """The commits the lease holder's worktree has that the remote has not, as its last poll said (C15): `{count, as_of}`; None
+    when the task has no lease or its machine has reported none (the answer then has no `ahead`)."""
+    if lease is None:
+        return None
+    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
+    row = store.machines(state).get(lease.machine)
+    seen = row.ahead.get(lease.reference) if row is not None else None
+    return {"count": seen["count"], "as_of": seen["at"]} if seen else None
 
 
 def journals_of(server, reference):

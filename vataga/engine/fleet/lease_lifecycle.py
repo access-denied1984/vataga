@@ -44,7 +44,8 @@ def reconcile_machine(daemon, state, machine: str, term) -> None:
         snapshot = channel.claims(daemon, state, machine)
         if snapshot is None:
             return
-        for reference in sorted(snapshot.proven):
+        moved = claims.released(state, machine)         # the owner moved these away: its claim is not adopted
+        for reference in sorted(snapshot.proven - moved):
             held = store.leases(state).get(reference)
             if held is None or held.machine != machine:
                 adopt(state, reference, machine, term)

@@ -4,6 +4,9 @@
 atomically while `admission` is held; readers take no lock. A file that cannot be read, or has another version or
 shape, raises `ClaimStoreError`: it is never read as empty.
 
+`released` maps a machine to the references the owner moved away from it (C15): its claim of one is ignored (no adoption, no
+conflict, no hold on a grant) until a report of that machine no longer holds it, which clears the mark.
+
 A record keeps its runner epoch and, in `retired`, the last `RETIRED` epochs before it. A record made under a token
 the machine no longer has moves to `retired_records` and keeps holding what it held; its epochs pass to the new record.
 
@@ -156,9 +159,12 @@ def load(state):
     try:
         data = store.read(store.folder(state), NAME, None)
         if data is None:
-            return {"version": VERSION, "machines": {}, "retired_records": []}
+            return {"version": VERSION, "machines": {}, "retired_records": [], "released": {}}
         if data["version"] != VERSION:
             raise ValueError("another version")
+        data.setdefault("released", {})
+        if not (isinstance(data["released"], dict) and all(strings(refs_) for refs_ in data["released"].values())):
+            raise ValueError("released of another shape")
         for row in data["machines"].values():
             check_machine(row)
         for row in data["retired_records"]:
@@ -172,7 +178,7 @@ def load(state):
 
 def save(state, data):
     try:
-        store.write(store.folder(state), NAME, data)
+        store.write(store.folder(state), NAME, {key: value for key, value in data.items() if key != "released" or value})
     except OSError as error:
         raise ClaimStoreError(f"{NAME} cannot be written: {type(error).__name__}") from error
 
@@ -195,11 +201,29 @@ def register(state, machine: str, token_sha256: str,
             # F12 (#822): the runner's state was lost; its old replica is moved aside here, under the same admission
             # and before the record is saved, so a move that fails or a crash leaves the next poll to redo it.
             replica.set_aside(state, machine, "new-epoch")
-        if changed or fresh:
+        cleared = unmark(data, machine, record) if changed else False
+        if changed or fresh or cleared:
             record["at"] = store.now_text()
             data["machines"][machine] = record
             save(state, data)
         return answer
+
+
+def unmark(data, machine, record) -> bool:
+    """Clear the `released` marks of `machine` for the references its record no longer holds."""
+    marked = data["released"].get(machine, [])
+    kept = [ref for ref in marked if ref in record["begun"] or ref in record["legacy"]]
+    if kept == marked:
+        return False
+    data["released"][machine] = kept
+    if not kept:
+        del data["released"][machine]
+    return True
+
+
+def released(state, machine: str) -> frozenset[str]:
+    """The references moved away from `machine` whose claim it still reports."""
+    return frozenset(load(state)["released"].get(machine, []))
 
 
 def new_record(data, machine, token_sha256, old):
@@ -254,8 +278,9 @@ def holders(state, reference: str) -> dict[str, int | None]:
     """Who has begun `reference`: the reported offset, None for a legacy report. Several retired records of one name
     answer the strictest: None, else the largest offset."""
     found = {}
-    for key, row in keyed(load(state)):
-        if reference not in row["begun"] and reference not in row["legacy"]:
+    data = load(state)
+    for key, row in keyed(data):
+        if reference not in row["begun"] and reference not in row["legacy"] or reference in data["released"].get(key, []):
             continue
         offset = row["begun"].get(reference)
         if key in found:
@@ -264,11 +289,26 @@ def holders(state, reference: str) -> dict[str, int | None]:
     return found
 
 
+def clear_released(state, reference: str, machine: str) -> None:
+    """The owner gives `reference` to `machine` again: what it reports of it counts from now on."""
+    with admission(state):
+        data = load(state)
+        if reference in data["released"].get(machine, []):
+            data["released"][machine].remove(reference)
+            if not data["released"][machine]:
+                del data["released"][machine]
+            save(state, data)
+
+
 def release(state, reference: str, key: str) -> None:
-    """Drop `reference` from the holder `key`, as `holders` names it."""
+    """Drop `reference` from the holder `key`, as `holders` names it. A machine's own key also marks the reference `released`
+    for it: a claim it reports again (it was offline, or its report was in flight) is ignored until it reports none."""
     with admission(state):
         data = load(state)
         changed = False
+        if not key.endswith(REVOKED) and reference not in data["released"].get(key, []):
+            data["released"].setdefault(key, []).append(reference)
+            changed = True
         for name, row in keyed(data):
             if name == key and (reference in row["begun"] or reference in row["legacy"]):
                 row["begun"].pop(reference, None)

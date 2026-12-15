@@ -15,7 +15,7 @@ from ..journal import state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
-from . import admission, channel, claims, lease_lifecycle, placement, reconcile, remote_writer, replica, store, writers
+from . import admission, channel, claims, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
 from .ports import Elsewhere, Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
@@ -328,6 +328,92 @@ class Hub:
             except (claims.ClaimStoreError, SettingsError) as error:
                 return Hold(str(error))
             return granted if isinstance(granted, Hold) else chosen
+
+    def move(self, daemon, engine, ref, target, ahead_seen):
+        """C15: the owner moves the leased task `ref` to `target`: `(status, body)` of `POST /api/task/move`. One step under
+        `claims.admission`, so two moves cannot interleave; nothing is changed by an answer other than 200."""
+        reference = ref.text()
+        roles = self.roles_models(engine, ref)
+        if target not in placement.permitted_for(engine.loaded, self.name, ref, roles):
+            return 409, {"error": f"{target} may not run {ref.repository}"}
+        with claims.admission(self.state):
+            lease = store.leases(self.state).get(reference)
+            machines = store.machines(self.state)
+            if lease is None:
+                return (409, {"error": f"{reference} is not leased"}) if reference in daemon.known else (404, {"error": f"no task {reference}"})
+            old = lease.machine
+            if target not in machines:
+                return 409, {"error": f"{target} has not joined"}
+            if old == target:
+                return 409, {"error": f"{reference} is on {target} already"}
+            seen = machines[old].ahead.get(reference) if old in machines else None
+            if (seen["count"] if seen else 0) != ahead_seen:
+                return 409, {"error": "ahead changed", "ahead": seen["count"] if seen else 0, "as_of": seen["at"] if seen else None}
+            others = sorted(key for key in claims.holders(self.state, reference) if key not in (old, target))
+            if others:
+                return 409, {"error": f"{reference} is claimed by {', '.join(others)}"}
+            if (incident := loss.blocked(self.state, target)) is not None:
+                return 409, {"error": f"{target} is being lost: {incident}"}
+            reconcile.moved(self.state, engine.loaded, self.name, old, reference)
+            claims.release(self.state, reference, old)
+            claims.clear_released(self.state, reference, target)
+            store.drop_lease(self.state, reference, holder=old)
+            term = self.term()
+            reason = None
+            try:
+                granted = admission.grant_if_clear(self.state, reference, target, term)
+                if isinstance(granted, Hold):
+                    reason = granted.reason
+                elif old == self.name and (busy := self.stop_local(engine, ref)):
+                    reason = busy
+                else:
+                    # the start first and the release last: a failed enqueue never leaves a release queued for a machine
+                    # whose lease is restored; a release that fails after the start was queued voids that start
+                    started = None
+                    if target != self.name:
+                        started = store.enqueue(self.state, target, "start", {"reference": reference, "term": list(term),
+                                                                              "lease": {"id": granted.id, "seq": granted.seq}})
+                    if old != self.name:        # queued even for a machine that is away: it takes `release` first when it returns
+                        try:
+                            store.enqueue(self.state, old, "release", {"reference": reference})
+                        except BaseException:
+                            if started is not None:
+                                store.withdraw(self.state, started.id, self.loaded.value("hub.result_keep"))
+                            raise
+            except BaseException:
+                self.undo_move(reference, old, target, term)
+                raise
+            if reason is not None:
+                self.undo_move(reference, old, target, term)
+                return 409, {"error": reason}
+            if target == self.name:
+                daemon.add(ref, "leased")
+                daemon.wake(reference, "leased")
+        return 200, {"ok": True, "lease": {"machine": target, "seq": granted.seq}}
+
+    def undo_move(self, reference, old, target, term):
+        """A move that failed after the old lease was dropped: the old machine holds the task again, so the answer's "nothing
+        is changed" holds (the lease gets a new id and seq)."""
+        try:
+            claims.clear_released(self.state, reference, old)
+            store.drop_lease(self.state, reference, holder=target)
+            if reference not in store.leases(self.state):
+                store.grant(self.state, reference, old, term)
+        except Exception:       # the original failure is the one to report; the next reconcile repairs a lease left out
+            pass
+
+    def stop_local(self, engine, ref):
+        """The hub was the old machine: what runs of the task here is stopped (the daemon signals it and ends the stop); no step starts
+        after, for the lease is another machine's. A reason when the stop could not be taken (the step lock is busy): the move is
+        then undone and refused, so the task never runs on both machines."""
+        from .. import inbox
+        try:
+            inbox.stop_task(engine, ref)
+        except inbox.AnswerError as error:
+            if str(error) == "busy":
+                return f"{ref.text()} is busy: try the move again"
+            # otherwise nothing runs, or a stop is already recorded
+        return None
 
     # what it decides with
 
