@@ -136,7 +136,7 @@ def test_ensure_starts_one_unit(tmp_path, machine, monkeypatch):
     server = str(tmp_path / "server")
     assert call == ["systemd-run", "--user", f"--unit={UNIT}", "--property=Type=exec", "--collect", "--setenv=PYTHONPATH=/clone",
                     "--setenv=PATH=/usr/bin:/bin", "--", sys.executable, "-m", "vataga.engine.runtimes.watch",
-                    str(tmp_path / "state"), "box", "900", "5", "--", server, "--port", "8123", "--model", str(tmp_path / "model.gguf"), "--alias", "m",
+                    str(tmp_path / "state"), "box", "900", "30", "--", server, "--port", "8123", "--model", str(tmp_path / "model.gguf"), "--alias", "m",
                     "--ctx-size", "1000"]
     kept = runtimes.read(tmp_path / "state", "box")
     assert (kept["state"], kept["url"], kept["unit"], kept["starting"]) == ("ready", "http://127.0.0.1:8123", UNIT, {})
