@@ -29,7 +29,12 @@ The suites and rules are in `tools/test-affected.json`. The suites run `python3`
 - A green `deny-terms` result is reused although the list of names on the machine, or
   `VATAGA_DENY_TERMS_REQUIRED`, changed since: use `--rerun` after such a change.
 - The tool has no TypeScript parser here (`tools/coverage/units.mjs`): a change of a TypeScript source runs every test
-  file of its suite, and the two tests of that map are skipped.
+  file of its suite, and the two tests of that map are skipped. For a language the tool does not parse, a suite field
+  `related: {"cmd": [...], "output": "lines" | "json"}` names the test files of a change: the command runs in the suite's
+  own run, after its queue seats are taken, with `{paths}` (changed paths that selected the suite, relative to
+  `partial.cwd`, else `cwd`) and `{base}` (sha of the range start) filled in; its files, united with those of rules with
+  `files`, narrow the suite. No related file means the suite does not run; a failed command fails the suite, unrecorded.
+  It needs `partial` and refuses `split` and `container_modules`; `--all` and `--rerun` do not run it.
 - Queue capacity is the machine's memory minus a reserve; `TEST_AFFECTED_RESERVE_MIB` (an integer) replaces
   `queue.reserve_mib` of the config, so that configs of several repositories under one `TEST_AFFECTED_QUEUE` count the
   same capacity (`TEST_AFFECTED_CAPACITY` still wins).
