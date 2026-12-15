@@ -1,5 +1,7 @@
 Feature: A former hub returns as a runner
   A runner promoted to hub tells the hub it replaced the new term; the former hub, when it comes back, becomes a runner of the new hub.
+  Legacy repository settings named like former-hub-<UTC stamp>.toml (with an optional numeric suffix) are indistinguishable from archives.
+  Move those settings by hand to .fleet-repositories/<repository>.toml; archives remain in fleet.
 
   Rule: Only a higher term demotes a hub
 

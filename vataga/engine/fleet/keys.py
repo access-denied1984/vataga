@@ -77,7 +77,7 @@ def write(machine_folder, keys) -> bool:
     for root in (Path(machine_folder) / FOLDER, Path(machine_folder) / ".fleet-repositories"):
         if root.is_dir():
             for file in sorted(root.rglob("*.toml")):
-                if file not in wanted and not (root.name == FOLDER and file.parent == root and file.name.startswith(FORMER)):
+                if file not in wanted and not (root.name == FOLDER and file.parent == root and settings.former_hub_archive(file.name)):
                     file.unlink()
                     changed = True
             for folder in sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True):

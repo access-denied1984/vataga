@@ -778,10 +778,15 @@ def fleet_repository_file(machine_folder, repository):
     return Path(machine_folder) / folder / f"{repository}.toml"
 
 
+def former_hub_archive(name):
+    """Whether a filename could be a former hub archive, including a collision suffix."""
+    return re.fullmatch(r"former-hub-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.toml", name) is not None
+
+
 def _fleet_repository_to_read(machine_folder, repository):
     file = fleet_repository_file(machine_folder, repository)
     legacy = Path(machine_folder) / "fleet" / f"{repository}.toml"
-    return legacy if not file.is_file() and legacy.is_file() else file
+    return legacy if not former_hub_archive(legacy.name) and not file.is_file() and legacy.is_file() else file
 
 
 def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):

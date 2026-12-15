@@ -428,3 +428,29 @@ def test_existing_repository_named_like_archive_keeps_its_settings(tmp_path, mon
     legacy.parent.mkdir()
     legacy.write_text('queue.order = ["legacy"]\n')
     assert settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order") == ["legacy"]
+
+
+@pytest.mark.parametrize("suffix", ["", "-1"])
+def test_archive_is_not_loaded_as_legacy_repository_settings(tmp_path, monkeypatch, suffix):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    name = f"former-hub-20260102T030405Z{suffix}"
+    folder = tmp_path / "alpha"
+    old_hub(folder)
+    archive = folder / "fleet" / f"{name}.toml"
+    archive.parent.mkdir()
+    archive.write_text('queue.order = ["archive"]\n')
+    assert settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order") != ["archive"]
+    assert archive.read_text() == 'queue.order = ["archive"]\n'
+
+
+def test_cleanup_removes_unambiguous_legacy_repository_after_new_settings_arrive(tmp_path):
+    root = tmp_path / "fleet"
+    root.mkdir()
+    legacy = root / "former-hub-project.toml"
+    legacy.write_text('queue.order = ["old"]\n')
+    archive = root / "former-hub-20260102T030405Z-1.toml"
+    archive.write_text('queue.order = ["archive"]\n')
+    keys.write(tmp_path, {"": "", "former-hub-project": 'queue.order = ["new"]\n'})
+    assert not legacy.exists()
+    assert archive.read_text() == 'queue.order = ["archive"]\n'
+    assert (tmp_path / ".fleet-repositories" / "former-hub-project.toml").read_text() == 'queue.order = ["new"]\n'
