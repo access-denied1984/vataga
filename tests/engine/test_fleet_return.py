@@ -407,12 +407,15 @@ def test_repository_named_like_archive_does_not_overwrite_it(tmp_path, monkeypat
     engine.write_text(engine.read_text().replace("[hub]\n", '[hub]\nurl = "https://hub.example"\n').replace("lease_ttl = 77\n", ""))
     archive = folder / "fleet" / f"{name}.toml"
     archive.parent.mkdir()
-    archive.write_text('hub.lease_ttl = 77\n')
+    archive.write_text('hub.lease_ttl = 77\nqueue.order = ["archive"]\n')
+    baseline = settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order")
     keys.write(folder, {"": "", name: 'queue.order = ["a"]\n'})
-    assert archive.read_text() == 'hub.lease_ttl = 77\n'
+    assert archive.read_text() == 'hub.lease_ttl = 77\nqueue.order = ["archive"]\n'
     assert settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order") == ["a"]
     keys.write(folder, {"": ""})
-    assert archive.read_text() == 'hub.lease_ttl = 77\n'
+    assert settings.load(name, machine_file=folder / "machine.toml", shipped=shipped.DIR).value("queue.order") == baseline
+    assert baseline not in (["a"], ["archive"])
+    assert archive.read_text() == 'hub.lease_ttl = 77\nqueue.order = ["archive"]\n'
 
 
 @pytest.mark.parametrize("runner", [True, False])
@@ -443,7 +446,12 @@ def test_archive_is_not_loaded_as_legacy_repository_settings(tmp_path, monkeypat
     assert archive.read_text() == 'queue.order = ["archive"]\n'
 
 
-def test_cleanup_removes_unambiguous_legacy_repository_after_new_settings_arrive(tmp_path):
+def test_cleanup_removes_unambiguous_legacy_repository_after_new_settings_arrive(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    tmp_path = tmp_path / "alpha"
+    old_hub(tmp_path)
+    name = "former-hub-project"
+    baseline = settings.load(name, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR).value("queue.order")
     root = tmp_path / "fleet"
     root.mkdir()
     legacy = root / "former-hub-project.toml"
@@ -454,3 +462,7 @@ def test_cleanup_removes_unambiguous_legacy_repository_after_new_settings_arrive
     assert not legacy.exists()
     assert archive.read_text() == 'queue.order = ["archive"]\n'
     assert (tmp_path / ".fleet-repositories" / "former-hub-project.toml").read_text() == 'queue.order = ["new"]\n'
+
+    keys.write(tmp_path, {"": ""})
+    assert settings.load(name, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR).value("queue.order") == baseline
+    assert baseline not in (["old"], ["new"])
