@@ -199,7 +199,7 @@ port = 0                         # the port a managed runtime serves on; 0: a fr
 idle_unload = 900                # seconds without a run after which a managed runtime unloads the model; 0: never
 start_timeout = 300              # seconds a managed runtime may take to bring the model up
 retry_after = 600                # seconds after a failed start before the next try
-orphan_after = 900               # seconds after which a model server nobody uses is taken for an orphan
+orphan_after = 900               # seconds after which a model server whose engine process is gone is stopped
 check_timeout = 5                # seconds a runtime's check may take
 min_memory = 0                   # bytes of available memory a managed runtime needs before it starts the model; 0: not checked
 

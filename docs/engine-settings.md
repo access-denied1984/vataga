@@ -766,7 +766,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run before the model is unloaded; 0: never. |
 | `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry of the state file lives. |
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
-| `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server nobody uses is taken for an orphan. |
+| `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |
 | `provider_defaults.check_timeout` / `providers.<p>.check_timeout` | int ≥ 1 | `5` | Seconds a runtime's check may take. |
 
 Load refuses a `local` provider whose keys do not fit its runtime, naming the key and the runtime: a key the runtime `needs`
@@ -794,7 +794,7 @@ deadline. A start that did not answer in time stops the unit it started; a secon
 
 `ensure` records the calling process (pid and start ticks) as `engine` in the state file, on a start and when joining one. The orphan
 wrapper (`runtimes/watch.py`) runs the server as its child and looks every `runtimes.watch_interval` seconds at that process; when it
-is gone, its pid reused by another process, or `engine` null for `providers.<p>.orphan_after` seconds, it stops the server. The count
+is gone, its pid reused by another process, or `engine` null for `providers.<p>.orphan_after` seconds, it stops the server. The values are passed on the wrapper's argv by `ensure`, so every settings layer counts. The count
 uses the monotonic clock and a living engine resets it, so a suspended laptop keeps its model. The server's exit code is the wrapper's.
 
 Before `systemd-run`, under the provider's runtime lock, `ensure` refuses a start (`Failed`, no unit) when another process of a

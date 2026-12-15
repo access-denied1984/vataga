@@ -113,6 +113,13 @@ def test_watch_passes_server_exit_code(tmp_path, monkeypatch):
 
 def test_main_wraps_real_process(tmp_path):
     state = tmp_path / "state"
-    done = subprocess.run([sys.executable, "-m", "vataga.engine.runtimes.watch", str(state), "box", "--", sys.executable, "-c", "raise SystemExit(4)"],
+    done = subprocess.run([sys.executable, "-m", "vataga.engine.runtimes.watch", str(state), "box", "30", "5", "--", sys.executable, "-c", "raise SystemExit(4)"],
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 4
+
+
+def test_main_uses_values_given_on_argv(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(watch, "watch", lambda state, p, server, after, interval, **kw: seen.update(args=(str(state), p, server, after, interval)) or 0)
+    assert watch.main(["/s", "box", "30", "2.5", "--", "srv", "-x"]) == 0
+    assert seen["args"] == ("/s", "box", ["srv", "-x"], 30, 2.5)

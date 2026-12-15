@@ -326,7 +326,7 @@ PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` h
     "idle_unload": Leaf("int", minimum=0, description="Local: seconds without a run after which a managed runtime unloads the model; 0: never."),
     "start_timeout": Leaf("int", minimum=1, description="Local: seconds a managed runtime may take to bring the model up."),
     "retry_after": Leaf("int", minimum=1, description="Local: seconds after a failed start before the next try."),
-    "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server nobody uses is taken for an orphan."),
+    "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server whose engine process is gone is stopped."),
     "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
     "min_memory": Leaf("int", minimum=0, description="Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."),
 }

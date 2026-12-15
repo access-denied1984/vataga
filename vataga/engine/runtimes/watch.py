@@ -1,4 +1,4 @@
-"""The orphan wrapper: `python -m vataga.engine.runtimes.watch <state> <p> -- <server argv>`.
+"""The orphan wrapper: `python -m vataga.engine.runtimes.watch <state> <p> <orphan_after> <watch_interval> -- <server argv>`.
 
 It runs the model server as its child and looks every `runtimes.watch_interval` seconds at the engine recorded in
 `<state>/runtimes/<p>.json` (`engine`: pid and start ticks). When that process is gone, its pid reused, or `engine` is null
@@ -43,14 +43,10 @@ def watch(state, provider, server, orphan_after, interval, *, popen=subprocess.P
 
 
 def main(args) -> int:
-    if len(args) < 4 or args[2] != "--":
-        print("usage: watch <state> <provider> -- <server argv>", file=sys.stderr)
+    if len(args) < 6 or args[4] != "--":
+        print("usage: watch <state> <provider> <orphan_after> <watch_interval> -- <server argv>", file=sys.stderr)
         return 2
-    from vataga import shipped
-    from vataga.engine import settings
-    state, provider, server = args[0], args[1], args[3:]
-    loaded = settings.load(None, None, shipped=shipped.DIR)
-    return watch(state, provider, server, loaded.provider_value(provider, "orphan_after"), loaded.value("runtimes.watch_interval"))
+    return watch(args[0], args[1], args[5:], int(args[2]), float(args[3]))
 
 
 if __name__ == "__main__":

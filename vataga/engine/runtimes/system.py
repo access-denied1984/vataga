@@ -78,7 +78,8 @@ def argv(loaded, provider, port, env, state) -> list:
     """`systemd-run` with the unit's properties and the daemon's `PYTHONPATH` and `PATH`, then the orphan wrapper around the server command."""
     setenv = [f"--setenv={name}={env[name]}" for name in ("PYTHONPATH", "PATH") if env.get(name)]
     return ["systemd-run", "--user", f"--unit={unit_name(loaded, provider)}", "--property=Type=exec", "--collect", *setenv,
-            "--", sys.executable, "-m", "vataga.engine.runtimes.watch", str(state), provider, "--", *_server_argv(loaded, provider, port)]
+            "--", sys.executable, "-m", "vataga.engine.runtimes.watch", str(state), provider,
+            str(loaded.provider_value(provider, "orphan_after")), str(loaded.value("runtimes.watch_interval")), "--", *_server_argv(loaded, provider, port)]
 
 
 def _unit(loaded, provider, timeout=None):

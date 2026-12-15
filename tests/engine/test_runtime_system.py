@@ -136,7 +136,7 @@ def test_ensure_starts_one_unit(tmp_path, machine, monkeypatch):
     server = str(tmp_path / "server")
     assert call == ["systemd-run", "--user", f"--unit={UNIT}", "--property=Type=exec", "--collect", "--setenv=PYTHONPATH=/clone",
                     "--setenv=PATH=/usr/bin:/bin", "--", sys.executable, "-m", "vataga.engine.runtimes.watch",
-                    str(tmp_path / "state"), "box", "--", server, "--port", "8123", "--model", str(tmp_path / "model.gguf"), "--alias", "m",
+                    str(tmp_path / "state"), "box", "900", "5", "--", server, "--port", "8123", "--model", str(tmp_path / "model.gguf"), "--alias", "m",
                     "--ctx-size", "1000"]
     kept = runtimes.read(tmp_path / "state", "box")
     assert (kept["state"], kept["url"], kept["unit"], kept["starting"]) == ("ready", "http://127.0.0.1:8123", UNIT, {})
@@ -147,7 +147,8 @@ def test_ensure_argv_carries_pythonpath_and_path(tmp_path):
     loaded = load(tmp_path, '[machine]\nname = "box"\n')
     argv = system.argv(loaded, "box", 9, {"PYTHONPATH": "/a:/b", "PATH": "/p"}, tmp_path)
     assert argv[:7] == ["systemd-run", "--user", f"--unit={UNIT}", "--property=Type=exec", "--collect", "--setenv=PYTHONPATH=/a:/b", "--setenv=PATH=/p"]
-    assert argv[7:13] == ["--", sys.executable, "-m", "vataga.engine.runtimes.watch", str(tmp_path), "box"] and argv[13] == "--" and "9" in argv
+    assert argv[7:13] == ["--", sys.executable, "-m", "vataga.engine.runtimes.watch", str(tmp_path), "box"] and argv[15] == "--" and "9" in argv
+    assert argv[13:15] == [str(loaded.provider_value("box", "orphan_after")), str(loaded.value("runtimes.watch_interval"))]
     assert system.unit_name(load(tmp_path), "box") == "vataga-model-local-box"
 
 
@@ -497,7 +498,8 @@ def test_gtt_files_follow_published_contract(tmp_path, machine):
 def test_argv_wraps_server(tmp_path):
     loaded = load(tmp_path, '[machine]\nname = "box"\n')
     words = system.argv(loaded, "box", 9, {}, tmp_path / "state")
-    assert words[words.index("--") + 1:] == [sys.executable, "-m", "vataga.engine.runtimes.watch", str(tmp_path / "state"), "box", "--",
+    assert words[words.index("--") + 1:] == [sys.executable, "-m", "vataga.engine.runtimes.watch", str(tmp_path / "state"), "box",
+                                              str(loaded.provider_value("box", "orphan_after")), str(loaded.value("runtimes.watch_interval")), "--",
                                               *system._server_argv(loaded, "box", 9)]
 
 
