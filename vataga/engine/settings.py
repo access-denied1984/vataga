@@ -783,7 +783,7 @@ def former_hub_archive(name):
     return re.fullmatch(r"former-hub-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.toml", name) is not None
 
 
-def _fleet_repository_to_read(machine_folder, repository):
+def fleet_repository_to_read(machine_folder, repository):
     file = fleet_repository_file(machine_folder, repository)
     legacy = Path(machine_folder) / "fleet" / f"{repository}.toml"
     return legacy if not former_hub_archive(legacy.name) and not file.is_file() and legacy.is_file() else file
@@ -1600,11 +1600,11 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     layers = [(SHIPPED, shipped / "defaults.toml")]
     fleet_repository = False
     if repository and hub_url:
-        layers.append((REPOSITORY, _fleet_repository_to_read(machine_file.parent, repository)))
+        layers.append((REPOSITORY, fleet_repository_to_read(machine_file.parent, repository)))
         fleet_repository = True
     elif repository and repo is not None:
         layers.append((REPOSITORY, repo / REPOSITORY_FOLDER / f"{repository}.toml"))
-    elif repository and (promoted := _fleet_repository_to_read(machine_file.parent, repository)).is_file():
+    elif repository and (promoted := fleet_repository_to_read(machine_file.parent, repository)).is_file():
         layers.append((REPOSITORY, promoted))       # `hub promote`: the keys the hub sent this machine stay its repository layer
         fleet_repository = True
     if hub_url:

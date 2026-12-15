@@ -466,3 +466,31 @@ def test_cleanup_removes_unambiguous_legacy_repository_after_new_settings_arrive
     keys.write(tmp_path, {"": ""})
     assert settings.load(name, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR).value("queue.order") == baseline
     assert baseline not in (["old"], ["new"])
+
+
+def test_signature_watches_a_repository_named_like_an_archive(tmp_path, monkeypatch):
+    from vataga.engine import daemon
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    folder = tmp_path / "alpha"
+    old_hub(folder)
+    file = folder / ".fleet-repositories" / "former-hub-project.toml"
+    file.parent.mkdir()
+    file.write_text('queue.order = ["a"]\n')
+    fake = SimpleNamespace(machine_file=folder / "machine.toml", loaded=SimpleNamespace(names=lambda _: []))
+    assert str(file) in daemon.Daemon.signature(fake)
+
+
+def test_settings_view_merges_use_the_file_of_a_repository_named_like_an_archive(tmp_path, monkeypatch):
+    from vataga.engine import settings_view
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    folder = tmp_path / "alpha"
+    old_hub(folder)
+    engine = folder / "engine.toml"
+    engine.write_text(engine.read_text().replace("[hub]\n", '[hub]\nurl = "https://hub.example"\n').replace("lease_ttl = 77\n", ""))
+    name = "former-hub-project"
+    file = folder / ".fleet-repositories" / f"{name}.toml"
+    file.parent.mkdir()
+    file.write_text('queue.order = ["own"]\n')
+    machine = folder / "machine.toml"
+    base = settings.load(None, machine, shipped=shipped.DIR)
+    assert settings_view._merges(base, [name], machine, None)[name] is not base

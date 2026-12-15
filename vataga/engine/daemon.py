@@ -449,7 +449,8 @@ class Daemon:
         if repo is not None:
             files += [repo / settings.REPOSITORY_FOLDER / f"{name}.toml" for name in self.loaded.names("repositories")]
         root = self.machine_file.parent
-        files += [root / "fleet.toml", *sorted((root / "fleet").rglob("*.toml"))]      # what the hub sent a runner
+        files += [root / "fleet.toml", *sorted((root / "fleet").rglob("*.toml")),      # what the hub sent a runner
+                  *sorted((root / ".fleet-repositories").rglob("*.toml"))]      # its repositories named like a former hub's archive
         return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
 
     def reload(self, force=False):
