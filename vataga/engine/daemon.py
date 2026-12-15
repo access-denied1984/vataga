@@ -269,6 +269,26 @@ class Checkout:
         """The commit of the branch head or the tag `ref` of `remote`."""
         return self.find(remote, ref)[1]
 
+    def update_to(self, remote, commit):
+        """Fast-forward the checkout to `commit` (fetched from `remote`); whether HEAD moved. CannotUpdate on a checkout that is
+        not a git checkout of the daemon's code, a dirty one, a commit it cannot reach or one HEAD is not an ancestor of; HEAD
+        then stays."""
+        if self.head() is None:
+            raise CannotUpdate("the code is not run from a git checkout")
+        if self.git("status", "--porcelain", "--untracked-files=no"):
+            raise CannotUpdate("the checkout has uncommitted changes")
+        before = self.git("rev-parse", "HEAD")
+        if before == commit:
+            return False
+        self.git("fetch", remote, commit)
+        try:
+            self.git("merge", "--ff-only", commit)
+        except CannotUpdate as error:
+            raise CannotUpdate(f"the checkout cannot fast-forward to {commit[:12]}: {error}") from None
+        if self.git("rev-parse", "HEAD") != commit:         # `merge` of a commit HEAD already holds changes nothing
+            raise CannotUpdate(f"the checkout is ahead of {commit[:12]}")
+        return True
+
     def update(self, remote, ref):
         """Check out the commit of `ref`: a branch is checked out and fast-forwarded, a tag detached; whatever was checked out
         before is left, also in a checkout that is not the daemon's own. CannotUpdate on a dirty checkout, on a local branch that
@@ -397,6 +417,7 @@ class Daemon:
         self.at_start = True                        # nothing was dispatched yet: with another commit to move to, nothing is
         self.chats_held = False                     # the queued chat messages of the start wait for the update
         self.unreached = False                      # the update could not read the remote: tried again after the next look
+        self.update_asked = None                    # the commit the hub asked to update to: no new step starts until it is done
         self.chat_gate = None                       # held from the update until the process exits: no chat message is sent
         self.waits_for = ""                         # the runs the update waits for, as last logged
         self.exit_code = None
@@ -680,11 +701,47 @@ class Daemon:
         except Exception as error:      # a pin or a scheme that cannot be read must not stop the daemon
             self.log(f"engine: {engine.repository}#{name}: the timeout of {step} is not known: {error}")
 
+    def steps_ended(self):
+        """Whether no step, run or agent of a chat is alive: the code may be replaced."""
+        replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
+        return not (self.busy or replying or self.runs_alive())
+
+    def update_to(self, commit):
+        """The hub's `update <commit>`: no new step starts while it is asked; once none runs the checkout is fast-forwarded to `commit`
+        and, when HEAD moved, the exit with `RESTART_CODE` is asked. False while a step still runs; True when done (also when the
+        checkout was at `commit` already, with no restart). CannotUpdate says why it cannot, and the hold ends."""
+        self.update_asked = commit
+        try:
+            if self.exit_code == RESTART_CODE:
+                return False
+            repository = self.value("daemon.code_repository")
+            if not repository or self.started_at is None:
+                raise CannotUpdate("the code is not run from a git checkout of a repository this machine updates from")
+            if not self.steps_ended() or (gate := chat.hold_sends(self.state)) is None:
+                return False
+            try:
+                self.checkout.timeout = self.value("daemon.code_git_timeout")
+                moved = self.checkout.update_to(self.loaded.repository_value(repository, "remote"), commit)
+            except BaseException:
+                gate.close()
+                raise
+            if moved:
+                self.log(f"the code is at {commit[:12]}: exiting with {RESTART_CODE} to start again on it")
+                self.chat_gate = gate
+                self.exit_code = RESTART_CODE
+                self.kick.set()
+                return False
+            gate.close()
+        except CannotUpdate:
+            self.update_asked = None
+            raise
+        self.update_asked = None
+        return True
+
     def update_code(self):
         """With no step and no run alive and the ref moved: update the checkout and ask to exit with `RESTART_CODE`."""
         repository, ref, remote = self.code_base() or (None, None, None)
-        replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
-        if repository is None or self.moved_to is None or self.unreached or self.busy or replying or self.runs_alive():
+        if repository is None or self.moved_to is None or self.unreached or not self.steps_ended():
             return
         engine = self.engine(repository)
         gate = chat.hold_sends(self.state)          # a reply the API or the hub's relay waits for is in flight
@@ -1437,7 +1494,7 @@ class Daemon:
                 continue
             if reference in self.busy:
                 continue
-            allowed = self.may_start(known.repository) and self.moved_to is None
+            allowed = self.may_start(known.repository) and self.moved_to is None and self.update_asked is None
             if not (allowed or to_finish(self.engine(known.repository), entries[reference])):
                 continue                    # stays woken: starting is held
             if not entries[reference] and self.passed_over(known):
@@ -1501,7 +1558,7 @@ class Daemon:
         """Per repository: a free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox
         notice in the repository's journal 0 (closed when a task of the repository starts)."""
         limit = self.value("daemon.idle_notice")
-        if limit <= 0 or self.moved_to is not None or self.paused_until is not None:
+        if limit <= 0 or self.moved_to is not None or self.update_asked is not None or self.paused_until is not None:
             return
         for repository, engine in self.engines().items():
             if not self.may_start(repository) or self.free_for(repository) <= 0:

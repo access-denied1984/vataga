@@ -111,3 +111,207 @@ def test_cli_posts_update(monkeypatch, capsys):
     monkeypatch.setattr(api, "ask_local", lambda loaded, path, body=None, method=None: calls.append((path, body, method)) or {"command": "abc"})
     assert cli.main(["machine", "update", "beta"]) == 0
     assert calls == [("/api/machines/beta/update", {}, None)]
+
+
+# ---- the runner's side (U2)
+
+import subprocess
+
+from tests.engine.test_fleet_runner import FakeHub, REPOSITORY as APP, World, lease
+from vataga.engine.journal import Journal
+from vataga.engine import daemon as daemon_
+from vataga.engine.daemon import CannotUpdate, Checkout
+from vataga.engine.fleet import clock, runner as runner_
+
+
+def git(folder, *args):
+    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def commit_file(folder, name, text):
+    (folder / name).write_text(text)
+    git(folder, "add", name)
+    git(folder, "commit", "-m", name)
+    return git(folder, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repos(tmp_path):
+    """`origin` (the hub's checkout) and `clone` (the machine's installed code), both with a tracked `__init__.py`."""
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    origin.mkdir()
+    git(origin, "init", "-b", "main")
+    first = commit_file(origin, "__init__.py", "")
+    subprocess.run(["git", "clone", str(origin), str(clone)], capture_output=True, check=True)
+    return origin, clone, first
+
+
+def test_checkout_fast_forwards_to_a_commit(repos):
+    origin, clone, first = repos
+    second = commit_file(origin, "a.txt", "a")
+    assert Checkout(clone).update_to("origin", second) is True
+    assert git(clone, "rev-parse", "HEAD") == second
+    assert Checkout(clone).update_to("origin", second) is False       # already there: nothing moves
+
+
+def test_checkout_refuses_a_dirty_tree(repos):
+    origin, clone, first = repos
+    second = commit_file(origin, "a.txt", "a")
+    (clone / "__init__.py").write_text("changed")
+    with pytest.raises(CannotUpdate, match="uncommitted"):
+        Checkout(clone).update_to("origin", second)
+    assert git(clone, "rev-parse", "HEAD") == first
+
+
+def test_checkout_refuses_a_diverged_head_and_one_ahead(repos):
+    origin, clone, first = repos
+    second = commit_file(origin, "a.txt", "a")
+    own = commit_file(clone, "own.txt", "own")
+    with pytest.raises(CannotUpdate, match="fast-forward"):
+        Checkout(clone).update_to("origin", second)
+    assert git(clone, "rev-parse", "HEAD") == own
+    git(clone, "reset", "--hard", first)
+    git(origin, "reset", "--hard", first)
+    git(clone, "pull", "-q", "origin", "main")
+    ahead = commit_file(clone, "more.txt", "m")
+    with pytest.raises(CannotUpdate, match="ahead"):
+        Checkout(clone).update_to("origin", first)
+    assert git(clone, "rev-parse", "HEAD") == ahead
+
+
+def test_a_folder_that_is_not_a_checkout_is_never_touched(tmp_path):
+    (tmp_path / "installed").mkdir()
+    (tmp_path / "installed" / "__init__.py").write_text("")
+    with pytest.raises(CannotUpdate, match="not run from a git checkout"):
+        Checkout(tmp_path / "installed").update_to("origin", "a" * 40)
+    assert not (tmp_path / "installed" / ".git").exists()
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, repos):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    hub = FakeHub()
+    found = World(tmp_path, hub)
+    found.machine.engine_file.write_text(found.machine.engine_file.read_text() + f'[daemon]\ncode_repository = "{APP}"\n')
+    found.repos = repos
+    yield found
+    found.stop()
+    hub.close()
+
+
+def updating(world):
+    _, clone, first = world.repos
+    daemon = world.daemon()
+    daemon.checkout, daemon.started_at = Checkout(clone), first
+    return daemon
+
+
+def send(daemon, commit, id="c-1"):
+    daemon.fleet.run_command(daemon, id, "update", {"commit": commit, "command_id": id})
+
+
+def results(daemon):
+    return [(row["id"], row["outcome"], row["detail"]) for row in daemon.fleet.results]
+
+
+def update_file(daemon):
+    return store.read(store.folder(daemon.fleet.state), "update.json", None)
+
+
+def test_idle_machine_updates_and_exits_with_the_restart_code(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = updating(world)
+    send(daemon, second)
+    assert daemon.exit_code == daemon_.RESTART_CODE and git(clone, "rev-parse", "HEAD") == second
+    assert results(daemon) == [] and update_file(daemon) == {"id": "c-1", "commit": second, "state": "waiting"}
+
+
+def test_no_new_step_starts_after_the_command_and_a_running_step_ends_first(world):
+    origin, clone, first = world.repos
+    daemon = updating(world)
+    lease(world, daemon)
+    daemon.fleet.sent = clock.elapsed()
+    daemon.tick()
+    world.pool.release()
+    daemon.harvest()
+    assert any(e.get("started") == "worker" for e in Journal(APP, 1, world.machine.state).read())      # an agent runs
+    lease(world, daemon, 2)
+    second = commit_file(origin, "a.txt", "a")
+    send(daemon, second)
+    assert daemon.exit_code is None and git(clone, "rev-parse", "HEAD") == first
+    assert daemon.fleet.waiting["c-1"][0] == "update" and results(daemon) == []
+    for _ in range(3):
+        world.pool.release()
+        daemon.tick()
+    assert 2 not in world.machine.calls and not Journal(APP, 2, world.machine.state).read()      # no new step started
+    world.machine.finish(1)
+    for _ in range(10):
+        world.pool.release()
+        daemon.harvest()
+        daemon.tick()
+        if daemon.exit_code:
+            break
+    assert not Journal(APP, 2, world.machine.state).read()
+    assert daemon.exit_code == daemon_.RESTART_CODE and git(clone, "rev-parse", "HEAD") == second
+
+
+def test_dirty_and_diverged_checkouts_answer_cannot_update_at_once(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = updating(world)
+    (clone / "__init__.py").write_text("changed")
+    send(daemon, second, "dirty")
+    git(clone, "checkout", "--", "__init__.py")
+    commit_file(clone, "own.txt", "own")
+    daemon.started_at = git(clone, "rev-parse", "HEAD")
+    send(daemon, second, "diverged")
+    assert [(i, o) for i, o, _ in results(daemon)] == [("dirty", "cannot update"), ("diverged", "cannot update")]
+    assert "uncommitted" in results(daemon)[0][2]["reason"] and "fast-forward" in results(daemon)[1][2]["reason"]
+    assert daemon.exit_code is None and daemon.update_asked is None and update_file(daemon) is None
+
+
+def test_a_malformed_command_is_refused(world):
+    daemon = updating(world)
+    send(daemon, "not-a-commit")
+    assert results(daemon)[0][1] == "refused" and update_file(daemon) is None
+
+
+def restarted(world, daemon):
+    """A new process of the same machine: its code is at the checkout's HEAD."""
+    _, clone, _ = world.repos
+    again = world.daemon()
+    again.checkout, again.started_at = Checkout(clone), git(clone, "rev-parse", "HEAD")
+    again.fleet.finish_update(again)
+    return again
+
+
+def test_after_the_restart_the_result_is_updated_and_the_file_goes(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    send(updating(world), second)
+    again = restarted(world, None)
+    assert results(again) == [("c-1", "updated", {"commit": second})] and update_file(again) is None
+
+
+def test_a_restart_at_another_commit_reports_cannot_update(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    daemon = updating(world)
+    store.write(store.folder(daemon.fleet.state) if store.folder(daemon.fleet.state).mkdir(parents=True, exist_ok=True) is None else None,
+                "update.json", {"id": "c-9", "commit": second, "state": "waiting"})
+    again = restarted(world, daemon)
+    [(id, outcome, detail)] = results(again)
+    assert (id, outcome) == ("c-9", "cannot update") and "not " + second[:12] in detail["reason"] and update_file(again) is None
+
+
+def test_a_lost_answer_after_the_restart_resends_the_stored_result_once(world):
+    origin, clone, first = world.repos
+    second = commit_file(origin, "a.txt", "a")
+    send(updating(world), second)
+    again = restarted(world, None)
+    again.fleet.apply(again, {"commands": [{"id": "c-1", "kind": "update", "args": {"commit": second}}]})    # the hub sends it again
+    assert results(again) == [("c-1", "updated", {"commit": second})]                    # stored once, the command not run again
+    third = restarted(world, None)                                                        # a second restart before the ack
+    assert results(third) == [("c-1", "updated", {"commit": second})]
