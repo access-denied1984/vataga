@@ -128,6 +128,46 @@ def test_the_clock_facts(tmp_path):
     assert run("hour == 12 && weekday == 'fri' && role == 'worker'", loaded, env) is True
 
 
+@pytest.fixture
+def zone():
+    import os, time
+    old = os.environ.get("TZ")
+
+    def set_zone(name):
+        os.environ["TZ"] = name
+        time.tzset()
+    yield set_zone
+    if old is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = old
+    time.tzset()
+
+
+def test_local_hour_uses_machine_zone(tmp_path, zone):
+    zone("Etc/GMT-14")          # UTC+14: Friday 12:00 UTC is Saturday 02:00
+    loaded = load(tmp_path)
+    env = env_of(loaded, tmp_path)
+    assert run("local_hour == 2 && local_weekday == 'sat'", loaded, env) is True
+    zone("Etc/GMT+12")          # UTC-12: Friday 00:00
+    assert run("local_hour == 0 && local_weekday == 'fri'", loaded, env_of(loaded, tmp_path)) is True
+
+
+def test_local_weekday_enum_checked_at_load(tmp_path):
+    loaded = load(tmp_path)
+    scope = choice_facts.ChoiceScope(loaded)
+    assert cel.check(cel.parse("local_hour >= 9 && local_weekday == 'mon'"), scope).type == "bool"
+    with pytest.raises(cel.CelError):
+        cel.check(cel.parse("local_weekday == 'monday'"), scope)
+
+
+def test_hour_stays_utc(tmp_path, zone):
+    zone("Etc/GMT-14")
+    loaded = load(tmp_path)
+    env = env_of(loaded, tmp_path)
+    assert run("hour == 12 && weekday == 'fri'", loaded, env) is True
+
+
 def test_null_follows_the_evaluator(tmp_path):
     loaded = load(tmp_path)
     env = env_of(loaded, tmp_path)
