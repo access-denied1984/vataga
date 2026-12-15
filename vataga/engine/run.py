@@ -1847,7 +1847,8 @@ def role_run(ctx, step):
                             **marks(ctx, step),
                             **({"snapshot": snapshot} if snapshot else {}),
                             **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
-                            **({"per": bound} if bound else {})}        # known before the agent exists
+                            **({"per": bound} if bound else {}),
+                            **({"hooks": ctx.agent.hooks_of(ctx.model)} if hasattr(ctx.agent, "hooks_of") else {})}        # known before the agent exists
         if protect_stand_role(ctx, role):
             hide = stand_actions.mask(ctx, role)
             identifiers = [identifier for thread, comments in snapshot.items() for identifier in (thread, *comments)]

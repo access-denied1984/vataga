@@ -54,6 +54,12 @@ class RoutedAgent:
         return self.adapter(name).start(role, model, folder, prompt, effort, handle, env, **({"tools": tuple(tools)} if tools else {}),
                                         **({"isolate": True} if isolate else {}))
 
+    def hooks_of(self, model):
+        """The hooks a run of `model` carries (`ProcessAgent.hooks_of`), by the adapter of its provider."""
+        adapter = self.adapter(adapter_name(self.loaded, model.partition(":")[0]))
+        found = getattr(adapter, "hooks_of", None)
+        return found() if found else "none: the adapter takes no hooks"
+
     def of(self, handle):
         try:
             info = json.loads((self.home(handle) / "agent.json").read_text())

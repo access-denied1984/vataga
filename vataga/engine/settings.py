@@ -190,9 +190,37 @@ ADAPTER = Table({
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),
+    "hooks_args": Leaf("list", machine=True, empty=True, description="The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."),
     "models": Each(_text()),                    # the settings' model name -> the CLI's name, where they differ
     "profiles": Each(_text()),                  # Hermes: provider -> the profile that runs it
 })
+
+# `repository_defaults.hooks.<name>`: a client hook every agent run of the repository gets (docs/engine-settings.md, "`hooks` and `tests.forbid`").
+HOOK = Table({
+    "event": Leaf("str", own=True, description="The client's hook event (`PreToolUse`)."),
+    "matcher": Leaf("str", own=True, empty=True, description="The tools the hook applies to (`Bash`); empty: every tool."),
+    "command": Leaf("str", own=True, description="The words after `vataga hook`: a hook of `client.hooks.HOOKS` and its arguments."),
+    "timeout": Leaf("int", own=True, minimum=1, description="Seconds the hook may take."),
+})
+
+# `tests.forbid.<name>`: one program whose whole-suite run an agent may not make (the `test-run` rule of the command gate).
+FORBID = Table({
+    "program": Leaf("str", own=True, description="The program name; `{tool}` is the test tool (`tests.tool`)."),
+    "forms": Leaf("list", own=True, empty=True, description="Positional word sequences (`run test`) that are a whole run."),
+    "paths": Leaf("list", own=True, empty=True, description="Repository paths whose run is a whole run."),
+    "bare": Leaf("bool", own=True, description="true: the program with no positional word is a whole run."),
+    "value_options": Leaf("list", own=True, empty=True, description="Options that take a value."),
+    "pass_options": Leaf("list", own=True, empty=True, description="Options that make the command no run."),
+    "refuse_options": Leaf("list", own=True, empty=True, description="Options that make the command a whole run."),
+    "need_options": Leaf("list", own=True, empty=True, description="Options the command must have."),
+    "instead": Leaf("str", own=True, empty=True, description="What to run instead, shown in the refusal."),
+})
+
+REPOSITORY_TESTS = Table({
+    "config": Leaf("str", own=True, empty=True, description="The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."),
+    "forbid": Each(FORBID),
+})
+
 
 # The knobs of an adapter run as a process, shipped (`[adapter_defaults]`) and per adapter (`[adapters.<name>]`, which wins).
 PROCESS_KNOBS = {
@@ -548,7 +576,8 @@ SPEC = Table({
         "languages": LANGUAGES,
         "setup": Leaf("str", machine=True, empty=True, description="A shell command run in the new worktree before any role (step `setup`); unset or empty: no step."),
         "live_check": LIVE_CHECK,
-        "tests": Table({"config": Leaf("str", own=True, empty=True, description="The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit.")}),
+        "tests": REPOSITORY_TESTS,
+        "hooks": Each(HOOK),
         "questions": QUESTIONS,
         "findings": FINDINGS,
         "cards": CARDS,
@@ -606,7 +635,8 @@ SPEC = Table({
         "languages": LANGUAGES,
         "setup": Leaf("str", machine=True, empty=True, description="A shell command run in the new worktree before any role (step `setup`); unset or empty: no step."),
         "live_check": LIVE_CHECK,
-        "tests": Table({"config": Leaf("str", own=True, empty=True, description="The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit.")}),
+        "tests": REPOSITORY_TESTS,
+        "hooks": Each(HOOK),
         "questions": QUESTIONS,
         **CHECK_TABLES,
         "findings": FINDINGS,
@@ -1260,6 +1290,8 @@ class Settings:
         self.check_tools()
         from . import test_runs
         test_runs.check(self)
+        from . import agent_hooks
+        agent_hooks.check(self)
         from . import refs, runtimes        # both read settings      # refs reads settings
         for repository in ["", *self.names("repositories")]:
             refs.prefixes(self, repository)
