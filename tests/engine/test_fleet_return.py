@@ -49,6 +49,7 @@ def former(tmp_path, monkeypatch):
 def test_the_former_hub_is_demoted_and_its_leaves_are_kept(former, tmp_path):
     hub, state, daemon = promoted(tmp_path / "beta", former.url)
     hub.tell_former(daemon)
+    hub.notice.join(20)
     output, code = former.finish()
     assert code == "75"
     engine = tomllib.loads((former.folder / "engine.toml").read_text())
@@ -63,6 +64,7 @@ def test_the_former_hub_is_demoted_and_its_leaves_are_kept(former, tmp_path):
 def test_runners_of_the_former_hub_are_redirected_by_its_409(former, tmp_path):
     hub, _, daemon = promoted(tmp_path / "beta", former.url)
     hub.tell_former(daemon)
+    hub.notice.join(20)
     time.sleep(0.2)
     status, body = call(former.url, "poll", TOKEN["gamma"], {"machine": "gamma", "term": [3, "alpha"]})
     former.finish()
@@ -119,6 +121,7 @@ def test_the_notice_is_sent_again_after_a_crash_between_term_and_settings(former
     hub, _, daemon = promoted(tmp_path / "beta", former.url)
     store.set_term(former.folder / "state", 4, "beta", "http://beta.example:2")      # the former hub stored the term, then died
     hub.tell_former(daemon)
+    hub.notice.join(20)
     output, code = former.finish()
     assert code == "75" and tomllib.loads((former.folder / "engine.toml").read_text())["hub"]["url"] == "http://beta.example:2"
 
@@ -126,6 +129,44 @@ def test_the_notice_is_sent_again_after_a_crash_between_term_and_settings(former
 def test_an_unreachable_former_hub_is_tried_again_after_retry_wait(tmp_path):
     hub, state, daemon = promoted(tmp_path / "beta", f"http://127.0.0.1:{free_port()}")
     hub.tell_former(daemon)
+    hub.notice.join(20)
     assert (store.folder(state) / hub_.FORMER_FILE).exists()
     hub.tell_former(daemon)                                  # within retry_wait: no new request
     assert hub.noticed_at is not None
+
+
+def test_the_step_does_not_wait_for_the_former_hub(tmp_path, monkeypatch):
+    import threading
+    release = threading.Event()
+    monkeypatch.setattr(hub_.urllib.request, "urlopen", lambda *a, **k: (release.wait(20), (_ for _ in ()).throw(OSError("gone")))[1])
+    hub, _, daemon = promoted(tmp_path / "beta", "http://127.0.0.1:9")
+    started = time.monotonic()
+    hub.tell_former(daemon)
+    assert time.monotonic() - started < 2 and hub.notice.is_alive()
+    release.set()
+    hub.notice.join(20)
+
+
+def test_a_runner_of_the_former_hub_is_repointed(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    folder = tmp_path / "alpha"
+    old_hub(folder, free_port())
+    file = folder / "engine.toml"
+    file.write_text(file.read_text().replace("[hub]\n", '[hub]\nurl = "http://127.0.0.1:9"\n').replace("lease_ttl = 77\n", ""))
+    process = subprocess.Popen([sys.executable, str(HERE / "former_hub_daemon.py"), str(folder)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               env={**os.environ, "PYTHONPATH": str(HERE.parent.parent)})
+    try:
+        for _ in range(200):
+            if (folder / "port").exists() and (folder / "port").read_text():
+                break
+            time.sleep(0.05)
+        url = f"http://127.0.0.1:{(folder / 'port').read_text()}"
+        status, body = call(url, "term", TOKEN["beta"], {"term": [4, "beta"], "hub_url": "http://beta.example:2"})
+        (folder / "stop").write_text("")
+        process.wait(timeout=20)
+    finally:
+        if process.poll() is None:
+            process.kill()
+    assert (status, body) == (200, {"ok": True})
+    assert tomllib.loads(file.read_text())["hub"]["url"] == "http://beta.example:2"
+    assert (folder / "exit-code").read_text() == "75" and store.term(folder / "state") == (4, "beta")

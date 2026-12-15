@@ -7,6 +7,7 @@ that machine by commands (`RelayWriter`). A writer the settings change is handed
 """
 import http.client
 import json
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -118,6 +119,7 @@ class Hub:
         self.state = Path(state) if state is not None else state_root()
         self.name = machine_name(loaded)
         self.noticed_at = None
+        self.notice = None          # the thread of the term notice to the former hub
 
     # the port
 
@@ -194,14 +196,21 @@ class Hub:
         now = clock.elapsed()
         if self.noticed_at is not None and now - self.noticed_at < self.loaded.value("hub.retry_wait"):
             return
+        if self.notice is not None and self.notice.is_alive():
+            return              # the call of an earlier tick is still waiting: the step never waits for the former hub
         self.noticed_at = now
         path = settings.path_of(self.loaded, "hub.token_file", self.loaded.files[settings.MACHINE])
         token = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
         body = {"term": saved["term"], "hub_url": self.loaded.value("hub.listen_url")}
         request = urllib.request.Request(f"{saved['url'].rstrip('/')}/api/hub/term", data=json.dumps(body).encode(), method="POST",
                                          headers={"Authorization": f"Machine {token}", "Content-Type": "application/json"})
+        timeout = self.loaded.value("hub.request_timeout")
+        self.notice = threading.Thread(target=self.send_notice, args=(daemon, request, timeout), name="former-hub-notice", daemon=True)
+        self.notice.start()
+
+    def send_notice(self, daemon, request, timeout):
         try:
-            with urllib.request.urlopen(request, timeout=self.loaded.value("hub.request_timeout")):
+            with urllib.request.urlopen(request, timeout=timeout):
                 pass
         except urllib.error.HTTPError as error:
             if error.code != 409:
@@ -210,8 +219,11 @@ class Hub:
         except (OSError, http.client.HTTPException) as error:
             daemon.log(f"fleet: the former hub is not reached: {type(error).__name__}")
             return
-        with store.locked(self.state) as locked:
-            (locked / FORMER_FILE).unlink(missing_ok=True)
+        try:
+            with store.locked(self.state) as locked:
+                (locked / FORMER_FILE).unlink(missing_ok=True)
+        except UNREADABLE as error:
+            daemon.log(f"fleet: the former hub is not told: {error}")
 
     # two machines with a begun run of one task
 

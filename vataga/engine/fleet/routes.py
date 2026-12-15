@@ -273,14 +273,15 @@ def term_notice(server, query, headers, body):
     if not (isinstance(sent, list) and len(sent) == 2 and type(sent[0]) is int and isinstance(sent[1], str)) or not isinstance(url, str) or not url:
         return 400, {"error": "expected {term: [number, name], hub_url}"}
     held, loaded = term_of(server.state), server.loaded
-    again = held is not None and tuple(sent) == held[0] and held[1] == url and not loaded.value("hub.url")
+    again = held is not None and tuple(sent) == held[0] and held[1] == url and loaded.value("hub.url") != url
     if held is not None and tuple(sent) <= held[0] and not again:
         return 409, {"term": list(held[0])}
     if headers[":machine"] != sent[1]:          # the notice carries the caller's own term: a machine speaks only for itself
         return 403, {"error": "the term names another machine"}
-    if not loaded.value("hub.url"):
-        folder = Path(server.daemon.machine_file).parent
-        written, _ = keys.set_aside(folder, loaded, moment(server))
+    if loaded.value("hub.url") != url:      # a former hub sets its hub-only leaves aside; a runner of the former hub is only repointed
+        written = []
+        if not loaded.value("hub.url"):
+            written, _ = keys.set_aside(Path(server.daemon.machine_file).parent, loaded, moment(server))
         store.set_term(server.state, *sent, url)
         file = settings.engine_file(server.daemon.machine_file)
         machine_file.transaction(file, machine_file.read(file)[1], lambda text: machine_file.apply(
