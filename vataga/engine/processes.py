@@ -24,7 +24,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import test_runs, tools
+from . import agent_hooks, test_runs, tools
+from ..client import command_gate
 from .agent import FAILED, FINISHED, RESULT_FILE, RUNNING, UNKNOWN, AgentError, AgentResult
 
 SELF_CGROUP, CGROUP_ROOT = Path("/proc/self/cgroup"), Path("/sys/fs/cgroup")
@@ -358,20 +359,25 @@ def read_verdict(path):
     return raw["verdict"], data
 
 
-def command_words(command, words, args="", tool_args=()):
+def command_words(command, words, args="", tool_args=(), hook_args=()):
     """The argv of `command` (one argument per word) with `words` replaced in each; the argument `{sandbox_args}` is `args`, split,
-    and `{tool_args}` is `tool_args` (each word with `{folder}`, `{run_dir}`, `{secrets_file}` replaced as plain text, never formatted)."""
+    and `{tool_args}` is `tool_args` (each word with `{folder}`, `{run_dir}`, `{secrets_file}` replaced as plain text, never formatted);
+    `{hooks_args}` is `hook_args`, as given."""
     argv = []
     for word in shlex.split(command):
         if word == "{sandbox_args}":
             argv.extend(shlex.split(args))
         elif word == "{tool_args}":
             argv.extend(tool_args)
+        elif word == "{hooks_args}":
+            argv.extend(hook_args)
         else:
             argv.append(word.format(**words, permission_mode=args, sandbox_args=args))
     return argv
 
 
+HOOKS_FILE = "hooks.json"              # `{hooks_file}`: the client's hook settings of the run, in its home
+HOOK_DATA_FILE = "hook-data.json"      # what the gate reads (`VATAGA_HOOK_DATA`)
 SECRETS_FILE = "browser.secrets"       # `{secrets_file}`: NAME=value lines of the run's `env`, in its home, deleted by `scrub`
 
 
@@ -399,13 +405,18 @@ def task_tmpdir(folder):
 class ProcessAgent:
     def __init__(self, command, session_of, usage_of=lambda lines: None, state=None, models=None, env=None, write_args="", read_args="",
                  writes_code=lambda role: False, context=lambda provider: {}, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE,
-                 clock=time.time, stop_grace=STOP_GRACE, tool_args=None, loaded=None, run_env=None):
+                 clock=time.time, stop_grace=STOP_GRACE, tool_args=None, loaded=None, run_env=None, hooks_args=(), hooks=None,
+                 hook_names=(), adapter=""):
         """`command`: the command line as settings data. `session_of(lines)`: the session id of the agent's output lines, or
         None. `usage_of(lines)`: the token usage of those lines (the five counts), or None. `models`: the settings' model name -> the CLI's name. `env`: variables (templates) added to the environment.
         `writes_code(role)` picks `write_args` or `read_args`; `context(provider)`: the words the provider's settings add.
         `tool_args(tools)`: the unreplaced argument words of those tools for `{tool_args}` of `command` (None: tools are not supported).
         `loaded`: the settings an isolated start reads its boundary from. `run_env`: variables every run gets (the machine's test queue,
-        vataga/engine/test_runs.py), never recorded as given values."""
+        vataga/engine/test_runs.py), never recorded as given values.
+        `hooks_args`: the words `{hooks_args}` of `command` becomes (`{hooks_file}` in a word: the settings file written for the run);
+        `hooks`: `(the client's settings, the gate's data)` the run gets (None: none; `hook_names`: the names of its entries, `adapter`: this
+        adapter's name, both for `hooks_of`)."""
+        self.hooks_args, self.hooks, self.hook_names, self.adapter = list(hooks_args), hooks, list(hook_names), adapter
         self.tool_args, self.loaded, self.run_env = tool_args, loaded, run_env or {}
         self.command, self.session_of, self.usage_of = command, session_of, usage_of
         self.models, self.env = models or {}, env or {}
@@ -428,10 +439,16 @@ class ProcessAgent:
             raise AgentError("tools not supported")
         tool_words = [replaced(word, {"{folder}": folder, "{run_dir}": str(home), "{secrets_file}": str(home / SECRETS_FILE)})
                       for word in (self.tool_args(tools) if tools else [])]
-        argv = command_words(self.command, words, args, tool_words)
+        with_hooks = self.hooks is not None and bool(self.hooks_args) and "{hooks_args}" in shlex.split(self.command)
+        hook_words = [word.replace("{hooks_file}", str(home / HOOKS_FILE)) for word in self.hooks_args] if with_hooks else []
+        argv = command_words(self.command, words, args, tool_words, hook_words)
         added = {**self.run_env, **{key: value.format(**words) for key, value in self.env.items()}}
         (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
         home.mkdir(parents=True)               # FileExistsError: the handle is used
+        if with_hooks:                         # before the process
+            write_json(home / HOOKS_FILE, self.hooks[0])
+            write_json(home / HOOK_DATA_FILE, self.hooks[1])
+            added[command_gate.DATA_VAR] = str(home / HOOK_DATA_FILE)
         if env:
             write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
         if any(str(home / SECRETS_FILE) in word for word in tool_words):
@@ -453,6 +470,16 @@ class ProcessAgent:
         record_started(home, info, process, "agent.json")
         self.children[handle] = process
         return handle
+
+    def hooks_of(self):
+        """The names of the hook entries a start carries, or `none: <why>`; read from the fields `start` uses."""
+        if not self.hooks_args:
+            return f"none: agents.{self.adapter}.hooks_args is empty"
+        if "{hooks_args}" not in shlex.split(self.command):
+            return f"none: agents.{self.adapter}.command has no {{hooks_args}}"
+        if self.hooks is None:
+            return "none: the repository has no hooks"
+        return list(self.hook_names)
 
     def given(self, values, isolate):
         """The live-check `values` a run gets: inside the boundary, none under a protected name, by the pipe or the secrets file."""
@@ -614,9 +641,14 @@ class ProcessAgent:
 
 
 def agent_options(loaded, name, repository=None):
-    """The `ProcessAgent` arguments that come from settings, per adapter: `env` (`agents.<name>.env`) and `run_env` (the test queue and
-    the repository's suites config, vataga/engine/test_runs.py)."""
-    return {"env": loaded.table(f"agents.{name}.env"), "run_env": test_runs.run_env(loaded, repository)}
+    """The `ProcessAgent` arguments that come from settings, per adapter: `env` (`agents.<name>.env`), `run_env` (the test queue and
+    the repository's suites config, vataga/engine/test_runs.py), `hooks_args` and `hooks` (the repository's hooks and what its gate forbids,
+    vataga/engine/agent_hooks.py; None without a hook), with `hook_names` and `adapter` for `hooks_of`."""
+    found = agent_hooks.entries(loaded, repository) if repository else {}
+    hooks = ((agent_hooks.client_settings(found, agent_hooks.hook_argv()), {"test_runs": agent_hooks.forbidden(loaded, repository)})
+             if found else None)
+    return {"env": loaded.table(f"agents.{name}.env"), "run_env": test_runs.run_env(loaded, repository),
+            "hooks_args": loaded.value(f"agents.{name}.hooks_args", []), "hooks": hooks, "hook_names": list(found), "adapter": name}
 
 
 def from_settings(loaded, name, session_of, usage_of=lambda lines: None, state=None, context=None, repository=None):

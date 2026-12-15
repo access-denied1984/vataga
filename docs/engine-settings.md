@@ -340,6 +340,31 @@ empty test setting gets no inherited value of it. The variables above are the ru
 environment filter, and `agents.<a>.env` can still set any of them for one adapter. They are never recorded in
 `hidden.json` or the secrets file.
 
+## `hooks` and `tests.forbid`: what an agent run may not do
+
+Every agent run of a repository gets the client hooks of `repository_defaults.hooks.<name>` (a repository's `repositories.<r>.hooks.<name>`
+wins leaf by leaf): `event` (a client hook event, `PreToolUse`), `matcher` (the tools it applies to; empty: all), `command` (the words after
+`vataga hook`; the first is a client hook, and the hook's own check of the rest runs at load) and `timeout` (seconds). The shipped
+`command gate` runs `command-gate git-add wait test-run` on every `Bash` call.
+
+`tests.forbid.<name>` (`repository_defaults.tests.forbid` and `repositories.<r>.tests.forbid`) is the data of the gate's `test-run` rule: a
+program an agent may not run as a whole suite. Keys: `program`, `forms`, `paths`, `value_options`, `pass_options`, `refuse_options`,
+`need_options` (lists of text), `bare` (true: no positional word is a whole run) and `instead` (what the refusal tells to run). `program =
+"{tool}"` is the name of the test tool (`tests.tool`), so a renamed tool is still judged. Each entry is checked at load; the error names the key.
+The shipped `test-affected` entry refuses the tool without `--range` and with `--all`, `--rerun`, `--merge`. A test directory given to a runner
+(`npx vitest run src/actions`) is not judged by `forms` (only exact positional words are): the refusal text and the role's instructions
+steer to the tool.
+
+How a client receives the hooks is adapter data: `agents.<a>.hooks_args` is what `{hooks_args}` of `command` becomes when the run has
+hooks (`{hooks_file}` in a word is the settings file the engine writes as `hooks.json` in the run's folder; the gate's data is
+`hook-data.json`, named by `VATAGA_HOOK_DATA`). Shipped for claude: `["--settings", "{hooks_file}"]`, before `--`. An adapter with no
+`hooks_args`, a command without `{hooks_args}` or a repository without hooks starts with no hook words; the journal's `started` entry of
+the agent says which hooks the run carries (`hooks`: the names, or `none: <why>`).
+
+The hook runs the engine's own interpreter and package (`env PYTHONPATH=<engine root> python -P -m vataga hook`), never a `vataga`
+package of the worktree. Claude blocks a call only when a hook exits 2; any other exit does not block. The gate therefore fails closed: an
+unreadable data file, a bad entry, an unknown rule or a crash exits 2.
+
 ## `token_file`: the key of the tracker
 
 `repositories.<r>.token_file` (machine layer) is the file with the key of the repository's tracker. It is the GitHub token
