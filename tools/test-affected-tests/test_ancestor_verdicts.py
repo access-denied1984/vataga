@@ -10,6 +10,7 @@ from pathlib import Path
 from affected_support import (
     AncestorVerdictCase,
     HERE,
+    TOOL,
     VERDICT_SCRIPT,
     git,
     setUpModule,
@@ -49,19 +50,26 @@ class VerdictByInputs(AncestorVerdictCase):
     def test_tool_change_on_a_descendant_does_not_take_the_verdict_of_the_ancestor(self):
         name = self.fresh_name()
         repo, base = self.lineage(name)
-        self.assertEqual(self.invoke(repo, "--all").returncode, 0)
-        write(repo, "tools/test-affected", "changed tool")
+        v1 = self.tmp / "tool-v1" / "test-affected"
+        v2 = self.tmp / "tool-v2" / "test-affected"
+        v3 = self.tmp / "tool-v3" / "test-affected"
+        for path, extra in ((v1, ""), (v2, "\n# x\n"), (v3, "\n# y\n")):
+            path.parent.mkdir()
+            shutil.copy(TOOL, path)
+            if extra:
+                with open(path, "a", encoding="utf-8") as handle:
+                    handle.write(extra)
+        self.assertEqual(self.invoke(repo, "--all", tool=v1).returncode, 0)
         head = self.commit_change(repo, "src/f", "A")
         self.assert_diff_selects(repo, base, head, name)
-        two = self.invoke(repo, "--all")
+        two = self.invoke(repo, "--all", tool=v2)
         self.assertEqual(two.returncode, 0, two.stdout)
         self.assertEqual(self.runs(name), ["v1", "v1"])
         self.commit_change(repo, "other/f", "B")
-        three = self.invoke(repo, "--all")
+        three = self.invoke(repo, "--all", tool=v2)
         self.assertEqual(self.runs(name), ["v1", "v1"], "the result of the same inputs was not taken")
-        write(repo, "tools/test-affected", "changed again")
-        self.commit_all(repo, "tool again")
-        four = self.invoke(repo, "--all")
+        self.commit_change(repo, "other/f", "C")
+        four = self.invoke(repo, "--all", tool=v3)
         self.assertEqual(four.returncode, 0, four.stdout)
         self.assertEqual(self.runs(name), ["v1", "v1", "v1"], "an ancestor's result of another tool version was taken")
         self.assertNotIn("at ancestor", self.row(four.stdout, name))
