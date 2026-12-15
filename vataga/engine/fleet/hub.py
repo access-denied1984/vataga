@@ -238,7 +238,8 @@ class Hub:
 
     def generation(self, reference):
         """F13: the generation of the lease of `reference` this hub holds: `(0, "", 0)` when it holds no lease for it."""
-        return store.generation(store.leases(self.state).get(reference))
+        lease = store.leases(self.state).get(reference)
+        return store.generation(lease if lease is not None and lease.machine == self.name else None)
 
     def fence_writer(self, state, lease):
         """T2: record the new generation of `lease` at the repository's writer, so the old generation is fenced there.

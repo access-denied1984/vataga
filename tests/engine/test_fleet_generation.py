@@ -107,6 +107,7 @@ def test_the_fence_survives_a_writer_restart_between_the_steps(machine):
 
 def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fences(tmp_path, monkeypatch):
     from dataclasses import replace
+    from vataga.engine import api
     from vataga.engine.fleet import hub as hub_module
 
     away = Away(tmp_path)
@@ -129,14 +130,79 @@ def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fe
             patch.setattr(store, "enqueue", unreachable)
             lease = admission.grant_if_clear(away.hub.state, reference, "gamma", TERM)
         assert not isinstance(lease, Hold) and lease.machine == "gamma"
+        store.save_machine(away.hub.state, store.Machine("gamma", hashlib.sha256(b"tok-gamma").hexdigest(),
+                                                        store.now_text(), None))
         away.start()
         gamma = replace(op("gamma-overlap", "comment", ("issue:1",), GEN2), repository=APP)
-        answer = away.relay().admit(gamma, reference)
-        assert isinstance(answer, ledger.Held) and answer.blocking == ("beta-open",)
+        def post():
+            body = json.dumps({"op": vars(gamma), "reference": reference}).encode()
+            status, _, content = api.route("hub", "POST", "/api/hub/write", {},
+                                           {"authorization": "Machine tok-gamma"}, body)
+            assert status == 200
+            return json.loads(content)
+        answer = post()
+        assert answer["result"] == "held" and answer["blocking"] == ["beta-open"]
         late = replace(op("beta-late", "comment", ("issue:2",), GEN1), repository=APP)
         assert isinstance(remote.admit(late, reference), ledger.Refused)
         remote.settle(APP, "beta-open", "done", None)
-        assert isinstance(away.relay().admit(gamma, reference), ledger.Granted)
+        assert post() == {"result": "granted"}
+    finally:
+        hub.stop()
+        away.stop()
+
+
+def test_a_hub_step_started_after_its_lease_moves_cannot_use_the_new_holders_generation(machine):
+    found = machine.daemon()
+    hub = found.fleet
+    hub.start(found)
+    admission.grant_if_clear(machine.state, REF, "alpha", TERM)
+    store.drop_lease(machine.state, REF, "alpha")
+    admission.grant_if_clear(machine.state, REF, "gamma", TERM)
+    stale = op("stale-hub", "comment", ("issue:1",), context.generation_of(REF))
+    answer = gate.LocalWriter(machine.state).admit(stale, REF)
+    assert isinstance(answer, ledger.Refused) and "superseded" in answer.reason
+    hub.stop()
+
+
+def test_offline_writer_receives_the_grant_fence_and_writes_through_the_hub(tmp_path):
+    from dataclasses import replace
+    from tests.engine.test_fleet_runner import TOKEN as RUNNER_TOKEN
+    from vataga.engine import api
+    from vataga.engine.fleet import hub as hub_module
+
+    away = Away(tmp_path)
+    reference = f"{APP}#1"
+    hub = hub_module.Hub(away.hub.hub_loaded, away.hub.state, None)
+    daemon = SimpleNamespace(loaded=away.hub.hub_loaded, log=lambda text: None, served=lambda: [])
+
+    def post(token, operation):
+        body = json.dumps({"op": vars(operation), "reference": reference}).encode()
+        status, _, content = api.route("hub", "POST", "/api/hub/write", {},
+                                       {"authorization": f"Machine {token}"}, body)
+        assert status == 200
+        return json.loads(content)
+
+    try:
+        hub.start(daemon)
+        admission.grant_if_clear(away.hub.state, reference, "beta", TERM)
+        remote = gate.LocalWriter(away.state)
+        beta = replace(op("beta-open", "comment", ("issue:1",), GEN1), repository=APP)
+        assert isinstance(remote.admit(beta, reference), ledger.Granted)
+        store.drop_lease(away.hub.state, reference, "beta")
+        store.save_machine(away.hub.state, store.Machine("gamma", hashlib.sha256(b"tok-gamma").hexdigest(),
+                                                        store.now_text(), None))
+        lease = admission.grant_if_clear(away.hub.state, reference, "gamma", TERM)
+        assert not isinstance(lease, Hold) and lease.machine == "gamma"
+        assert [c.kind for c in store.pending(away.hub.state, "beta")] == ["fence", "fence"]
+        late = replace(op("beta-late", "comment", ("issue:2",), GEN1), repository=APP)
+        assert post(RUNNER_TOKEN, late) == {"result": "refused", "reason": "superseded"}
+        away.start()
+        gamma = replace(op("gamma-overlap", "comment", ("issue:1",), GEN2), repository=APP)
+        answer = post("tok-gamma", gamma)
+        assert answer["result"] == "held" and answer["blocking"] == ["beta-open"]
+        assert isinstance(remote.admit(late, reference), ledger.Refused)
+        remote.settle(APP, "beta-open", "done", None)
+        assert post("tok-gamma", gamma) == {"result": "granted"}
     finally:
         hub.stop()
         away.stop()
