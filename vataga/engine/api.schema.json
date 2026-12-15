@@ -307,14 +307,14 @@
     },
     "task": {
       "type": "object", "additionalProperties": false,
-      "required": ["ref", "title", "step", "state", "since", "last_output", "pr", "workflow", "id", "number", "epic", "position", "kind", "machine"],
+      "required": ["ref", "title", "step", "state", "since", "last_output", "pr", "workflow", "id", "number", "epic", "position", "kind", "machine", "hold"],
       "properties": {
         "ref": {"type": "string"}, "title": {"type": "string"}, "step": {"type": "string"}, "state": {"type": "string"},
         "since": {"type": ["string", "null"]}, "last_output": {"type": ["string", "null"]}, "pr": {"type": ["string", "null"]},
         "workflow": {"type": "string"}, "id": {"type": "string"}, "number": {"type": ["integer", "null"]},
         "epic": {"$ref": "#/$defs/epic"},
         "position": {"type": ["integer", "null"]}, "kind": {"enum": ["now", "queued", "done"]},
-        "machine": {"type": "string"}
+        "machine": {"type": "string"}, "hold": {"type": "string"}
       }
     },
     "entry": {"description": "A journal entry, a map by design: its keys differ from step to step.", "type": "object", "additionalProperties": false, "patternProperties": {"^": {}}},

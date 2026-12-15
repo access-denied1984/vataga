@@ -10,7 +10,25 @@ At start the hub records its own machine row and, when there is none, the fleet'
 
 A task is stepped on the hub only under the hub's lease. A task with no lease gets one when placement picks the hub and no other machine has begun it; otherwise the daemon logs why it waits. A task leased to another machine is read from that machine's replica.
 
-The hub places nothing on another machine yet: it is the only candidate, so a task it may not run waits.
+## Placement
+
+A task with no lease is placed among the candidates: the hub itself and each joined runner. `repositories.<name>.machines`, the
+roles' `machines`, `on` and `prefer` pick among them (`vataga/engine/fleet/placement.py`). A runner is a candidate only when it
+is online, has the repository in its `capabilities`, offers a model (`provider:model`; a local provider only while it is up)
+for every role the workflow runs, and reported a free slot in its latest poll. A repository only the hub is `on` for stays local.
+
+When a runner is picked, the hub grants it the lease (admission, C3), then queues one `start {reference, term, lease: {id, seq}}`
+for it unless a `start` for that lease id is still unanswered. A task begun on the hub is never started on a runner. Later wakes of
+a task leased to a runner are `wake {reference, why}` commands, one pending for each reference. A lease the hub adopted from a
+runner's own journal gets no `start`.
+
+The hub records each lease it started. When the runner's poll does not list such a lease (after a hub restart, a lost answer),
+its `start` is queued again, at most once per `hub.lease_ttl`.
+
+A task that cannot be placed waits, and the reason is the last Hold: `claimed by <machine>`, `leased to <machine>`,
+`on <machine>`, `<machine> is being lost: <incident>`, or `no machine on for <repository>: <machine> <why>, ...` with `<why>` one of
+`offline`, `off`, `no clone`, `no model for role <role>`, `no free slot`. `GET /api/tasks` and `GET /api/queue` show it as the
+task's `hold` (`""` when none).
 
 ## Protected writes
 

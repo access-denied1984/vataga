@@ -1,10 +1,12 @@
 """A machine that runners join: it places its own tasks through admission (C3) and keeps the leases of the fleet.
 
-It places nothing on another machine yet: the only candidate is itself. A repository another machine writes to is asked of
+It places a task on itself or on a runner that is online, has the repository, a model for each role and a free slot: the lease
+is granted to the runner, then `send` queues one `start` for it; later wakes are `wake` commands (`tick`). A repository another machine writes to is asked of
 that machine by commands (`RelayWriter`). A writer the settings change is handed its predecessor's ledger first
 (`hand_over_writers`).
 """
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +16,7 @@ from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
 from . import admission, channel, claims, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
-from .ports import Here, Hold
+from .ports import Elsewhere, Here, Hold
 
 # What the fleet's files raise when they cannot be read: the daemon goes on, and `place` grants nothing unchecked.
 UNREADABLE = (claims.ClaimStoreError, OSError, ValueError)
@@ -114,7 +116,14 @@ class Hub:
 
     def discovers(self, repository): return True
     def notifies(self): return True
-    def send(self, daemon, reference, placement): raise AssertionError("the hub cannot send tasks yet")
+
+    def send(self, daemon, reference, placement):
+        """Queue the first `start` of the lease `place` granted to `placement.machine`; one only while it is unanswered."""
+        with claims.admission(self.state):
+            lease = store.leases(self.state).get(reference)
+            if lease is not None and lease.machine == placement.machine and lease.releasing is None:
+                channel.tell_start(self.state, lease, self.term())
+
     def stop(self):
         if self.fence_writer in admission.on_grant:
             admission.on_grant.remove(self.fence_writer)
@@ -147,8 +156,32 @@ class Hub:
             lease_lifecycle.reconcile(daemon, self.state, self.name, self.term())
         except UNREADABLE as error:
             daemon.log(f"fleet: the leases are not reconciled: {error}")
+        try:
+            self.dispatch_remote(daemon)
+        except UNREADABLE as error:
+            daemon.log(f"fleet: the runners are not told: {error}")
         self.hand_over_writers(daemon)
         reconcile.step(self, self.name, daemon.log)
+
+    def dispatch_remote(self, daemon):
+        """A woken task leased to a runner is woken there (`wake`, one pending for each); a lease this hub started whose runner does
+        not list it (the poll's `leases`) is started again, at most once per `hub.lease_ttl`. An adopted lease was never started
+        by the hub, so it is never started."""
+        with claims.admission(self.state):
+            leases = store.leases(self.state)
+            machines = store.machines(self.state)
+            for reference in list(getattr(daemon, "woken", ())):
+                lease = leases.get(reference)
+                if lease is not None and lease.machine != self.name and lease.releasing is None:
+                    channel.tell_wake(self.state, lease.machine, reference, daemon.woken.pop(reference))
+            sent = channel.dispatched(self.state)
+            now, ttl = channel.moment(), timedelta(seconds=self.loaded.value("hub.lease_ttl"))
+            for lease in leases.values():
+                runner = machines.get(lease.machine)
+                if (lease.id in sent and runner is not None and lease.machine != self.name and lease.releasing is None
+                        and lease.renewed != runner.last_seen and now - sent[lease.id] >= ttl):
+                    channel.tell_start(self.state, lease, self.term())
+            channel.forget_dispatched(self.state, {lease.id for lease in leases.values()})
 
     # a changed writer
 
@@ -287,13 +320,14 @@ class Hub:
             if holder is not None:
                 return Here() if holder == self.name else Hold(f"on {holder}")
             try:
-                chosen = self.choose(daemon, reference, local_slots)
-                if not isinstance(chosen, Here):
+                chosen = self.choose(daemon, reference, local_slots, begun)
+                if isinstance(chosen, Hold):
                     return chosen
-                granted = admission.grant_if_clear(self.state, reference, self.name, self.term())
+                granted = admission.grant_if_clear(self.state, reference, chosen.machine if isinstance(chosen, Elsewhere) else self.name,
+                                                   self.term())
             except (claims.ClaimStoreError, SettingsError) as error:
                 return Hold(str(error))
-            return granted if isinstance(granted, Hold) else Here()
+            return granted if isinstance(granted, Hold) else chosen
 
     def move(self, daemon, engine, ref, target, ahead_seen):
         """C15: the owner moves the leased task `ref` to `target`: `(status, body)` of `POST /api/task/move`. One step under
@@ -413,7 +447,7 @@ class Hub:
         except Exception as error:
             self.log(f"fleet: the fence of {lease.reference} did not reach the writer: {error}")
 
-    def choose(self, daemon, reference, local_slots):
+    def choose(self, daemon, reference, local_slots, begun=False):
         ref = daemon.known[reference].ref
         engine = daemon.engine(ref.repository)
         roles = self.roles_models(engine, ref)
@@ -421,7 +455,31 @@ class Hub:
         slots = local_slots if daemon.takes_slot(reference) else max(local_slots, 1)
         here = placement.Candidate(self.name, True, frozenset(daemon.served()), slots,
                                    frozenset(model for models in roles.values() for model in models))
-        return placement.choose(engine.loaded, self.name, ref, roles, [here])
+        # A task begun here stays here (it is adopted, never started twice): only this machine is a candidate for it.
+        return placement.choose(engine.loaded, self.name, ref, roles, [here] if begun else [here, *self.runners()])
+
+    def runners(self):
+        """The joined runners as candidates: online (C9), the repositories, the models (`provider:model` of a provider that is
+        up) and the free slots they reported in their latest poll."""
+        found = []
+        for name, machine in store.machines(self.state).items():
+            if name == self.name or machine.hub:
+                continue
+            caps = machine.capabilities if isinstance(machine.capabilities, dict) else {}
+            repositories = caps.get("repositories")
+            providers_ = caps.get("providers") if isinstance(caps.get("providers"), dict) else {}
+            local = caps.get("local") if isinstance(caps.get("local"), dict) else {}
+            models = set()
+            for provider, info in providers_.items():
+                if not isinstance(info, dict) or not isinstance(info.get("models"), list):
+                    continue
+                if info.get("kind") == "local" and not (isinstance(local.get(provider), dict) and local[provider].get("up") is True):
+                    continue
+                models.update(f"{provider}:{model}" for model in info["models"] if isinstance(model, str))
+            found.append(placement.Candidate(name, channel.online(machine, self.loaded),
+                                             frozenset(r for r in repositories if isinstance(r, str)) if isinstance(repositories, list) else frozenset(),
+                                             machine.slots_free, frozenset(models)))
+        return found
 
     def roles_models(self, engine, ref):
         """`{role: its models after the model rules}` of the roles the workflow of `ref` runs. A node whose setting names no

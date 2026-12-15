@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from vataga.engine import fleet
+from vataga.engine import api_json, fleet
 from vataga.engine.fleet import claims, replica, store
 from vataga.engine.fleet.hub import Hub
 from vataga.engine.fleet.ports import Elsewhere, Here, Hold
@@ -107,11 +107,9 @@ def test_here_and_root_follow_the_lease(machine):
     assert not hub.here(REF) and hub.root_of(REF) == replica.root_of(machine.state, "beta")
 
 
-def test_the_hub_discovers_and_notifies_and_cannot_send(machine):
+def test_the_hub_discovers_and_notifies(machine):
     found = machine.daemon()
     assert found.fleet.discovers(REPOSITORY) and found.fleet.notifies()
-    with pytest.raises(AssertionError):
-        found.fleet.send(found, REF, Elsewhere("beta"))
 
 
 def test_start_makes_its_row_and_term_and_adopts_the_begun_journals(machine):
@@ -153,3 +151,173 @@ def test_unreadable_claims_grant_nothing_and_stop_nothing_else(machine):
     assert any("claims.json cannot be read" in line for line in logs)
     store.grant(machine.state, REF, "alpha", (1, "alpha"))
     assert found.fleet.place(found, REF, True, 1) == Here()
+
+
+# placement on a runner: the poll protocol of a fake runner
+
+CAPS = {"repositories": [REPOSITORY], "providers": {"claude": {"kind": "subscription", "models": ["sonnet"], "account": "a"}, "codex": {"kind": "subscription", "models": ["terra"], "account": "b"}}, "local": {}, "agents": []}
+
+
+class FakeRunner:
+    """A runner that speaks the poll: it heartbeats through `channel.heartbeat`, takes the pending commands and answers them."""
+
+    def __init__(self, machine, name="beta", caps=None, slots=1):
+        self.state, self.name, self.loaded = machine.state, name, machine.daemon().loaded
+        self.caps, self.slots, self.leases = CAPS if caps is None else caps, slots, []
+        store.save_machine(self.state, store.Machine(name, "synthetic", store.now_text(), None))
+
+    def poll(self, answer=True):
+        from datetime import datetime, timezone
+        from vataga.engine.fleet import channel
+        now = datetime.now(timezone.utc)
+        channel.heartbeat(self.state, self.name, "synthetic", {"slots_free": self.slots, "slots_total": 1, "capabilities": self.caps,
+                                                              "leases": self.leases}, now)
+        commands = store.pending(self.state, self.name)
+        if answer:
+            for command in commands:
+                channel.record(self.state, self.loaded, store.machines(self.state)[self.name], [{"id": command.id, "outcome": "ok", "detail": {}}])
+        return commands
+
+
+def runner_machine(tmp_path, monkeypatch, extra='machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n'):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    found = Machine(tmp_path, extra + HUB)
+    return found
+
+
+def kinds(machine, name="beta"):
+    return [(command.kind, command.args) for command in store.pending(machine.state, name)]
+
+
+def starts(machine):
+    return [one for one in kinds(machine) if one[0] == "start"]
+
+
+def test_a_shared_repository_is_started_on_the_runner_with_its_lease(machine):
+    machine.set('machines = ["alpha", "beta"]\non = ["beta"]\n' + HUB)
+    runner = FakeRunner(machine)
+    runner.poll()
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    lease = store.leases(machine.state)[REF]
+    assert lease.machine == "beta" and machine.calls == []
+    assert kinds(machine) == [("start", {"reference": REF, "term": [1, "alpha"], "lease": {"id": lease.id, "seq": lease.seq}})]
+    found.tick()
+    assert len(kinds(machine)) == 1 and REF not in found.woken       # one start for a lease
+
+
+def test_an_exclusive_repository_stays_local(machine):
+    machine.set('machines = ["alpha"]\non = ["alpha"]\n' + HUB)
+    FakeRunner(machine).poll()
+    machine.tracker.add(1)
+    machine.daemon().tick()
+    assert holder(machine) == "alpha" and machine.calls == [1] and kinds(machine) == []
+
+
+def test_no_model_for_a_role_on_the_runner_is_a_hold_reason(machine):
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB)
+    FakeRunner(machine, caps={**CAPS, "providers": {}}).poll()
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    assert "beta no model for role" in found.fleet_waits[REF] and holder(machine) is None and kinds(machine) == []
+
+
+def test_a_runner_with_no_free_slot_or_clone_is_not_chosen(machine):
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB)
+    runner = FakeRunner(machine, slots=0)
+    runner.poll()
+    found = known(machine)
+    assert "beta no free slot" in found.fleet.place(found, REF, False, 1).reason
+    runner.caps, runner.slots = {**CAPS, "repositories": []}, 1
+    runner.poll()
+    assert "beta no clone" in found.fleet.place(found, REF, False, 1).reason
+
+
+def test_a_task_begun_here_is_not_started_on_a_runner(machine):
+    machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
+    FakeRunner(machine).poll()
+    found = known(machine)
+    placed = found.fleet.place(found, REF, True, 1)
+    assert isinstance(placed, Here) and holder(machine) == "alpha"
+    assert kinds(machine) == []
+
+
+def test_later_wakes_are_wakes_one_pending_each(machine):
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB)
+    runner = FakeRunner(machine)
+    runner.poll()
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    runner.leases = [REF]
+    assert [c.kind for c in runner.poll()] == ["start"]
+    found.wake(REF, "webhook push")
+    found.tick()
+    found.wake(REF, "again")
+    found.tick()
+    assert kinds(machine) == [("wake", {"reference": REF, "why": "webhook push"})]
+    assert REF not in found.woken
+
+
+def test_an_adopted_lease_gets_no_start(machine, monkeypatch):
+    runner = FakeRunner(machine)
+    runner.poll()
+    store.grant(machine.state, REF, "beta", (1, "alpha"))       # what the hub adopts from a begun task: no start was sent
+    found = known(machine)
+    for _ in range(2):
+        found.wake(REF, "x")
+        found.tick()
+    assert [kind for kind, _ in kinds(machine)] == ["wake"]
+    from datetime import timedelta
+    from vataga.engine.fleet import channel
+    later = channel.moment() + timedelta(seconds=10 ** 6)
+    monkeypatch.setattr(channel, "moment", lambda: later)
+    found.tick()
+    assert "start" not in [kind for kind, _ in kinds(machine)]
+
+
+def test_a_restarted_hub_starts_again_once_per_ttl_while_the_runner_lists_no_lease(machine, monkeypatch):
+    from datetime import timedelta
+    from vataga.engine.fleet import channel
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB)
+    runner = FakeRunner(machine)
+    runner.poll()
+    machine.tracker.add(1)
+    machine.daemon().tick()
+    assert [c.kind for c in runner.poll()] == ["start"]          # answered, yet never listed
+    now = channel.moment()
+    monkeypatch.setattr(channel, "moment", lambda: now)
+    restarted = machine.daemon()
+    restarted.tick()
+    runner.poll(answer=False)
+    restarted.tick()
+    assert starts(machine) == []                                  # inside the TTL
+    ttl = restarted.loaded.value("hub.lease_ttl")
+    monkeypatch.setattr(channel, "moment", lambda: now + timedelta(seconds=ttl))
+    restarted.tick()
+    restarted.tick()
+    assert len(starts(machine)) == 1     # one resend, and none while it waits
+    runner.poll()
+    runner.leases = [REF]
+    runner.poll()
+    monkeypatch.setattr(channel, "moment", lambda: now + timedelta(seconds=3 * ttl))
+    restarted.tick()
+    assert starts(machine) == []                                  # listed: nothing to repeat
+
+
+def test_the_task_and_queue_rows_show_the_last_hold_reason(machine):
+    from vataga.engine import api
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB)
+    FakeRunner(machine, caps={**CAPS, "providers": {}}).poll()
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    server = SimpleNamespace(daemon=found, loaded=found.loaded)
+    row = next(one for one in api.listed_rows(server) if one.reference == REF)
+    assert "beta no model for role" in api_json.task(row)["hold"]
+    queued = api.get_queue(server, {}, {}, b"")[1]["tasks"]
+    assert "beta no model for role" in next(one for one in queued if one["ref"] == REF)["hold"]
+    found.fleet_waits.clear()
+    assert api.get_queue(server, {}, {}, b"")[1]["tasks"][0]["hold"] == ""

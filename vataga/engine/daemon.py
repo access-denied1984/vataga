@@ -1940,6 +1940,7 @@ class Row:
     epic: dict | None = None    # the epic of the task (`placed`): {ref, title, done, all, read: True} | {ref, read: False} | None
     position: int | None = None # its place in the epic snapshot's order, from 1
     machine: str = ""           # the machine the fleet lease holds this task on, else the one whose journal is read; "" when neither
+    hold: str = ""              # why the fleet last held the task (`Daemon.fleet_waits`); "" when it is not held
 
 
 def at_text(entries):

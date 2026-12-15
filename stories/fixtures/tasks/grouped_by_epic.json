@@ -1,7 +1,7 @@
 {
   "route": "GET /api/tasks",
   "status": 200,
-  "schema": "eb0d90a53632388c9a730608ddf0734ba953acb427619f9dabdca25ada40ae61",
+  "schema": "bd94db22551b756f07cac1546f46f7842fca330c5d99fda0b2207c35d7ee5893",
   "body": [
     {
       "ref": "demo/app#17",
@@ -23,7 +23,8 @@
       },
       "position": 1,
       "kind": "now",
-      "machine": "alpha"
+      "machine": "alpha",
+      "hold": ""
     },
     {
       "ref": "demo/app#18",
@@ -45,7 +46,8 @@
       },
       "position": 2,
       "kind": "queued",
-      "machine": ""
+      "machine": "",
+      "hold": ""
     },
     {
       "ref": "demo/app#19",
@@ -64,7 +66,8 @@
       },
       "position": null,
       "kind": "now",
-      "machine": "alpha"
+      "machine": "alpha",
+      "hold": ""
     },
     {
       "ref": "demo/app#20",
@@ -80,7 +83,8 @@
       "epic": null,
       "position": null,
       "kind": "now",
-      "machine": "alpha"
+      "machine": "alpha",
+      "hold": ""
     }
   ]
 }

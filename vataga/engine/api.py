@@ -19,6 +19,7 @@ import threading
 import logging
 import time
 import tomllib
+from dataclasses import replace
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
@@ -137,7 +138,13 @@ def listed_rows(server):
     rows = daemon.task_rows(server.loaded, daemon_.engines(), daemon_.state, facts)
     shown = {row.reference for row in rows}
     rows += [row for row in daemon.done_rows(server.loaded, daemon_.state, facts, daemon.week_start()) if row.reference not in shown]
-    return daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {})
+    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}))
+
+
+def with_holds(daemon_, rows):
+    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`)."""
+    waits = getattr(daemon_, "fleet_waits", {})
+    return [replace(row, hold=waits[row.reference]) if row.reference in waits else row for row in rows]
 
 
 def get_task(server, query, headers, body):
@@ -236,7 +243,7 @@ def get_inbox(server, query, headers, body):
 def get_queue(server, query, headers, body):
     """`GET /api/queue`; `?view=page`: without `tasks`, which the page has from `GET /api/tasks`."""
     from . import daemon
-    rows = daemon.task_rows(server.loaded, server.daemon.engines(), server.daemon.state, server.daemon.facts())
+    rows = with_holds(server.daemon, daemon.task_rows(server.loaded, server.daemon.engines(), server.daemon.state, server.daemon.facts()))
     engines = server.daemon.engines()
     found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})),
                            getattr(server.daemon, "repository_rows", list)())
