@@ -36,6 +36,7 @@ from . import channel, claims, loss, store, writers
 
 NAME = "reconcile.json"
 UNREADABLE = loss.UNREADABLE
+SETTLE = "settle"       # an ask with no incident: report again while registered handles wait for their confirmation
 
 
 # the runner's side: what it sees
@@ -132,9 +133,13 @@ def asks(state, loaded, machine) -> list[str]:
     from ..settings import machine_name
     hub_name = machine_name(loaded)
     try:
-        return sorted(row["ask"] for row in loss.incidents(state).values()
-                      if row["machine"] == machine and row["state"] == "done" and row.get("ask")
-                      and _pending(row, lambda repository: loss._writer(state, loaded, repository, hub_name)))
+        found = [row["ask"] for row in loss.incidents(state).values()
+                 if row["machine"] == machine and row["state"] == "done" and row.get("ask")
+                 and _pending(row, lambda repository: loss._writer(state, loaded, repository, hub_name))]
+        # a registered handle is settled only by a later report: the runner keeps sampling until each one is confirmed stopped
+        if any(rec["machine"] == machine for rec in load(state)["registered"].values()):
+            found.append(SETTLE)
+        return sorted(found)
     except (*UNREADABLE, KeyError, TypeError, AttributeError):
         return []
 

@@ -166,6 +166,16 @@ def test_the_registered_handle_holds_the_overlapping_writes_until_its_runner_con
     assert reconcile.load(fleet.state)["registered"] == {}
 
 
+def test_the_hub_keeps_asking_while_a_registered_handle_waits_for_its_confirmation(fleet):
+    fleet.lost()
+    fleet.report([handle()])
+    fleet.step()
+    assert fleet.poll()["unprotected"]["asks"] == [reconcile.SETTLE]
+    fleet.report([handle(stopped=True)])
+    fleet.step()
+    assert fleet.poll()["unprotected"]["asks"] == []
+
+
 def test_a_report_that_lists_a_handle_stopped_at_once_registers_nothing(fleet):
     fleet.lost()
     fleet.report([handle(stopped=True)])
