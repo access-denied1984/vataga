@@ -274,6 +274,11 @@ settings runs no probe. A `local` provider is shown by the engine's latest check
 (`<state>/local_checks.json`, written each time the engine chooses a model of a role that names it). A provider with
 nothing stored is closed as `not read yet`.
 
+With the fleet on, a provider that only other machines declare (`fleet-providers.json`) is listed too: kind and models as
+reported, no layers, closed as `provider <p> is not on this machine`, and `machines` names where it is. A provider the
+machine declares carries the same `machines` (empty when no other machine reports it). `engine settings show` prints a
+line `provider <p> (<kind>): on <machines>` for each (`on no machine` when none holds it).
+
 ## `roles.<r>.rejects` and `report.models.producers`: judging a producer run by its review
 
 `roles.<r>.rejects` (list, a subset of `roles.<r>.verdicts`, default `[]`; shipped `roles.reviewer.rejects = ["no_go"]`) names the verdicts that send the

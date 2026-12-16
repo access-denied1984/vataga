@@ -277,7 +277,13 @@ def _providers(loaded, merges, now_, stored):
         found.append({"name": name, "kind": loaded.value(f"providers.{name}.kind"),
                       "models": loaded.value(f"providers.{name}.models", []), "layers": layers,
                       "state": "open" if verdict.open else "closed", "reason": verdict.reason, "reopens": _iso(verdict.reopens),
-                      "used_by": used.get(name, []), "removable": layers == [settings.MACHINE] and not used.get(name)})
+                      "used_by": used.get(name, []), "removable": layers == [settings.MACHINE] and not used.get(name),
+                      "machines": list(loaded.known_providers.get(name, {}).get("machines", []))})
+    for name, reported in loaded.known_providers.items():       # C16: a provider only other machines declare is closed here
+        if name not in loaded.names("providers"):
+            found.append({"name": name, "kind": reported["kind"], "models": list(reported["models"]), "layers": [], "state": "closed",
+                          "reason": f"provider {name} is not on this machine", "reopens": None, "used_by": used.get(name, []),
+                          "removable": False, "machines": list(reported["machines"])})
     return found
 
 

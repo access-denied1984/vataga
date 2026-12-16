@@ -1,7 +1,7 @@
 {
   "route": "GET /api/settings",
   "status": 200,
-  "schema": "53d4ef5d6de80866f82106537bc7ad239c6a5698cc2feda1045b975b37757731",
+  "schema": "2895048644286fd0782646e65dd05bf979c08502e20de37b4f11860a138a6137",
   "body": {
     "version": "4a9c4ef52ced9984a01b270b4d2b47a1f610f2a6486f0918b86e98c0ce93e88f",
     "repository": null,
@@ -65,7 +65,24 @@
           "fixer",
           "pr reviewer"
         ],
-        "removable": false
+        "removable": false,
+        "machines": []
+      },
+      {
+        "name": "laptop",
+        "kind": "local",
+        "models": [
+          "qwen"
+        ],
+        "layers": [],
+        "state": "closed",
+        "reason": "provider laptop is not on this machine",
+        "reopens": null,
+        "used_by": [],
+        "removable": false,
+        "machines": [
+          "beta"
+        ]
       }
     ],
     "roles": [

@@ -382,3 +382,13 @@ def test_here_offers_only_local_providers(machine, monkeypatch):
     found.fleet.place(found, REF, False, 1)
     [here] = [c for c in given if c.name == "alpha"]
     assert here.models == frozenset({"claude:sonnet"})
+
+
+def test_hub_place_not_held_by_runner_provider(machine):
+    """A role naming a provider only a runner declares is no `SettingsError` on the hub: the place is the runner's."""
+    from vataga.engine.fleet import known as providers_known
+    providers_known.write(machine.machine.parent, {"box": {"kind": "local", "models": ["q"], "machines": ["beta"]}})
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB + '[roles.worker]\nmodels = ["box:q"]\n')
+    FakeRunner(machine, caps=managed_caps()).poll()
+    found = known(machine)
+    assert found.fleet.place(found, REF, False, 1) == Elsewhere("beta")

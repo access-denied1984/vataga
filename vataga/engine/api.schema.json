@@ -618,7 +618,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "kind", "models", "layers", "state", "reason", "reopens", "used_by", "removable"],
+        "required": ["name", "kind", "models", "layers", "state", "reason", "reopens", "used_by", "removable", "machines"],
         "properties": {
           "name": {"type": "string"},
           "kind": {"type": "string"},
@@ -628,7 +628,8 @@
           "reason": {"type": ["string", "null"]},
           "reopens": {"type": ["string", "null"]},
           "used_by": {"type": "array", "items": {"type": "string"}},
-          "removable": {"type": "boolean"}
+          "removable": {"type": "boolean"},
+          "machines": {"type": "array", "items": {"type": "string"}}
         }
       }
     },
