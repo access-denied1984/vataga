@@ -13,7 +13,8 @@ import pytest
 from tests.engine import test_command_node, test_run
 from tests.engine.test_isolation import available
 from tests.engine.test_isolation_check import load, program, world   # noqa: F401  (fixture)
-from vataga.engine import agents, chat, isolation, processes, run
+from vataga.engine import adapter_agent, agents, chat, isolation, processes, run
+from vataga.engine.journal import state_root
 from vataga.engine.adapters import command_check
 
 SECRET = "synthetic-hidden-value-0004"
@@ -81,6 +82,22 @@ def test_an_isolated_role_sees_no_secret(secrets_of):
 def test_a_role_outside_the_boundary_sees_them(secrets_of):
     _, seen = run_agent(secrets_of, "none", False)
     assert seen == {"hidden": SECRET, "outside": "private", "token": TOKEN, "given": None, "own": None, "prompt": "go"}
+
+
+@needs_boundary
+def test_tmpdir_writable_inside_boundary(secrets_of):
+    work = str(secrets_of / "work")
+    tmp = adapter_agent.tmp_of(state_root(), work)
+    check = command_check.CommandCheck(state=secrets_of / "runs" / "checks", loaded=load(secrets_of, ADAPTER))
+    check.start("c", work, 'echo hi > "$TMPDIR/check"', isolate=True)
+    finished(check, "c")
+    assert (tmp / "check").read_text() == "hi\n"
+    (secrets_of / "tools" / "agent").write_text('#!/bin/sh\necho hi > "$TMPDIR/role"\n')
+    agent = processes.ProcessAgent(f"{secrets_of}/tools/agent", lambda lines: None, state=secrets_of / "runs" / "agents",
+                                   loaded=load(secrets_of, ADAPTER))
+    handle = agent.start("worker", "p:m", work, "go", isolate=True)
+    finished(agent, handle)
+    assert (tmp / "role").read_text() == "hi\n"
 
 
 @needs_boundary
@@ -189,7 +206,7 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
     def token(path):
         return json.loads(path.read_text())["run_token"]
 
-    tmp = str(tmp_path / ".vataga" / "tmp")
+    tmp = str(adapter_agent.tmp_of(state_root(), str(tmp_path)))
     plain, captured, checked = tmp_path / "agents" / "plain", tmp_path / "agents" / "captured", tmp_path / "checks" / "check"
     root = str(Path(processes.__file__).resolve().parents[2])
     assert [argv for argv, _ in launched] == [
@@ -284,7 +301,7 @@ class Runner:
 def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, action, require, reason):
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: reason)
     monkeypatch.setattr(run, "workspace", lambda ctx: str(tmp_path))
-    for name in ("keep_result_out_of_git", "unbound"):
+    for name in ("unbound",):
         monkeypatch.setattr(run, name, lambda *args: None)
     monkeypatch.setattr(run, "checks_from", lambda *args: "command")
     monkeypatch.setattr(run, "repository_value", lambda ctx, key: "true")

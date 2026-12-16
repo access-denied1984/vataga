@@ -389,11 +389,12 @@ def write_secrets(path, env):
         out.write("".join(f"{name}={value}\n" for name, value in env.items()))
 
 
-def task_tmpdir(folder):
-    """`{"TMPDIR": <folder>/.vataga/tmp}`, the folder made: a task's temporary files live in its worktree and go with it."""
-    tmp = Path(folder).resolve() / ".vataga" / "tmp"
+def tmp_in_state(folder):
+    """The temporary folder of the runs in `folder` (`adapter_agent.tmp_of`), made: kept out of the worktree, removed with it."""
+    from . import adapter_agent, journal       # they import this module
+    tmp = adapter_agent.tmp_of(journal.state_root(), folder)
     tmp.mkdir(parents=True, exist_ok=True)
-    return {"TMPDIR": str(tmp)}
+    return tmp
 
 
 class ProcessAgent:
@@ -447,10 +448,10 @@ class ProcessAgent:
         write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
         if env:
             info["capture"] = True        # recorded with the pid
-            process = self.start_captured(home, folder, argv, {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}},
+            process = self.start_captured(home, folder, argv, {"TMPDIR": str(tmp_in_state(folder)), **{k: v for k, v in added.items() if v}},
                                           self.given(env, isolate), info, isolate)
         else:
-            own = {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
+            own = {"TMPDIR": str(tmp_in_state(folder)), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
                    TOKEN_ENV: info["run_token"]}
             command, environment = self.inside(argv, own, folder, home) if isolate else (argv, {**test_runs.inherited(os.environ), **own})
             with (home / "out.jsonl").open("wb") as out, (home / "err.txt").open("wb") as err:
@@ -470,7 +471,7 @@ class ProcessAgent:
     def inside(self, argv, own, folder, home):
         """`(argv, env)` of the run inside the boundary: it writes its worktree and its own folder."""
         from . import isolation            # it imports this module
-        return isolation.launch(self.loaded, argv, own, [folder, home], daemon=test_runs.inherited(os.environ))
+        return isolation.launch(self.loaded, argv, own, [folder, home, tmp_in_state(folder)], daemon=test_runs.inherited(os.environ))
 
     def start_captured(self, home, folder, argv, added, values, info, isolate=False):
         """The run of an agent with live-check `values`, under the output capture: the values reach it over a pipe it inherits, the

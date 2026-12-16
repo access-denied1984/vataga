@@ -48,7 +48,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -1838,14 +1838,6 @@ def skills_missing(ctx, step):
     return Pending(reason)
 
 
-def keep_result_out_of_git(folder):
-    exclude = Path(folder) / run_git(folder, "rev-parse", "--git-path", "info/exclude")
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    text = exclude.read_text() if exclude.exists() else ""
-    if ".vataga/" not in text.split():
-        exclude.write_text(text + ("" if text.endswith("\n") or not text else "\n") + ".vataga/\n")
-
-
 def replying(ctx):
     """Whether the workflow lists a step that posts what a role answers per thread (`consumes` replies)."""
     return ctx.flow.replies()
@@ -1895,7 +1887,6 @@ def enter_remainder(ctx, role, data):
 def role_run(ctx, step):
     role = ctx.flow.role_of_node(step)
     folder = workspace(ctx)
-    keep_result_out_of_git(folder)
     remote = remote_head(ctx) if ctx.branch else None
     handle = uuid.uuid4().hex
     snapshot = snapshot_of(ctx, role)
@@ -2082,7 +2073,6 @@ def setup_run(ctx, step):
     """The repository's `setup` command, run in the worktree as a process of its own (journalled by its handle before it starts, as the `check` command)."""
     command = repository_value(ctx, "setup")
     folder = workspace(ctx)
-    keep_result_out_of_git(folder)
     if stop := boundary_wait(ctx, folder):
         return stop
     handle = uuid.uuid4().hex
@@ -2112,7 +2102,7 @@ def setup_recover(ctx, step, started):
     if found.get("timeout") and runner.kill(info["handle"]) != "gone":
         return Pending(f"command {info['handle']} is being killed")      # no result while a process of its group runs
     if found["exit"] == 0:
-        marker = Path(info["folder"]) / MARKER_DIR / SETUP
+        marker = adapter_agent.setup_marker_of(state_root(), info["folder"])
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(info.get("digest") or setup_digest(repository_value(ctx, "setup")))
         return Done("ok", head=info.get("head"))
@@ -2594,7 +2584,7 @@ def setup_mark(engine, works, facts):
     folder = setup_folder(engine, works, facts)
     if folder is None:
         return ""
-    marker = Path(folder) / MARKER_DIR / SETUP
+    marker = adapter_agent.setup_marker_of(state_root(), folder)
     try:
         held = marker.read_text()
     except OSError:

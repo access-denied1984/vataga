@@ -73,10 +73,11 @@ class CommandCheck:
         info = {"pid": None, "started": None, "folder": str(folder), "command": command,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "run.json", info)
-        own = {**processes.task_tmpdir(folder), **self.env, "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]}
+        tmp = processes.tmp_in_state(folder)
+        own = {"TMPDIR": str(tmp), **self.env, "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]}
         script, words, environment = command_for(self.launch_wait), [command], {**test_runs.inherited(os.environ), **own}
         if isolate:
-            words, environment = isolation.launch(self.loaded, ["sh", "-c", command], own, [folder, home],
+            words, environment = isolation.launch(self.loaded, ["sh", "-c", command], own, [folder, home, tmp],
                                                   daemon=test_runs.inherited(os.environ))
             script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:

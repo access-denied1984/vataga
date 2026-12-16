@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import agents, processes, run, settings
+from vataga.engine import adapter_agent, agents, processes, run, settings
+from vataga.engine.journal import state_root
 from vataga.engine.adapters.legacy_readers import readers_of
 from tests.engine import claude_client, codex_client, hermes_client
 
@@ -805,10 +806,11 @@ def output_of(found, handle):
     return (home / ("out.jsonl" if (home / "out.jsonl").exists() else "out.txt")).read_text().strip()
 
 
-def test_role_gets_tmpdir_in_its_folder(runner):
+def test_role_gets_tmpdir_in_state(runner):
     found = runner()
     start(found, "h", "echo $TMPDIR", runner.folder)
-    wanted = runner.folder.resolve() / ".vataga" / "tmp"
+    wanted = adapter_agent.tmp_of(state_root(), str(runner.folder))
+    assert not str(wanted).startswith(str(runner.folder.resolve()))
     assert output_of(found, "h") == str(wanted)
     assert wanted.is_dir()
 
@@ -819,21 +821,25 @@ def test_adapter_env_tmpdir_wins(runner):
     assert output_of(found, "h") == "/var/custom"
 
 
-def test_check_command_gets_tmpdir(runner):
+def test_command_check_tmpdir_in_state(runner):
     found = runner("check")
     start(found, "h", "echo $TMPDIR", runner.folder)
-    assert output_of(found, "h") == str(runner.folder.resolve() / ".vataga" / "tmp")
+    assert output_of(found, "h") == str(adapter_agent.tmp_of(state_root(), str(runner.folder)))
 
 
-def test_tmpdir_is_ignored_by_git(runner):
+def test_no_engine_file_in_worktree(runner):
     subprocess.run(["git", "init", "-q", str(runner.folder)], check=True)
-    run.keep_result_out_of_git(runner.folder)
-    found = runner()
-    start(found, "h", "touch $TMPDIR/x", runner.folder)
-    output_of(found, "h")
-    assert (runner.folder / ".vataga" / "tmp" / "x").exists()
-    status = subprocess.run(["git", "-C", str(runner.folder), "status", "--porcelain"], capture_output=True, text=True).stdout
-    assert ".vataga" not in status
+
+    def status():
+        return subprocess.run(["git", "-C", str(runner.folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True).stdout
+    before = status()
+    start(runner(), "h", "touch $TMPDIR/x", runner.folder)
+    output_of(runner(), "h")
+    start(runner("check"), "c", "touch $TMPDIR/y", runner.folder)
+    output_of(runner("check"), "c")
+    assert (adapter_agent.tmp_of(state_root(), str(runner.folder)) / "x").exists()
+    assert status() == before
+    assert not (runner.folder / ".vataga").exists()
 
 
 # the port takes a RunSpec
