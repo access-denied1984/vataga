@@ -51,7 +51,7 @@ def client_of(loaded, model) -> dict[str, str]:
     name = adapter_name(loaded, model.partition(":")[0])
     plain = model.partition(":")[2]
     client = {key: value if isinstance(value, str) else json.dumps(value, sort_keys=True) for key, value in loaded.table(f"agents.{name}.client").items()}
-    return {**client, **words_of(loaded, model), "model": loaded.table(f"agents.{name}.models").get(plain, plain)}
+    return {"hook_wait": str(loaded.value("agents.hook_wait", 20)), **client, **words_of(loaded, model), "model": loaded.table(f"agents.{name}.models").get(plain, plain)}
 
 
 def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role") -> RunSpec:

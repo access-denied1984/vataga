@@ -271,6 +271,12 @@ def test_profile_word_from_profiles(env):
     assert agents.client_of(loaded, "other:m")["profile"] == "other"          # the provider's name by default
 
 
+def test_hook_wait_reaches_the_run_spec_client(env):
+    tmp_path, folder = env
+    assert agents.client_of(load(tmp_path, "[agents]\nhook_wait = 7\n"), "claude:sonnet")["hook_wait"] == "7"
+    assert agents.client_of(load(tmp_path, ""), "claude:sonnet")["hook_wait"] == "20"
+
+
 def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
     with pytest.raises(settings.SettingsError) as error:
         load(tmp_path, '[agent]\nadapter = "nope"\n')

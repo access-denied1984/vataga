@@ -141,6 +141,11 @@ def test_endpoint_sent_and_key_masked(short, monkeypatch):
     assert "all done" not in (run.home / "events.jsonl").read_text()
 
 
+def test_session_model_is_the_client_model_not_the_provider_word(short, monkeypatch):
+    run = Run(short, monkeypatch, "final", client={"model": "plain"})
+    assert run.sent("session.create")[0]["model"] == "plain"
+
+
 def test_map_file_before_first_prompt(short, monkeypatch):
     run = Run(short, monkeypatch, "final", client={"hook_wait": 7})
     [found] = run.map_at_prompt
