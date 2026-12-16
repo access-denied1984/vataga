@@ -222,6 +222,22 @@ def test_cleanup_removes_worktree_and_branch(world):
     git.cleanup(TASK)                                   # repeatable
 
 
+def test_remove_deletes_task_tmp(world, tmp_path, monkeypatch):
+    from vataga.engine import adapter_agent, journal
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    mine, theirs = (adapter_agent.tmp_of(journal.state_root(), str(path)) for path in (folder, other))
+    for tmp in (mine, theirs):
+        tmp.mkdir(parents=True)
+        (tmp / "scratch").write_text("x")
+    git.cleanup(TASK)
+    assert not mine.exists() and theirs.exists()          # only this task's temporary folder goes with it
+    git.cleanup(TASK)                                      # repeatable
+
+
 def test_facts_carry_base_ahead_and_conflict(world):
     repo, origin, git = world
 

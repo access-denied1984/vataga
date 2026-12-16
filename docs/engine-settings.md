@@ -82,7 +82,10 @@ environment that ran the install does not break the unit or the hooks. A value w
 unit also sets `Environment=PYTHONPATH=<clone>`, which brings the engine's own code but not its dependencies. The QA scenario
 reader (`vataga/engine/walk/scenarios.py`) needs the third-party package `gherkin-official` (version 43.1 or newer): install
 it where the unit's interpreter, this one, can import it. An installed version does not install it either: its environment
-sees only the site directories of the Python that ran the install. `vataga doctor` (check `interpreters`) names a launcher or unit file whose interpreter does not exist.
+sees only the site directories of the Python that ran the install. The adapter programs (`agents.<a>.program`) need two more
+third-party packages, `jsonschema` (version 4 or newer) and `websockets` (version 12 or newer), declared as runtime dependencies of the package;
+install them where the unit's interpreter can import them too. An adapter whose interpreter lacks one reports it as the reason of its
+`describe` (`the engine's interpreter lacks jsonschema (<interpreter>)`), and a `run` without it ends `failed` with that reason. `vataga doctor` (check `interpreters`) names a launcher or unit file whose interpreter does not exist.
 
 ## `daemon.code_repository`, `daemon.code_ref`, `daemon.runtime_path`: the code the daemon runs
 
@@ -435,6 +438,26 @@ or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) rec
 `daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until it has failed `daemon.failures` times,
 then the inbox says `setup: gave up`. A Stop during `setup` stops its process group before anything is cleaned up. The
 public listener shows `setup` and does not write it.
+
+## `agents.<a>.program` and the adapter run settings
+
+An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; no shipped
+value yet) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
+or `limits <client-json>`. The engine starts every such program with `PYTHONPATH` = the root of the running package, inside the isolation boundary
+too; inside it the package and the interpreter's virtual environment are bound read-only besides `isolation.expose`.
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `agents.stop_grace` | `10` | Seconds after the first Stop of an adapter run during which only the adapter (the leader) gets SIGTERM, so it can interrupt its client and write the `stopped` outcome; after it every process of the run gets the signal. `daemon.stop_grace` then governs SIGKILL. |
+| `agents.result_retries` | `1` | More turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors. |
+| `agents.describe_ttl` | `3600` | Seconds a `describe` answer is kept (`<state>/describe/<adapter>-<sha1 of the client table>[:12].json`). A failure is not kept. |
+| `agents.describe_timeout` | `30` | Seconds a `describe` may take before it counts as failed (its reason is the text). |
+| `agents.question_reply` | "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it." | What a client's question during a run is answered with. |
+
+A run's temporary files live in `<state>/tmp/<sha256 of the folder's real path>[:16]`, outside the worktree; removing a task's worktree removes it.
+
+`roles.<r>.result_schema` (table, optional, none shipped) is a JSON Schema merged into the schema of the result's `data`: an adapter run's result
+must satisfy `{"verdict": one of roles.<r>.verdicts, "data": {"type": "object", ...result_schema}}`.
 
 ## `roles.<r>.effort`: the reasoning effort of a role
 

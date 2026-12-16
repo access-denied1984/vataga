@@ -6,6 +6,7 @@ action first looks whether it is already done, so a repeated call after a crash 
 """
 import fcntl
 import re
+import shutil
 import subprocess
 import time
 from contextlib import contextmanager
@@ -452,6 +453,8 @@ class GitAdapter:
     def remove(self, branch, folder):
         """Remove the worktree of `branch` (else at `folder`) and the local `branch`; a detached worktree has `branch` None."""
         found = (self._worktrees().get(branch) if branch else None) or str(self._folder_of(folder))
+        from .. import adapter_agent, journal      # the agents import this module's neighbours
+        shutil.rmtree(adapter_agent.tmp_of(journal.state_root(), found), ignore_errors=True)    # the task's adapter runs' TMPDIR
         if Path(found).exists() or (branch and branch in self._worktrees()):
             run_git(self.repo, "worktree", "remove", "--force", found)
         run_git(self.repo, "worktree", "prune")

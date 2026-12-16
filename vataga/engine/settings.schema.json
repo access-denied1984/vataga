@@ -307,6 +307,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
+            },
             "command": {
               "type": "string",
               "minLength": 1
@@ -389,6 +398,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
+            },
             "command": {
               "type": "string",
               "minLength": 1
@@ -471,6 +489,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
+            },
             "command": {
               "type": "string",
               "minLength": 1
@@ -548,6 +575,31 @@
               }
             }
           }
+        },
+        "stop_grace": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds after the first Stop of an adapter run before every process of the run gets a signal; until then only the adapter itself is asked to stop."
+        },
+        "result_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many more turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors."
+        },
+        "describe_ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds an adapter's `describe` answer is kept before the program is asked again."
+        },
+        "describe_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds an adapter's `describe` may take before it counts as failed."
+        },
+        "question_reply": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What a client's question during a run is answered with (nobody answers during a run)."
         }
       }
     },
@@ -1629,6 +1681,10 @@
               "minLength": 1
             },
             "description": "The tools the role is given: keys of `tools.TOOLS`."
+          },
+          "result_schema": {
+            "type": "object",
+            "description": "The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
           },
           "tail_lines": {
             "type": "integer",
