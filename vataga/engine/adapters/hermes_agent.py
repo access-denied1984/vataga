@@ -1,4 +1,5 @@
 """The `Agent` port on Hermes: one `hermes chat` process per role, apart from the engine (vataga/engine/processes.py)."""
+import fcntl
 import hashlib
 import json
 import os
@@ -41,6 +42,17 @@ def ensure_profile(loaded, provider, name, run=subprocess.run, url=None):
     """The Hermes profile `name` of an endpoint `provider`: created when missing (with the adapter's skill install run under it), and for a
     keyed provider (`key_file`) set to reach `url` (default: the provider's own) with the key read from its `.env`, not from argv. The
     config and the `.env` are rewritten when the url or the key file's content changes. `AgentError` (stderr tail) on a failed step."""
+    lock_dir = Path.home() / ".hermes" / ".vataga-locks"
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        with (lock_dir / hashlib.sha256(name.encode()).hexdigest()).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            _ensure_profile(loaded, provider, name, run, url)
+    except OSError as error:
+        raise AgentError(f"cannot lock Hermes profile: {error.__class__.__name__}") from None
+
+
+def _ensure_profile(loaded, provider, name, run, url):
     def call(*words):
         try:
             done = run(["hermes", *words], capture_output=True, text=True)

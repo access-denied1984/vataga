@@ -308,3 +308,37 @@ def test_profile_filesystem_failure_is_agent_error(tmp_path, monkeypatch):
     with pytest.raises(hermes_agent.AgentError) as error:
         hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url=URL)
     assert KEY not in str(error.value)
+
+
+def test_concurrent_profile_setup_is_serialized(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    loaded = loaded_of(tmp_path)
+    fake = FakeHermes(tmp_path)
+    first_show = Event()
+    second_show = Event()
+    shows = []
+
+    def concurrent_hermes(argv, **kwargs):
+        if argv[1:3] == ["profile", "show"]:
+            missing = argv[3] not in fake.existing
+            shows.append(missing)
+            if len(shows) == 1:
+                first_show.set()
+                second_show.wait(0.3)
+            else:
+                second_show.set()
+            return subprocess.CompletedProcess(argv, int(missing), "", "")
+        return fake(argv, **kwargs)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(hermes_agent.ensure_profile, loaded, "laptop", "laptop", concurrent_hermes, URL)
+        assert first_show.wait(2)
+        second = pool.submit(hermes_agent.ensure_profile, loaded, "laptop", "laptop", concurrent_hermes, URL)
+        first.result()
+        second.result()
+    assert shows == [True, False]
+    assert fake.calls.count(["hermes", "profile", "create", "laptop"]) == 1
+    assert len([call for call in fake.calls if call[3:5] == ["config", "set"]]) == 3
