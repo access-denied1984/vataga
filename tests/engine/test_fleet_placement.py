@@ -120,7 +120,7 @@ def test_rank_models_prefers_laptop_for_worker(tmp_path, monkeypatch):
     found.state = tmp_path / "state"
     found.holder = lambda reference: None
     found.term = lambda: 1
-    found.roles_models = lambda engine, ref: {"worker": ["local:big", "claude:sonnet"]}
+    found.roles_models = lambda engine, ref, daemon=None: {"worker": ["local:big", "claude:sonnet"]}
     found.runners = lambda: [cand("laptop", free=1, models=("local:big", "claude:sonnet"))]
     daemon = SimpleNamespace(known={"owner/app#task-12": SimpleNamespace(ref=REF)}, served=lambda: ["owner/app"],
                              takes_slot=lambda reference: True, engine=lambda repository: SimpleNamespace(loaded=loaded))
