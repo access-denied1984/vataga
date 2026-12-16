@@ -96,6 +96,7 @@ RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartFor
 NOT_UPDATED = "daemon: cannot update"
 LEGACY_EVERY = 5            # seconds between the sweeps of the runs started without isolation
 STEPS_AT_MOST = 1000        # one tick never loops longer than this (a step that always leads to another)
+SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a task woken by its own event steps before them
 
 
 class AlreadyRunning(Exception):
@@ -480,7 +481,7 @@ class Daemon:
             self.drop_notifier()
         self.inbox_changed = True
         self.log("settings changed: every task is woken")
-        self.wake_all("settings changed")
+        self.wake_all(SWEEPS[0])
 
     def engine(self, repository):
         if repository not in self.cache:
@@ -564,7 +565,10 @@ class Daemon:
 
     def wake(self, reference, why):
         if reference in self.known and not self.known[reference].ended:
-            self.woken.setdefault(reference, why)
+            if self.woken.get(reference) in SWEEPS and why not in SWEEPS:
+                self.woken[reference] = why     # its own event: it no longer waits behind the sweep
+            else:
+                self.woken.setdefault(reference, why)
 
     def wake_all(self, why):
         for reference in list(self.known):
@@ -1484,11 +1488,14 @@ class Daemon:
                  "in_use": self.slots_in_use(name)} for name in self.served()]
 
     def sort_key(self, reference, begun, place):
-        """Begun references first; then those the owner named in `queue.order`; then by `queue.workflow_order`, each as discovered."""
+        """References woken by their own event before those only a sweep (`SWEEPS`) woke; then begun references; then those the owner
+        named in `queue.order`; then by `queue.workflow_order`, each as discovered. A sweep wakes every waiting task, which with a small
+        `parallel` would otherwise step all of them before a task whose agent has just finished."""
         order = self.value("queue.workflow_order")
         workflow = self.known[reference].ref.workflow
         named = reference in self.owner_order()
-        return (not begun, not named, 0 if named else order.index(workflow) if workflow in order else len(order), place[reference])
+        swept = self.woken.get(reference) in SWEEPS
+        return (swept, not begun, not named, 0 if named else order.index(workflow) if workflow in order else len(order), place[reference])
 
     def passed_over(self, known):
         """Whether a reference that has not begun is a card `queue.take` does not pick now: the next pick follows the settings as they are,
@@ -1783,7 +1790,7 @@ class Daemon:
             self.inbox_changed = True
         if now >= self.next_safety:
             self.next_safety = now + self.value("daemon.safety_interval")
-            self.wake_all("safety pass")
+            self.wake_all(SWEEPS[1])
         self.read_wakes()
         self.read_hooks()
         if now >= self.next_recheck:
