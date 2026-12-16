@@ -384,6 +384,7 @@ SPEC = Table({
         "stop_grace": Leaf("int", minimum=0, description="Seconds after the first Stop of an adapter run before every process of the run gets a signal; until then only the adapter itself is asked to stop."),
         "result_retries": Leaf("int", minimum=0, description="How many more turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors."),
         "describe_ttl": Leaf("int", minimum=0, description="Seconds an adapter's `describe` answer is kept before the program is asked again."),
+        "hook_wait": Leaf("int", minimum=1, description="Seconds a Hermes gate hook waits for the adapter's answer about a tool call (the socket timeout); it must stay under the profile's `plugins.hook_callback_timeout`, which `engine setup` checks."),
         "describe_timeout": Leaf("int", minimum=1, description="Seconds an adapter's `describe` may take before it counts as failed."),
         "question_reply": Leaf("str", description="What a client's question during a run is answered with (nobody answers during a run)."),
     }),

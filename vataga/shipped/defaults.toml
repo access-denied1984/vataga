@@ -23,6 +23,7 @@ adapter = "claude"                       # the adapter for every provider that h
 stop_grace = 10                          # seconds after the first Stop of an adapter run before every process of the run gets a signal
 result_retries = 1                       # more turns a run gets when the model ends without a valid result
 describe_ttl = 3600                      # seconds an adapter's `describe` answer is kept
+hook_wait = 20                           # seconds the Hermes gate waits for the adapter's answer; under the profile's plugins.hook_callback_timeout
 describe_timeout = 30                    # seconds an adapter's `describe` may take
 question_reply = "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it."
 
