@@ -244,7 +244,7 @@ def test_argv_read_mode(tmp_path):
     client = {"binary": "claude", "write_mode": "bypassPermissions", "read_mode": "acceptEdits"}
     assert claude.argv(spec, client) == [
         "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "m", "--effort", "high",
-        "--permission-mode", "acceptEdits", "--name", "T", "--json-schema", json.dumps(protocol.result_schema(spec))]
+        "--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio", "--name", "T", "--json-schema", json.dumps(protocol.result_schema(spec))]
     assert claude.argv(base_spec(permission="write", resume=None), client)[claude.argv(base_spec(permission="write", resume=None), client).index("--permission-mode") + 1] == "bypassPermissions"
 
 
@@ -265,7 +265,7 @@ def test_describe_lists_skills(tmp_path, monkeypatch):
     answer = claude.describe(run.spec.client)
     skills = next(l["msg"]["skills"] for l in recording("describe") if l["msg"].get("subtype") == "init")
     assert answer["skills"] == skills and "code-review" in skills and answer["protocol"] == 1
-    assert answer["capabilities"] == {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": True,
+    assert answer["capabilities"] == {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": False,
                                       "events": ["before_tool", "after_tool", "prompt"]}
     assert run.argv() == ["-p", "/usage", "--output-format", "stream-json", "--verbose"]
     assert answer["version"].startswith("2.")
@@ -302,3 +302,53 @@ def test_after_tool_failure_replaces_the_output_in_its_shape(tmp_path, monkeypat
     assert run.go(spec=spec) == 0
     updated = responses(run)[1]["hookSpecificOutput"]["updatedToolOutput"]
     assert updated["stdout"] == "hook scrub failed: boom happened" and updated["stderr"] == "" and "interrupted" in updated
+
+
+def permission_script(tool, tool_input):
+    """Hand-written, not recorded: the client asks `can_use_tool` over stdio, the host answers, the turn ends."""
+    base = recording("structured")
+    result = next(l for l in base if l["msg"].get("type") == "result")
+    init = next(l for l in base if l["msg"].get("subtype") == "init")
+    ask = {"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": tool,
+                                                                          "input": tool_input, "tool_use_id": "toolu_perm"}}
+    return [{"dir": "to", "msg": {"type": "user", "message": {"role": "user", "content": "go"}}}, init,
+            {"dir": "from", "msg": ask},
+            {"dir": "to", "msg": {"type": "control_response", "response": {"subtype": "success", "request_id": "perm-1", "response": {}}}},
+            result]
+
+
+def test_argv_asks_permissions_over_stdio():
+    client = {"binary": "claude", "write_mode": "w", "read_mode": "r"}
+    words = claude.argv(base_spec(resume=None), client)
+    assert words[words.index("--permission-prompt-tool") + 1] == "stdio"
+
+
+def test_unknown_permission_request_is_denied(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, permission_script("MysteryTool", {"x": 1}))
+    assert run.go() == 0
+    answer = responses(run)[-1]
+    assert answer["behavior"] == "deny" and "MysteryTool" in answer["message"]
+
+
+def test_permission_request_for_a_question_is_denied_with_the_reply(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, permission_script("AskUserQuestion", {"questions": [{"question": "Which?", "options": []}]}))
+    assert run.go() == 0
+    assert responses(run)[-1] == {"behavior": "deny", "message": run.spec.question_reply}
+    assert any(e["type"] == "question" for e in run.events)
+
+
+def test_permission_request_for_shell_is_judged_by_the_hooks(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, permission_script("Bash", {"command": "ls"}))
+    spec = run.spec.__class__(**{**run.spec.__dict__, "hooks": (hook("gate", "deny_exit_2"),)})
+    assert run.go(spec=spec) == 0
+    assert responses(run)[-1] == {"behavior": "deny", "message": "no shell today"}
+
+
+def test_permission_request_for_shell_is_allowed_without_hooks(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, permission_script("Edit", {"file_path": "a"}))
+    assert run.go() == 0
+    assert responses(run)[-1] == {"behavior": "allow", "updatedInput": {"file_path": "a"}}
+
+
+def test_describe_reports_no_limits_command():
+    assert claude.CAPABILITIES["limits"] is False

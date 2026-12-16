@@ -4,7 +4,7 @@
 
 Each file: a first line `{"meta": {"case", "version", "command", ...}}`, then one line per message, `{"dir": "to", "msg"}` for
 what the host sent and `{"dir": "from", "msg"}` for what the client printed. Synthetic key, temporary `CLAUDE_CONFIG_DIR`, no
-real model or account. The one case Claude does not print for an API key (`rate_limit`) is marked `synthetic` in its meta.
+real model or account. The one case Claude does not print for an API key (`rate_limit`) is marked `hand_written` in its meta.
 """
 import json
 import os
@@ -127,10 +127,10 @@ def record_describe() -> None:
 
 def write_rate_limit() -> None:
     """Claude prints `rate_limit_event` only for a subscription sign-in, which a recording must not use: the shape is the
-    one the SDK documents (`rate_limit_info`), marked synthetic."""
+    one the SDK documents (`rate_limit_info`), marked hand-written, not recorded."""
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1900000000, "rateLimitType": "five_hour",
                                                             "utilization": 0.42, "isUsingOverage": False}, "uuid": "u-1", "session_id": "s-1"}
-    save("rate_limit", ["claude"], [{"dir": "from", "msg": event}], synthetic=True)
+    save("rate_limit", ["claude"], [{"dir": "from", "msg": event}], hand_written=True, note="hand-written, not recorded")
 
 
 if __name__ == "__main__":

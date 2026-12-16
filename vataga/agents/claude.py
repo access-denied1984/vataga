@@ -22,7 +22,7 @@ REQUIRES = ("jsonschema",)      # nothing else: the host protocol is plain JSON 
 DESCRIBE_TIMEOUT = 60           # seconds for the `/usage` probe of `describe`
 CLOSE_WAIT = 5                  # seconds the client gets to exit after its stdin closes, before it is killed
 POLL = 0.2                      # seconds between looks at the stop flag while the client is silent
-CAPABILITIES = {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": True,
+CAPABILITIES = {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": False,
                 "events": ["before_tool", "after_tool", "prompt"]}
 CALLBACKS = {"before": "before_tool", "after": "after_tool", "prompt": "prompt"}
 HOOK_NAMES = {"before_tool": "PreToolUse", "after_tool": "PostToolUse", "prompt": "UserPromptSubmit"}
@@ -46,7 +46,7 @@ def argv(spec: protocol.RunSpec, client: dict) -> list[str]:
     words = [client["binary"], "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", spec.model]
     if spec.effort:
         words += ["--effort", spec.effort]
-    words += ["--permission-mode", mode, "--name", spec.title]
+    words += ["--permission-mode", mode, "--permission-prompt-tool", "stdio", "--name", spec.title]
     if spec.kind == "role":
         words += ["--json-schema", json.dumps(protocol.result_schema(spec))]
     if spec.resume:
@@ -231,6 +231,9 @@ class _Session:
     # -- hooks --------------------------------------------------------------------------------------------------------
     def callback(self, message: dict) -> None:
         request = message.get("request") or {}
+        if request.get("subtype") == "can_use_tool":
+            self.answer(message, self.permission(request))
+            return
         if request.get("subtype") != "hook_callback":
             self.answer(message, {})
             return
@@ -241,6 +244,29 @@ class _Session:
         except Exception as error:      # a bug on this side never lets a call through
             body = self.refusal(event, f"hook failed: {type(error).__name__}: {error}", data.get("tool_response"))
         self.answer(message, body)
+
+    def permission(self, request: dict) -> dict:
+        """The client asks whether it may use a tool: the hooks judge shell and edit calls, a question is refused with the reply,
+        everything else (and any failure) is refused, so the client never waits on an unanswered request."""
+        name, tool_input = request.get("tool_name") or "", request.get("input") or {}
+        call = request.get("tool_use_id")
+        try:
+            if name == ASK:
+                self.ask(call or "", tool_input)
+                self.pending.pop(call, None)
+                self.event({"type": "tool", "name": name, "kind": "other", "input": tool_input, "decision": "deny", "output_sha": None})
+                return {"behavior": "deny", "message": self.spec.question_reply}
+            kind = KINDS.get(name)
+            if kind not in ("shell", "edit"):
+                return {"behavior": "deny", "message": f"the {name or 'unknown'} request is not allowed in this run"}
+            decision = hooks.run_hooks(self.home, self.spec, self.secret_env, "before_tool", kind, tool_input, self.id)
+            if decision.allow:
+                return {"behavior": "allow", "updatedInput": tool_input}
+            self.pending.pop(call, None)
+            self.event({"type": "tool", "name": name, "kind": kind, "input": tool_input, "decision": "deny", "output_sha": None})
+            return {"behavior": "deny", "message": decision.message}
+        except Exception as error:
+            return {"behavior": "deny", "message": f"hook failed: {type(error).__name__}: {error}"}
 
     def answer(self, message: dict, body: dict) -> None:
         self.send({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": body}})
