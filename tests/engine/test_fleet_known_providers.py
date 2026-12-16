@@ -166,3 +166,16 @@ def test_poll_answer_includes_hub_provider_for_runner(tmp_path):
     (runner_folder / "fleet.toml").write_text('[roles.worker]\nmodels = ["hubmodel:qwen"]\ntier_min = "local"\n')
     runner = load(runner_folder, '[hub]\nurl = "https://alpha"\n')
     assert runner.value('roles.worker.models') == ['hubmodel:qwen']
+
+
+def test_poll_writes_providers_before_loading_repository_settings(tmp_path):
+    state = tmp_path / "state"
+    (tmp_path / "engine.toml").write_text('[machine]\nname = "alpha"\n[hub]\nport = 1\n'
+                                         '[repositories."owner/app"]\ndelivery = "pr"\n')
+    keys.write(tmp_path, {"": "", "owner/app": ROLE})
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    row = store.Machine("beta", "sha", "", None, capabilities={"providers": {"laptop": {"kind": "local", "models": ["qwen"]}}})
+    store.save_machine(state, row)
+    answer = channel.answer(state, loaded, row, {}, datetime.now(timezone.utc), None)
+    assert answer["providers"]["laptop"] == MAP["laptop"]
+    assert "laptop:qwen" in answer["keys"]["owner/app"]

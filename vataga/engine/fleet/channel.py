@@ -178,9 +178,9 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
     from . import reconcile       # reconcile imports loss, which imports this module
     hubs = [one for one in store.machines(state).values() if one.hub]
     row = term_row(state)
-    sent = sent_keys(loaded)
     elsewhere = known.providers_elsewhere(state, loaded)
     known.write(loaded.files[settings.MACHINE].parent, elsewhere)       # the hub loads what it offers its runners (C16)
+    sent = sent_keys(loaded)
     newest = ledger.ingest(state, machine.name, body.get("readings"), loaded.value("report.readings_keep"))
     leases = {reference: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}
               for reference, lease in store.leases(state).items() if lease.machine == machine.name and lease.releasing is None}
