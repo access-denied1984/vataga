@@ -172,6 +172,26 @@
         }
       }
     },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rank": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "models",
+              "prefer",
+              "slots"
+            ]
+          },
+          "description": "How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."
+        }
+      }
+    },
     "writes": {
       "type": "object",
       "additionalProperties": false,
