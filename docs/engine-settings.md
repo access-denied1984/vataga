@@ -447,16 +447,17 @@ public listener shows `setup` and does not write it.
 
 ## `agents.<a>.program` and the adapter run settings
 
-An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude` and `codex`:
-`["{python}", "-P", "-m", "vataga.agents.<a>"]`, none yet for `hermes`) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
+An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude`, `codex` and `hermes`:
+`["{python}", "-P", "-m", "vataga.agents.<a>"]`) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
 or `limits <client-json>`. The engine starts every such program with `PYTHONPATH` = the root of the running package, inside the isolation boundary
 too; inside it the package and the interpreter's virtual environment are bound read-only besides `isolation.expose`.
 
 | Key | Shipped | Meaning |
 |---|---|---|
-| `agents.<a>.client.binary` | claude: `claude`, codex: `codex` | The client's program (machine layer). The `client` table (`binary`, `write_mode`, `read_mode`, any other key the adapter reads) goes to the adapter as `RunSpec.client` and as the argument of `describe` and `limits`, with the provider's words (`provider`, `profile`, `config_dir`) laid over it; it holds no secret. |
+| `agents.<a>.client.binary` | claude: `claude`, codex: `codex`, hermes: `hermes` | The client's program (machine layer). The `client` table (`binary`, `write_mode`, `read_mode`, any other key the adapter reads) goes to the adapter as `RunSpec.client` and as the argument of `describe` and `limits`, with the provider's words (`provider`, `profile`, `config_dir`) laid over it; it holds no secret. |
 | `agents.<a>.client.write_mode`, `.read_mode` | claude: `bypassPermissions`, `acceptEdits`; codex: `danger-full-access`, `workspace-write` | The client's permission mode for a role that writes code (`roles.<r>.writes_code`) and for one that does not (machine layer). For Claude: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`; for Codex the sandbox: `read-only`, `workspace-write`, `danger-full-access`. They replace the `write_args` and `read_args` of the command, which are gone for `claude` and `codex`. |
 | `agents.codex.client.approval_policy` | codex: `untrusted` | Codex's `approvalPolicy` (a string such as `untrusted`, `on-request`, `on-failure`, `never`, or a table such as `{ granular = { ... } }`; machine layer; a table reaches the adapter as JSON text). The shipped `untrusted` makes `app-server` ask before each command, which is what lets the hooks (the command gate) judge it; a policy that never asks lets commands run unjudged. |
+| `agents.hermes.client.approval_answer` | hermes: `deny` | What the Hermes adapter answers when Hermes itself asks to approve a command (machine layer): `deny` or `allow`; anything else is refused at load. The hooks (the command gate) judge each command before Hermes asks, so `deny` stops a command the gate did not already refuse. |
 | `agents.<a>.models` | codex: `terra = "gpt-6.1-terra"` | The client's name of a model where it differs from the settings' name; the adapter gets the result in `RunSpec.client` as `model` (the model without its provider when the table has no entry). |
 | `agents.stop_grace` | `10` | Seconds after the first Stop of an adapter run during which only the adapter (the leader) gets SIGTERM, so it can interrupt its client and write the `stopped` outcome; after it every process of the run gets the signal. `daemon.stop_grace` then governs SIGKILL. |
 | `agents.result_retries` | `1` | More turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors. |
@@ -588,7 +589,9 @@ journal is migrated. A journal that is busy or cannot be read is logged with its
 stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
 holds every task of the repository.
 
-The Claude adapter names the session after its role (`--name`); the `hermes` command has no such flag. A role on a provider whose adapter is `claude` or `codex` runs through `agents.<a>.program` (`codex` over `codex app-server`, with the command gate): its model writes no result file (it ends with one JSON object, which the adapter validates), and `command`, `hooks_args`, `write_args` and `read_args` are no longer shipped for either (`agents.codex.chat` and `chat_send` stay).
+The Claude adapter names the session after its role (`--name`). A role on a provider whose adapter is `claude`, `codex` or `hermes` runs through `agents.<a>.program` (`codex` over `codex app-server`, `hermes` over the Hermes gateway, both with the command gate): its model writes no result file (it ends with one JSON object, which the adapter validates), and `command`, `hooks_args`, `write_args` and `read_args` are no longer shipped for any of them (`agents.<a>.chat` and `chat_send` stay; `agents.hermes.profiles` names the profile of each provider, the provider's own name by default, and the adapter gets it as `client.profile`).
+
+A model of a Hermes provider is closed, with the reason, and the role takes its next model, when: its run must be isolated (`isolation.required`), because the gateway runs tools outside the isolation boundary (`hermes runs tools outside the isolation boundary`); the repository has hook entries or the role writes code and the vataga plugin is not enabled in the profile at the protocol number the adapter speaks (`the vataga plugin is not enabled in Hermes profile <p>: run vataga engine setup --host hermes`); or, in the same case, `agents.hook_wait` is at or above the profile's `plugins.hook_callback_timeout` (`describe` reports it as `hook_timeout`; a profile that disables the timeout never closes the model). A read-only role of a repository with no hooks runs without the plugin.
 
 ## `findings`: how the findings of a repository are found and decided
 

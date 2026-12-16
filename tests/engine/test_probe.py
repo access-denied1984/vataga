@@ -33,7 +33,7 @@ def test_probe_uses_role_effort_and_has_no_fallback(tmp_path, monkeypatch, effor
     assert agent.efforts == [effort]
 
 
-@pytest.mark.parametrize("model, expected", [("claude:sonnet", "end with your result as one JSON object"), ("hermes:m", "write the file .vataga/result.json")])
+@pytest.mark.parametrize("model, expected", [("claude:sonnet", "end with your result as one JSON object"), ("hermes:m", "end with your result as one JSON object")])
 def test_role_probe_uses_finish_text(tmp_path, monkeypatch, model, expected):
     (tmp_path / "engine.toml").write_text('[skills]\nadapter = "none"\n[providers.hermes]\nagent = "hermes"\n')
     loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)

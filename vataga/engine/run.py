@@ -1731,7 +1731,9 @@ def seconds(moment):
 
 def capability_lacks(ctx, role=None):
     """`lacks(model)` for a model whose adapter runs through a program: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
-    cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks; None for a model of the command path.
+    cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks, `<adapter> runs tools outside the
+    isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`); None
+    for a model of the command path.
     None itself when no model of the role's list has a program, so `choose` is given nothing to ask. `describe` is read inside the closure."""
     role = role or ctx.role
     loaded = ctx.loaded
@@ -1753,9 +1755,30 @@ def capability_lacks(ctx, role=None):
         found = describe.of(loaded, name, agents.client_of(loaded, model), seconds(ctx.engine.now()))
         if isinstance(found, str):
             return f"{name} is not usable: {found}"
-        events = found["capabilities"].get("events", [])
-        return next((f"{name} cannot run hook {entry.name} on {entry.event}" for entry in hooks.values() if entry.event not in events), None)
+        capabilities = found["capabilities"]
+        events = capabilities.get("events", [])
+        if lack := next((f"{name} cannot run hook {entry.name} on {entry.event}" for entry in hooks.values() if entry.event not in events), None):
+            return lack
+        if not capabilities.get("isolates", True) and isolated(ctx):
+            return f"{name} runs tools outside the isolation boundary"
+        if name == "hermes" and (hooks or loaded.value(f"roles.{role}.writes_code", False)):
+            return hermes_gate_lack(loaded, model, found)
+        return None
     return lacks
+
+
+def hermes_gate_lack(loaded, model, found):
+    """Why the Hermes gateway cannot gate a run of `model` (its command gate lives in the vataga plugin), or None: the plugin is not
+    enabled in the profile at the protocol number the adapter speaks, or `agents.hook_wait` is not under the profile's hook timeout."""
+    from ..agents import hermes
+    profile = agents.client_of(loaded, model).get("profile", "")
+    if found.get("plugin") != hermes.PLUGIN:
+        return f"the vataga plugin is not enabled in Hermes profile {profile}: run vataga engine setup --host hermes"
+    timeout, wait = found.get("hook_timeout"), loaded.value("agents.hook_wait", 20)
+    if timeout is not None and wait >= timeout:
+        return (f"agents.hook_wait = {wait} is not under plugins.hook_callback_timeout = {timeout} of Hermes profile {profile}: "
+                "set agents.hook_wait lower or raise the profile's timeout")
+    return None
 
 
 def role_ready(ctx, step):

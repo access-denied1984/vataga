@@ -16,7 +16,6 @@ from .adapters import legacy_readers
 from .agent import RESULT_FILE, UNKNOWN, Agent, AgentError
 
 NAMES = ("claude", "codex", "hermes")
-HOOKLESS = ("hermes",)          # the clients whose command path takes no hooks (ledger C0, until their adapters)
 
 
 def adapter_name(loaded, provider=None):
@@ -28,11 +27,7 @@ def build(loaded, name, state=None, repository=None) -> Agent:
     from .settings import SettingsError
     if name not in NAMES:       # settings.check already refuses it; a Settings built by hand is not checked
         raise SettingsError(f"{loaded.where('agent.adapter')}: agent.adapter must be one of {', '.join(NAMES)}, not {name!r}")
-    context = None
-    if name == "hermes":
-        profiles = loaded.table("agents.hermes.profiles")
-        context = lambda provider: {"profile": profiles.get(provider, provider)}      # noqa: E731
-    return processes.from_settings(loaded, name, *legacy_readers.readers_of(name), state=state, context=context, repository=repository)
+    return processes.from_settings(loaded, name, *legacy_readers.readers_of(name), state=state, repository=repository)
 
 
 def has_program(loaded, name) -> bool:
@@ -101,9 +96,6 @@ class RoutedAgent:
 
     def hooks_of(self, model):
         """The hooks a run of `model` carries: the names of the repository's entries, or `none: <why>`."""
-        name = adapter_name(self.loaded, model.partition(":")[0])
-        if name in HOOKLESS and not has_program(self.loaded, name):
-            return f"none: the {name} command path takes no hooks"
         found = agent_hooks.entries(self.loaded, self.repository) if self.repository else {}
         return list(found) if found else "none: the repository has no hooks"
 

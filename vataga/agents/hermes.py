@@ -234,7 +234,7 @@ class Run:
     def create_params(self) -> dict:
         spec = self.spec
         # the title is made unique: a create with a title Hermes already has attaches to that session, and a rename to one fails
-        params: dict = {"profile": _profile(spec.client), "cwd": spec.folder, "model": spec.model, "source": "tool",
+        params: dict = {"profile": _profile(spec.client), "cwd": spec.folder, "model": spec.client.get("model") or spec.model.partition(":")[2] or spec.model, "source": "tool",
                         "request_id": uuid.uuid4().hex,
                         "title": f"{spec.title} {self.home.name}" if spec.title else self.home.name}
         if spec.effort:
