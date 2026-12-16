@@ -1724,6 +1724,11 @@ def either(first, second):
     return lambda model: first(model) or second(model)
 
 
+def seconds(moment):
+    """`moment` (a datetime, or seconds already) as seconds since the epoch."""
+    return moment.timestamp() if hasattr(moment, "timestamp") else float(moment)
+
+
 def capability_lacks(ctx, role=None):
     """`lacks(model)` for a model whose adapter runs through a program: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
     cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks; None for a model of the command path.
@@ -1745,7 +1750,7 @@ def capability_lacks(ctx, role=None):
         if name is None:
             return None
         from . import describe
-        found = describe.of(loaded, name, agents.client_of(loaded, model), ctx.engine.now().timestamp())
+        found = describe.of(loaded, name, agents.client_of(loaded, model), seconds(ctx.engine.now()))
         if isinstance(found, str):
             return f"{name} is not usable: {found}"
         events = found["capabilities"].get("events", [])
