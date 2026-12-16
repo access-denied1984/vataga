@@ -58,7 +58,12 @@ def _lines(path):
 def tier_of(loaded, model):
     """The tier of `model` (`provider:name`): the last of `tiers` for a `local` provider, else `model_tiers.<name>`."""
     provider, _, name = model.partition(":")
-    if loaded.value(f"providers.{provider}.kind") == "local":
+    kind = loaded.value(f"providers.{provider}.kind")
+    if kind is None and provider not in loaded.names("providers"):
+        kind = (loaded.known_providers.get(provider) or {}).get("kind")     # C16: a provider another machine reported
+        if kind is None:
+            return None
+    if kind == "local":
         return loaded.value("tiers")[-1]
     found = loaded.table("model_tiers").get(name)
     if found is None:
@@ -70,7 +75,8 @@ def meets(loaded, role, model):
     """Whether `model` is at or above the floor of `role`; a role without `tier_min` has none."""
     floor = loaded.value(f"roles.{role}.tier_min")
     tiers = loaded.value("tiers")
-    return floor is None or tiers.index(tier_of(loaded, model)) <= tiers.index(floor)
+    tier = tier_of(loaded, model)
+    return tier is not None and (floor is None or tiers.index(tier) <= tiers.index(floor))
 
 
 def account_of(loaded, provider):
@@ -494,6 +500,9 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
             found.append(Verdict(model, False, reason))
             continue
         kind = loaded.value(f"providers.{provider}.kind")
+        if kind is None and provider in loaded.known_providers and provider not in loaded.names("providers"):
+            found.append(Verdict(model, False, f"provider {provider} is not on this machine"))
+            continue
         if kind is None:
             raise SettingsError(f"no provider {provider!r} in the settings (known: {', '.join(loaded.names('providers'))})")
         if not meets(loaded, role, model):

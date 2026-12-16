@@ -1019,8 +1019,9 @@ class _Values(dict):
 
 
 class Settings:
-    def __init__(self, values, files, repo, segments=None, history=None, shipped=None, *, machine_file=None):
+    def __init__(self, values, files, repo, segments=None, history=None, shipped=None, *, machine_file=None, known_providers=None):
         self.machine_file = machine_file
+        self.known_providers = known_providers or {}        # C16: {provider: {kind, models, machines}} the fleet reported; empty without a fleet
         self.shipped = shipped      # the shipped data directory this was loaded from
         self.values = _Values(values)      # {path: (value, layer)}
         self.history = history if history is not None else {path: [(layer, value)] for path, (value, layer) in values.items()}
@@ -1116,6 +1117,10 @@ class Settings:
 
     def layer(self, path):
         return self.values[path][1]
+
+    def provider_names(self):
+        """The providers a role, a model rule or a choice fact may name: those declared here, then those another machine of the fleet reported."""
+        return list(dict.fromkeys([*self.names("providers"), *self.known_providers]))
 
     def names(self, table):
         """The names under `[<table>]` (roles, providers, workflows, repositories), in first-seen order."""
@@ -1374,7 +1379,7 @@ class Settings:
         from . import refs, runtimes        # both read settings      # refs reads settings
         for repository in ["", *self.names("repositories")]:
             refs.prefixes(self, repository)
-        providers = self.names("providers")
+        providers = self.provider_names()
         for role in self.names("roles"):
             path = f"roles.{role}.models"
             for model in self.value(path, []):
@@ -1724,7 +1729,10 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
                 raise SettingsError(f"{file}: {path} is this machine's own key; the hub may not send it", path, key)
             values[path] = (value, layer)
             history.setdefault(path, []).append((layer, value))
-    found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file)
+    from .fleet import known        # the fleet package imports settings
+    fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
+    found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,
+                     known_providers=known.read(machine_file.parent) if fleet_on else None)
     found.check()
     return found
 

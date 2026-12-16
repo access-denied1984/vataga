@@ -168,7 +168,7 @@ class ChoiceScope:
         if kind == "window":
             known = WINDOWS
         else:
-            known = self.loaded.names("providers" if kind == "provider" else "provider_groups")
+            known = self.loaded.provider_names() if kind == "provider" else self.loaded.names("provider_groups")
         if value not in known:
             raise cel.CelError(f"{name}: {value!r} is not a {kind} (known: {', '.join(known)})", arg.at)
 
