@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("websockets")     # a declared runtime dependency; an environment without it skips the gateway tests, as the boundary recording notes
+# websockets is a declared runtime dependency; an environment without it skips the gateway tests (a mark, not a module-level skip,
+# so that the module still imports, as tests/test_without_extras.py requires)
+pytestmark = pytest.mark.skipif(importlib.util.find_spec("websockets") is None, reason="websockets is not installed")
 
 import vataga
 from vataga.agents import hermes, hooks, protocol
