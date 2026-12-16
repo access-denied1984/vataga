@@ -156,3 +156,105 @@ def test_a_start_cut_off_before_the_process_was_recorded_is_a_lost_agent_not_a_r
     adapter = agent(tmp_path)
     assert adapter.poll("cut") == "finished"
     assert adapter.result("cut")["verdict"] == "failed"
+
+
+# the Hermes profile of an endpoint provider, against a stand-in `hermes` that copies the recorded behaviour of P-L5:
+# `profile show` exits 1 for a missing profile, `-p <n> config env-path` prints the profile's `.env`
+
+import subprocess
+
+from vataga import shipped
+from vataga.engine import settings
+from vataga.engine.adapters import hermes_agent
+
+URL = "http://127.0.0.1:41873/v1"
+KEY = "synthetic-secret-456"
+
+
+class FakeHermes:
+    def __init__(self, tmp_path, existing=(), fail=None):
+        self.home, self.calls, self.existing, self.fail = tmp_path / "hermes", [], set(existing), fail
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append(list(argv))
+        words = argv[1:]
+        if self.fail and words[:len(self.fail)] == self.fail:
+            return subprocess.CompletedProcess(argv, 1, "", "boom\nlast line")
+        if words[:2] == ["profile", "show"]:
+            return subprocess.CompletedProcess(argv, 0 if words[2] in self.existing else 1, "", "")
+        if words[:2] == ["profile", "create"]:
+            self.existing.add(words[2])
+        if words[2:4] == ["config", "env-path"]:
+            folder = self.home / words[1]
+            folder.mkdir(parents=True, exist_ok=True)
+            return subprocess.CompletedProcess(argv, 0, str(folder / ".env") + "\n", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def env(self, name):
+        return (self.home / name / ".env")
+
+
+def loaded_of(tmp_path, key=True):
+    (tmp_path / "key").write_text(KEY + "\n")
+    (tmp_path / "engine.toml").write_text('[providers.laptop]\nkind = "local"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/m/q.gguf"\nwindow = 4096\n'
+                                          + (f'key_file = "{tmp_path / "key"}"\n' if key else ""))
+    return settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+
+
+def test_ensure_profile_creates_missing(tmp_path):
+    fake = FakeHermes(tmp_path)
+    hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
+    assert fake.calls[:2] == [["hermes", "profile", "show", "laptop"], ["hermes", "profile", "create", "laptop"]]
+
+
+def test_ensure_profile_skips_existing(tmp_path):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
+    assert fake.calls == [["hermes", "profile", "show", "laptop"]]
+
+
+@pytest.mark.parametrize("failing", [["profile", "create"], ["-p", "laptop", "plugins"], ["-p", "laptop", "config", "set"]])
+def test_ensure_profile_failure_is_agent_error(tmp_path, failing):
+    from vataga.engine.agent import AgentError
+    fake = FakeHermes(tmp_path, fail=failing)
+    with pytest.raises(AgentError, match="last line"):
+        hermes_agent.ensure_profile(loaded_of(tmp_path), "laptop", "laptop", run=fake, url=URL)
+
+
+def test_profile_installs_superpowers(tmp_path):
+    fake = FakeHermes(tmp_path)
+    hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
+    assert ["hermes", "-p", "laptop", "plugins", "install", "obra/superpowers"] in fake.calls
+    assert fake.calls.index(["hermes", "profile", "create", "laptop"]) < fake.calls.index(["hermes", "-p", "laptop", "plugins", "install", "obra/superpowers"])
+
+
+def test_keyed_profile_key_env(tmp_path):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    hermes_agent.ensure_profile(loaded_of(tmp_path), "laptop", "laptop", run=fake, url=URL)
+    sets = [call for call in fake.calls if call[3:5] == ["config", "set"]]
+    assert [call[5:] for call in sets] == [["model.provider", "custom"], ["model.base_url", URL], ["model.key_env", "VATAGA_MODEL_KEY"]]
+    assert fake.env("laptop").read_text() == f"VATAGA_MODEL_KEY={KEY}\n"
+    assert fake.env("laptop").stat().st_mode & 0o777 == 0o600
+    assert not any(KEY in word for call in fake.calls for word in call)
+
+
+def test_profile_rewritten_on_url_change(tmp_path):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    loaded = loaded_of(tmp_path)
+    count = lambda: len([call for call in fake.calls if call[3:5] == ["config", "set"]])
+    hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url=URL)
+    hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url=URL)
+    assert count() == 3                     # the same url and key: nothing is rewritten
+    hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url="http://127.0.0.1:9/v1")
+    assert count() == 6
+    (tmp_path / "key").write_text("synthetic-other-789\n")
+    hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url="http://127.0.0.1:9/v1")
+    assert count() == 9 and fake.env("laptop").read_text() == "VATAGA_MODEL_KEY=synthetic-other-789\n"
+
+
+def test_keyed_profile_keeps_other_env_lines(tmp_path):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    fake.env("laptop").parent.mkdir(parents=True)
+    fake.env("laptop").write_text("OTHER=1\nVATAGA_MODEL_KEY=old\n")
+    hermes_agent.ensure_profile(loaded_of(tmp_path), "laptop", "laptop", run=fake, url=URL)
+    assert fake.env("laptop").read_text() == f"OTHER=1\nVATAGA_MODEL_KEY={KEY}\n"

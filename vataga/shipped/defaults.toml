@@ -25,6 +25,11 @@ chat = "hermes -p {profile} --resume {session}"
 chat_send = "hermes -p {profile} chat -Q --resume {session} -q {text}"
 profiles = { claude = "claude", codex = "codex" }     # provider -> the Hermes profile that runs it (default: the provider's name)
 
+[agents.hermes.endpoint]       # a provider the agent reaches at a base URL (a managed one, or `external` with `endpoint = true`)
+command = "hermes -p {profile} chat -Q --in {folder} --format stream-json --provider custom --base-url {url} -m {model} --reasoning {effort} -q {prompt}"
+chat = "hermes -p {profile} --resume {session}"
+chat_send = "hermes -p {profile} chat -Q --resume {session} -q {text}"
+
 [agents.claude]
 command = "claude -p --output-format stream-json --verbose --model {model} --effort {effort} --permission-mode {permission_mode} --name {role} {hooks_args} -- {prompt}"
 hooks_args = ["--settings", "{hooks_file}"]     # the client reads the hooks of the run from this file (the engine writes it)
@@ -201,6 +206,7 @@ start_timeout = 300              # seconds a managed runtime may take to bring t
 retry_after = 600                # seconds after a failed start before the next try
 orphan_after = 900               # seconds after which a model server whose engine process is gone is stopped
 check_timeout = 5                # seconds a runtime's check may take
+endpoint = false                 # `external` runtime: the agent reaches the model at `url` through the adapter's `endpoint.command` (a managed one always does)
 min_memory = 0                   # bytes of available memory a managed runtime needs before it starts the model; 0: not checked
 
 [models]

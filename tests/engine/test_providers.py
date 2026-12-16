@@ -730,7 +730,7 @@ def test_a_rule_that_may_still_add_a_high_enough_model_is_waited_for_by_the_poll
     assert "night" in notice and "strongest" in notice and "settings change" not in notice
 
 
-MANAGED = ('[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/m/q.gguf"\nwindow = 4096\n'
+MANAGED = ('[providers.box]\nkind = "local"\nagent = "hermes"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/m/q.gguf"\nwindow = 4096\n'
            '[roles.worker]\nmodels = ["box:q"]\n')
 
 

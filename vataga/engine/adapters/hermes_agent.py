@@ -1,9 +1,15 @@
 """The `Agent` port on Hermes: one `hermes chat` process per role, apart from the engine (vataga/engine/processes.py)."""
+import hashlib
+import json
+import os
+import shlex
+import subprocess
 import tomllib
 from pathlib import Path
 
 from ... import shipped
 from .. import processes
+from ..agent import AgentError
 
 DEFAULTS = shipped.DIR / "defaults.toml"
 
@@ -27,12 +33,69 @@ def usage_of(lines):
     return None
 
 
+KEY_VARIABLE = "VATAGA_MODEL_KEY"      # the variable of the profile's `.env` that `model.key_env` names (recording P-L5)
+MARKER = "vataga_endpoint.json"        # in the profile's folder: the url and the key's hash the profile was last written for
+
+
+def ensure_profile(loaded, provider, name, run=subprocess.run, url=None):
+    """The Hermes profile `name` of an endpoint `provider`: created when missing (with the adapter's skill install run under it), and for a
+    keyed provider (`key_file`) set to reach `url` (default: the provider's own) with the key read from its `.env`, not from argv. The
+    config and the `.env` are rewritten when the url or the key file's content changes. `AgentError` (stderr tail) on a failed step."""
+    def call(*words):
+        done = run(["hermes", *words], capture_output=True, text=True)
+        if done.returncode:
+            raise AgentError((done.stderr or done.stdout or f"hermes {words[0]} failed").strip().splitlines()[-1][:300])
+        return done
+
+    if run(["hermes", "profile", "show", name], capture_output=True, text=True).returncode:
+        call("profile", "create", name)
+        install = loaded.value("skills.superpowers.hermes.install")
+        if install:
+            call("-p", name, *shlex.split(install)[1:])        # the install command is a `hermes` command line
+    key_file = loaded.value(f"providers.{provider}.key_file")
+    if not key_file:
+        return
+    url = url or loaded.value(f"providers.{provider}.url")
+    try:
+        key = Path(key_file).expanduser().read_text().strip()
+    except (OSError, UnicodeDecodeError) as error:
+        raise AgentError(f"cannot read the key file of provider {provider}: {error.__class__.__name__}") from None
+    env = Path(call("-p", name, "config", "env-path").stdout.strip())
+    marker, wanted = env.parent / MARKER, {"url": url, "key": hashlib.sha256(key.encode()).hexdigest()}
+    try:
+        if json.loads(marker.read_text()) == wanted:
+            return
+    except (OSError, ValueError):
+        pass
+    for setting, value in (("model.provider", "custom"), ("model.base_url", url), ("model.key_env", KEY_VARIABLE)):
+        call("-p", name, "config", "set", setting, value)
+    kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith(f"{KEY_VARIABLE}=")]
+    write_private(env, "\n".join([*kept, f"{KEY_VARIABLE}={key}"]) + "\n")
+    write_private(marker, json.dumps(wanted))
+
+
+def write_private(path, text):
+    """`text` into `path`, readable by the owner only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(text)
+    path.chmod(0o600)
+
+
 class HermesAgent(processes.ProcessAgent):
     def __init__(self, profile_of=lambda provider: provider, command=None, state=None, **options):
         """`profile_of(provider)` is the Hermes profile of a provider; `command` is the command line as settings data
         (default: `shipped/defaults.toml`)."""
+        self.profile_of = profile_of
         super().__init__(command or default_command(), session_of, usage_of, state=state,
                          context=lambda provider: {"profile": profile_of(provider)}, **options)
+
+    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False, endpoint=None):
+        if endpoint:        # the provider's own profile exists (and holds its key) before the process
+            provider = model.partition(":")[0]
+            ensure_profile(self.loaded, provider, self.profile_of(provider), url=endpoint["url"])
+        return super().start(role, model, folder, prompt, effort, handle, env, tools, isolate, endpoint)
 
 
 def connect(loaded, state=None, repository=None):

@@ -677,3 +677,79 @@ def test_tmpdir_is_ignored_by_git(runner):
     assert (runner.folder / ".vataga" / "tmp" / "x").exists()
     status = subprocess.run(["git", "-C", str(runner.folder), "status", "--porcelain"], capture_output=True, text=True).stdout
     assert ".vataga" not in status
+
+
+# an endpoint provider: the adapter's endpoint command, with the url and the served model name
+
+ENDPOINT_URL = "http://127.0.0.1:41873/v1"
+MANAGED = ('[agent]\nadapter = "hermes"\n[providers.laptop]\nkind = "local"\nruntime = "system"\nmodels = ["q"]\n'
+           'model_path = "/models/q.gguf"\nwindow = 4096\n')
+EXTERNAL_ENDPOINT = f'[agent]\nadapter = "hermes"\n[providers.laptop]\nkind = "local"\nurl = "{ENDPOINT_URL}"\nendpoint = true\n'
+
+
+@pytest.fixture
+def profiles(monkeypatch):
+    made = []
+    monkeypatch.setattr(hermes_agent, "ensure_profile", lambda loaded, provider, name, **more: made.append((provider, name, more)))
+    return made
+
+
+def start_with(tmp_path, folder, machine, model, **more):
+    adapter = agents.connect(load(tmp_path, machine))
+    handle = adapter.start("worker", model, str(folder), "go", "high", **more)
+    for _ in range(200):
+        if adapter.poll(handle) == "finished":
+            break
+        time.sleep(0.05)
+    return (tmp_path / "log").read_text().split()
+
+
+def test_endpoint_command_used_for_managed(env, profiles):
+    tmp_path, folder = env
+    argv = start_with(tmp_path, folder, MANAGED, "laptop:q", endpoint={"url": ENDPOINT_URL, "model": "Qwen3-Q4"})
+    assert argv == ["-p", "laptop", "chat", "-Q", "--in", str(folder), "--format", "stream-json", "--provider", "custom",
+                    "--base-url", ENDPOINT_URL, "-m", "Qwen3-Q4", "--reasoning", "high", "-q", "go"]
+    assert [(provider, name) for provider, name, _ in profiles] == [("laptop", "laptop")] and profiles[0][2] == {"url": ENDPOINT_URL}
+
+
+def test_external_endpoint_true_uses_endpoint_command(env, profiles):
+    tmp_path, folder = env
+    loaded = load(tmp_path, EXTERNAL_ENDPOINT)
+    assert agents.endpoint_of(loaded, "laptop") and not agents.endpoint_of(load(tmp_path, EXTERNAL_ENDPOINT.replace("true", "false")), "laptop")
+    argv = start_with(tmp_path, folder, EXTERNAL_ENDPOINT, "laptop:q", endpoint={"url": ENDPOINT_URL, "model": "q"})
+    assert argv[argv.index("--base-url") + 1] == ENDPOINT_URL and argv[argv.index("-m") + 1] == "q"
+
+
+def test_profile_command_for_subscription_unchanged(env, profiles):
+    tmp_path, folder = env
+    argv = start_with(tmp_path, folder, '[agent]\nadapter = "hermes"\n', "claude:sonnet")
+    assert argv == ["-p", "claude", "chat", "-Q", "--in", str(folder), "--format", "stream-json", "-m", "sonnet",
+                    "--reasoning", "high", "-q", "go"]
+    assert profiles == []
+    assert not agents.endpoint_of(load(tmp_path, ""), "claude")
+
+
+def test_chat_argv_endpoint(tmp_path):
+    loaded = load(tmp_path, MANAGED)
+    assert agents.chat_argv(loaded, "laptop:q", "S1", url=ENDPOINT_URL) == ["hermes", "-p", "laptop", "--resume", "S1"]
+    assert agents.chat_argv(loaded, "laptop:q", "S1", "hi", url=ENDPOINT_URL) == ["hermes", "-p", "laptop", "chat", "-Q", "--resume", "S1", "-q", "hi"]
+
+
+def test_chat_argv_external_endpoint(tmp_path):
+    loaded = load(tmp_path, EXTERNAL_ENDPOINT + '[agents.hermes.endpoint]\nchat = "hermes -p {profile} --base-url {url} --resume {session}"\n')
+    assert agents.chat_argv(loaded, "laptop:q", "S1") == ["hermes", "-p", "laptop", "--base-url", ENDPOINT_URL, "--resume", "S1"]
+
+
+def test_adapter_without_endpoint_refused_at_load(tmp_path):
+    machine = MANAGED.replace('adapter = "hermes"', 'adapter = "claude"') + '[roles.worker]\nmodels = ["laptop:q"]\n'
+    with pytest.raises(settings.SettingsError, match=r"roles\.worker\.models laptop:q: the claude agent has no endpoint\.command \(needed by provider laptop\)"):
+        load(tmp_path, machine)
+    load(tmp_path, MANAGED + '[roles.worker]\nmodels = ["laptop:q"]\n')
+
+
+def test_no_key_on_argv(env, profiles):
+    tmp_path, folder = env
+    key = tmp_path / "key"
+    key.write_text("synthetic-secret-123\n")
+    argv = start_with(tmp_path, folder, MANAGED + f'key_file = "{key}"\n', "laptop:q", endpoint={"url": ENDPOINT_URL, "model": "q"})
+    assert argv and not any("synthetic-secret-123" in word for word in argv)

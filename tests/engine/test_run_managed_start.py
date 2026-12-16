@@ -19,6 +19,7 @@ SETTINGS = """
 adapter = "none"
 [providers.laptop]
 kind = "local"
+agent = "hermes"
 runtime = "system"
 models = ["q"]
 model_path = "/models/q.gguf"
@@ -228,7 +229,7 @@ def test_ensure_runs_outside_the_choice_lock(tmp_path, fake):
 
 
 def test_external_unchanged(tmp_path, monkeypatch):
-    (tmp_path / "engine.toml").write_text(SETTINGS.replace('runtime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace('agent = "hermes"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
                                                            f'url = "{URL}"'))
     loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
     seen = []
@@ -255,3 +256,41 @@ def test_open_fact_reads_state_only(tmp_path, fake, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     edited = providers.plan("worker", loaded, datetime.now(timezone.utc), state=tmp_path / "state")
     assert edited.matched == ("no_cloud",) and edited.models == ["laptop:q"]
+
+
+# the endpoint the agent is started with, and the closure of a keyed local model under isolation
+
+def test_managed_start_gives_the_agent_the_endpoint(tmp_path, fake):
+    engine, _ = worker_step(load(tmp_path), tmp_path)
+    started, = engine.agent.started
+    assert started["endpoint"] == {"url": URL, "model": "q"}
+
+
+def test_external_endpoint_true_gives_the_agent_its_url(tmp_path):
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace('agent = "hermes"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
+                                                           f'agent = "hermes"\nurl = "{URL}"\ntimeout = 5\nendpoint = true'))
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    to_the_worker(loaded, tmp_path, 7)
+    engine = engine_of(loaded, tmp_path, 7, lambda role, loaded_, now, **kwargs: providers.Pick("laptop:q"))
+    run.step(engine, ref(7))
+    assert engine.agent.started[0]["endpoint"] == {"url": URL, "model": "q"}
+
+
+def test_keyed_local_closed_when_isolated(tmp_path, fake, monkeypatch):
+    monkeypatch.setattr(run.isolation, "check", lambda loaded, folder=None: None)
+    key = tmp_path / "key"
+    key.write_text("synthetic-key\n")
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace('window = 4096', f'window = 4096\nkey_file = "{key}"') + '[isolation]\nrequire = "all"\nadapter = "bwrap"\n')
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    engine, outcome = worker_step(loaded, tmp_path)
+    assert starts(tmp_path, 7) == ["cloud:c"]
+    assert fake.ensured == []                       # the model server was never started for it
+    assert "values_wait" not in str(outcome.note)
+
+
+def test_keyed_local_open_without_isolation(tmp_path, fake):
+    key = tmp_path / "key"
+    key.write_text("synthetic-key\n")
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace('window = 4096', f'window = 4096\nkey_file = "{key}"'))
+    worker_step(settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR), tmp_path)
+    assert starts(tmp_path, 7) == ["laptop:q"]

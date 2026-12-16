@@ -406,7 +406,7 @@ class ProcessAgent:
     def __init__(self, command, session_of, usage_of=lambda lines: None, state=None, models=None, env=None, write_args="", read_args="",
                  writes_code=lambda role: False, context=lambda provider: {}, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE,
                  clock=time.time, stop_grace=STOP_GRACE, tool_args=None, loaded=None, run_env=None, hooks_args=(), hooks=None,
-                 hook_names=(), adapter=""):
+                 hook_names=(), adapter="", endpoint_command=None):
         """`command`: the command line as settings data. `session_of(lines)`: the session id of the agent's output lines, or
         None. `usage_of(lines)`: the token usage of those lines (the five counts), or None. `models`: the settings' model name -> the CLI's name. `env`: variables (templates) added to the environment.
         `writes_code(role)` picks `write_args` or `read_args`; `context(provider)`: the words the provider's settings add.
@@ -415,7 +415,8 @@ class ProcessAgent:
         vataga/engine/test_runs.py), never recorded as given values.
         `hooks_args`: the words `{hooks_args}` of `command` becomes (`{hooks_file}` in a word: the settings file written for the run);
         `hooks`: `(the client's settings, the gate's data)` the run gets (None: none; `hook_names`: the names of its entries, `adapter`: this
-        adapter's name, both for `hooks_of`)."""
+        adapter's name, both for `hooks_of`). `endpoint_command`: the command of a run on an endpoint provider (None: the adapter has none)."""
+        self.endpoint_command = endpoint_command
         self.hooks_args, self.hooks, self.hook_names, self.adapter = list(hooks_args), hooks, list(hook_names), adapter
         self.tool_args, self.loaded, self.run_env = tool_args, loaded, run_env or {}
         self.command, self.session_of, self.usage_of = command, session_of, usage_of
@@ -426,22 +427,27 @@ class ProcessAgent:
         self.launch_wait, self.launch_grace, self.clock, self.stop_grace = launch_wait, launch_grace, clock, stop_grace
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False):
+    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False, endpoint=None):
         provider, _, name = model.partition(":")
         folder = str(Path(folder).resolve())
         words = {"provider": provider, "model": self.models.get(name, name), "folder": folder, "prompt": prompt,
                  "role": role, "effort": effort, **self.context(provider)}
+        template = self.command
+        if endpoint:        # the model server the engine reached: its url and the name it serves
+            if not self.endpoint_command:
+                raise AgentError(f"the {self.adapter or 'agent'} adapter has no endpoint command")
+            template, words = self.endpoint_command, {**words, "url": endpoint["url"], "model": endpoint["model"]}
         args = self.write_args if self.writes_code(role) else self.read_args
         handle = handle or uuid.uuid4().hex
         home = self.state / handle
         tools = list(tools)
-        if tools and (self.tool_args is None or "{tool_args}" not in shlex.split(self.command)):
+        if tools and (self.tool_args is None or "{tool_args}" not in shlex.split(template)):
             raise AgentError("tools not supported")
         tool_words = [replaced(word, {"{folder}": folder, "{run_dir}": str(home), "{secrets_file}": str(home / SECRETS_FILE)})
                       for word in (self.tool_args(tools) if tools else [])]
-        with_hooks = self.hooks is not None and bool(self.hooks_args) and "{hooks_args}" in shlex.split(self.command)
+        with_hooks = self.hooks is not None and bool(self.hooks_args) and "{hooks_args}" in shlex.split(template)
         hook_words = [word.replace("{hooks_file}", str(home / HOOKS_FILE)) for word in self.hooks_args] if with_hooks else []
-        argv = command_words(self.command, words, args, tool_words, hook_words)
+        argv = command_words(template, words, args, tool_words, hook_words)
         added = {**self.run_env, **{key: value.format(**words) for key, value in self.env.items()}}
         (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
         home.mkdir(parents=True)               # FileExistsError: the handle is used
@@ -648,7 +654,8 @@ def agent_options(loaded, name, repository=None):
     hooks = ((agent_hooks.client_settings(found, agent_hooks.hook_argv()), {"test_runs": agent_hooks.forbidden(loaded, repository)})
              if found else None)
     return {"env": loaded.table(f"agents.{name}.env"), "run_env": test_runs.run_env(loaded, repository),
-            "hooks_args": loaded.value(f"agents.{name}.hooks_args", []), "hooks": hooks, "hook_names": list(found), "adapter": name}
+            "hooks_args": loaded.value(f"agents.{name}.hooks_args", []), "hooks": hooks, "hook_names": list(found), "adapter": name,
+            "endpoint_command": loaded.value(f"agents.{name}.endpoint.command")}
 
 
 def from_settings(loaded, name, session_of, usage_of=lambda lines: None, state=None, context=None, repository=None):

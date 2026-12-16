@@ -27,6 +27,11 @@ def adapter_name(loaded, provider=None):
     return (provider and loaded.value(f"providers.{provider}.agent")) or loaded.value("agent.adapter", "claude")
 
 
+def endpoint_of(loaded, provider) -> bool:
+    """Whether the agent reaches `provider`'s model at a base URL: its runtime is managed, or it is `external` with `endpoint = true`."""
+    return runtimes_managed(loaded, provider) or bool(loaded.provider_value(provider, "endpoint"))
+
+
 def build(loaded, name, state=None, repository=None) -> Agent:
     from .settings import SettingsError
     if name not in AGENTS:       # settings.check already refuses it; a Settings built by hand is not checked
@@ -49,10 +54,10 @@ class RoutedAgent:
     def home(self, handle):
         return Path(self.state) / handle if self.state else processes.STATE / handle
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False):
+    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False, endpoint=None):
         name = adapter_name(self.loaded, model.partition(":")[0])
         return self.adapter(name).start(role, model, folder, prompt, effort, handle, env, **({"tools": tuple(tools)} if tools else {}),
-                                        **({"isolate": True} if isolate else {}))
+                                        **({"isolate": True} if isolate else {}), **({"endpoint": endpoint} if endpoint else {}))
 
     def hooks_of(self, model):
         """The hooks a run of `model` carries (`ProcessAgent.hooks_of`), by the adapter of its provider."""
@@ -101,21 +106,30 @@ def connect(loaded, state=None, repository=None) -> Agent:
     return RoutedAgent(loaded, state=state, repository=repository)
 
 
-def words_of(loaded, model, **more):
-    """The words a chat command of the chosen adapter is formatted with: the provider's (`profile` of Hermes, `config_dir`)."""
+def words_of(loaded, model, url=None, **more):
+    """The words a chat command of the chosen adapter is formatted with: the provider's (`profile` of Hermes, `config_dir`), and `url`."""
     provider = model.partition(":")[0]
-    name = adapter_name(loaded, provider)
     config_dir = loaded.value(f"providers.{provider}.config_dir")
     return {"provider": provider, "model": model.partition(":")[2],
             "profile": loaded.table("agents.hermes.profiles").get(provider, provider),
-            "config_dir": str(Path(config_dir).expanduser()) if config_dir else "", **more}
+            "config_dir": str(Path(config_dir).expanduser()) if config_dir else "", **({"url": url} if url else {}), **more}
 
 
-def chat_argv(loaded, model, session, text=None):
-    """The command that opens `session` of the chosen adapter (`chat`), or sends `text` to it (`chat_send`)."""
-    command = loaded.value(f"agents.{adapter_name(loaded, model.partition(':')[0])}.{'chat' if text is None else 'chat_send'}")
-    words = words_of(loaded, model, session=session, text=text or "")
+def chat_argv(loaded, model, session, text=None, url=None):
+    """The command that opens `session` of the chosen adapter (`chat`), or sends `text` to it (`chat_send`). On an endpoint provider
+    (`url`: where the model is; an `external` one's own `url` when none is given) the adapter's `endpoint` table is read first."""
+    provider = model.partition(":")[0]
+    adapter, key = adapter_name(loaded, provider), "chat" if text is None else "chat_send"
+    if url is None and not runtimes_managed(loaded, provider) and endpoint_of(loaded, provider):
+        url = loaded.value(f"providers.{provider}.url")
+    command = (url and loaded.value(f"agents.{adapter}.endpoint.{key}")) or loaded.value(f"agents.{adapter}.{key}")
+    words = words_of(loaded, model, url=url, session=session, text=text or "")
     return [word.format(**words) for word in shlex.split(command)]
+
+
+def runtimes_managed(loaded, provider):
+    from . import runtimes
+    return runtimes.managed(loaded, provider)
 
 
 EXTERNAL = re.compile(r"\{(env|file):([^{}]+)\}")      # a value that is exactly `{env:NAME}` or `{file:PATH}`

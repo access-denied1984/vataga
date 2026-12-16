@@ -191,7 +191,7 @@ class Ctx:
         self.works = works_on_of(engine, ref)
         self.task, self.subject, self.branch, self.model = facts.task, facts.subject, self.works.branch(engine, facts), None
         self.rules, self.commits = (), ()
-        self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None without tools)
+        self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None: no tool and no keyed managed model under isolation)
         self.endpoint = None    # `{"url", "model"}` of the model server `role_run` started for a managed provider (None: none)
         self.tools = []     # the tools the role being started needs (`role_ready` sets them): handed to `Agent.start`
         self.args = {}      # the arguments of the node being run (the scheme runner sets them)
@@ -1717,6 +1717,31 @@ def task_keyword(ctx, role):
     return {"task": task} if task is not None else {}
 
 
+KEYED_LOCAL_REASON = "a keyed local model cannot be reached inside the isolation boundary"
+
+
+def local_lacks(ctx):
+    """`lacks(model)` of the isolation closure (C8): a model of a managed provider with a `key_file` is closed when the run must be inside the
+    boundary, since the key would have to be handed in; its reason says so. The model server itself is not touched."""
+    def lacks(model):
+        provider = model.partition(":")[0]
+        if isolated(ctx) and runtimes.managed(ctx.loaded, provider) and ctx.loaded.value(f"providers.{provider}.key_file"):
+            return KEYED_LOCAL_REASON
+        return None
+    return lacks
+
+
+def lacks_of(ctx, role, tools_lacks=None):
+    """The `lacks` closure `choose` gets: the tools' and the isolation closure composed, each only where it applies (None: neither does)."""
+    closures = [] if tools_lacks is None else [tools_lacks]
+    if isolated(ctx) and any(runtimes.managed(ctx.loaded, model.partition(":")[0]) and ctx.loaded.value(f"providers.{model.partition(':')[0]}.key_file")
+                             for model in ctx.loaded.value(f"roles.{role}.models", [])):
+        closures.append(local_lacks(ctx))
+    if len(closures) < 2:
+        return closures[0] if closures else None
+    return lambda model: next((reason for reason in (closure(model) for closure in closures) if reason is not None), None)
+
+
 def role_ready(ctx, step):
     role = ctx.flow.role_of_node(step)
     if isolated(ctx) and (stop := boundary_wait(ctx, workspace(ctx))):      # before a model is chosen
@@ -1726,13 +1751,10 @@ def role_ready(ctx, step):
     except LiveCheckError as error:
         return Pending(str(error))
     ctx.tools = tools.needed(ctx.loaded, role, selected, ctx.engine.repository)
-    if ctx.tools:
-        state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
-        now = ctx.engine.now()
-        ctx.lacks = tools.lacking(ctx.loaded, ctx.tools, now, state)
-        pick = ctx.engine.choose(role, ctx.loaded, now, lacks=ctx.lacks, **task_keyword(ctx, role))
-    else:
-        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **task_keyword(ctx, role))
+    now = ctx.engine.now()
+    state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
+    ctx.lacks = lacks_of(ctx, role, tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None)
+    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
@@ -1855,6 +1877,7 @@ def role_run(ctx, step):
     root = ctx.engine.state if ctx.engine.state is not None else state_root()
     provider = ctx.model.partition(":")[0]
     managed = runtimes.managed(ctx.loaded, provider)
+    ctx.endpoint = external_endpoint(ctx, provider)
     if managed:
         with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
             if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
@@ -1891,7 +1914,8 @@ def role_run(ctx, step):
         try:
             ctx.agent.start(role, ctx.model, folder, prompt,
                             entry["effort"], handle=handle, **({"env": env} if env else {}),
-                            **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx))
+                            **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx),
+                            **({"endpoint": ctx.endpoint} if ctx.endpoint else {}))
         except AgentError as error:
             return Done("failed", {"reason": str(error)})
         return Pending(f"agent {handle} on {ctx.model}", started=True)
@@ -1916,6 +1940,13 @@ def start_model(ctx, root, provider):
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "ready", "seconds": found.seconds, "source": "engine"})
     ctx.endpoint = {"url": found.url, "model": found.model}
     return None
+
+
+def external_endpoint(ctx, provider):
+    """`ctx.endpoint` of an `external` provider with `endpoint = true`: its own `url` and the model's name (None for any other provider)."""
+    if runtimes.managed(ctx.loaded, provider) or not agents.endpoint_of(ctx.loaded, provider):
+        return None
+    return {"url": ctx.loaded.value(f"providers.{provider}.url", ""), "model": ctx.model.partition(":")[2]}
 
 
 def answered(data, snapshot):

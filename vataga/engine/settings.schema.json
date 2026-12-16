@@ -299,6 +299,27 @@
               "type": "string",
               "minLength": 1
             },
+            "endpoint": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The command that runs one role on an endpoint provider: the words of `command` and {url} (the model server's base URL), {model} (the name it serves)."
+                },
+                "chat": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "`chat` for an endpoint provider: {session}, {url}, {model}."
+                },
+                "chat_send": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "`chat_send` for an endpoint provider: {session}, {text}, {url}, {model}."
+                }
+              }
+            },
             "write_args": {
               "type": "string",
               "minLength": 1
@@ -381,6 +402,27 @@
               "type": "string",
               "minLength": 1
             },
+            "endpoint": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The command that runs one role on an endpoint provider: the words of `command` and {url} (the model server's base URL), {model} (the name it serves)."
+                },
+                "chat": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "`chat` for an endpoint provider: {session}, {url}, {model}."
+                },
+                "chat_send": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "`chat_send` for an endpoint provider: {session}, {text}, {url}, {model}."
+                }
+              }
+            },
             "write_args": {
               "type": "string",
               "minLength": 1
@@ -462,6 +504,27 @@
             "chat_send": {
               "type": "string",
               "minLength": 1
+            },
+            "endpoint": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The command that runs one role on an endpoint provider: the words of `command` and {url} (the model server's base URL), {model} (the name it serves)."
+                },
+                "chat": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "`chat` for an endpoint provider: {session}, {url}, {model}."
+                },
+                "chat_send": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "`chat_send` for an endpoint provider: {session}, {text}, {url}, {model}."
+                }
+              }
             },
             "write_args": {
               "type": "string",
@@ -1667,6 +1730,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
+        },
+        "endpoint": {
+          "type": "boolean",
+          "description": "Local, runtime `external`: the agent reaches the model at `url` through the adapter's `endpoint.command` (a managed provider always does)."
         }
       }
     },
@@ -1795,6 +1862,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
+          },
+          "endpoint": {
+            "type": "boolean",
+            "description": "Local, runtime `external`: the agent reaches the model at `url` through the adapter's `endpoint.command` (a managed provider always does)."
           },
           "budget": {
             "type": "integer",

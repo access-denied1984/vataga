@@ -1,0 +1,17 @@
+Recording P-L5 (2026-12-15, laptop, Hermes 9cabe6c1cb, against a running keyed llama-server on 127.0.0.1:18434)
+
+- `hermes chat --help`: `--provider PROVIDER`, `--base-url URL  OpenAI-compatible endpoint for --provider custom`,
+  `--api-key KEY  API key for this launch only; not persisted.`
+- `hermes -p P chat -Q --provider custom --base-url U -m M -q ...` with no key -> `HTTP 401: Invalid API Key`; with
+  `OPENAI_BASE_URL=U OPENAI_API_KEY=<key>` in the process environment -> the same 401; with `model.key_env = VATAGA_MODEL_KEY`
+  in the profile's config.yaml and the variable only in the process environment -> `it reads VATAGA_MODEL_KEY, which is not set
+  for this profile, so the request was not sent`; with `model.provider = custom`, `model.base_url = U`, `model.key_env =
+  VATAGA_MODEL_KEY` in the profile's config.yaml and `VATAGA_MODEL_KEY=<key>` in the profile's .env -> `OK`, with and without
+  `--base-url`. Source: hermes_cli/runtime_provider_backends.py:186-200, hermes_cli/runtime_provider_custom.py:73-77.
+- `hermes profile create <n>` and `... --no-skills`: neither profile has the `superpowers` plugin; without `--no-skills` the
+  bundled skills are there (`systematic-debugging | builtin`), with it they are not.
+
+Calls the profile fake of tests/engine/test_hermes_agent.py copies (checked 2026-12-16 on the same machine):
+- `hermes profile show <missing>` exits 1; `hermes profile show <existing>` exits 0.
+- `hermes -p <n> config env-path` prints the profile's `.env` path (`~/.hermes/profiles/<n>/.env`).
+- `hermes config set [--force] <key> <value>`.

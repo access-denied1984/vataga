@@ -859,6 +859,30 @@ check|ensure|unload <provider>`.
 
 All are the machine's own keys, so a runner's machine file may set them.
 
+### How the agent reaches the model
+
+A provider is an *endpoint provider* when its runtime is managed, or when it is `external` with `endpoint = true`. A run on its model uses
+the adapter's `agents.<a>.endpoint.command` instead of `command`, with the extra words `{url}` (a managed provider's server URL; an
+`external` provider's `url`) and `{model}` (the name the server serves). A role model on an endpoint provider whose adapter has no
+`endpoint.command` is refused at load (`roles.<r>.models <model>: the <a> agent has no endpoint.command (needed by provider <p>)`).
+`agents.<a>.endpoint.chat` and `chat_send` open and send to a session of such a provider (given a `{url}`, the chat reads them first).
+
+Hermes runs it in the provider's own profile (`agents.hermes.profiles`, else the provider's name). A missing profile is created with
+`hermes profile create <name>`, and the skills install command of `skills.superpowers.hermes.install` is run under it (`-p <name>`).
+For a provider with `key_file`, `model.provider = custom`, `model.base_url = <url>` and `model.key_env = VATAGA_MODEL_KEY` are set with
+`hermes -p <name> config set`, and `VATAGA_MODEL_KEY=<key>` is written to the profile's `.env` (mode 600), again when the url or the key
+file's content changes. The key is never on a command line. A failed step fails the start (`AgentError`, the last line of stderr).
+
+A run that must be inside the isolation boundary does not use a keyed managed model: the choice closes it with `a keyed local model cannot
+be reached inside the isolation boundary` and the role takes its next model.
+
+| Key | Type | Shipped | Meaning |
+|---|---|---|---|
+| `provider_defaults.endpoint` / `providers.<p>.endpoint` | bool | `false` | `external` runtime: the agent reaches the model at `url` through the adapter's `endpoint.command`. A managed provider always does. |
+| `agents.<a>.endpoint.command` | str | hermes: `hermes -p {profile} chat -Q --in {folder} --format stream-json --provider custom --base-url {url} -m {model} --reasoning {effort} -q {prompt}` | The command of a run on an endpoint provider. |
+| `agents.<a>.endpoint.chat` / `chat_send` | str | hermes: `hermes -p {profile} --resume {session}` / `hermes -p {profile} chat -Q --resume {session} -q {text}` | `chat` and `chat_send` for an endpoint provider. |
+
+
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
 Shipped: no groups, no rules, so every choice is as without them. Both are refused at load, naming the path and the key.

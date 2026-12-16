@@ -183,11 +183,11 @@ class Agent:
         self.started, self.waiting, self.done = [], {}, {}
         self.effects = {}       # role -> what it leaves in its folder (a callable of the folder and the world)
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, role, model, folder, prompt, effort="medium", handle=None, endpoint=None, isolate=False):
         if self.w.crash == "before_agent_start":
             raise Crash()
         self.started.append({"role": role, "model": model, "folder": folder, "prompt": prompt, "effort": effort,
-                             "handle": handle})
+                             "handle": handle, **({"endpoint": endpoint} if endpoint else {})})
         verdict, data = self.script[role].pop(0)
         if role == "worker" and self.w.conflict and verdict == "done":      # the worker resolves the merge and commits it
             self.w.conflict = self.w.merge_conflict = False

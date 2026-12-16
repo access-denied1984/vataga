@@ -184,6 +184,11 @@ ADAPTER = Table({
     "command": Leaf("str", machine=True),       # the command that runs one role; the words {model} {effort} {folder} {prompt} {role} {provider} ...
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
     "chat_send": Leaf("str", machine=True),     # sends text to a session without opening it: {session} {text}
+    "endpoint": Table({
+        "command": Leaf("str", description="The command that runs one role on an endpoint provider: the words of `command` and {url} (the model server's base URL), {model} (the name it serves)."),
+        "chat": Leaf("str", description="`chat` for an endpoint provider: {session}, {url}, {model}."),
+        "chat_send": Leaf("str", description="`chat_send` for an endpoint provider: {session}, {text}, {url}, {model}."),
+    }),
     "write_args": Leaf("str", machine=True),    # {permission_mode} / {sandbox_args} of a role that writes code
     "read_args": Leaf("str", machine=True),     # the same for a role that does not
     "env": Each(Leaf("str", machine=True)),     # environment variables the command gets; {config_dir} is the provider's
@@ -329,6 +334,7 @@ PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` h
     "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server whose engine process is gone is stopped."),
     "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
     "min_memory": Leaf("int", minimum=0, description="Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."),
+    "endpoint": Leaf("bool", description="Local, runtime `external`: the agent reaches the model at `url` through the adapter's `endpoint.command` (a managed provider always does)."),
 }
 PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime": Leaf("str", description="The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."), **PROVIDER_VALUES}.items()}
 
@@ -1296,6 +1302,17 @@ class Settings:
         if self.value("api.port") == self.value("api.public_port"):
             self.fail("api.public_port", f"must differ from api.port ({self.value('api.port')})")
 
+    def check_endpoint_adapters(self):
+        """A role model on an endpoint provider needs an adapter with an `endpoint.command` (C7)."""
+        from . import agents
+        for role in self.names("roles"):
+            path = f"roles.{role}.models"
+            for model in self.value(path, []):
+                provider = model.partition(":")[0]
+                adapter = agents.adapter_name(self, provider)
+                if agents.endpoint_of(self, provider) and not self.value(f"agents.{adapter}.endpoint.command"):
+                    self.fail(path, f"{model}: the {adapter} agent has no endpoint.command (needed by provider {provider})")
+
     def check_chat_send(self):
         for adapter in AGENTS:
             path = f"agents.{adapter}.chat_send"
@@ -1351,6 +1368,7 @@ class Settings:
         model_rules.check(self)
         self.check_tiers()
         runtimes.check_settings(self)
+        self.check_endpoint_adapters()
         for step in self.value("report.review_steps", []):
             if step not in roles:
                 self.fail("report.review_steps", f"names {step!r}, which is not a role")
