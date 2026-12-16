@@ -487,6 +487,10 @@ The names of the skills a role is told to load before it starts, of the set `ski
 `triage` `systematic-debugging`, `verification-before-completion`; `qa` `verification-before-completion`; `reviewer`, `pr reviewer`,
 `orchestrator` and `splitter` `[]`. Why each pair is kept or dropped: [research/superpowers-by-role.md](research/superpowers-by-role.md).
 
+A skill is available when the agent's own client lists it (the `skills` of its `describe`): the listing holds the name, or an entry
+`<set>:<name>`. A failed `describe` counts every skill missing and the owner is told its reason. `skills.superpowers.<agent>.install` is the
+command shown with the missing skills. `skills.superpowers.<agent>.dirs` is gone and refused at load: the client's listing replaces the folders.
+
 ## `tiers`, `model_tiers` and `roles.<r>.tier_min`: a role's lowest model tier
 
 - `tiers`: the tiers, the strongest first. Shipped `["strongest", "standard", "local"]`. Every model of a provider of kind

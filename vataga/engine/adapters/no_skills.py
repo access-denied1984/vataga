@@ -2,8 +2,11 @@
 
 
 class NoSkills:
-    def ready(self, agent_adapter, names):
+    def ready(self, agent_adapter, names, words):
         return []
+
+    def failure(self, agent_adapter, words):
+        return None
 
     def prompt(self, names):
         return ""
