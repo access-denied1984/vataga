@@ -42,16 +42,25 @@ def ensure_profile(loaded, provider, name, run=subprocess.run, url=None):
     keyed provider (`key_file`) set to reach `url` (default: the provider's own) with the key read from its `.env`, not from argv. The
     config and the `.env` are rewritten when the url or the key file's content changes. `AgentError` (stderr tail) on a failed step."""
     def call(*words):
-        done = run(["hermes", *words], capture_output=True, text=True)
+        try:
+            done = run(["hermes", *words], capture_output=True, text=True)
+        except OSError as error:
+            raise AgentError(f"cannot run hermes: {error.__class__.__name__}") from None
         if done.returncode:
             raise AgentError((done.stderr or done.stdout or f"hermes {words[0]} failed").strip().splitlines()[-1][:300])
         return done
 
-    if run(["hermes", "profile", "show", name], capture_output=True, text=True).returncode:
+    try:
+        missing = run(["hermes", "profile", "show", name], capture_output=True, text=True).returncode
+    except OSError as error:
+        raise AgentError(f"cannot run hermes: {error.__class__.__name__}") from None
+    if missing:
         call("profile", "create", name)
-        install = loaded.value("skills.superpowers.hermes.install")
-        if install:
-            call("-p", name, *shlex.split(install)[1:])        # the install command is a `hermes` command line
+    install = shlex.split(loaded.value("skills.superpowers.hermes.install") or "")
+    if install and call("-p", name, "plugins", "list").stdout.find("superpowers") < 0:      # also retries an install that failed before
+        if install[0] != "hermes":
+            raise AgentError("skills.superpowers.hermes.install is not a hermes command")
+        call("-p", name, *install[1:])
     key_file = loaded.value(f"providers.{provider}.key_file")
     if not key_file:
         return

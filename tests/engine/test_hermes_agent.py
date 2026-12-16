@@ -173,7 +173,7 @@ KEY = "synthetic-secret-456"
 
 class FakeHermes:
     def __init__(self, tmp_path, existing=(), fail=None):
-        self.home, self.calls, self.existing, self.fail = tmp_path / "hermes", [], set(existing), fail
+        self.home, self.calls, self.existing, self.fail, self.installed = tmp_path / "hermes", [], set(existing), fail, set()
 
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
@@ -182,6 +182,10 @@ class FakeHermes:
             return subprocess.CompletedProcess(argv, 1, "", "boom\nlast line")
         if words[:2] == ["profile", "show"]:
             return subprocess.CompletedProcess(argv, 0 if words[2] in self.existing else 1, "", "")
+        if words[2:4] == ["plugins", "list"]:
+            return subprocess.CompletedProcess(argv, 0, "superpowers │ enabled\n" if words[1] in self.installed else "none\n", "")
+        if words[2:4] == ["plugins", "install"]:
+            self.installed.add(words[1])
         if words[:2] == ["profile", "create"]:
             self.existing.add(words[2])
         if words[2:4] == ["config", "env-path"]:
@@ -210,7 +214,26 @@ def test_ensure_profile_creates_missing(tmp_path):
 def test_ensure_profile_skips_existing(tmp_path):
     fake = FakeHermes(tmp_path, existing={"laptop"})
     hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
-    assert fake.calls == [["hermes", "profile", "show", "laptop"]]
+    assert fake.calls[0] == ["hermes", "profile", "show", "laptop"] and ["hermes", "profile", "create", "laptop"] not in fake.calls
+
+
+def test_failed_install_is_retried_on_the_next_start(tmp_path):
+    from vataga.engine.agent import AgentError
+    loaded = loaded_of(tmp_path, key=False)
+    broken = FakeHermes(tmp_path, fail=["-p", "laptop", "plugins", "install"])
+    with pytest.raises(AgentError):
+        hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=broken, url=URL)
+    fake = FakeHermes(tmp_path, existing=broken.existing)
+    hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url=URL)
+    assert ["hermes", "-p", "laptop", "plugins", "install", "obra/superpowers"] in fake.calls
+
+
+def test_missing_hermes_binary_is_agent_error(tmp_path):
+    from vataga.engine.agent import AgentError
+    def gone(argv, **kwargs):
+        raise FileNotFoundError("hermes")
+    with pytest.raises(AgentError, match="cannot run hermes"):
+        hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=gone, url=URL)
 
 
 @pytest.mark.parametrize("failing", [["profile", "create"], ["-p", "laptop", "plugins"], ["-p", "laptop", "config", "set"]])
