@@ -2243,7 +2243,7 @@ def release_runs(engine, provider):
                     by_model = {}
                     for (step, token), started in unfinished(live).items():
                         info = next((e for e in reversed(started) if e.get("handle")), None)
-                        if info and info.get("runs") == "agent" and str(info.get("model", "")).startswith(f"{provider}:") and (step, token) not in open_:
+                        if info and runs_of(live, step, info["handle"]) == "agent" and str(info.get("model", "")).startswith(f"{provider}:") and (step, token) not in open_:
                             by_model.setdefault(info["model"], []).append({"step": step, "token": token, "handle": info["handle"]})
                     for model, items in by_model.items():
                         journal.append({"releasing": items, "model": model, "reason": "paused by the owner", "source": "owner"})

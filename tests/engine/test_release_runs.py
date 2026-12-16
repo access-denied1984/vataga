@@ -126,3 +126,12 @@ def test_release_retries_busy_journal(tmp_path, monkeypatch):
     monkeypatch.setattr(inbox, "step_lock", busy_once)
     assert run.release_runs(SimpleNamespace(state=state, loaded=LOADED), "laptop") == ["a/b#1"]
     assert any("releasing" in entry for entry in log.read())
+
+
+def test_release_legacy_agent(tmp_path):
+    state = tmp_path / "state"
+    log = Journal("a/b", "1", state)
+    log.append({"started": "worker", "handle": "h1", "model": "laptop:m"})
+    assert run.release_runs(SimpleNamespace(state=state, loaded=LOADED), "laptop") == ["a/b#1"]
+    assert any("releasing" in entry for entry in log.read())
+
