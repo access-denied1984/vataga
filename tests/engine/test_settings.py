@@ -277,6 +277,7 @@ def probe(home, tmp_path, monkeypatch, *args, layer=""):
     return code, hermes_client.sent("session.create")
 
 
+@hermes_client.needs_gateway
 def test_probe_takes_effort_and_profile_from_the_settings(home, tmp_path, monkeypatch, gateway):
     layer = '[roles.reviewer]\neffort = "high"\n[agent]\nadapter = "hermes"\n[agents.hermes.profiles]\nclaude = "alt"\n'
     code, [created] = probe(home, tmp_path, monkeypatch, "--role", "reviewer", layer=layer)
@@ -284,6 +285,7 @@ def test_probe_takes_effort_and_profile_from_the_settings(home, tmp_path, monkey
     assert created["reasoning"] == "high" and created["profile"] == "alt"
 
 
+@hermes_client.needs_gateway
 def test_probe_of_a_role_the_settings_lack_is_refused(home, tmp_path, monkeypatch, capsys, gateway):
     code, created = probe(home, tmp_path, monkeypatch, "--role", "nobody")
     assert code == 2 and created == [] and "nobody" in capsys.readouterr().err

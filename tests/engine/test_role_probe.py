@@ -8,6 +8,8 @@ import pytest
 from vataga import cli
 from tests.engine import hermes_client
 
+pytestmark = hermes_client.needs_gateway          # websockets is a declared dependency; an environment without it skips these
+
 
 @pytest.fixture(autouse=True)
 def gateway(tmp_path, monkeypatch):

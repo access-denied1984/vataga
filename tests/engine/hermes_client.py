@@ -4,9 +4,12 @@
 every other connection from `case`), points `agents.hermes.client.binary` at the stand-in `hermes` command and returns those machine
 settings. The recording's result (`RECORDED`) can be replaced by `result`. `log(tmp_path)` is what the stand-in command saw. `stop()` shuts
 the gateways started. HOME is moved into `tmp_path`: the adapter keeps its session map under it."""
+import importlib.util
 import json
 import sys
 from pathlib import Path
+
+import pytest
 
 from tests.agents.fake_gateway import FakeGateway
 
@@ -14,6 +17,8 @@ AGENTS = Path(__file__).resolve().parent.parent / "agents"
 RECORDED = {"verdict": "done", "data": {"summary": "all done"}}
 SESSION = "local-0f7078a13235232a34bc7722a10ecf1a30a0b3b64a98dca1ce916e1019ed39c2"       # the session of the `final` recording
 STARTED: list = []
+AVAILABLE = importlib.util.find_spec("websockets") is not None       # a declared runtime dependency; an environment without it skips the gateway tests
+needs_gateway = pytest.mark.skipif(not AVAILABLE, reason="websockets is not installed")
 
 
 def recording(case) -> list:
@@ -49,6 +54,8 @@ class Gateway(FakeGateway):
 
 
 def install(tmp_path, monkeypatch, result=None, case="final", profile=None) -> str:
+    if not AVAILABLE:
+        return ""                   # the tests that need the gateway carry `needs_gateway`; the others do without it
     entries = recording(case)
     if result is not None:
         text = json.dumps(entries).replace(json.dumps(json.dumps(RECORDED))[1:-1], json.dumps(json.dumps(result))[1:-1])

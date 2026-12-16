@@ -14,6 +14,8 @@ from vataga import shipped
 from vataga.engine import agents, processes, settings
 from tests.engine import hermes_client
 
+pytestmark = hermes_client.needs_gateway          # websockets is a declared dependency; an environment without it skips these
+
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):

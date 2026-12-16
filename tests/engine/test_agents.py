@@ -101,6 +101,7 @@ def test_no_result_file_in_worktree_for_claude(env):
     assert list(folder.iterdir()) == []           # no `.vataga/`, no result file, no temporary folder: the model's result is its last message
 
 
+@hermes_client.needs_gateway
 def test_hermes_role_runs_through_adapter(env):
     tmp_path, folder = env
     loaded = load(tmp_path, '[providers.hermes]\nagent = "hermes"\n[agents.hermes.profiles]\nhermes = "alt"\n')
@@ -371,6 +372,7 @@ def test_the_shipped_fallback_model_runs_on_its_own_providers_adapter(env):
     assert result["session"] == CODEX_SESSION and argv[-1] == "app-server"
 
 
+@hermes_client.needs_gateway
 def test_a_provider_agent_setting_chooses_its_adapter(env):
     tmp_path, folder = env
     result, argv = run_agent(tmp_path, folder, '[providers.codex]\nagent = "hermes"\n', "worker", "codex:terra")
