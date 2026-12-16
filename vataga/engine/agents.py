@@ -35,9 +35,17 @@ def build(loaded, name, state=None, repository=None) -> Agent:
     return processes.from_settings(loaded, name, *legacy_readers.readers_of(name), state=state, context=context, repository=repository)
 
 
+def has_program(loaded, name) -> bool:
+    """Whether the adapter `name` runs through its program (`agents.<name>.program`) and not on the command path (ledger C0)."""
+    return bool(loaded.value(f"agents.{name}.program", None))
+
+
 def finish_text(loaded, model, verdicts=("done",)) -> str:
-    """The last paragraph of a role's prompt: how it hands its result back. Every client is on the command path until its adapter lands (C0), so
-    `loaded` and `model` do not yet choose between paths."""
+    """The last paragraph of a role's prompt: how it hands its result back. An adapter program takes the final JSON object; a client still on
+    the command path writes the result file (ledger C0)."""
+    if has_program(loaded, adapter_name(loaded, (model or "").partition(":")[0] or None)):
+        return ("When you have finished, end with your result as one JSON object "
+                f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing after it.')
     return (f"When you have finished, write the file {RESULT_FILE} in the folder (create .vataga/) with exactly\n"
             f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing else in it. Never commit that file.')
 
@@ -84,14 +92,17 @@ class RoutedAgent:
 
     def start(self, spec, handle=None, env=None, isolate=False):
         name = adapter_name(self.loaded, spec.model.partition(":")[0])
+        if has_program(self.loaded, name):
+            return self.adapter_agent(name).start(spec, handle, env, isolate)
         return self.adapter(name).start_spec(spec, handle, env, isolate)
 
     def hooks_of(self, model):
-        """The hooks a run of `model` carries (`ProcessAgent.hooks_of`), by the adapter of its provider."""
+        """The hooks a run of `model` carries: the names of the repository's entries, or `none: <why>`."""
         name = adapter_name(self.loaded, model.partition(":")[0])
-        if name in HOOKLESS:
+        if name in HOOKLESS and not has_program(self.loaded, name):
             return f"none: the {name} command path takes no hooks"
-        return self.adapter(name).hooks_of()
+        found = agent_hooks.entries(self.loaded, self.repository) if self.repository else {}
+        return list(found) if found else "none: the repository has no hooks"
 
     def of(self, handle):
         try:

@@ -1,8 +1,6 @@
 """Skill sets: roles are told to load working practices through the `Skills` port (vataga/engine/skills.py), chosen by settings."""
 from vataga import shipped
 import json
-import os
-from pathlib import Path
 
 import pytest
 
@@ -11,9 +9,9 @@ from vataga.engine import settings, skills
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 
+from tests.engine import claude_client
 from tests.engine.test_run import NUMBER, REPOSITORY, SCRIPT, build, drive, engine_step
 
-FIXTURES = Path(__file__).parent / "fixtures"
 WORKER = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
 
 
@@ -125,11 +123,11 @@ def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
 
 
 def test_role_probe_shows_the_skills_each_role_gets_and_whether_they_are_installed(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_RESULT", '{"verdict": "disproved", "data": {}}')
+    client = claude_client.install(tmp_path, monkeypatch, {"verdict": "disproved", "data": {}})
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
     install(tmp_path / "skills", ["systematic-debugging"])
-    (tmp_path / "engine.toml").write_text(f'[skills.superpowers.claude]\ndirs = ["{tmp_path}/skills"]\n')
+    (tmp_path / "engine.toml").write_text(f'[skills.superpowers.claude]\ndirs = ["{tmp_path}/skills"]\n' + client)
     folder = tmp_path / "f"
     folder.mkdir()
     code = cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "role-probe", "--role", "triage",

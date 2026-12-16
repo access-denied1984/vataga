@@ -223,7 +223,7 @@ def test_the_routing_agent_passes_isolate(monkeypatch, tmp_path):
     seen = []
     adapter = SimpleNamespace(start_spec=lambda spec, handle, env, isolate: seen.append(isolate))
     monkeypatch.setattr(agents, "adapter_name", lambda *args: "a")
-    routed = agents.RoutedAgent(None)
+    routed = agents.RoutedAgent(SimpleNamespace(value=lambda path, default=None: default))      # no adapter has a program
     routed.built["a"] = adapter
     spec = SimpleNamespace(model="p:m")
     routed.start(spec)

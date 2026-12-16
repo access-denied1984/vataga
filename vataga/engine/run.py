@@ -48,7 +48,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -191,7 +191,8 @@ class Ctx:
         self.works = works_on_of(engine, ref)
         self.task, self.subject, self.branch, self.model = facts.task, facts.subject, self.works.branch(engine, facts), None
         self.rules, self.commits = (), ()
-        self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None without tools)
+        self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None: nothing can close a model)
+        self.role = None    # the role `role_ready` chose a model for
         self.endpoint = None    # `{"url", "model"}` of the model server `role_run` started for a managed provider (None: none)
         self.tools = []     # the tools the role being started needs (`role_ready` sets them): handed to `Agent.start`
         self.args = {}      # the arguments of the node being run (the scheme runner sets them)
@@ -1716,6 +1717,42 @@ def task_keyword(ctx, role):
     return {"task": task} if task is not None else {}
 
 
+def either(first, second):
+    """The `lacks` closure that holds when either does (the first reason wins); None when both are None."""
+    if first is None or second is None:
+        return first or second
+    return lambda model: first(model) or second(model)
+
+
+def capability_lacks(ctx, role=None):
+    """`lacks(model)` for a model whose adapter runs through a program: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
+    cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks; None for a model of the command path.
+    None itself when no model of the role's list has a program, so `choose` is given nothing to ask. `describe` is read inside the closure."""
+    role = role or ctx.role
+    loaded = ctx.loaded
+
+    def adapter_of(model):
+        name = agents.adapter_name(loaded, model.partition(":")[0])
+        return name if agents.has_program(loaded, name) else None
+
+    if not any(adapter_of(model) for model in loaded.value(f"roles.{role}.models", [])):
+        return None
+    repository = ctx.engine.repository
+    hooks = agent_hooks.entries(loaded, repository) if repository else {}
+
+    def lacks(model):
+        name = adapter_of(model)
+        if name is None:
+            return None
+        from . import describe
+        found = describe.of(loaded, name, agents.client_of(loaded, model), ctx.engine.now().timestamp())
+        if isinstance(found, str):
+            return f"{name} is not usable: {found}"
+        events = found["capabilities"].get("events", [])
+        return next((f"{name} cannot run hook {entry.name} on {entry.event}" for entry in hooks.values() if entry.event not in events), None)
+    return lacks
+
+
 def role_ready(ctx, step):
     role = ctx.flow.role_of_node(step)
     if isolated(ctx) and (stop := boundary_wait(ctx, workspace(ctx))):      # before a model is chosen
@@ -1725,13 +1762,11 @@ def role_ready(ctx, step):
     except LiveCheckError as error:
         return Pending(str(error))
     ctx.tools = tools.needed(ctx.loaded, role, selected, ctx.engine.repository)
-    if ctx.tools:
-        state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
-        now = ctx.engine.now()
-        ctx.lacks = tools.lacking(ctx.loaded, ctx.tools, now, state)
-        pick = ctx.engine.choose(role, ctx.loaded, now, lacks=ctx.lacks, **task_keyword(ctx, role))
-    else:
-        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **task_keyword(ctx, role))
+    ctx.role = role
+    now = ctx.engine.now()
+    state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
+    ctx.lacks = either(tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None, capability_lacks(ctx, role))
+    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits

@@ -42,8 +42,9 @@ def interrupt() -> None:
 
 
 def argv(spec: protocol.RunSpec, client: dict) -> list[str]:
+    """The client's command line; `spec.model` is the engine's `provider:model`, the client is given the model alone."""
     mode = client["write_mode"] if spec.permission == "write" else client["read_mode"]
-    words = [client["binary"], "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", spec.model]
+    words = [client["binary"], "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", spec.model.partition(":")[2] or spec.model]
     if spec.effort:
         words += ["--effort", spec.effort]
     words += ["--permission-mode", mode, "--permission-prompt-tool", "stdio", "--name", spec.title]

@@ -396,9 +396,9 @@ environment filter, and `agents.<a>.env` can still set any of them for one adapt
 ## `hooks` and `tests.forbid`: what an agent run may not do
 
 Every agent run of a repository gets the client hooks of `repository_defaults.hooks.<name>` (a repository's `repositories.<r>.hooks.<name>`
-wins leaf by leaf): `event` (a client hook event, `PreToolUse`), `matcher` (the tools it applies to; empty: all), `command` (the words after
+wins leaf by leaf): `event` (`before_tool`, `after_tool` or `prompt`), `matcher` (`shell`, `read` or `edit`; empty: every tool), `command` (the words after
 `vataga hook`; the first is a client hook, and the hook's own check of the rest runs at load) and `timeout` (seconds). The shipped
-`command gate` runs `command-gate git-add wait test-run` on every `Bash` call.
+`command gate` runs `command-gate git-add wait test-run` on every `shell` call (`event = "before_tool"`, `matcher = "shell"`).
 
 `tests.forbid.<name>` (`repository_defaults.tests.forbid` and `repositories.<r>.tests.forbid`) is the data of the gate's `test-run` rule: a
 program an agent may not run as a whole suite. Keys: `program`, `forms`, `paths`, `value_options`, `pass_options`, `refuse_options`,
@@ -408,15 +408,21 @@ The shipped `test-affected` entry refuses the tool without `--range` and with `-
 (`npx vitest run src/actions`) is not judged by `forms` (only exact positional words are): the refusal text and the role's instructions
 steer to the tool.
 
-How a client receives the hooks is adapter data: `agents.<a>.hooks_args` is what `{hooks_args}` of `command` becomes when the run has
-hooks (`{hooks_file}` in a word is the settings file the engine writes as `hooks.json` in the run's folder; the gate's data is
-`hook-data.json`, named by `VATAGA_HOOK_DATA`). Shipped for claude: `["--settings", "{hooks_file}"]`, before `--`. An adapter with no
-`hooks_args`, a command without `{hooks_args}` or a repository without hooks starts with no hook words; the journal's `started` entry of
-the agent says which hooks the run carries (`hooks`: the names, or `none: <why>`).
+The words of a hook are the client's own no more: `event` is `before_tool`, `after_tool` or `prompt` (shipped `before_tool`), and `matcher` is
+`shell`, `read` or `edit` (shipped `shell`; empty: every tool). The old words are refused at load, naming the new one: `PreToolUse`,
+`PostToolUse`, `UserPromptSubmit` for `event`; `Bash`, `Read`, `Edit` for `matcher`. A client that does not take a hook's event is closed for
+the role with the reason `<adapter> cannot run hook <name> on <event>` (from the adapter's `describe`), and a client that cannot be described
+with `<adapter> is not usable: <reason>`; a model of the command path is never described.
 
-The hook runs the engine's own interpreter and package (`env PYTHONPATH=<engine root> python -P -m vataga hook`), never a `vataga`
-package of the worktree. Claude blocks a call only when a hook exits 2; any other exit does not block. The gate therefore fails closed: an
-unreadable data file, a bad entry, an unknown rule or a crash exits 2.
+How a client receives the hooks is the adapter's business: the engine puts the entries and the gate's data in the run's `run.json`
+(`hooks`, `gate_data`), and the adapter runs each hook at its event as `vataga hook <command words>` with the engine's own interpreter and package
+(`PYTHONPATH=<engine root>`, `python -P`), never a `vataga` package of the worktree, and the run's folder in `VATAGA_RUN_HOME`. The gate reads
+`gate_data` from `$VATAGA_RUN_HOME/run.json` and, for its `wait` rule, the last completed `shell` calls (`input.command`, `output_sha`) from
+`$VATAGA_RUN_HOME/events.jsonl`. `agents.<a>.hooks_args` is refused (`agents.claude.hooks_args is gone: ...`): the adapter hands the hooks to
+its client itself. The journal's `started` entry of the agent says which hooks the run carries (`hooks`: the names, or `none: <why>`).
+
+A hook that exits 2 denies the call with its stderr as the message; one that exits any other way, prints an answer that is not a decision, times
+out or crashes denies it too. The gate therefore fails closed: an unreadable `run.json`, a bad entry, an unknown rule or a crash exits 2.
 
 ## `token_file`: the key of the tracker
 
@@ -441,13 +447,15 @@ public listener shows `setup` and does not write it.
 
 ## `agents.<a>.program` and the adapter run settings
 
-An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; no shipped
-value yet) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
+An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude`:
+`["{python}", "-P", "-m", "vataga.agents.claude"]`, none yet for `codex` and `hermes`) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
 or `limits <client-json>`. The engine starts every such program with `PYTHONPATH` = the root of the running package, inside the isolation boundary
 too; inside it the package and the interpreter's virtual environment are bound read-only besides `isolation.expose`.
 
 | Key | Shipped | Meaning |
 |---|---|---|
+| `agents.<a>.client.binary` | claude: `claude` | The client's program (machine layer). The `client` table (`binary`, `write_mode`, `read_mode`, any other key the adapter reads) goes to the adapter as `RunSpec.client` and as the argument of `describe` and `limits`, with the provider's words (`provider`, `profile`, `config_dir`) laid over it; it holds no secret. |
+| `agents.<a>.client.write_mode`, `.read_mode` | claude: `bypassPermissions`, `acceptEdits` | The client's permission mode for a role that writes code (`roles.<r>.writes_code`) and for one that does not (machine layer). For Claude: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`. They replace the `write_args` and `read_args` of the claude command, which are gone for `claude`. |
 | `agents.stop_grace` | `10` | Seconds after the first Stop of an adapter run during which only the adapter (the leader) gets SIGTERM, so it can interrupt its client and write the `stopped` outcome; after it every process of the run gets the signal. `daemon.stop_grace` then governs SIGKILL. |
 | `agents.result_retries` | `1` | More turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors. |
 | `agents.hook_wait` | `20` | Seconds the vataga plugin's gate hooks in a Hermes gateway wait for the adapter's answer about one tool call (the socket timeout of `before_tool`, `after_tool` and `env`); a timeout refuses the call. `engine setup --host hermes` refuses a value at or above `plugins.hook_callback_timeout` of any profile in `agents.hermes.profiles` (read with `hermes -p <profile> config get plugins.hook_callback_timeout`), naming the profile and both values, because Hermes would then give up first. |
@@ -577,7 +585,7 @@ journal is migrated. A journal that is busy or cannot be read is logged with its
 stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
 holds every task of the repository.
 
-The shipped `[agents.claude].command` names the session after its role (`--name {role}`); the `codex` and `hermes` commands have no such flag.
+The Claude adapter names the session after its role (`--name`); the `codex` and `hermes` commands have no such flag. A role on a provider whose adapter is `claude` runs through `agents.claude.program`: its model writes no result file (it ends with one JSON object, which the adapter validates), and `agents.claude.command`, `hooks_args`, `write_args` and `read_args` are no longer shipped.
 
 ## `findings`: how the findings of a repository are found and decided
 

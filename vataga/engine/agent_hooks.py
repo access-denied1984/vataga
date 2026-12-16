@@ -1,11 +1,7 @@
-"""The hooks an agent run of a repository gets: which (`repository_defaults.hooks`, `repositories.<r>.hooks`), what the gate
-forbids (`tests.forbid`), and the settings file a client reads them from (docs/engine-settings.md, "`hooks` and `tests.forbid`").
+"""The hooks an agent run of a repository gets: which (`repository_defaults.hooks`, `repositories.<r>.hooks`) and what the gate
+forbids (`tests.forbid`); the adapter runs them (docs/engine-settings.md, "`hooks` and `tests.forbid`").
 """
 import shlex
-import sys
-from pathlib import Path
-
-import vataga
 
 from . import test_runs
 from ..agents.protocol import HookEntry
@@ -13,12 +9,10 @@ from ..client import command_gate, hooks as client_hooks
 
 TOOL_WORD = "{tool}"          # `program` of a forbid entry: the test tool (`tests.tool`), whatever its name
 HOOK_KEYS = ("event", "command", "timeout")
-
-
-def hook_argv() -> list[str]:
-    """The words that start `vataga hook`: the engine's own interpreter and package, never a `vataga` of the folder the hook runs in
-    (`-P`: that folder is not on `sys.path`)."""
-    return ["env", f"PYTHONPATH={Path(vataga.__file__).resolve().parent.parent}", sys.executable, "-P", "-m", "vataga", "hook"]
+EVENTS = {"PreToolUse": "before_tool", "PostToolUse": "after_tool", "UserPromptSubmit": "prompt"}      # the client words that were refused
+MATCHERS = {"Bash": "shell", "Read": "read", "Edit": "edit"}
+NEUTRAL_EVENTS = ("before_tool", "after_tool", "prompt")
+NEUTRAL_MATCHERS = ("shell", "read", "edit", "")
 
 
 def table_of(loaded, repository: str | None, table: str) -> dict[str, dict]:
@@ -36,7 +30,7 @@ def table_of(loaded, repository: str | None, table: str) -> dict[str, dict]:
 
 
 def entries(loaded, repository: str) -> dict[str, HookEntry]:
-    """The hooks of `repository`: name -> its `HookEntry`; `event` and `matcher` are the client's own words (`PreToolUse`, `Bash`)."""
+    """The hooks of `repository`: name -> its `HookEntry`; `event` and `matcher` are the neutral words (`before_tool`, `shell`)."""
     found = {name: {"matcher": "", **{key: value for key, (value, _) in leaves.items()}}
              for name, leaves in sorted(table_of(loaded, repository, "hooks").items())}
     return {name: HookEntry(name, entry["event"], entry["matcher"], entry["command"], entry["timeout"]) for name, entry in found.items()}
@@ -54,16 +48,6 @@ def forbidden(loaded, repository: str) -> dict[str, dict]:
     return found
 
 
-def client_settings(entries: dict[str, HookEntry], argv: list[str]) -> dict:
-    """The settings file of a client: each hook of `entries` (in name order) under its event."""
-    events: dict[str, list] = {}
-    for _, entry in sorted(entries.items()):
-        events.setdefault(entry.event, []).append({
-            **({"matcher": entry.matcher} if entry.matcher else {}),
-            "hooks": [{"type": "command", "command": shlex.join(argv) + " " + entry.command, "timeout": entry.timeout}]})
-    return {"hooks": events}
-
-
 def check(loaded):
     """Refuse a hook that lacks a key or whose words its own check refuses, and a forbid entry the gate could not use; the error names the key."""
     for repository in ["", *loaded.names("repositories")]:
@@ -73,6 +57,12 @@ def check(loaded):
             for key in HOOK_KEYS:
                 if key not in leaves:
                     loaded.fail(where, f"hook {name!r} has no {key}")
+            event, event_path = leaves["event"]
+            if event not in NEUTRAL_EVENTS:
+                loaded.fail(event_path, f"is {event!r}: an event is one of {', '.join(NEUTRAL_EVENTS)}" + (f" ({event!r} is now {EVENTS[event]!r})" if event in EVENTS else ""))
+            if "matcher" in leaves and leaves["matcher"][0] not in NEUTRAL_MATCHERS:
+                matcher, matcher_path = leaves["matcher"]
+                loaded.fail(matcher_path, f"is {matcher!r}: a matcher is one of shell, read, edit or empty" + (f" ({matcher!r} is now {MATCHERS[matcher]!r})" if matcher in MATCHERS else ""))
             value, path = leaves["command"]
             words = shlex.split(value) if value.strip() else []
             if not words or words[0] not in client_hooks.HOOKS:

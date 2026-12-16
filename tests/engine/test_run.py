@@ -219,7 +219,7 @@ class Agent:
         return "gone"
 
 
-PICK = lambda role, loaded, now: providers.Pick("claude:sonnet")
+PICK = lambda role, loaded, now, **_: providers.Pick("claude:sonnet")
 def no_skills_machine():
     """A machine file whose engine.toml turns the skill set off: these tests do not depend on what this machine has installed."""
     folder = Path(tempfile.mkdtemp(prefix="engine-test-"))
@@ -313,7 +313,7 @@ def test_the_next_worker_is_told_what_the_reviewer_found(tmp_path):
     first, second = [m["prompt"] for m in agent.started if m["role"] == "worker"]
     assert "power(0, 0) is not defined" not in first and "power(0, 0) is not defined" in second
     assert "calc: add power" in first and "the body" in first
-    assert ".vataga/result.json" in first and "done" in first
+    assert "end with your result as one JSON object" in first and "done" in first and ".vataga" not in first.rsplit("\n", 3)[-1]
     assert agent.started[0]["model"] == "claude:sonnet" and agent.started[0]["effort"] == "medium"
 
 
@@ -364,7 +364,7 @@ def test_an_agent_started_before_a_crash_is_read_by_its_handle_not_started_again
 
 
 def test_a_provider_that_must_wait_makes_the_step_a_wait_and_starts_nothing(tmp_path):
-    wait = lambda role, loaded, now: providers.Wait(None, ("claude:sonnet: closed",))
+    wait = lambda role, loaded, now, **_: providers.Wait(None, ("claude:sonnet: closed",))
     world, agent, engine = build(tmp_path, SCRIPT, choose=wait)
     drive(engine, 3)
     before = len(journal(tmp_path).read())
@@ -376,7 +376,7 @@ def test_a_provider_that_must_wait_makes_the_step_a_wait_and_starts_nothing(tmp_
 
 def test_waiting_journalled_once_per_note(tmp_path):
     notes = iter(["a: closed", "a: closed", "a: closed", "b: closed"])
-    wait = lambda role, loaded, now: providers.Wait(None, (next(notes),))
+    wait = lambda role, loaded, now, **_: providers.Wait(None, (next(notes),))
     world, agent, engine = build(tmp_path, SCRIPT, choose=wait)
     drive(engine, 3)
     for _ in range(4):
@@ -1416,7 +1416,7 @@ def test_changed_is_unrouted_owner_question_in_shipped_task(tmp_path):
 
 
 def test_started_entry_names_the_matched_rules(tmp_path):
-    world, agent, engine = build(tmp_path, SCRIPT, choose=lambda role, loaded, now: providers.Pick("claude:sonnet", ("night",)))
+    world, agent, engine = build(tmp_path, SCRIPT, choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet", ("night",)))
     drive(engine, 5)
     worker = [e for e in journal(tmp_path).read() if e.get("started") == "worker" and e.get("runs") == "agent"]
     assert worker[0]["rules"] == ["night"]
@@ -1433,7 +1433,7 @@ def test_started_entry_has_no_rules_key_without_a_match(tmp_path):
 def test_a_started_agent_keeps_its_model_when_rules_change(tmp_path):
     calls, models = [], iter(["claude:sonnet"] * 2 + ["codex:terra"] * 4)     # a start chooses, then confirms under the lock
 
-    def spy(role, loaded, now):
+    def spy(role, loaded, now, **_):
         calls.append(role)
         return providers.Pick(next(models), ("r",))
     world, agent, engine = build(tmp_path, SCRIPT, running=2, choose=spy)
