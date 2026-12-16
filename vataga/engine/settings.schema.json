@@ -622,6 +622,11 @@
           "minimum": 1,
           "description": "Seconds an adapter's `describe` may take before it counts as failed."
         },
+        "limits_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds an adapter's `limits` may take before the reading fails."
+        },
         "question_reply": {
           "type": "string",
           "minLength": 1,

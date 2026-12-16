@@ -271,7 +271,7 @@ def test_describe_lists_skills(tmp_path, monkeypatch):
     answer = claude.describe(run.spec.client)
     skills = next(l["msg"]["skills"] for l in recording("describe") if l["msg"].get("subtype") == "init")
     assert answer["skills"] == skills and "code-review" in skills and answer["protocol"] == 1
-    assert answer["capabilities"] == {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": False,
+    assert answer["capabilities"] == {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": True,
                                       "events": ["before_tool", "after_tool", "prompt"]}
     assert run.argv() == ["-p", "/usage", "--output-format", "stream-json", "--verbose"]
     assert answer["version"].startswith("2.")
@@ -356,5 +356,5 @@ def test_permission_request_for_shell_is_allowed_without_hooks(tmp_path, monkeyp
     assert responses(run)[-1] == {"behavior": "allow", "updatedInput": {"file_path": "a"}}
 
 
-def test_describe_reports_no_limits_command():
-    assert claude.CAPABILITIES["limits"] is False
+def test_describe_reports_limits_command():
+    assert claude.CAPABILITIES["limits"] is True
