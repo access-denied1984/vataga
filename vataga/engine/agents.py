@@ -16,7 +16,7 @@ from .adapters import legacy_readers
 from .agent import RESULT_FILE, UNKNOWN, Agent, AgentError
 
 NAMES = ("claude", "codex", "hermes")
-HOOKLESS = ("codex", "hermes")          # the clients whose command path takes no hooks (ledger C0, until their adapters)
+HOOKLESS = ("hermes",)          # the clients whose command path takes no hooks (ledger C0, until their adapters)
 
 
 def adapter_name(loaded, provider=None):
@@ -51,9 +51,12 @@ def finish_text(loaded, model, verdicts=("done",)) -> str:
 
 
 def client_of(loaded, model) -> dict[str, str]:
-    """`RunSpec.client`: the client table of the model's adapter with the provider's words laid over it."""
+    """`RunSpec.client`: the client table of the model's adapter (a table value as JSON text) with the provider's words laid over it;
+    `model` is the client's own name of the model (`agents.<a>.models`, else the model without its provider)."""
     name = adapter_name(loaded, model.partition(":")[0])
-    return {**loaded.table(f"agents.{name}.client"), **words_of(loaded, model)}
+    plain = model.partition(":")[2]
+    client = {key: value if isinstance(value, str) else json.dumps(value, sort_keys=True) for key, value in loaded.table(f"agents.{name}.client").items()}
+    return {**client, **words_of(loaded, model), "model": loaded.table(f"agents.{name}.models").get(plain, plain)}
 
 
 def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role") -> RunSpec:

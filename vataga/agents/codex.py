@@ -218,7 +218,7 @@ class Run:
 
     def thread_params(self) -> dict:
         spec = self.spec
-        params = {"model": spec.model, "cwd": spec.folder, "sandbox": self.sandbox(), "approvalPolicy": _policy(spec.client),
+        params = {"model": spec.client.get("model") or spec.model.partition(":")[2] or spec.model, "cwd": spec.folder, "sandbox": self.sandbox(), "approvalPolicy": _policy(spec.client),
                   "approvalsReviewer": "user"}
         config: dict = {}
         if spec.endpoint:
