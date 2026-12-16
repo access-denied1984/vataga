@@ -1,0 +1,2 @@
+Hermes Agent v1.0.4 (2026.9.24) · stable · local 3158e0779add
+python -m tests.agents.record_hermes  # adapter -> `hermes -p work gateway attach --start` -> its WebSocket; HOME and HERMES_HOME temporary

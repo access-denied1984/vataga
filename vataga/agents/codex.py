@@ -5,7 +5,6 @@ every command and every file change; each ask is judged by the repository's hook
 `decline` and its message is sent to the model as a steer into the same turn, because `decline` alone tells the model only
 "rejected by user" (`tests/agents/data/codex_decline.jsonl`).
 """
-import hashlib
 import json
 import os
 import queue
@@ -197,23 +196,6 @@ def _command(text: str) -> str:
     return words[2] if len(words) == 3 and words[1] in ("-lc", "-c") and Path(words[0]).name in ("bash", "sh", "zsh") else text
 
 
-def _sha(text) -> str | None:
-    return None if text is None else hashlib.sha256(str(text).encode()).hexdigest()
-
-
-def _json_of(text: str):
-    """The JSON value of a final message: the whole text, or its fenced block; `ValueError` when there is none."""
-    text = text.strip()
-    try:
-        return json.loads(text)
-    except ValueError:
-        pass
-    if text.startswith("```"):
-        body = text.split("\n", 1)[1] if "\n" in text else ""
-        return json.loads(body.rsplit("```", 1)[0])
-    raise ValueError("the final message is not a JSON object")
-
-
 class Run:
     def __init__(self, home: Path, spec: protocol.RunSpec, secrets: dict):
         self.home, self.spec, self.secrets = home, spec, secrets
@@ -324,7 +306,7 @@ class Run:
                     else {"paths": self.changes.get(item.get("id"), [])}
                 self.event(type="tool", name="exec_command" if kind == "shell" else "apply_patch", kind=kind, input=shown,
                            decision="deny" if denied else self.decisions.get(item.get("id"), "allow"),
-                           output_sha=_sha(item.get("aggregatedOutput")) if kind == "shell" and item.get("aggregatedOutput") is not None else None)
+                           output_sha=protocol.sha256(item.get("aggregatedOutput")) if kind == "shell" and item.get("aggregatedOutput") is not None else None)
         elif method == "thread/tokenUsage/updated":
             last = (params.get("tokenUsage") or {}).get("last") or {}
             cached = int(last.get("cachedInputTokens") or 0)
@@ -430,7 +412,7 @@ class Run:
         if not self.last_message:
             return ["the turn ended without a final message"]
         try:
-            value = _json_of(self.last_message)
+            value = protocol.json_of(self.last_message)
         except ValueError as error:
             return [str(error)]
         errors = protocol.validate(self.spec, value)
