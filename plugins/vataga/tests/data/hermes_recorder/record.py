@@ -1,6 +1,6 @@
 import json, os, subprocess, sys, threading, time, http.server, pathlib
 ROOT = pathlib.Path(os.environ.get("REC_DIR", "/tmp/rec")); HOME = ROOT / "home"
-HERMES = pathlib.Path("/home/dev/.hermes/hermes-agent")
+HERMES = pathlib.Path(os.environ["HERMES_SRC"])
 SCRIPT = json.loads(os.environ.get("SCRIPT", "[]"))
 calls = []
 class H(http.server.BaseHTTPRequestHandler):
@@ -46,7 +46,7 @@ plugins:
 (HOME/"plugins"/"probe"/"__init__.py").write_text(open(pathlib.Path(__file__).parent/"probe_plugin.py").read())
 env = dict(os.environ, PROBE_MODE=os.environ.get("PROBE_MODE",""), HERMES_HOME=str(HOME), PROBE_LOG=str(ROOT/"probe.log"), PYTHONPATH=str(HERMES))
 open(ROOT/"probe.log","w").close()
-p = subprocess.Popen(["/home/dev/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3", "-m","tui_gateway.entry"], cwd=HERMES, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(ROOT/"gw.err","w"), text=True)
+p = subprocess.Popen([os.environ["HERMES_PYTHON"], "-m","tui_gateway.entry"], cwd=HERMES, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(ROOT/"gw.err","w"), text=True)
 def send(i, m, **params): p.stdin.write(json.dumps({"jsonrpc":"2.0","id":i,"method":m,"params":params})+"\n"); p.stdin.flush()
 lines=[]
 def reader():
