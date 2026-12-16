@@ -312,7 +312,7 @@ WORKFLOW = Table({
     "interrupts": Each(INTERRUPT),
 })
 
-# `[skills.superpowers.<agent>]`: where an agent keeps the skills of the set, and how the set is installed for it.
+# `[skills.superpowers.<agent>]`: how the set is installed for an agent (what is available is the client's own listing; `dirs` is refused).
 SKILL_PLACES = Table({
     "install": Leaf("str", machine=True),       # the command the owner runs to install the set for this agent
 })
