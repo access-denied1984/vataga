@@ -6,6 +6,8 @@ such file, an invalid one, or ended badly has the verdict `failed`, with the rea
 from collections.abc import Iterable
 from typing import Literal, Protocol, TypedDict
 
+from ..agents.protocol import RunSpec
+
 RESULT_FILE = ".vataga/result.json"
 FAILED = "failed"
 RUNNING, FINISHED, UNKNOWN = "running", "finished", "unknown"
@@ -26,11 +28,10 @@ class AgentResult(TypedDict):
 
 
 class Agent(Protocol):
-    def start(self, role: str, model: str, folder: str, prompt: str, effort: str = "medium", handle: str | None = None,
-              env: dict[str, str] | None = None, tools: Iterable[str] = (), isolate: bool = False) -> str:
-        """Starts `role` on `model` (`provider:model`) with `effort` in `folder`, `env` added to its environment (an adapter that cannot
-        raises `AgentError("env not supported")`) and the `tools` it is given (`tools.TOOLS` keys; an adapter whose command cannot
-        raises `AgentError("tools not supported")`); returns the handle. The engine may choose the
+    def start(self, spec: RunSpec, handle: str | None = None, env: dict[str, str] | None = None, isolate: bool = False) -> str:
+        """Starts the run `spec` describes (its role on its model with its effort in its folder, the `tools` it is given: `tools.TOOLS`
+        keys; an adapter whose client cannot raises `AgentError("tools not supported")`), `env` added to its environment (an adapter that
+        cannot raises `AgentError("env not supported")`); returns the handle. The engine may choose the
         handle (and journal it before it starts): the agent then runs under it, and a handle already used is refused. With
         `isolate` it runs inside the boundary (isolation.py)."""
         ...

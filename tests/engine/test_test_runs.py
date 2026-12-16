@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import shipped
+from vataga.engine import agents as agents_module
 from vataga.engine import isolation, processes, settings, test_runs
-from vataga.engine.adapters import command_check, hermes_agent
+from vataga.engine.adapters import command_check
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.run import command_runner
 
@@ -195,7 +196,7 @@ def test_isolated_start_gets_the_filtered_daemon_environment(tmp_path, monkeypat
 def test_hermes_run_sees_the_variables_and_its_env(tmp_path):
     (tmp_path / "work").mkdir()
     loaded = load(tmp_path, '[agents.hermes]\ncommand = "sh -c {prompt} sh"\n[agents.hermes.env]\nB = "1"\n')
-    agent = hermes_agent.connect(loaded, state=tmp_path / "agents", repository=REPO)
+    agent = agents_module.build(loaded, "hermes", state=tmp_path / "agents", repository=REPO)
     wait(agent, agent.start("worker", "p:m", str(tmp_path / "work"), f"env > {tmp_path}/work/seen.txt"))
     lines = seen(tmp_path)
     assert any(line.startswith("TEST_AFFECTED_QUEUE=") for line in lines) and "B=1" in lines

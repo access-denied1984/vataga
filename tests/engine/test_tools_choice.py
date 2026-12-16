@@ -93,9 +93,9 @@ def test_surfaces_of_round(home, tmp_path):
 
 
 class ToolAgent(live_check.EnvAgent):
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=()):
-        super().start(role, model, folder, prompt, effort, handle, env)
-        self.started[-1]["tools"] = tools
+    def start(self, spec, handle=None, env=None):
+        super().start(spec, handle, env)
+        self.started[-1]["tools"] = spec.tools
         return handle
 
 
@@ -109,7 +109,7 @@ def started_with(tmp_path, text):
 
 
 def test_tools_reach_agent_start(tmp_path):
-    assert started_with(tmp_path, '[roles.worker]\ntools = ["browser"]\n')["tools"] == ["browser"]
+    assert started_with(tmp_path, '[roles.worker]\ntools = ["browser"]\n')["tools"] == ("browser",)
 
 
 def test_no_tools_start_as_before(tmp_path):

@@ -14,7 +14,6 @@ from tests.engine import test_command_node, test_run
 from tests.engine.test_isolation import available
 from tests.engine.test_isolation_check import load, program, world   # noqa: F401  (fixture)
 from vataga.engine import agents, chat, isolation, processes, run
-from vataga.engine.adapters import claude_agent, codex_agent, hermes_agent
 from vataga.engine.adapters import command_check
 
 SECRET = "synthetic-hidden-value-0004"
@@ -222,13 +221,14 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
 
 def test_the_routing_agent_passes_isolate(monkeypatch, tmp_path):
     seen = []
-    adapter = SimpleNamespace(start=lambda *args, **keys: seen.append(keys))
+    adapter = SimpleNamespace(start_spec=lambda spec, handle, env, isolate: seen.append(isolate))
     monkeypatch.setattr(agents, "adapter_name", lambda *args: "a")
     routed = agents.RoutedAgent(None)
     routed.built["a"] = adapter
-    routed.start("worker", "p:m", "/f", "go")
-    routed.start("worker", "p:m", "/f", "go", isolate=True)
-    assert seen == [{}, {"isolate": True}]
+    spec = SimpleNamespace(model="p:m")
+    routed.start(spec)
+    routed.start(spec, isolate=True)
+    assert seen == [False, True]
 
 
 # ---- the steps and the chat of a repository that needs the boundary
@@ -334,11 +334,11 @@ def test_chat_of_a_required_repository_fails_without_an_adapter(tmp_path, monkey
     assert ran == [{"isolate": True}]
 
 
-@pytest.mark.parametrize("module", [claude_agent, codex_agent, hermes_agent])
-def test_an_adapter_built_from_the_settings_starts_isolated(launched, tmp_path, module):
+@pytest.mark.parametrize("name", agents.NAMES)
+def test_an_adapter_built_from_the_settings_starts_isolated(launched, tmp_path, name):
     loaded = copy.copy(test_run.LOADED)
     loaded.values = {**loaded.values, "isolation.adapter": ("none", "test")}
-    agent = module.connect(loaded, state=tmp_path / "agents")
+    agent = agents.build(loaded, name, state=tmp_path / "agents")
     agent.start("worker", "p:m", str(tmp_path), "go", handle="plain", isolate=True)
     agent.start("worker", "p:m", str(tmp_path), "go", handle="captured", isolate=True, env={"LIVE_VALUE": "synthetic-live-value"})
     assert len(launched) == 2

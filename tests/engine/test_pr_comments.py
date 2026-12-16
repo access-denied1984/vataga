@@ -445,7 +445,8 @@ class FlowAgent:
     def __init__(self, flow):
         self.f = flow
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, prompt = spec.role, spec.prompt
         verdict, data = self.f.script[role].pop(0)
         data = data(self.f) if callable(data) else data
         if role in ("fixer", "worker") and verdict == "done":

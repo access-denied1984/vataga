@@ -112,8 +112,8 @@ def test_where_an_agent_keeps_its_skills_is_data_of_the_adapter(tmp_path):
 
 def test_the_shipped_places_hold_every_agent_of_the_registry():
     loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
-    from vataga.engine.agents import AGENTS
-    for agent in AGENTS:
+    from vataga.engine.agents import NAMES
+    for agent in NAMES:
         assert loaded.value(f"skills.superpowers.{agent}.dirs")
 
 

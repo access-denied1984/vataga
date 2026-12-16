@@ -426,6 +426,10 @@ class ProcessAgent:
         self.launch_wait, self.launch_grace, self.clock, self.stop_grace = launch_wait, launch_grace, clock, stop_grace
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
+    def start_spec(self, spec, handle=None, env=None, isolate=False):
+        """The port's `start(spec, ...)` on the command line (ledger C0, deleted by P15): the spec as the arguments of `start`."""
+        return self.start(spec.role, spec.model, spec.folder, spec.prompt, spec.effort, handle, env, spec.tools, isolate)
+
     def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False):
         provider, _, name = model.partition(":")
         folder = str(Path(folder).resolve())

@@ -560,12 +560,13 @@ class Writer(base.Agent):
     """The worker commits a file into its worktree, as an agent does; `leave` leaves one more file uncommitted."""
     leave = None
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, folder = spec.role, spec.folder
         if role == "worker":
             commit(folder, f"work{len(self.started)}.txt")
             if self.leave:
                 (Path(folder) / self.leave).write_text("uncommitted\n")
-        return super().start(role, model, folder, prompt, effort, handle)
+        return super().start(spec, handle)
 
 
 LOCAL = ('[skills]\nadapter = "none"\n[repository_defaults]\nworkflows = ["task local", "pr comments", "pr review", "mention"]\n'
