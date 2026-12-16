@@ -438,6 +438,18 @@ def test_roles_models_failures_from_replica_journal(machine):
     assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet"]
 
 
+def test_journal_entries_without_lease_from_latest_journal(machine):
+    from vataga.engine.journal import Journal
+    found, engine, ref = ruled(machine)
+    assert found.fleet.journal_entries(ref, REF) == []
+    store.grant(machine.state, REF, "beta", found.fleet.term())
+    Journal(REPOSITORY, ref.name(), replica.root_of(machine.state, "beta")).append({"step": "worker", "result": "done", "head": "h0"})
+    store.drop_lease(machine.state, REF)
+    assert store.leases(machine.state).get(REF) is None
+    entries = found.fleet.journal_entries(ref, REF)
+    assert [entry["step"] for entry in entries] == ["worker"]
+
+
 def test_move_respects_label_rule(machine, monkeypatch):
     from dataclasses import replace
     from vataga.engine.fleet import placement

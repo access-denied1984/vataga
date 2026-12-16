@@ -670,12 +670,21 @@ class Hub:
         return {"task": choice_facts.TaskFacts(ref.repository, tuple(labels), tuple(self.journal_entries(ref, reference)))}
 
     def journal_entries(self, ref, reference):
-        """The entries of the journal of the machine that last ran the task: the replica of the lease's machine, this machine's
-        own journal when it holds the lease; `[]` without a lease or a readable journal."""
+        """The entries of the journal of the machine that last ran the task: the lease's machine while a lease holds, else the
+        journal (this machine's own or a replica's) whose last entry is the latest; `[]` when no journal is readable."""
         lease = store.leases(self.state).get(reference)
-        if lease is None:
-            return []
-        root = self.state if lease.machine == self.name else replica.root_of(self.state, lease.machine)
+        if lease is not None:
+            root = self.state if lease.machine == self.name else replica.root_of(self.state, lease.machine)
+            return self.read_journal(ref, root)
+        latest = []
+        for _machine, root in replica.roots(self.state):
+            found = self.read_journal(ref, root)
+            if found and (not latest or str(found[-1].get("at", "")) > str(latest[-1].get("at", ""))):
+                latest = found
+        return latest
+
+    @staticmethod
+    def read_journal(ref, root):
         try:
             return Journal(ref.repository, ref.name(), root).read()
         except (ValueError, OSError):
