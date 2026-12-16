@@ -13,7 +13,7 @@ from vataga.engine.fleet import runner
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 FUTURE = (NOW + timedelta(hours=2)).isoformat()
 PAST = (NOW - timedelta(hours=2)).isoformat()
-BASE = ('[providers.laptop]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{model}"\nwindow = 5\n'
+BASE = ('[providers.laptop]\nkind = "local"\nagent = "hermes"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{model}"\nwindow = 5\n'
         '[roles.worker]\nmodels = ["laptop:m"]\n[model_tiers]\nm = "local"\n')
 
 
