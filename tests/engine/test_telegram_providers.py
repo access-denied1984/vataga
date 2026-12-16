@@ -163,3 +163,26 @@ def test_tap_relayed_put_only_sent_is_not_reported_done(tmp_path):
     bot, chat = build(tmp_path, ask)
     say(bot)
     assert tap(bot, chat, "sp3:p:1:after", message=102) == "pause sent, not confirmed"
+
+
+def test_providers_command_requires_exact_text(tmp_path):
+    ask = Ask()
+    bot, chat = build(tmp_path, ask)
+    say(bot, text=" /providers ")
+    assert sent_messages(chat) == []
+    assert ask.calls == []
+
+
+def test_tap_stop_does_not_stop_when_pause_is_unconfirmed(tmp_path):
+    class UnconfirmedPause(Ask):
+        def __call__(self, path, body=None, method=None):
+            if path == "/api/machines/beta/settings" and method == "PUT":
+                self.calls.append((path, body, method))
+                return {"command": 1, "state": "sent"}
+            return super().__call__(path, body, method)
+
+    ask = UnconfirmedPause(hub=True)
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert tap(bot, chat, "sp3:p:1:stop", message=102) == "pause sent, not confirmed"
+    assert not [call for call in ask.calls if call[0].endswith("stop-runs")]

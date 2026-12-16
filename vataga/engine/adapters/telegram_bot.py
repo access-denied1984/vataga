@@ -259,7 +259,7 @@ class BotNotify:
     def text_reply(self, message):
         """An owner's reply to the message of a question: its text, when the question takes one. Anything else is ignored."""
         user, chat, text = message.get("from", {}).get("id"), (message.get("chat") or {}).get("id"), message.get("text")
-        if text and text.strip() == PROVIDERS:
+        if text == PROVIDERS:
             return self.providers_command(message, user, chat)
         if text and text.split(None, 1)[:1] == [MACHINE]:
             return self.machine_command(message, user, chat, text)
@@ -338,6 +338,8 @@ class BotNotify:
         confirmed = api.pause_provider(self.machine_settings, machine, name, PAUSE)
         if action == "after":
             return "paused" if confirmed else "pause sent, not confirmed"
+        if not confirmed:
+            return "pause sent, not confirmed"
         stopped = api.stop_provider_runs(self.machine_settings, name)
         return "paused, stop sent" if stopped is None else f"paused, {len(stopped)} runs stopped"
 
