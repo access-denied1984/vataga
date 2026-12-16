@@ -53,6 +53,16 @@ def test_running_ignores_aborted_starts_and_keeps_tokens_apart(tmp_path):
     assert model_use.running(tmp_path, "claude-personal") == 1
 
 
+def test_release_of_previous_handle_keeps_current_run_counted(tmp_path):
+    log = [start("local:q", token="a", handle="old"), start("local:q", token="a", handle="new")]
+    log.append({"released": "worker", "token": "a", "handle": "old"})
+    put(tmp_path, "one", "1", log)
+    assert model_use.running(tmp_path, "local") == 1
+    log.append({"released": "worker", "token": "a", "handle": "new"})
+    put(tmp_path, "one", "1", log)
+    assert model_use.running(tmp_path, "local") == 0
+
+
 def test_a_corrupt_journal_does_not_fail_the_counts(tmp_path):
     path = put(tmp_path, "one", "1", [start("claude-personal:sonnet")])
     path.write_text("{bad\n" + path.read_text() * 2)
