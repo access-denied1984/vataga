@@ -339,7 +339,7 @@ boundary. Do not enable an adapter for a repository that must be isolated yet.
 | `isolation.adapter` | `none` (shipped), `bwrap` (needs bubblewrap) or `unshare` (util-linux and unprivileged user namespaces) | the machine's |
 | `isolation.require` | `shared` (shipped): a repository whose `repositories.<r>.machines` names more than one machine must be isolated; `all`: every repository | the fleet's |
 | `isolation.expose` | paths visible read-only; `~` and `{uid}` expanded, a missing path is skipped | the machine's |
-| `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion. Every file a `*_file` key of the machine names is masked too | the machine's |
+| `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion, and `*` is matched (the shipped list masks `~/.hermes/profiles/*/.env`, where a keyed local model's key is kept for Hermes). Every file a `*_file` key of the machine names is masked too | the machine's |
 | `isolation.env` | names of the daemon's variables a role gets, besides the launch's own | the machine's |
 | `isolation.protected_env` | `fnmatch` patterns of names that never get inside, whatever their source | the machine's |
 | `isolation.timeout` | `30` (shipped): seconds one command that tries the boundary, or reads a credential for that, may take | the machine's |

@@ -96,29 +96,37 @@ def _ensure_profile(loaded, provider, name, run, url):
             raise AgentError("skills.superpowers.hermes.install is not a hermes command")
         call("-p", name, *install[1:])
     key_file = loaded.value(f"providers.{provider}.key_file")
-    if not key_file:
-        return
     url = url or loaded.value(f"providers.{provider}.url")
-    try:
-        key = Path(key_file).expanduser().read_text().strip()
-    except (OSError, UnicodeDecodeError) as error:
-        raise AgentError(f"cannot read the key file of provider {provider}: {error.__class__.__name__}") from None
+    key = None
+    if key_file:
+        try:
+            key = Path(key_file).expanduser().read_text().strip()
+        except (OSError, UnicodeDecodeError) as error:
+            raise AgentError(f"cannot read the key file of provider {provider}: {error.__class__.__name__}") from None
     env = Path(call("-p", name, "config", "env-path").stdout.strip())
-    marker, wanted = env.parent / MARKER, {"url": url, "key": hashlib.sha256(key.encode()).hexdigest()}
+    marker = env.parent / MARKER
+    wanted = {"url": url, "key": hashlib.sha256(key.encode()).hexdigest() if key else None}
     try:
-        if json.loads(marker.read_text()) == wanted:
+        kept_lines = env.read_text().splitlines() if env.exists() else []
+        known = None
+        try:
+            known = json.loads(marker.read_text())
+        except (OSError, ValueError):
+            pass
+        stale = any(line.startswith(f"{KEY_VARIABLE}=") for line in kept_lines)
+        if known == wanted and (key or not stale):
             return
-    except (OSError, ValueError):
-        pass
-    try:
+        if not key and known is None and not stale:
+            return                      # never keyed: nothing of a previous key to clear
         marker.unlink(missing_ok=True)  # An interrupted rewrite must never validate the old state.
-    except OSError as error:
+        kept = [line for line in kept_lines if not line.startswith(f"{KEY_VARIABLE}=")]
+    except (OSError, UnicodeError) as error:
         raise AgentError(f"cannot write Hermes profile: {error.__class__.__name__}") from None
-    for setting, value in (("model.provider", "custom"), ("model.base_url", url), ("model.key_env", KEY_VARIABLE)):
+    # An unkeyed provider drops the key variable and the profile's key name, so a stale credential is never sent.
+    for setting, value in (("model.provider", "custom"), ("model.base_url", url), ("model.key_env", KEY_VARIABLE if key else "")):
         call("-p", name, "config", "set", setting, value)
     try:
-        kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith(f"{KEY_VARIABLE}=")]
-        write_private(env, "\n".join([*kept, f"{KEY_VARIABLE}={key}"]) + "\n")
+        write_private(env, "\n".join([*kept, *([f"{KEY_VARIABLE}={key}"] if key else [])]) + ("\n" if kept or key else ""))
         write_private(marker, json.dumps(wanted))
     except (OSError, UnicodeError) as error:
         raise AgentError(f"cannot write Hermes profile: {error.__class__.__name__}") from None

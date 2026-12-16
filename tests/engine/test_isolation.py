@@ -27,7 +27,7 @@ def test_shipped_values(tmp_path):
     loaded = load(tmp_path)
     assert loaded.value("isolation.adapter") == "none" and loaded.value("isolation.require") == "shared"
     assert loaded.value("isolation.hide") == ["~/.config/gh", "~/.ssh", "~/.git-credentials", "~/.netrc", "~/.config/git/credentials",
-                                              "~/.docker/config.json", "~/.cache/git/credential", "/run/user/{uid}"]
+                                              "~/.docker/config.json", "~/.cache/git/credential", "/run/user/{uid}", "~/.hermes/profiles/*/.env"]
     assert loaded.value("isolation.expose") == [*SYSTEM, "/opt", "/snap", "~/.local", "~/.config", "~/.cache", "~/.claude",
                                                 "~/.claude.json", "~/.codex", "~/.hermes", "~/.npm", "~/.nvm", "~/.cargo",
                                                 "~/.rustup", "~/.pyenv", "~/.gitconfig"]
@@ -255,3 +255,12 @@ def test_real_environment_folder_and_exit(boundary, tmp_path):
     done = boundary('echo "$VATAGA_RUN ${GH_TOKEN-unset} $PWD"; id -u; exit 7')
     assert done.returncode == 7, done.stderr
     assert done.stdout.split() == ["r", "unset", str(tmp_path / "work" / "sub"), str(os.getuid())]
+
+
+def test_shipped_hide_covers_a_hermes_profile_env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    env = home / ".hermes" / "profiles" / "laptop" / ".env"
+    env.parent.mkdir(parents=True)
+    env.write_text("VATAGA_MODEL_KEY=synthetic\n")
+    monkeypatch.setenv("HOME", str(home))
+    assert str(env) in isolation.hidden(load(tmp_path))

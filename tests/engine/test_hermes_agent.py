@@ -411,3 +411,25 @@ def test_profile_show_failure_does_not_create_profile(tmp_path):
     with pytest.raises(hermes_agent.AgentError, match="last line"):
         hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
     assert fake.calls == [["hermes", "profile", "show", "laptop"]]
+
+
+def test_provider_without_key_file_clears_a_previous_key(tmp_path):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    keyed = loaded_of(tmp_path)
+    hermes_agent.ensure_profile(keyed, "laptop", "laptop", run=fake, url=URL)
+    fake.env("laptop").write_text(f"OTHER=1\nVATAGA_MODEL_KEY={KEY}\n")
+    before = len(fake.calls)
+    unkeyed = loaded_of(tmp_path, key=False)
+    hermes_agent.ensure_profile(unkeyed, "laptop", "laptop", run=fake, url="http://127.0.0.1:9/v1")
+    sets = [call[5:] for call in fake.calls[before:] if call[3:5] == ["config", "set"]]
+    assert sets == [["model.provider", "custom"], ["model.base_url", "http://127.0.0.1:9/v1"], ["model.key_env", ""]]
+    assert fake.env("laptop").read_text() == "OTHER=1\n" and KEY not in (fake.env("laptop").parent / hermes_agent.MARKER).read_text()
+    again = len(fake.calls)
+    hermes_agent.ensure_profile(unkeyed, "laptop", "laptop", run=fake, url="http://127.0.0.1:9/v1")
+    assert not [call for call in fake.calls[again:] if call[3:5] == ["config", "set"]]
+
+
+def test_never_keyed_profile_is_not_touched(tmp_path):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
+    assert not [call for call in fake.calls if call[3:5] == ["config", "set"]]

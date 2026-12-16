@@ -4976,7 +4976,7 @@ name = ""
 [isolation]
 adapter = "none"                    # none | bwrap | unshare
 require = "shared"                  # shared: repositories more than one machine may run must be isolated; all: every one
-hide = ["~/.config/gh", "~/.ssh", "~/.git-credentials", "~/.netrc", "~/.config/git/credentials", "~/.docker/config.json", "~/.cache/git/credential", "/run/user/{uid}"]   # masked inside; `~` and `{uid}` expanded
+hide = ["~/.config/gh", "~/.ssh", "~/.git-credentials", "~/.netrc", "~/.config/git/credentials", "~/.docker/config.json", "~/.cache/git/credential", "/run/user/{uid}", "~/.hermes/profiles/*/.env"]   # masked inside; `~` and `{uid}` expanded, `*` matched (the Hermes profile `.env` holds a local model's key)
 expose = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt", "/snap", "~/.local", "~/.config", "~/.cache", "~/.claude", "~/.claude.json", "~/.codex", "~/.hermes", "~/.npm", "~/.nvm", "~/.cargo", "~/.rustup", "~/.pyenv", "~/.gitconfig"]   # visible read-only inside; nothing else of the host is
 env = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]   # variables that get inside, besides the launch's own
 protected_env = ["GH_*", "GITHUB_*", "GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_CONFIG_*", "*_TOKEN"]   # variable names that never do
