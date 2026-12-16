@@ -2230,6 +2230,7 @@ def release_runs(engine, provider):
     ends each run as a Stop does and writes `released`. The references of the journals written, in order."""
     from .inbox import step_lock, AnswerError         # the inbox imports this module
     found = []
+    busy = []
     for repository, name in Journal.all(engine.state):
         journal = Journal(repository, name, engine.state)
         while True:
@@ -2250,8 +2251,10 @@ def release_runs(engine, provider):
                     if by_model:
                         found.append(f"{repository}#{name}")
             except AnswerError:
-                continue
+                busy.append(f"{repository}#{name}")
             break
+    if busy:
+        raise AnswerError(f"Busy journals: {', '.join(busy)}")
     return found
 
 

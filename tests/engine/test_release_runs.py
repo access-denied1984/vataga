@@ -105,27 +105,37 @@ def test_release_waits_for_gone_and_scrub(tmp_path, monkeypatch):
     assert model_use.running(tmp_path / "state", "claude") == 0
 
 
-def test_release_retries_busy_journal(tmp_path, monkeypatch):
+def test_release_reports_busy_after_processing_other_journals(tmp_path, monkeypatch):
     from contextlib import contextmanager
+    import pytest
     from vataga.engine import inbox
 
     state = tmp_path / "state"
-    log = Journal("a/b", "1", state)
-    log.append({"started": "worker", "handle": "h1", "runs": "agent", "model": "laptop:m"})
+    first = Journal("a/b", "1", state)
+    second = Journal("a/b", "2", state)
+    for log in (first, second):
+        log.append({"started": "worker", "handle": log.path.stem, "runs": "agent", "model": "laptop:m"})
     original = inbox.step_lock
     attempts = []
 
     @contextmanager
-    def busy_once(journal, wait):
-        attempts.append(journal.path)
-        if len(attempts) == 1:
+    def busy(journal, wait):
+        if journal.path == first.path:
+            attempts.append(1)
+            if len(attempts) > 1:
+                raise AssertionError("busy journal retried indefinitely")
             raise inbox.AnswerError("busy")
         with original(journal, wait):
             yield
 
-    monkeypatch.setattr(inbox, "step_lock", busy_once)
-    assert run.release_runs(SimpleNamespace(state=state, loaded=LOADED), "laptop") == ["a/b#1"]
-    assert any("releasing" in entry for entry in log.read())
+    monkeypatch.setattr(inbox, "step_lock", busy)
+    engine = SimpleNamespace(state=state, loaded=LOADED)
+    with pytest.raises(inbox.AnswerError, match="a/b#1"):
+        run.release_runs(engine, "laptop")
+    assert len([entry for entry in second.read() if "releasing" in entry]) == 1
+    monkeypatch.setattr(inbox, "step_lock", original)
+    assert run.release_runs(engine, "laptop") == ["a/b#1"]
+    assert len([entry for entry in second.read() if "releasing" in entry]) == 1
 
 
 def test_release_legacy_agent(tmp_path):
