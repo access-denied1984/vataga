@@ -1,0 +1,14 @@
+Per-run MCP server recordings (task #792, step 1)
+server: tests/agents/fixtures/mcp_echo.py, a stdio MCP server with one tool, `echo`; models: the fake servers of tests/agents (no real model
+        or account); CLAUDE_CONFIG_DIR, CODEX_HOME, HOME and HERMES_HOME temporary.
+
+Claude Code 2.1.348: `python -m tests.agents.record_claude mcp` (claude_mcp.jsonl). `--mcp-config '{"mcpServers": {"vataga_browser":
+  {"command", "args"}}}'` -> `system/init.mcp_servers` = [{"name": "vataga_browser", "status": "connected", "source": "dynamic"}] and the
+  tool `mcp__vataga_browser__echo`. No file of CLAUDE_CONFIG_DIR is needed for it.
+Codex 0.178.0: `python -m tests.agents.record_codex mcp mcp_status` (codex_mcp.jsonl: a run; codex_mcp_status.jsonl: `thread/start`
+  with `config.mcp_servers` then `mcpServerStatus/list {threadId}` -> runtimeStatus "connected", tools {echo}). `thread/resume` takes the
+  same `config`.
+Hermes 1.0.4: `python -m tests.agents.record_hermes editor_mcp` (hermes_editor_mcp.jsonl). `session.mutate {operation: "editor_mcp",
+  payload: {"mcp_servers": [{name, command, args, env: []}]}, expected_revision, expected_generation}` on a session created with
+  `source: "tool"` is REFUSED: `invalid_params` (`gateway/session_local_mcp.py:prepare_editor_mcp` requires the session's policy source to
+  be `acp`). The same call on a session created with `source: "acp"` is accepted (probed by hand, not recorded). The task stops here for Hermes.

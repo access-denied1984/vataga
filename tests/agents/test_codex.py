@@ -54,7 +54,7 @@ class Run:
         client = more.pop("client", {})
         (tmp_path / "work").mkdir(exist_ok=True)
         self.spec = spec(folder=str(tmp_path / "work"), tmpdir=str(tmp_path / "tmp"), title=more.pop("title", "T"), hooks=more.pop("hooks", entries_h), endpoint=more.pop("endpoint", None),
-                         tools=(), mcp_servers={}, resume=more.pop("resume", None), model="m", question_reply="no",
+                         tools=more.pop("tools", ()), mcp_servers=more.pop("mcp_servers", {}), resume=more.pop("resume", None), model="m", question_reply="no",
                          client={"binary": FAKE, **client}, tool_env={"A": "b", "HOOK_LOG": str(self.hook_log)}, **more)
         self.outcome = codex.run(self.home, self.spec, secrets or {"hidden": [], "secret_env": {}})
 
@@ -247,7 +247,7 @@ def test_describe_skills_list(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_LOG", str(tmp_path / "log"))
     found = codex.describe({"binary": FAKE})
     assert found["protocol"] == 1 and found["skills"] == ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"]
-    assert found["capabilities"] == {"isolates": True, "endpoint": True, "mcp": False, "usage": True, "limits": True, "events": ["before_tool", "prompt"]}
+    assert found["capabilities"] == {"isolates": True, "endpoint": True, "mcp": True, "usage": True, "limits": True, "events": ["before_tool", "prompt"]}
     assert found["version"] == "0.178.0" and found["plugin"] is None
 
 

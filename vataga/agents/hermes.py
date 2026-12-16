@@ -170,6 +170,7 @@ class Run:
         self.map_file: Path | None = None
         self.stored: str | None = None
         self.value: dict = {}
+        self.refused = ""           # why the gateway refused the run's MCP servers
         self.submitted = False      # a turn is in the gateway and has not ended
         self.running = False        # that turn has started
 
@@ -265,6 +266,22 @@ class Run:
         self.session = snapshot.get("session_id") or spec.resume
         self.stored = snapshot.get("stored_session_id") or self.session
         self.generation = snapshot.get("execution_generation")
+        self.refused = ""
+        if spec.mcp_servers:
+            self.mutate_mcp(gateway, snapshot)
+
+    def mutate_mcp(self, gateway: hermes_gateway.Gateway, snapshot: dict) -> None:
+        """`session.mutate editor_mcp` while the session is idle, before `prompt.submit`: the servers are this session's own, held by the
+        gateway in memory (`gateway/session_local_mcp.py`), never written to the profile. A refusal fails the run."""
+        servers = [{"name": name, "command": server.command, "args": list(server.args), "env": []} for name, server in self.spec.mcp_servers.items()]
+        if snapshot.get("revision") is None or snapshot.get("execution_generation") is None:
+            snapshot = gateway.call("session.resume", {"profile": _profile(self.spec.client), "session_id": self.session})
+        try:
+            gateway.call("session.mutate", {"session_id": self.session, "request_id": uuid.uuid4().hex, "expected_revision": snapshot.get("revision"),
+                                            "expected_generation": snapshot.get("execution_generation"), "operation": "editor_mcp",
+                                            "payload": {"mcp_servers": servers}})
+        except hermes_gateway.GatewayError as error:
+            self.refused = f"the gateway refused the MCP servers: {error}"
 
     def note_usage(self, payload: dict) -> None:
         self.last_usage = payload
@@ -378,6 +395,8 @@ class Run:
         gateway = hermes_gateway.connect(_profile(spec.client), _binary(spec.client))
         try:
             self.open(gateway)
+            if self.refused:
+                return self.outcome("failed", {"errors": [self.refused]})
             self.write_map(self.stored)
             self.event(type="session", id=self.stored)
             prompt = spec.prompt

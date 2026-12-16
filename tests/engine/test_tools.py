@@ -1,4 +1,4 @@
-"""The tools port (`vataga/engine/tools.py`), `{tool_args}` of an agent command and the browser's secrets file."""
+"""The tools port (`vataga/engine/tools.py`): a tool's MCP server per run, its argv words and the browser's secrets file."""
 import json
 import time
 from types import SimpleNamespace
@@ -6,14 +6,15 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import cli
-from vataga.engine import agent, agents, processes, providers, tools
+from vataga import shipped
+from vataga.engine import adapter_agent, agent, agents, processes, providers, settings, tools
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
 
 SECRET = "pw-9f3"
 
 
-def machine(check="true", args='["--cfg", "{run_dir}/c.json"]', extra=""):
-    return (f'[agents.codex.tools.browser]\nargs = {args}\ncheck = "{check}"\ninstall = "install the browser"\n' + extra)
+def machine(check="true", server='["srv", "--cfg", "{run_dir}/c.json"]', extra=""):
+    return (f'[agents.codex.tools.browser]\nserver = {server}\ncheck = "{check}"\ninstall = "install the browser"\n' + extra)
 
 
 class Clock:
@@ -34,112 +35,119 @@ def test_needed_unions_role_and_surfaces(home):
     assert tools.needed(loaded, "worker", [], "owner/app") == []
 
 
-def test_args_concatenated_unreplaced(home):
-    home.machine_layer(machine())
-    assert tools.args(home.load(), "codex", ["browser"]) == ["--cfg", "{run_dir}/c.json"]
-    assert tools.args(home.load(), "codex", []) == []
+def make_world(tmp_path, monkeypatch, extra="", mcp=True):
+    """An `AdapterAgent` for `claude` over the fake adapter program, which reports the servers and the secrets file it was given."""
+    from tests.engine.test_adapter_agent import FAKE
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("FAKE_MCP", "1" if mcp else "")
+    (tmp_path / "work").mkdir(exist_ok=True)
+    body = f'[agents]\nstop_grace = 5\n[agents.claude]\nprogram = ["{{python}}", {json.dumps(str(FAKE))}]\n' + extra
+    loaded = settings.load(None, tmp_path / "machine.toml", body, shipped=shipped.DIR)
+    return loaded, adapter_agent.AdapterAgent(loaded, "claude", tmp_path / "agents")
 
 
-def make_agent(tmp_path, command="sh -c {prompt} sh {tool_args}", table=None):
-    table = {"browser": ["--cfg", "{run_dir}/c.json", '{"a":1}', "{folder}", "{secrets_file}"]} if table is None else table
-    work = tmp_path / "work"
-    work.mkdir(exist_ok=True)
-    return processes.ProcessAgent(command, lambda lines: None, state=tmp_path / "agents",
-                                  tool_args=lambda wanted: [word for name in wanted for word in table[name]]), work
+def run_spec(loaded, tmp_path, tools=("browser",), prompt="mcp"):
+    return agents.spec_of(loaded, None, "qa", "anthropic:m", str(tmp_path / "work"), prompt, "high", tools)
+
+
+SERVER = 'server = ["srv", "--cfg", "{run_dir}/c.json", \'{"a":1}\', "{folder}", "{secrets_file}"]'
 
 
 def finish(adapter, handle):
-    for _ in range(200):
+    for _ in range(400):
         if adapter.poll(handle) == "finished":
             return
         time.sleep(0.05)
     raise AssertionError("agent did not finish")
 
 
-def test_args_replace_words_without_format(tmp_path):
-    adapter, work = make_agent(tmp_path)
-    handle = adapter.start("qa", "p:m", str(work), 'printf "%s\\n" "$@" > argv.txt', handle="h", tools=("browser",))
+def test_no_tool_no_server(tmp_path, monkeypatch):
+    loaded, adapter = make_world(tmp_path, monkeypatch, f"[agents.claude.tools.browser]\n{SERVER}\ncheck = \"true\"\n")
+    assert run_spec(loaded, tmp_path, tools=()).mcp_servers == {}
+    handle = adapter.start(run_spec(loaded, tmp_path, tools=(), prompt="mcp"))
     finish(adapter, handle)
-    lines = (work / "argv.txt").read_text().splitlines()
-    assert lines[:4] == ["--cfg", f"{tmp_path / 'agents' / 'h'}/c.json", '{"a":1}', str(work.resolve())]
-    assert lines[4] == str(tmp_path / "agents" / "h" / "browser.secrets")
+    assert json.loads((adapter.state / handle / "seen.json").read_text())["mcp_servers"] == {}
+    assert not (adapter.state / handle / "browser.secrets").exists()
+    assert list(run_spec(loaded, tmp_path).mcp_servers) == ["vataga_browser"]
 
 
-def test_command_without_tool_args_refuses(tmp_path):
-    adapter, work = make_agent(tmp_path, command="sh -c {prompt}")
-    with pytest.raises(agent.AgentError, match="tools not supported"):
-        adapter.start("qa", "p:m", str(work), "true", handle="h", tools=("browser",))
-    assert not (tmp_path / "agents" / "h").exists()
-    adapter.start("qa", "p:m", str(work), "true", handle="g")      # no tools: as before
-
-
-SCRIPT = 'cat "$4" > seen.txt; stat -c %a "$4" >> seen.txt'
-
-
-def secret_agent(tmp_path, table=None, command="sh -c {prompt} sh {tool_args}"):
-    return make_agent(tmp_path, command, table or {"browser": ["a", "b", "c", "{secrets_file}"]})
-
-
-def test_secrets_file_written_and_scrubbed(tmp_path):
-    adapter, work = secret_agent(tmp_path)
-    handle = adapter.start("qa", "p:m", str(work), SCRIPT, handle="h", tools=("browser",), env={"LOGIN": "me", "PASSWORD": SECRET})
+def test_server_argv_expanded(tmp_path, monkeypatch):
+    loaded, adapter = make_world(tmp_path, monkeypatch, f"[agents.claude.tools.browser]\n{SERVER}\ncheck = \"true\"\n")
+    handle = adapter.start(run_spec(loaded, tmp_path))
     finish(adapter, handle)
-    assert (work / "seen.txt").read_text().split() == ["LOGIN=me", f"PASSWORD={SECRET}", "600"]
-    home = tmp_path / "agents" / "h"
-    assert (home / "browser.secrets").exists()
-    assert SECRET not in (home / "agent.json").read_text()
-    assert SECRET not in json.dumps(json.loads((home / "agent.json").read_text()))
-    assert adapter.scrub(handle, ["me", SECRET]) is True
+    home = adapter.state / handle
+    seen = json.loads((home / "seen.json").read_text())["mcp_servers"]
+    assert seen == {"vataga_browser": {"command": "srv", "args": ["--cfg", f"{home}/c.json", '{"a":1}', str((tmp_path / "work").resolve()),
+                                                                 str(home / "browser.secrets")]}}
+    assert json.loads((home / "run.json").read_text())["mcp_servers"]["vataga_browser"]["command"] == "srv"
+
+
+def test_args_key_refused(home):
+    home.machine_layer('[agents.codex.tools.browser]\nargs = ["--x"]\ncheck = "true"\n')
+    with pytest.raises(settings.SettingsError) as error:
+        home.load()
+    assert "agents.codex.tools.browser.args" in str(error.value) and "agents.codex.tools.browser.server" in str(error.value)
+    home.machine_layer('[agents.codex.tools.browser]\nserver = ["srv"]\ncheck = "true"\n')
+    assert tools.server(home.load(), "codex", "browser") == ["srv"] and tools.server(home.load(), "codex", "none") == []
+
+
+def test_secrets_file_mode_and_scrub(tmp_path, monkeypatch):
+    loaded, adapter = make_world(tmp_path, monkeypatch, f"[agents.claude.tools.browser]\n{SERVER}\ncheck = \"true\"\n")
+    handle = adapter.start(run_spec(loaded, tmp_path), env={"LOGIN": "me", "PASSWORD": SECRET})
+    finish(adapter, handle)
+    home = adapter.state / handle
+    seen = json.loads((home / "seen.json").read_text())
+    assert seen["secrets_file"] == f"LOGIN=me\nPASSWORD={SECRET}\n" and seen["secrets_mode"] == "600"
+    for name in ("run.json", "agent.json"):
+        assert SECRET not in (home / name).read_text()
+    deadline = time.time() + 30
+    while not adapter.scrub(handle, ["me", SECRET]):
+        assert time.time() < deadline
+        time.sleep(0.05)
     assert not (home / "browser.secrets").exists()
 
 
-def test_secrets_file_not_created_without_the_word(tmp_path):
-    adapter, work = secret_agent(tmp_path, {"browser": ["a"]})
-    handle = adapter.start("qa", "p:m", str(work), "true", handle="h", tools=("browser",), env={"PASSWORD": SECRET})
+def test_secrets_file_only_when_named(tmp_path, monkeypatch):
+    loaded, adapter = make_world(tmp_path, monkeypatch, '[agents.claude.tools.browser]\nserver = ["srv", "--x"]\ncheck = "true"\n')
+    handle = adapter.start(run_spec(loaded, tmp_path), env={"PASSWORD": SECRET})
     finish(adapter, handle)
-    assert not (tmp_path / "agents" / "h" / "browser.secrets").exists()
+    assert not (adapter.state / handle / "browser.secrets").exists()
 
 
-def test_secrets_file_with_capture(tmp_path):
-    adapter, work = secret_agent(tmp_path)
-    handle = adapter.start("qa", "p:m", str(work), SCRIPT, handle="h", tools=("browser",), env={"PASSWORD": SECRET})
-    finish(adapter, handle)
-    assert f"PASSWORD={SECRET}" in (work / "seen.txt").read_text()
-    assert json.loads((tmp_path / "agents" / "h" / "agent.json").read_text())["capture"] is True
-    assert adapter.scrub(handle, [SECRET]) is True
-    assert not (tmp_path / "agents" / "h" / "browser.secrets").exists()
+def test_refused_without_mcp_capability(tmp_path, monkeypatch):
+    loaded, adapter = make_world(tmp_path, monkeypatch, '[agents.claude.tools.browser]\nserver = ["srv"]\ncheck = "true"\n', mcp=False)
+    with pytest.raises(agent.AgentError, match="tools not supported"):
+        adapter.start(run_spec(loaded, tmp_path))
+    assert not (adapter.state).exists() or not list(adapter.state.iterdir())
 
 
-def test_start_passes_tools_through_routed_agent(tmp_path, home, monkeypatch):
-    home.machine_layer(machine(args='["--one", "{folder}", "--two"]'))
+def test_command_path_refuses_tools(tmp_path):
+    adapter = processes.ProcessAgent("sh -c {prompt}", lambda lines: None, state=tmp_path / "agents")
+    (tmp_path / "work").mkdir()
+    with pytest.raises(agent.AgentError, match="tools not supported"):
+        adapter.start("qa", "p:m", str(tmp_path / "work"), "true", handle="h", tools=("browser",))
+    assert not (tmp_path / "agents" / "h").exists()
+
+
+def test_start_passes_tools_through_routed_agent(tmp_path, home):
+    home.machine_layer(machine(server='["srv", "{folder}"]').replace("codex", "claude"))
     loaded = home.load()
     seen = {}
 
     class Fake:
         def start(self, spec, handle, env, isolate):
-            seen["tools"] = spec.tools
+            seen["tools"], seen["servers"] = spec.tools, spec.mcp_servers
             return "h"
     routed = agents.RoutedAgent(loaded, tmp_path)
     routed.built["program:claude"] = Fake()
     routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high", ("browser",)), "h", {"A": "1"})
-    assert seen["tools"] == ("browser",)
+    assert seen["tools"] == ("browser",) and list(seen["servers"]) == ["vataga_browser"]
     routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high"))
-    assert seen["tools"] == ()
-
-
-def test_tool_args_in_order_through_real_adapter(home, tmp_path, monkeypatch):
-    home.machine_layer('[agents.codex]\ncommand = "sh -c {prompt} sh {tool_args}"\n' + machine(args='["--one", "{folder}", "--two"]'))
-    loaded = home.load()
-    adapter = processes.from_settings(loaded, "codex", lambda lines: None, state=tmp_path / "agents")
-    work = tmp_path / "w"
-    work.mkdir()
-    handle = adapter.start("qa", "codex:m", str(work), 'printf "%s\\n" "$@" > argv.txt', tools=("browser",))
-    finish(adapter, handle)
-    assert (work / "argv.txt").read_text().split() == ["--one", str(work.resolve()), "--two"]
+    assert seen["tools"] == () and seen["servers"] == {}
 
 
 def test_ready_runs_check_once_per_ttl(home, tmp_path):
-    home.machine_layer(f'[tools]\ncheck_ttl = 100\n[agents.codex.tools.browser]\nargs = []\ncheck = "sh -c \'echo x >> {tmp_path}/calls\'"\ninstall = "i"\n')
+    home.machine_layer(f'[tools]\ncheck_ttl = 100\n[agents.codex.tools.browser]\nserver = []\ncheck = "sh -c \'echo x >> {tmp_path}/calls\'"\ninstall = "i"\n')
     loaded, state = home.load(), tmp_path / "state"
     state.mkdir()
     assert tools.ready(loaded, "codex", "browser", 1000.0, state) is True
@@ -151,13 +159,13 @@ def test_ready_runs_check_once_per_ttl(home, tmp_path):
 
 
 def test_ready_false_when_check_fails(home, tmp_path):
-    home.machine_layer('[agents.codex.tools.browser]\nargs = []\ncheck = "false"\ninstall = "i"\n')
+    home.machine_layer('[agents.codex.tools.browser]\nserver = []\ncheck = "false"\ninstall = "i"\n')
     assert tools.ready(home.load(), "codex", "browser", 1.0, tmp_path) is False
     assert tools.ready(home.load(), "codex", "other", 1.0, tmp_path) is False
 
 
 def test_ready_false_on_timeout(home, tmp_path):
-    home.machine_layer('[tools]\ncheck_timeout = 1\n[agents.codex.tools.browser]\nargs = []\ncheck = "sleep 5"\ninstall = "i"\n')
+    home.machine_layer('[tools]\ncheck_timeout = 1\n[agents.codex.tools.browser]\nserver = []\ncheck = "sleep 5"\ninstall = "i"\n')
     start = time.time()
     assert tools.ready(home.load(), "codex", "browser", 1.0, tmp_path) is False
     assert time.time() - start < 4
@@ -207,7 +215,7 @@ def test_providers_lacks(home):
 
 def test_cli_tools_check(home, capsys):
     home.machine_layer(machine().replace("codex", "claude")
-                       + '[agents.codex.tools.browser]\nargs = []\ncheck = "false"\ninstall = "install it by hand"\n')
+                       + '[agents.codex.tools.browser]\nserver = []\ncheck = "false"\ninstall = "install it by hand"\n')
     code = cli.run(["--config", str(home.machine), "engine", "tools", "check"])
     out = capsys.readouterr().out.splitlines()
     assert "claude/browser: ready" in out

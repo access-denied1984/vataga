@@ -192,7 +192,7 @@ ADAPTER = Table({
     "read_args": Leaf("str", machine=True),     # the same for a role that does not
     "env": Each(Leaf("str", machine=True)),     # environment variables the command gets; {config_dir} is the provider's
     "tools": Each(Table({
-        "args": Leaf("list", machine=True, own=True, empty=True, description="The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."),
+        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."),
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),
@@ -908,6 +908,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
             sub = spec.value
         elif key in spec.keys:
             sub = spec.keys[key]
+        elif key == "args" and re.fullmatch(r"agents\.[^.]+\.tools\.[^.]+", path):
+            raise SettingsError(f"{file}: {here} is gone: the tool's MCP server is `{path}.server`, the argv of the server", here, toml_key(found))
         elif key == "hooks_args" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: an adapter hands the hooks to its client itself; name the adapter in `agents.<a>.program`", here, toml_key(found))
         elif moved(here):

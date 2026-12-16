@@ -94,14 +94,21 @@ def test_the_capture_runs_inside_and_gives_the_values(secrets_of):
 
 
 @needs_boundary
-def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of):
-    (secrets_of / "tools" / "agent").write_text('#!/bin/sh\ncat "$1" > seen\n')
-    agent = processes.ProcessAgent(f"{secrets_of}/tools/agent {{tool_args}}", lambda lines: None, state=secrets_of / "runs" / "agents",
-                                   loaded=load(secrets_of, ADAPTER), tool_args=lambda tools: ["{secrets_file}"])
-    handle = agent.start("worker", "p:m", str(secrets_of / "work"), "go", tools=("browser",), isolate=True,
-                         env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
+def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of, monkeypatch):
+    from tests.agents.specs import spec as base_spec
+    from tests.engine.test_adapter_agent import FAKE
+    from tests.engine.test_isolation_check import SYSTEM, REPOSITORY
+    from vataga.agents.protocol import McpServer
+    from vataga.engine import adapter_agent
+    monkeypatch.setenv("FAKE_MCP", "1")
+    program = f'[agents.claude]\nprogram = ["{{python}}", {json.dumps(str(FAKE))}]\n'
+    loaded = load(secrets_of, ADAPTER, REPOSITORY + program, expose=[*SYSTEM, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
+    agent = adapter_agent.AdapterAgent(loaded, "claude", secrets_of / "runs" / "agents")
+    spec = base_spec(folder=str(secrets_of / "work"), prompt="mcp", hooks=(), endpoint=None, tools=("browser",),
+                     mcp_servers={"vataga_browser": McpServer("srv", ("{secrets_file}",))})
+    handle = agent.start(spec, isolate=True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
     finished(agent, handle)
-    seen = (secrets_of / "work" / "seen").read_text()
+    seen = json.loads((agent.state / handle / "seen.json").read_text())["secrets_file"]
     assert "LIVE_VALUE" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
 
 

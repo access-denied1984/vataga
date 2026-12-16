@@ -30,9 +30,14 @@ def configured(loaded) -> list[tuple[str, str]]:
     return found
 
 
-def args(loaded, adapter: str, tools: list[str]) -> list[str]:
-    """The `args` of each tool for `adapter`, concatenated in the order of `tools`, the words `{folder}` etc. not replaced."""
-    return [word for tool in tools for word in loaded.value(f"agents.{adapter}.tools.{tool}.args", [])]
+def server(loaded, adapter: str, tool: str) -> list[str]:
+    """The argv of the MCP server of `tool` for `adapter` (`agents.<a>.tools.<t>.server`), the words `{folder}` etc. not replaced; empty: none."""
+    return list(loaded.value(f"agents.{adapter}.tools.{tool}.server", []))
+
+
+def servers(loaded, adapter: str, tools) -> dict[str, list[str]]:
+    """`{"vataga_<tool>": argv}` of each of `tools` that has a server for `adapter`: the name the client lists the server under."""
+    return {f"vataga_{tool}": words for tool in tools if (words := server(loaded, adapter, tool))}
 
 
 def install(loaded, adapter: str, tool: str) -> str:

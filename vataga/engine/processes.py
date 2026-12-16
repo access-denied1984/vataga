@@ -24,7 +24,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import test_runs, tools
+from . import test_runs
 from .agent import FAILED, FINISHED, RESULT_FILE, RUNNING, UNKNOWN, AgentError, AgentResult
 
 SELF_CGROUP, CGROUP_ROOT = Path("/proc/self/cgroup"), Path("/sys/fs/cgroup")
@@ -358,15 +358,12 @@ def read_verdict(path):
     return raw["verdict"], data
 
 
-def command_words(command, words, args="", tool_args=()):
-    """The argv of `command` (one argument per word) with `words` replaced in each; the argument `{sandbox_args}` is `args`, split,
-    and `{tool_args}` is `tool_args` (each word with `{folder}`, `{run_dir}`, `{secrets_file}` replaced as plain text, never formatted)."""
+def command_words(command, words, args=""):
+    """The argv of `command` (one argument per word) with `words` replaced in each; the argument `{sandbox_args}` is `args`, split."""
     argv = []
     for word in shlex.split(command):
         if word == "{sandbox_args}":
             argv.extend(shlex.split(args))
-        elif word == "{tool_args}":
-            argv.extend(tool_args)
         else:
             argv.append(word.format(**words, permission_mode=args, sandbox_args=args))
     return argv
@@ -399,16 +396,15 @@ def task_tmpdir(folder):
 class ProcessAgent:
     def __init__(self, command, session_of, usage_of=lambda lines: None, state=None, models=None, env=None, write_args="", read_args="",
                  writes_code=lambda role: False, context=lambda provider: {}, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE,
-                 clock=time.time, stop_grace=STOP_GRACE, tool_args=None, loaded=None, run_env=None, adapter=""):
+                 clock=time.time, stop_grace=STOP_GRACE, loaded=None, run_env=None, adapter=""):
         """`command`: the command line as settings data. `session_of(lines)`: the session id of the agent's output lines, or
         None. `usage_of(lines)`: the token usage of those lines (the five counts), or None. `models`: the settings' model name -> the CLI's name. `env`: variables (templates) added to the environment.
         `writes_code(role)` picks `write_args` or `read_args`; `context(provider)`: the words the provider's settings add.
-        `tool_args(tools)`: the unreplaced argument words of those tools for `{tool_args}` of `command` (None: tools are not supported).
         `loaded`: the settings an isolated start reads its boundary from. `run_env`: variables every run gets (the machine's test queue,
         vataga/engine/test_runs.py), never recorded as given values.
         `adapter`: this adapter's name."""
         self.adapter = adapter
-        self.tool_args, self.loaded, self.run_env = tool_args, loaded, run_env or {}
+        self.loaded, self.run_env = loaded, run_env or {}
         self.command, self.session_of, self.usage_of = command, session_of, usage_of
         self.models, self.env = models or {}, env or {}
         self.write_args, self.read_args = write_args, read_args
@@ -429,19 +425,14 @@ class ProcessAgent:
         args = self.write_args if self.writes_code(role) else self.read_args
         handle = handle or uuid.uuid4().hex
         home = self.state / handle
-        tools = list(tools)
-        if tools and (self.tool_args is None or "{tool_args}" not in shlex.split(self.command)):
+        if tools:       # a tool is an MCP server given through the client's API: only an adapter program (`agents.<a>.program`) does
             raise AgentError("tools not supported")
-        tool_words = [replaced(word, {"{folder}": folder, "{run_dir}": str(home), "{secrets_file}": str(home / SECRETS_FILE)})
-                      for word in (self.tool_args(tools) if tools else [])]
-        argv = command_words(self.command, words, args, tool_words)
+        argv = command_words(self.command, words, args)
         added = {**self.run_env, **{key: value.format(**words) for key, value in self.env.items()}}
         (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
         home.mkdir(parents=True)               # FileExistsError: the handle is used
         if env:
             write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
-        if any(str(home / SECRETS_FILE) in word for word in tool_words):
-            write_secrets(home / SECRETS_FILE, self.given(env or {}, isolate))      # before the process; `scrub` deletes it
         info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
@@ -644,5 +635,4 @@ def from_settings(loaded, name, session_of, usage_of=lambda lines: None, state=N
                         writes_code=lambda role: bool(loaded.value(f"roles.{role}.writes_code", False)),
                         context=provider_words, loaded=loaded, launch_wait=loaded.value("daemon.launch_wait", LAUNCH_WAIT),
                         launch_grace=loaded.value("daemon.launch_grace", LAUNCH_GRACE),
-                        stop_grace=loaded.value("daemon.stop_grace", STOP_GRACE),
-                        tool_args=lambda wanted: tools.args(loaded, name, wanted))
+                        stop_grace=loaded.value("daemon.stop_grace", STOP_GRACE))

@@ -66,13 +66,18 @@ CASES = {
 }
 
 
+ECHO = str(Path(__file__).resolve().parent / "fixtures" / "mcp_echo.py")
+MCP = json.dumps({"mcpServers": {"vataga_browser": {"command": sys.executable, "args": [ECHO]}}})
+CASES["mcp"] = (["--mcp-config", MCP], [[text("ok")]], [user()], None)     # `system/init.mcp_servers` lists the server of this run only
+
+
 def version() -> str:
     return subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
 
 
 def save(case: str, argv: list[str], lines: list[dict], **meta) -> None:
     DATA.mkdir(exist_ok=True)
-    head = {"meta": {"case": case, "version": version(), "command": " ".join(argv), **meta}}
+    head = {"meta": {"case": case, "version": version(), "command": " ".join(argv).replace(sys.executable, "python").replace(ECHO, "tests/agents/fixtures/mcp_echo.py"), **meta}}
     with (DATA / f"claude_{case}.jsonl").open("w") as out:
         for line in [head, *lines]:
             out.write(json.dumps(line) + "\n")
