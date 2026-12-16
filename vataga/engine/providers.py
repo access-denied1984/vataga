@@ -75,10 +75,8 @@ def meets(loaded, role, model):
     """Whether `model` is at or above the floor of `role`; a role without `tier_min` has none."""
     floor = loaded.value(f"roles.{role}.tier_min")
     tiers = loaded.value("tiers")
-    if floor is None:
-        return True
     tier = tier_of(loaded, model)
-    return tier is not None and tiers.index(tier) <= tiers.index(floor)
+    return tier is not None and (floor is None or tiers.index(tier) <= tiers.index(floor))
 
 
 def account_of(loaded, provider):

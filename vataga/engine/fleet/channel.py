@@ -179,7 +179,7 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
     hubs = [one for one in store.machines(state).values() if one.hub]
     row = term_row(state)
     sent = sent_keys(loaded)
-    elsewhere = known.providers_elsewhere(state)
+    elsewhere = known.providers_elsewhere(state, loaded)
     known.write(loaded.files[settings.MACHINE].parent, elsewhere)       # the hub loads what it offers its runners (C16)
     newest = ledger.ingest(state, machine.name, body.get("readings"), loaded.value("report.readings_keep"))
     leases = {reference: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}

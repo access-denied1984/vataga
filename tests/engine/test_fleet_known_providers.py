@@ -86,8 +86,8 @@ def test_poll_answer_carries_providers(tmp_path):
     store.save_machine(state, store.Machine("beta", "sha", "", None, capabilities={"providers": {"laptop": {"kind": "local", "models": ["qwen"], "account": "laptop"}}}))
     row = store.machines(state)["beta"]
     answer = channel.answer(state, loaded, row, {}, datetime.now(timezone.utc), None)
-    assert answer["providers"] == MAP
-    assert json.loads(known.file_of(tmp_path).read_text()) == MAP
+    assert answer["providers"]["laptop"] == MAP["laptop"]
+    assert json.loads(known.file_of(tmp_path).read_text()) == answer["providers"]
 
 
 def test_providers_elsewhere_covers_offline_machines_and_merges(tmp_path):
@@ -145,3 +145,24 @@ def test_map_change_reloads(tmp_path, monkeypatch, hub):
         assert daemon.loaded.known_providers == other
     finally:
         world.stop()
+
+
+def test_unknown_provider_does_not_meet_role_without_floor(tmp_path):
+    from vataga.engine import providers
+    loaded = load(tmp_path, '')
+    assert not providers.meets(loaded, 'missing-role', 'ghost:x')
+
+
+def test_poll_answer_includes_hub_provider_for_runner(tmp_path):
+    state = tmp_path / 'state'
+    loaded = load(tmp_path, '[machine]\nname = "alpha"\n[hub]\nport = 1\n'
+                            '[providers.hubmodel]\nkind = "local"\nurl = "http://localhost:1234"\n')
+    row = store.Machine('beta', 'sha', '', None)
+    store.save_machine(state, row)
+    answer = channel.answer(state, loaded, row, {}, datetime.now(timezone.utc), None)
+    assert answer['providers']['hubmodel'] == {'kind': 'local', 'models': [], 'machines': ['alpha']}
+    runner_folder = tmp_path / 'runner'
+    put(runner_folder, answer['providers'])
+    (runner_folder / "fleet.toml").write_text('[roles.worker]\nmodels = ["hubmodel:qwen"]\ntier_min = "local"\n')
+    runner = load(runner_folder, '[hub]\nurl = "https://alpha"\n')
+    assert runner.value('roles.worker.models') == ['hubmodel:qwen']

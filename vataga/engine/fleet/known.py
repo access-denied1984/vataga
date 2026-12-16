@@ -4,12 +4,13 @@ import os
 import tempfile
 from pathlib import Path
 
+from .. import settings
 from . import store
 
 FILE = "fleet-providers.json"
 
 
-def providers_elsewhere(state) -> dict[str, dict]:
+def providers_elsewhere(state, loaded=None) -> dict[str, dict]:
     """`{provider: {"kind", "models", "machines"}}` from the capabilities of every machine the hub knows, online or not."""
     found: dict[str, dict] = {}
     for name, machine in sorted(store.machines(state).items()):
@@ -20,6 +21,18 @@ def providers_elsewhere(state) -> dict[str, dict]:
             entry = found.setdefault(provider, {"kind": info["kind"], "models": [], "machines": []})
             entry["models"] += [model for model in info.get("models") or [] if isinstance(model, str) and model not in entry["models"]]
             entry["machines"].append(name)
+    if loaded is not None:
+        name = settings.machine_name(loaded)
+        for provider in loaded.names("providers"):
+            kind = loaded.value(f"providers.{provider}.kind")
+            if kind is None:
+                continue
+            entry = found.setdefault(provider, {"kind": kind, "models": [], "machines": []})
+            for model in loaded.value(f"providers.{provider}.models") or []:
+                if model not in entry["models"]:
+                    entry["models"].append(model)
+            if name not in entry["machines"]:
+                entry["machines"].append(name)
     return found
 
 
