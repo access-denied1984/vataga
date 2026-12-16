@@ -69,7 +69,7 @@ class NotHandedOver(SettingsError, ValueError):
 
 @dataclass(frozen=True)
 class Leaf:
-    kind: str                    # str | int | number | bool | list | table | authors | on | text_or_list
+    kind: str                    # str | int | number | bool | list | table | authors | on | text_or_list | text_or_table
     machine: bool = False        # allowed only in the machine layer
     enum: tuple = ()
     minimum: int | None = None
@@ -196,7 +196,7 @@ ADAPTER = Table({
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),
-    "client": Each(Leaf("str", machine=True)),  # what the adapter program needs of its client (`binary`, `write_mode`, `read_mode`, ...): RunSpec.client
+    "client": Each(Leaf("text_or_table", machine=True)),  # what the adapter program needs of its client (`binary`, `write_mode`, `read_mode`, ...): RunSpec.client
     "models": Each(_text()),                    # the settings' model name -> the CLI's name, where they differ
     "profiles": Each(_text()),                  # Hermes: provider -> the profile that runs it
 })
@@ -850,6 +850,9 @@ def _leaf_problem(leaf, value):
     elif leaf.kind == "table":
         if not isinstance(value, dict):
             return "must be a table"
+    elif leaf.kind == "text_or_table":
+        if not (isinstance(value, str) and value) and not (isinstance(value, dict) and value):
+            return "must be a non-empty string or a non-empty table"
     elif leaf.kind == "text_or_list":
         if not (isinstance(value, str) and value) and not (isinstance(value, list) and value and all(isinstance(item, str) and item for item in value)):
             return "must be a name or a non-empty list of names"
@@ -969,6 +972,8 @@ def schema():
                     **({"uniqueItems": True} if item.unique else {}), "items": members}
         if item.kind == "table":
             return {"type": "object"}
+        if item.kind == "text_or_table":
+            return {"oneOf": [{"type": "string", "minLength": 1}, {"type": "object", "minProperties": 1}]}
         if item.kind == "text_or_list":
             return {"oneOf": [{"type": "string", "minLength": 1}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}]}
         if item.kind == "authors":

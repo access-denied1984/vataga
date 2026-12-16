@@ -11,12 +11,13 @@ import pytest
 
 from vataga.engine import agents, processes, run, settings
 from vataga.engine.adapters.legacy_readers import readers_of
-from tests.engine import claude_client
+from tests.engine import claude_client, codex_client
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CLAUDE_SESSION = claude_client.SESSION                     # the session of the recorded adapter run
 OLD_CLAUDE_SESSION = "4a0839da-7fc3-4761-99f1-5403e0a68758"      # the session of the recorded command-path output (fixtures/claude_stream.jsonl)
-CODEX_SESSION = "01a2463b-e4ac-72d3-bb81-41ad2c54815f"
+CODEX_SESSION = codex_client.SESSION                       # the thread of the recorded app-server run
+OLD_CODEX_SESSION = "01a2463b-e4ac-72d3-bb81-41ad2c54815f"      # the thread of the recorded command-path output (fixtures/codex_stream.jsonl)
 HERMES_SESSION = "local-9ec31811bbfe6f737a0a00fc43e36993ffa817b2195aa9797ef0ad4a0751ac62"
 
 
@@ -28,7 +29,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_RESULT", '{"verdict": "done", "data": {"n": 1}}')
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(processes, "STATE", tmp_path / "state")
-    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"n": 1}}))
+    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"n": 1}})
+                                          + codex_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"n": 1}}))
     folder = tmp_path / "folder"
     folder.mkdir()
     return tmp_path, folder
@@ -61,6 +63,8 @@ def argv_of(tmp_path):
     """The words the stand-in client was started with: the command path's log, else the adapter path's fake `claude`."""
     if (tmp_path / "log").exists():
         return (tmp_path / "log").read_text().split()
+    if (tmp_path / "codex.log").exists():
+        return codex_client.log(tmp_path)[0]["argv"]
     return claude_client.log(tmp_path)[0]["argv"]
 
 
@@ -93,19 +97,92 @@ def test_no_result_file_in_worktree_for_claude(env):
     assert list(folder.iterdir()) == []           # no `.vataga/`, no result file, no temporary folder: the model's result is its last message
 
 
-def test_codex_hermes_still_command_path(env, monkeypatch):
+def test_hermes_still_command_path(env, monkeypatch):
     tmp_path, folder = env
     from vataga.engine import describe
     monkeypatch.setattr(describe, "of", lambda *args: (_ for _ in ()).throw(AssertionError("describe run for a command-path client")))
+    loaded = load(tmp_path, '[providers.hermes]\nagent = "hermes"\n')
+    agent = agents.connect(loaded)
+    handle = agent.start(spec(loaded, "worker", "hermes:x", folder, "go"))
+    until(lambda: agent.poll(handle) == "finished")
+    assert "adapter" not in json.loads((processes.STATE / handle / "agent.json").read_text())
+    assert agent.result(handle)["verdict"] == "done"
+
+
+def test_codex_role_runs_through_adapter(env):
+    tmp_path, folder = env
     loaded = load(tmp_path, "")
-    for model, session in (("codex:terra", CODEX_SESSION), ("hermes:x", None)):
-        provider = "" if session else '[providers.hermes]\nagent = "hermes"\n'
-        loaded = load(tmp_path, provider)
-        agent = agents.connect(loaded)
-        handle = agent.start(spec(loaded, "worker", model, folder, "go"))
-        until(lambda: agent.poll(handle) == "finished")
-        assert "adapter" not in json.loads((processes.STATE / handle / "agent.json").read_text())
-        assert agent.result(handle)["verdict"] == "done"
+    agent = agents.connect(loaded)
+    handle = agent.start(spec(loaded, "worker", "codex:terra", folder, "go"))
+    info = json.loads((processes.STATE / handle / "agent.json").read_text())
+    assert info["adapter"] == "codex" and (processes.STATE / handle / "run.json").exists()
+    until(lambda: agent.poll(handle) == "finished")
+    assert agent.of(handle).__class__.__name__ == "AdapterAgent"
+    result = agent.result(handle)
+    assert result["verdict"] == "done" and result["data"] == {"n": 1} and result["session"] == CODEX_SESSION
+    assert result["usage"] == {"input": 8, "output": 5, "cache_read": 2, "cache_write": 0, "reasoning": 1}
+    assert list(folder.iterdir()) == []            # no result file, no `.vataga/`
+    started = next(m for m in codex_client.log(tmp_path)[1:] if m.get("method") == "thread/start")["params"]
+    assert started["cwd"] == str(folder.resolve()) and started["sandbox"] == "danger-full-access" and started["approvalPolicy"] == "untrusted"
+
+
+def test_codex_command_path_is_gone(tmp_path):
+    loaded = load(tmp_path, "")
+    assert loaded.value("agents.codex.program") == ["{python}", "-P", "-m", "vataga.agents.codex"]
+    for key in ("command", "write_args", "read_args"):
+        assert loaded.value(f"agents.codex.{key}", None) is None
+    assert loaded.table("agents.codex.client") == {"binary": "codex", "write_mode": "danger-full-access", "read_mode": "workspace-write",
+                                                   "approval_policy": "untrusted"}
+    assert loaded.value("agents.codex.chat") and loaded.value("agents.codex.chat_send")      # chat stays until P13
+
+
+def test_codex_gate_shipped_on(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from vataga.engine import describe
+    loaded = load(tmp_path, '[repositories."acme/app"]\npath = "/x"\n')
+    made = agents.spec_of(loaded, "acme/app", "worker", "codex:terra", str(tmp_path), "go", "high")
+    [hook] = made.hooks
+    assert (hook.name, hook.event, hook.matcher) == ("command gate", "before_tool", "shell") and "command-gate" in hook.command
+    assert made.gate_data["test_runs"]
+    assert agents.RoutedAgent(loaded, state=tmp_path / "state", repository="acme/app").hooks_of("codex:terra") == ["command gate"]
+    answer = {"protocol": 1, "capabilities": {"isolates": True, "endpoint": True, "mcp": False, "usage": True, "limits": True,
+                                              "events": ["before_tool", "prompt"]}, "skills": [], "plugin": None, "hook_timeout": None, "version": "1"}
+    monkeypatch.setattr(describe, "of", lambda *args: answer)
+    ctx = SimpleNamespace(loaded=loaded, engine=SimpleNamespace(repository="acme/app", now=lambda: datetime.now(timezone.utc)), role="worker")
+    assert run.capability_lacks(ctx, "worker")("codex:terra") is None
+
+
+def test_model_mapping_kept(env):
+    tmp_path, folder = env
+
+    def sent_model():
+        return next(m for m in codex_client.log(tmp_path)[1:] if m.get("method") == "thread/start")["params"]["model"]
+
+    run_agent(tmp_path, folder, "", "worker", "codex:terra")
+    assert sent_model() == "gpt-6.1-terra"                  # `terra` -> agents.codex.models
+    (tmp_path / "codex.log").unlink()
+    run_agent(tmp_path, folder, "", "worker", "codex:other")
+    assert sent_model() == "other"                         # an unmapped model keeps its name, without the provider
+    (tmp_path / "codex.log").unlink()
+    run_agent(tmp_path, folder, '[agents.codex.models]\nterra = "x-1"\n', "worker", "codex:terra")
+    assert sent_model() == "x-1"                           # the table is a setting
+
+
+def test_codex_run_started_before_switch_read_by_process_agent(env):
+    """A codex home of the command path (no `adapter` mark, `out.jsonl`, a result file in the folder) is read by the reader that started it."""
+    tmp_path, folder = env
+    loaded = load(tmp_path, "")
+    home = processes.STATE / "old"
+    home.mkdir(parents=True)
+    (folder / ".vataga").mkdir()
+    (folder / ".vataga" / "result.json").write_text('{"verdict": "done", "data": {"n": 2}}')
+    (home / "agent.json").write_text(json.dumps({"pid": None, "started": None, "folder": str(folder), "role": "worker", "model": "codex:terra"}))
+    (home / "out.jsonl").write_text((FIXTURES / "codex_stream.jsonl").read_text())
+    (home / "exit").write_text("0")
+    agent = agents.connect(loaded)
+    assert type(agent.of("old")) is processes.ProcessAgent and agent.poll("old") == "finished"
+    assert agent.result("old")["data"] == {"n": 2} and agent.result("old")["session"] == OLD_CODEX_SESSION
 
 
 def test_finish_text_by_adapter(tmp_path):
@@ -113,7 +190,8 @@ def test_finish_text_by_adapter(tmp_path):
     text = agents.finish_text(loaded, "claude:sonnet", ("done", "split"))
     assert text == ('When you have finished, end with your result as one JSON object '
                     '{"verdict": "<one of: done, split>", "data": {...}} and nothing after it.')
-    old = agents.finish_text(loaded, "codex:terra", ("done",))
+    assert agents.finish_text(loaded, "codex:terra", ("done", "split")) == text
+    old = agents.finish_text(load(tmp_path, '[providers.hermes]\nagent = "hermes"\n'), "hermes:m", ("done",))
     assert ".vataga/result.json" in old and "Never commit that file." in old
     assert agents.finish_text(loaded, None, ("done",)) == agents.finish_text(loaded, "claude:x", ("done",))
 
@@ -134,16 +212,16 @@ def test_run_started_before_switch_read_by_process_agent(env):
     assert agent.result("old")["data"] == {"n": 2} and agent.result("old")["session"] == OLD_CLAUDE_SESSION
 
 
-def test_a_prompt_that_starts_with_dashes_is_not_read_as_an_option(env):
+def test_a_prompt_that_starts_with_dashes_is_sent_whole(env):
     tmp_path, folder = env
-    loaded = load(tmp_path, '[agent]\nadapter = "codex"\n')
+    run_agent(tmp_path, folder, "", "worker", "codex:terra")
+    prompt = "---\nname: worker\n---\nbody"
+    loaded = load(tmp_path, "")
     adapter = agents.connect(loaded)
-    handle = adapter.start(spec(loaded, "worker", "codex:terra", folder, "---\nname: worker\n---\nbody"))
-    for _ in range(200):
-        if adapter.poll(handle) == "finished":
-            break
-        time.sleep(0.05)
-    assert "danger-full-access -- ---\nname: worker\n---\nbody" in (tmp_path / "log").read_text()
+    handle = adapter.start(spec(loaded, "worker", "codex:terra", folder, prompt))
+    until(lambda: adapter.poll(handle) == "finished")
+    turn = [m for m in codex_client.log(tmp_path) if m.get("method") == "turn/start"][-1]
+    assert turn["params"]["input"] == [{"type": "text", "text": prompt}]
 
 
 def test_claude_is_the_shipped_adapter(env):
@@ -157,27 +235,6 @@ def test_a_provider_without_config_dir_sets_no_claude_config_dir(env, monkeypatc
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "")
     run_agent(tmp_path, folder, '[providers.codex]\nagent = "claude"\n', "worker", "codex:terra")
     assert claude_client.log(tmp_path)[0]["config_dir"] == ""
-
-
-def test_codex_gets_the_shipped_command_with_the_mapped_model_and_its_session_is_read(env):
-    tmp_path, folder = env
-    result, argv = run_agent(tmp_path, folder, '[agent]\nadapter = "codex"\n', "worker", "codex:terra")
-    assert result == {"verdict": "done", "data": {"n": 1}, "session": CODEX_SESSION,
-                      "usage": {"input": 16491, "output": 150, "cache_read": 16000, "cache_write": 0, "reasoning": 0}}
-    assert argv == ["exec", "--json", "-C", str(folder), "-m", "gpt-6.1-terra", "-c", "model_reasoning_effort=high",
-                    "-s", "danger-full-access", "--", "go"]
-
-
-def test_a_model_the_settings_do_not_map_keeps_its_name(env):
-    tmp_path, folder = env
-    _, argv = run_agent(tmp_path, folder, '[agent]\nadapter = "codex"\n', "worker", "codex:other")
-    assert argv[argv.index("-m") + 1] == "other"
-
-
-def test_the_models_table_is_a_setting(env):
-    tmp_path, folder = env
-    _, argv = run_agent(tmp_path, folder, '[agent]\nadapter = "codex"\n[agents.codex.models]\nterra = "x-1"\n', "worker", "codex:terra")
-    assert argv[argv.index("-m") + 1] == "x-1"
 
 
 def test_hermes_runs_as_before_from_its_own_table(env):
@@ -206,27 +263,33 @@ def test_the_registry_holds_the_three_adapters():
     assert set(agents.NAMES) == {"hermes", "claude", "codex"}
 
 
-@pytest.mark.parametrize("adapter,model,flag", [("claude", "claude:sonnet", "bypassPermissions"), ("codex", "codex:terra", "danger-full-access")])
-def test_a_writing_role_gets_write_args(env, adapter, model, flag):
+@pytest.mark.parametrize("model,flag", [("claude:sonnet", "bypassPermissions"), ("codex:terra", "danger-full-access")])
+def test_a_writing_role_gets_its_write_mode(env, model, flag):
     tmp_path, folder = env
-    _, argv = run_agent(tmp_path, folder, f'[agent]\nadapter = "{adapter}"\n', "worker", model)
-    assert flag in argv
+    run_agent(tmp_path, folder, "", "worker", model)
+    assert flag in (argv_of(tmp_path) if model.startswith("claude") else [codex_sandbox(tmp_path)])
 
 
-@pytest.mark.parametrize("adapter,model,flag", [("claude", "claude:sonnet", "acceptEdits"), ("codex", "codex:terra", "workspace-write")])
-def test_a_read_only_role_gets_read_args(env, monkeypatch, adapter, model, flag):
+def codex_sandbox(tmp_path):
+    return next(m for m in codex_client.log(tmp_path)[1:] if m.get("method") == "thread/start")["params"]["sandbox"]
+
+
+@pytest.mark.parametrize("model,flag", [("claude:sonnet", "acceptEdits"), ("codex:terra", "workspace-write")])
+def test_a_read_only_role_gets_its_read_mode(env, monkeypatch, model, flag):
     tmp_path, folder = env
-    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "go", "data": {}}))      # the reviewer's verdicts
-    _, argv = run_agent(tmp_path, folder, f'[agent]\nadapter = "{adapter}"\n', "reviewer", model)
-    assert flag in argv
+    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "go", "data": {}})
+                                          + codex_client.install(tmp_path, monkeypatch, {"verdict": "go", "data": {}}))      # the reviewer's verdicts
+    run_agent(tmp_path, folder, "", "reviewer", model)
+    assert flag in (argv_of(tmp_path) if model.startswith("claude") else [codex_sandbox(tmp_path)])
 
 
-def test_write_and_read_args_are_settings(env):
+def test_codex_modes_and_policy_are_settings(env):
     tmp_path, folder = env
-    machine = '[agent]\nadapter = "codex"\n[agents.codex]\nwrite_args = "-s a -s b"\nread_args = "-s r"\n'
-    assert run_agent(tmp_path, folder, machine, "worker", "codex:terra")[1][-6:] == ["-s", "a", "-s", "b", "--", "go"]
-    (tmp_path / "log").unlink()
-    assert run_agent(tmp_path, folder, machine, "reviewer", "codex:terra")[1][-4:] == ["-s", "r", "--", "go"]
+    client = tmp_path / "client.toml"
+    client.write_text(client.read_text() + 'write_mode = "workspace-write"\napproval_policy = { granular = { rules = true } }\n')     # the keys of the fake's table
+    run_agent(tmp_path, folder, "", "worker", "codex:terra")
+    started = next(m for m in codex_client.log(tmp_path)[1:] if m.get("method") == "thread/start")["params"]
+    assert started["sandbox"] == "workspace-write" and started["approvalPolicy"] == {"granular": {"rules": True}}
 
 
 @pytest.mark.parametrize("text,key", [
@@ -257,7 +320,7 @@ def lines(name):
 
 def test_each_adapter_reads_the_session_id_of_its_recorded_output():
     assert readers_of("claude")[0](lines("claude_stream.jsonl")) == OLD_CLAUDE_SESSION
-    assert readers_of("codex")[0](lines("codex_stream.jsonl")) == CODEX_SESSION
+    assert readers_of("codex")[0](lines("codex_stream.jsonl")) == OLD_CODEX_SESSION
     assert readers_of("hermes")[0](lines("hermes_stream.jsonl")) == HERMES_SESSION
 
 
@@ -287,7 +350,7 @@ def test_chat_env_is_the_adapters_env(tmp_path):
 def test_the_shipped_fallback_model_runs_on_its_own_providers_adapter(env):
     tmp_path, folder = env
     result, argv = run_agent(tmp_path, folder, "", "worker", "codex:terra")
-    assert result["session"] == CODEX_SESSION and argv[:2] == ["exec", "--json"]
+    assert result["session"] == CODEX_SESSION and argv[-1] == "app-server"
 
 
 def test_a_provider_agent_setting_chooses_its_adapter(env):
@@ -307,7 +370,8 @@ def test_a_handle_is_read_by_the_adapter_that_started_it(env):
                 break
             time.sleep(0.05)
     assert [agent.result(handle)["session"] for handle in handles] == [CLAUDE_SESSION, CODEX_SESSION]
-    assert agent.of(handles[0]).__class__.__name__ == "AdapterAgent" and agent.of(handles[1]).__class__.__name__ == "ProcessAgent"
+    assert agent.of(handles[0]).__class__.__name__ == "AdapterAgent" and agent.of(handles[1]).__class__.__name__ == "AdapterAgent"
+    assert agent.of(handles[0]) is not agent.of(handles[1])
     assert agent.poll("nope") == "unknown"
 
 
@@ -329,17 +393,6 @@ def usage_lines(name):
 def test_claude_usage_of():
     assert readers_of("claude")[1](usage_lines("claude.jsonl")) == {
         "input": 24, "output": 4473, "cache_read": 547237, "cache_write": 49240, "reasoning": 1522}
-
-
-def test_codex_usage_of():
-    assert readers_of("codex")[1](usage_lines("codex.jsonl")) == {
-        "input": (34724 - 19072) + (52438 - 46720), "output": 117 + 263, "cache_read": 19072 + 46720,
-        "cache_write": 0, "reasoning": 0}
-
-
-def test_codex_reasoning_is_recorded_and_not_added_to_output():
-    line = '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":7,"reasoning_output_tokens":5}}'
-    assert readers_of("codex")[1]([line]) == {"input": 6, "output": 7, "cache_read": 4, "cache_write": 0, "reasoning": 5}
 
 
 def test_usage_missing_fields_zero():
@@ -798,15 +851,15 @@ def test_old_home_read_by_its_starter(env):
     routed = agents.connect(loaded)
     stored_home(processes.STATE, "old", folder, "claude:sonnet")
     assert type(routed.of("old")) is processes.ProcessAgent and routed.of("old").adapter == "claude"
-    stored_home(processes.STATE, "named", folder, "codex:terra", mark="codex")        # a mark of a command-path client
-    assert type(routed.of("named")) is processes.ProcessAgent and routed.of("named").adapter == "codex"
-    loaded.values["agents.claude.program"] = (["x"], "test")                        # a client that has an adapter program
-    stored_home(processes.STATE, "new", folder, "claude:sonnet", mark="claude")
+    stored_home(processes.STATE, "named", folder, "hermes:m", mark="hermes")        # a mark of a command-path client
+    assert type(routed.of("named")) is processes.ProcessAgent and routed.of("named").adapter == "hermes"
     from vataga.engine.adapter_agent import AdapterAgent
-    assert isinstance(routed.of("new"), AdapterAgent)
+    for name in ("claude", "codex"):                                                # clients that have an adapter program
+        stored_home(processes.STATE, f"new-{name}", folder, f"{name}:m", mark=name)
+        assert isinstance(routed.of(f"new-{name}"), AdapterAgent)
 
 
-@pytest.mark.parametrize("name,model", [("codex", "codex:terra"), ("hermes", "hermes:m")])        # claude has no command path left
+@pytest.mark.parametrize("name,model", [("hermes", "hermes:m")])        # claude and codex have no command path left
 def test_start_spec_same_argv_as_before(env, monkeypatch, name, model):
     tmp_path, folder = env
     loaded = load(tmp_path, f'[agent]\nadapter = "{name}"\n')
@@ -827,16 +880,16 @@ def test_start_spec_same_argv_as_before(env, monkeypatch, name, model):
 
 
 def test_finish_text_command_path(tmp_path):
-    loaded = load(tmp_path)
-    text = agents.finish_text(loaded, "codex:terra", ("done", "no_go"))
+    loaded = load(tmp_path, '[providers.hermes]\nagent = "hermes"\n')
+    text = agents.finish_text(loaded, "hermes:m", ("done", "no_go"))
     assert text == ('When you have finished, write the file .vataga/result.json in the folder (create .vataga/) with exactly\n'
                     '{"verdict": "<one of: done, no_go>", "data": {...}} and nothing else in it. Never commit that file.')
-    assert agents.finish_text(loaded, "codex:terra") == agents.finish_text(loaded, "codex:other")
+    assert agents.finish_text(loaded, "hermes:m") == agents.finish_text(loaded, "hermes:other")
 
 
 def test_hooks_field_unchanged(tmp_path):
     loaded = load(tmp_path, '[providers.hermes]\nagent = "hermes"\n')
     routed = agents.RoutedAgent(loaded, state=tmp_path / "state")
-    assert routed.hooks_of("codex:terra") == "none: the codex command path takes no hooks"
+    assert routed.hooks_of("codex:terra") == "none: the repository has no hooks"
     assert routed.hooks_of("hermes:m") == "none: the hermes command path takes no hooks"
     assert routed.hooks_of("claude:sonnet") == "none: the repository has no hooks"
