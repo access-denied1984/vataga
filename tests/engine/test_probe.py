@@ -10,8 +10,8 @@ class Agent:
     def __init__(self):
         self.efforts = []
 
-    def start(self, role, model, folder, prompt, effort="medium"):
-        self.efforts.append(effort)
+    def start(self, spec, handle=None):
+        self.efforts.append(spec.effort)
         return "h"
 
     def poll(self, handle):

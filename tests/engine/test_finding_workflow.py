@@ -282,11 +282,12 @@ def test_a_finding_that_came_as_an_issue_is_commented_and_closed_with_the_reason
 class FollowingOrchestrator(base.Agent):
     """An orchestrator that reads the block `epic_labels` of its prompt as the instruction says: a refactoring epic takes no behaviour fix."""
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, prompt = spec.role, spec.prompt
         if role == "orchestrator":
             refactoring = "refactor" in prompt.split("## epic_labels")[1].split("\n", 2)[1]
             self.script["orchestrator"] = [investigate("standalone after epic" if refactoring else "attach to epic", "by the labels of the epic")]
-        return super().start(role, model, folder, prompt, effort, handle)
+        return super().start(spec, handle)
 
 
 def following(tmp_path, labels):

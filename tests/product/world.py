@@ -144,7 +144,8 @@ class Agent:
         self.w, self.done, self.verdicts = w, {}, verdicts or {}
         self.starts = []        # (role, task number, handle), one per start
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, folder, prompt = spec.role, spec.folder, spec.prompt
         number = int(folder.rsplit("sp-", 1)[1])
         self.starts.append((role, number, handle))
         verdict, data = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))

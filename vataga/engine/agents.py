@@ -1,25 +1,22 @@
-"""The agent adapters, chosen by settings: `[agent] adapter` names one of `AGENTS`, and `[agents.<name>]` holds its command lines.
+"""The agent adapters, chosen by settings: `[agent] adapter` names one of `NAMES`, and `[agents.<name>]` holds its command lines.
 
-An adapter is a factory `Settings -> Agent` (the port of vataga/engine/agent.py). A later one (an editor extension, a
-terminal multiplexer, a process adapter in any language) is one more entry here and one more table in the settings.
+A client is built from the settings by name (`build`): the registry holds names only, so settings validation needs no client
+module. The port is vataga/engine/agent.py; a run is described by a `RunSpec` (vataga/agents/protocol.py).
 """
 import inspect
 import json
 import os
 import re
 import shlex
-from collections.abc import Callable
 from pathlib import Path
 
-from . import machine_file, processes
-from .adapters import claude_agent, codex_agent, hermes_agent
-from .agent import UNKNOWN, Agent, AgentError
+from . import agent_hooks, machine_file, processes, test_runs
+from ..agents.protocol import RunSpec
+from .adapters import legacy_readers
+from .agent import RESULT_FILE, UNKNOWN, Agent, AgentError
 
-AGENTS: dict[str, Callable[..., Agent]] = {      # the factory takes the settings (and, for tests, a state folder)
-    "hermes": hermes_agent.connect,
-    "claude": claude_agent.connect,
-    "codex": codex_agent.connect,
-}
+NAMES = ("claude", "codex", "hermes")
+HOOKLESS = ("codex", "hermes")          # the clients whose command path takes no hooks (ledger C0, until their adapters)
 
 
 def adapter_name(loaded, provider=None):
@@ -29,9 +26,45 @@ def adapter_name(loaded, provider=None):
 
 def build(loaded, name, state=None, repository=None) -> Agent:
     from .settings import SettingsError
-    if name not in AGENTS:       # settings.check already refuses it; a Settings built by hand is not checked
-        raise SettingsError(f"{loaded.where('agent.adapter')}: agent.adapter must be one of {', '.join(AGENTS)}, not {name!r}")
-    return AGENTS[name](loaded, state=state, repository=repository)
+    if name not in NAMES:       # settings.check already refuses it; a Settings built by hand is not checked
+        raise SettingsError(f"{loaded.where('agent.adapter')}: agent.adapter must be one of {', '.join(NAMES)}, not {name!r}")
+    context = None
+    if name == "hermes":
+        profiles = loaded.table("agents.hermes.profiles")
+        context = lambda provider: {"profile": profiles.get(provider, provider)}      # noqa: E731
+    return processes.from_settings(loaded, name, *legacy_readers.readers_of(name), state=state, context=context, repository=repository)
+
+
+def finish_text(loaded, model, verdicts=("done",)) -> str:
+    """The last paragraph of a role's prompt: how it hands its result back. Every client is on the command path until its adapter lands (C0), so
+    `loaded` and `model` do not yet choose between paths."""
+    return (f"When you have finished, write the file {RESULT_FILE} in the folder (create .vataga/) with exactly\n"
+            f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing else in it. Never commit that file.')
+
+
+def client_of(loaded, model) -> dict[str, str]:
+    """`RunSpec.client`: the client table of the model's adapter with the provider's words laid over it."""
+    name = adapter_name(loaded, model.partition(":")[0])
+    return {**loaded.table(f"agents.{name}.client"), **words_of(loaded, model)}
+
+
+def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role") -> RunSpec:
+    """The `RunSpec` of one run of `role` on `model`: every field from the settings, `repository` (None: the probe's, no hooks) and
+    what the caller prepared (`folder`, `prompt`, `effort`, `tools`). A value a run resolves from `{env:}` or `{file:}` is not here:
+    it travels only in the stdin payload."""
+    provider = model.partition(":")[0]
+    name = adapter_name(loaded, provider)
+    words = words_of(loaded, model)
+    plain = {key: value.format(**words) for key, value in loaded.table(f"agents.{name}.env").items() if not EXTERNAL.fullmatch(value)}
+    found = agent_hooks.entries(loaded, repository) if repository else {}
+    return RunSpec(
+        kind=kind, role=role, model=model, effort=effort, endpoint=None, folder=str(folder), tmpdir="", prompt=prompt, resume=None,
+        verdicts=tuple(loaded.value(f"roles.{role}.verdicts", ["done"])), result_schema=loaded.value(f"roles.{role}.result_schema", None),
+        permission="write" if loaded.value(f"roles.{role}.writes_code", False) else "read",
+        hooks=tuple(found.values()), gate_data={"test_runs": agent_hooks.forbidden(loaded, repository)} if found else {},
+        tool_env={**test_runs.run_env(loaded, repository), **{key: value for key, value in plain.items() if value}},
+        tools=tuple(tools), mcp_servers={}, client=client_of(loaded, model), title=role,
+        question_reply=loaded.value("agents.question_reply", ""), result_retries=loaded.value("agents.result_retries", 1))
 
 
 class RoutedAgent:
@@ -49,23 +82,33 @@ class RoutedAgent:
     def home(self, handle):
         return Path(self.state) / handle if self.state else processes.STATE / handle
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False):
-        name = adapter_name(self.loaded, model.partition(":")[0])
-        return self.adapter(name).start(role, model, folder, prompt, effort, handle, env, **({"tools": tuple(tools)} if tools else {}),
-                                        **({"isolate": True} if isolate else {}))
+    def start(self, spec, handle=None, env=None, isolate=False):
+        name = adapter_name(self.loaded, spec.model.partition(":")[0])
+        return self.adapter(name).start_spec(spec, handle, env, isolate)
 
     def hooks_of(self, model):
         """The hooks a run of `model` carries (`ProcessAgent.hooks_of`), by the adapter of its provider."""
-        adapter = self.adapter(adapter_name(self.loaded, model.partition(":")[0]))
-        found = getattr(adapter, "hooks_of", None)
-        return found() if found else "none: the adapter takes no hooks"
+        name = adapter_name(self.loaded, model.partition(":")[0])
+        if name in HOOKLESS:
+            return f"none: the {name} command path takes no hooks"
+        return self.adapter(name).hooks_of()
 
     def of(self, handle):
         try:
             info = json.loads((self.home(handle) / "agent.json").read_text())
         except (OSError, ValueError):
             return None
-        return self.adapter(adapter_name(self.loaded, info.get("model", "").partition(":")[0]))
+        mark = info.get("adapter")        # an adapter-path run names its adapter; a home without the mark is the command path's
+        if mark and self.loaded.value(f"agents.{mark}.program", None):
+            return self.adapter_agent(mark)
+        return self.adapter(mark or adapter_name(self.loaded, info.get("model", "").partition(":")[0]))
+
+    def adapter_agent(self, name):
+        key = f"program:{name}"
+        if key not in self.built:
+            from . import adapter_agent
+            self.built[key] = adapter_agent.connect(self.loaded, name, Path(self.state) if self.state else None)
+        return self.built[key]
 
     def poll(self, handle):
         agent = self.of(handle)

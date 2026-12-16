@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine.numbered import Numbered
-from vataga.engine import providers, run, settings
+from vataga.engine import agents, providers, run, settings, test_runs
 from vataga.engine.adapters.git import status_outside
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import Ask, End, Step, Wait
@@ -183,11 +183,12 @@ class Agent:
         self.started, self.waiting, self.done = [], {}, {}
         self.effects = {}       # role -> what it leaves in its folder (a callable of the folder and the world)
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, model, folder, prompt, effort = spec.role, spec.model, spec.folder, spec.prompt, spec.effort
         if self.w.crash == "before_agent_start":
             raise Crash()
         self.started.append({"role": role, "model": model, "folder": folder, "prompt": prompt, "effort": effort,
-                             "handle": handle})
+                             "handle": handle, "spec": spec})
         verdict, data = self.script[role].pop(0)
         if role == "worker" and self.w.conflict and verdict == "done":      # the worker resolves the merge and commits it
             self.w.conflict = self.w.merge_conflict = False
@@ -1444,3 +1445,24 @@ def test_a_started_agent_keeps_its_model_when_rules_change(tmp_path):
     for _ in range(6):
         engine_step(engine)
     assert agent.started[1]["model"] == "codex:terra"
+
+
+def test_role_run_passes_run_spec(tmp_path):
+    from vataga.agents.protocol import RunSpec
+    world, agent, engine = build(tmp_path, SCRIPT)
+    drive(engine, 20)
+    started = next(s for s in agent.started if s["role"] == "worker")
+    spec = started["spec"]
+    loaded = engine.loaded
+    assert isinstance(spec, RunSpec)
+    assert (spec.kind, spec.role, spec.model, spec.effort, spec.folder, spec.prompt) == (
+        "role", "worker", started["model"], loaded.value("roles.worker.effort"), started["folder"], started["prompt"])
+    assert (spec.title, spec.permission, spec.resume, spec.endpoint, spec.mcp_servers) == ("worker", "write", None, None, {})
+    assert spec.verdicts == tuple(loaded.value("roles.worker.verdicts"))
+    assert spec.tools == () and spec.client == agents.client_of(loaded, spec.model)
+    assert spec.tool_env.items() >= test_runs.run_env(loaded, engine.repository).items()
+    assert all("{" not in value for value in spec.tool_env.values())        # words formatted, no `{env:}`/`{file:}` left
+    assert spec.question_reply == loaded.value("agents.question_reply") and spec.result_retries == loaded.value("agents.result_retries")
+    assert spec.prompt.endswith(agents.finish_text(loaded, spec.model, spec.verdicts))
+    reviewer = next(s for s in agent.started if s["role"] != "worker")["spec"]
+    assert reviewer.permission == "read"

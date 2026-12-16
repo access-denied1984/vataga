@@ -57,7 +57,7 @@ def start(tmp_path, script=None, running=0):
 
     def logged(*args, **kwargs):
         with open(os.environ["CHAT_LOG"], "a") as log:
-            log.write(json.dumps(["START", args[0]]) + "\n")
+            log.write(json.dumps(["START", args[0].role]) + "\n")
         return original(*args, **kwargs)
     agent.start = logged
     return world, agent, engine
