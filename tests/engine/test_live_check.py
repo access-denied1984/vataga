@@ -16,8 +16,8 @@ KEY = "repositories.demo.live_check"
 class EnvAgent(base.Agent):
     """The test agent that also records the `env` a role was started with."""
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None):
-        super().start(role, model, folder, prompt, effort, handle)
+    def start(self, spec, handle=None, env=None):
+        super().start(spec, handle)
         self.started[-1]["env"] = env
         return handle
 
@@ -145,15 +145,17 @@ def test_routed_agent_passes_env_and_an_adapter_without_env_refuses(tmp_path, mo
     seen = []
 
     class Plain:
-        def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None):
+        def start_spec(self, spec, handle=None, env=None, isolate=False):
             seen.append(env)
             if env:
                 raise AgentError("env not supported")
             return handle
 
-    routed = agents.RoutedAgent(machine(tmp_path, ""))
+    loaded = machine(tmp_path, "")
+    routed = agents.RoutedAgent(loaded)
     routed.built["claude"] = Plain()
-    assert routed.start("worker", "claude:sonnet", "/f", "go", handle="h") == "h" and seen == [None]
+    spec = agents.spec_of(loaded, None, "worker", "claude:sonnet", "/f", "go", "medium")
+    assert routed.start(spec, handle="h") == "h" and seen == [None]
     with pytest.raises(AgentError, match="env not supported"):
-        routed.start("worker", "claude:sonnet", "/f", "go", handle="h", env={"A": "1"})
+        routed.start(spec, handle="h", env={"A": "1"})
     assert seen[-1] == {"A": "1"}

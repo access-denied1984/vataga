@@ -95,6 +95,9 @@ class AdapterAgent(ProcessAgent):
         self.children[handle] = process
         return handle
 
+    def start_spec(self, spec, handle=None, env=None, isolate=False):
+        return self.start(spec, handle, env, isolate)
+
     def scrubbed_paths(self, home, info):
         return [home / name for name in ("out.jsonl", "err.txt", "run.json", "events.jsonl", "outcome.json", "result.json")]
 

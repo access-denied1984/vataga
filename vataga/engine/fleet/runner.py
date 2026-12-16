@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .. import events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
-from ..agents import AGENTS
+from ..agents import NAMES
 from ..journal import Journal
 from ..writes import context
 from ..writes import ledger as write_ledger
@@ -806,7 +806,7 @@ class Runner:
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
                  "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun, "commits_ahead": ahead,
                  "begun_offsets": self.begun_offsets(daemon),
-                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)}}
+                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(NAMES)}}
         if asks := list(self.asks):       # the hub asks what this machine's journals show unprotected, after the asks it names
             try:
                 found["unprotected"] = reconcile.sample(daemon, self.state, asks)

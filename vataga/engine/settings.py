@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from ..accounts.governor import CREDITS
 from . import machine_file
 from . import scheme as schemes
-from .agents import AGENTS
+from .agents import NAMES
 from .checks import CHECKS
 from .inputs import INPUTS
 from .skills import SKILL_SETS
@@ -376,11 +376,11 @@ SPEC = Table({
     }),
     "skills": Table({
         "adapter": Leaf("str", enum=tuple(SKILL_SETS), description="The skill set the roles use: one of the registry's (vataga/engine/skills.py); none = no practices."),
-        "superpowers": Table({name: SKILL_PLACES for name in AGENTS}),
+        "superpowers": Table({name: SKILL_PLACES for name in NAMES}),
     }),
-    "agent": Table({"adapter": Leaf("str", enum=tuple(AGENTS), own=True, description="The agent adapter that runs the roles: one of the registry's (vataga/engine/agents.py).")}),
+    "agent": Table({"adapter": Leaf("str", enum=tuple(NAMES), own=True, description="The agent adapter that runs the roles: one of the registry's (vataga/engine/agents.py).")}),
     "agents": Table({
-        **{name: ADAPTER for name in AGENTS},
+        **{name: ADAPTER for name in NAMES},
         "stop_grace": Leaf("int", minimum=0, description="Seconds after the first Stop of an adapter run before every process of the run gets a signal; until then only the adapter itself is asked to stop."),
         "result_retries": Leaf("int", minimum=0, description="How many more turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors."),
         "describe_ttl": Leaf("int", minimum=0, description="Seconds an adapter's `describe` answer is kept before the program is asked again."),
@@ -503,7 +503,7 @@ SPEC = Table({
     "providers": Each(Table({
         "account": Leaf("str", own=True),
         "kind": _text(enum=("subscription", "api_key", "local")),
-        "agent": _text(enum=tuple(AGENTS)),             # the adapter that runs this provider's models; unset: `[agent] adapter`
+        "agent": _text(enum=tuple(NAMES)),             # the adapter that runs this provider's models; unset: `[agent] adapter`
         "models": Leaf("list", empty=True, description="The models the settings page offers for this provider; not checked against the roles."),
         "token_file": Leaf("str", machine=True),
         "client": _text(enum=("claude", "codex")),      # subscription: which provider's limit windows are read
@@ -1357,7 +1357,7 @@ class Settings:
             self.fail("api.public_port", f"must differ from api.port ({self.value('api.port')})")
 
     def check_chat_send(self):
-        for adapter in AGENTS:
+        for adapter in NAMES:
             path = f"agents.{adapter}.chat_send"
             template = self.value(path)
             if template is None:

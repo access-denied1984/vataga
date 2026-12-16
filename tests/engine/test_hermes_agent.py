@@ -3,11 +3,25 @@ import json
 import os
 import signal
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
 
-from vataga.engine.adapters.hermes_agent import HermesAgent
+from vataga import shipped
+from vataga.engine import processes
+from vataga.engine.adapters.legacy_readers import readers_of
+
+DEFAULT = shipped.DIR / "defaults.toml"
+
+
+def default_command():
+    with DEFAULT.open("rb") as handle:
+        return tomllib.load(handle)["agents"]["hermes"]["command"]
+
+
+def HermesAgent(profile_of=lambda provider: provider, command=None, state=None):
+    return processes.ProcessAgent(command or default_command(), *readers_of("hermes"), state=state, context=lambda provider: {"profile": profile_of(provider)})
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SESSION = "local-9ec31811bbfe6f737a0a00fc43e36993ffa817b2195aa9797ef0ad4a0751ac62"
@@ -125,7 +139,6 @@ def test_engine_restart_mid_run_reads_the_result_once(env, monkeypatch):
 
 
 def test_default_command_comes_from_settings():
-    from vataga.engine.adapters.hermes_agent import default_command
     assert default_command() == ("hermes -p {profile} chat -Q --in {folder} --format stream-json -m {model} "
                                   "--reasoning {effort} -q {prompt}")
 

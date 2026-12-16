@@ -50,7 +50,7 @@ from pathlib import Path
 from ..adapters.github.git_tools import git as run_git
 from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
-from .agent import FINISHED, RESULT_FILE, UNKNOWN, AgentError
+from .agent import FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import findings as findings_module
 from . import remainders
@@ -1458,8 +1458,7 @@ metadata, the task and the answer below are what count.
 {inputs}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
-When you have finished, write the file {result} in the folder (create .vataga/) with exactly
-{{"verdict": "<one of: {verdicts}>", "data": {{...}}}} and nothing else in it. Never commit that file."""
+{finish}"""
 MERGE = ("The worktree holds an unfinished merge of the base with conflicts: resolve it. Edit the conflicting files so the "
          "task's change and the base's both stay, `git add` them and commit the merge (`git commit --no-edit`); do not "
          "abort the merge. ")
@@ -1660,7 +1659,7 @@ def role_prompt(ctx, role, folder, selection=None):
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
-                         result=RESULT_FILE, verdicts=", ".join(loaded.value(f"roles.{role}.verdicts", ["done"])),
+                         finish=agents.finish_text(loaded, ctx.model, loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
                          qa=check_text(ctx, role, selection),
@@ -1889,9 +1888,8 @@ def role_run(ctx, step):
             ctx.journal.append(entry)
             model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
         try:
-            ctx.agent.start(role, ctx.model, folder, prompt,
-                            entry["effort"], handle=handle, **({"env": env} if env else {}),
-                            **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx))
+            spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, prompt, entry["effort"], ctx.tools)
+            ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
             return Done("failed", {"reason": str(error)})
         return Pending(f"agent {handle} on {ctx.model}", started=True)

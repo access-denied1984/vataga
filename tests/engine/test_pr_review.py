@@ -201,7 +201,8 @@ class ReviewAgent:
     def __init__(self, script):
         self.script, self.done, self.started = list(script), {}, []
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, folder, prompt = spec.role, spec.folder, spec.prompt
         verdict, data = self.script.pop(0)
         self.started.append({"role": role, "folder": folder, "prompt": prompt})
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}

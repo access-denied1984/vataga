@@ -116,15 +116,15 @@ def test_start_passes_tools_through_routed_agent(tmp_path, home, monkeypatch):
     seen = {}
 
     class Fake:
-        def start(self, *args, **options):
-            seen["args"], seen["options"] = args, options
+        def start_spec(self, spec, handle, env, isolate):
+            seen["tools"] = spec.tools
             return "h"
     routed = agents.RoutedAgent(loaded, tmp_path)
     routed.built["claude"] = routed.built["codex"] = Fake()
-    routed.start("qa", "openai:gpt", "/f", "go", "high", "h", {"A": "1"}, ("browser",))
-    assert seen["options"] == {"tools": ("browser",)}
-    routed.start("qa", "openai:gpt", "/f", "go")
-    assert seen["options"] == {}
+    routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high", ("browser",)), "h", {"A": "1"})
+    assert seen["tools"] == ("browser",)
+    routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high"))
+    assert seen["tools"] == ()
 
 
 def test_tool_args_in_order_through_real_adapter(home, tmp_path, monkeypatch):

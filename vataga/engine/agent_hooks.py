@@ -8,6 +8,7 @@ from pathlib import Path
 import vataga
 
 from . import test_runs
+from ..agents.protocol import HookEntry
 from ..client import command_gate, hooks as client_hooks
 
 TOOL_WORD = "{tool}"          # `program` of a forbid entry: the test tool (`tests.tool`), whatever its name
@@ -34,10 +35,11 @@ def table_of(loaded, repository: str | None, table: str) -> dict[str, dict]:
     return found
 
 
-def entries(loaded, repository: str) -> dict[str, dict]:
-    """The hooks of `repository`: name -> `{event, matcher, command, timeout}`."""
-    return {name: {"matcher": "", **{key: value for key, (value, _) in leaves.items()}}
-            for name, leaves in sorted(table_of(loaded, repository, "hooks").items())}
+def entries(loaded, repository: str) -> dict[str, HookEntry]:
+    """The hooks of `repository`: name -> its `HookEntry`; `event` and `matcher` are the client's own words (`PreToolUse`, `Bash`)."""
+    found = {name: {"matcher": "", **{key: value for key, (value, _) in leaves.items()}}
+             for name, leaves in sorted(table_of(loaded, repository, "hooks").items())}
+    return {name: HookEntry(name, entry["event"], entry["matcher"], entry["command"], entry["timeout"]) for name, entry in found.items()}
 
 
 def forbidden(loaded, repository: str) -> dict[str, dict]:
@@ -52,13 +54,13 @@ def forbidden(loaded, repository: str) -> dict[str, dict]:
     return found
 
 
-def client_settings(entries: dict[str, dict], argv: list[str]) -> dict:
+def client_settings(entries: dict[str, HookEntry], argv: list[str]) -> dict:
     """The settings file of a client: each hook of `entries` (in name order) under its event."""
     events: dict[str, list] = {}
     for _, entry in sorted(entries.items()):
-        events.setdefault(entry["event"], []).append({
-            **({"matcher": entry["matcher"]} if entry.get("matcher") else {}),
-            "hooks": [{"type": "command", "command": shlex.join(argv) + " " + entry["command"], "timeout": entry["timeout"]}]})
+        events.setdefault(entry.event, []).append({
+            **({"matcher": entry.matcher} if entry.matcher else {}),
+            "hooks": [{"type": "command", "command": shlex.join(argv) + " " + entry.command, "timeout": entry.timeout}]})
     return {"hooks": events}
 
 

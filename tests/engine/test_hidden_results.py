@@ -179,8 +179,9 @@ class HidingAgent(live.EnvAgent):
     def home(self, handle):
         return self.state / handle
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None):
-        super().start(role, model, folder, prompt, effort, handle, env)
+    def start(self, spec, handle=None, env=None):
+        role = spec.role
+        super().start(spec, handle, env)
         self.home(handle).mkdir(parents=True)
         if env:
             processes.write_hidden(self.home(handle), env)

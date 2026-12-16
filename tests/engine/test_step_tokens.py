@@ -3,12 +3,12 @@ from dataclasses import replace
 
 import pytest
 
-from vataga.engine import inbox, run
+from vataga.engine import agents, inbox, run
 from vataga.engine.agent import FINISHED
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_flow import SchemeFlow
-from tests.engine.test_run import SCRIPT, TASK, build, drive, journal as task_journal
+from tests.engine.test_run import LOADED, SCRIPT, TASK, build, drive, journal as task_journal
 
 A, B = "fork/a", "fork/b"
 
@@ -50,7 +50,7 @@ def test_unfinished_is_keyed_by_node_and_token():
 def test_recover_skips_a_running_agent_and_settles_the_other(tmp_path):
     world, agent, engine = make(tmp_path, {"reviewer": [("go", {}), ("go", {})]})
     for handle in ("ha", "hb"):
-        agent.start("reviewer", "m", str(tmp_path), "p", handle=handle)
+        agent.start(agents.spec_of(LOADED, None, "reviewer", "m", str(tmp_path), "p", "medium"), handle=handle)
     agent.waiting["ha"] = 9           # A still runs, B has finished
     agent.waiting["hb"] = 0
     log = task_journal(tmp_path)
