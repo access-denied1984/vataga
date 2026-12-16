@@ -818,6 +818,9 @@ def run_engine_install(args):
     return 0
 
 
+HERMES_HOOK_TIMEOUT = 30.0              # Hermes' own default of plugins.hook_callback_timeout (recorded)
+
+
 def hermes_profiles(host, loaded):
     """Prepare each Hermes profile of `agents.hermes.profiles` for the vataga plugin's gate: the plugin is enabled in it, and
     `agents.hook_wait` must stay under the profile's `plugins.hook_callback_timeout`. The refusals as text (empty: all fine)."""
@@ -827,12 +830,16 @@ def hermes_profiles(host, loaded):
         if enabled.returncode != 0:
             raise OSError(f"{host} -p {profile} plugins enable vataga failed: {(enabled.stderr or enabled.stdout).strip()[-300:]}")
         read = subprocess.run([host, "-p", profile, "config", "get", "plugins.hook_callback_timeout"], capture_output=True, text=True)
-        try:
-            limit = float(read.stdout.strip())
-        except ValueError:
-            raise OSError(f"{host} -p {profile} config get plugins.hook_callback_timeout gave no number: {(read.stdout or read.stderr).strip()[-300:]}")
-        if wait >= limit:
-            refused.append(f"profile {profile}: agents.hook_wait = {wait} is not under its plugins.hook_callback_timeout = {read.stdout.strip()}; "
+        text = read.stdout.strip()
+        if read.returncode != 0 and "not set" in (read.stdout + read.stderr).lower():
+            limit, text = HERMES_HOOK_TIMEOUT, f"{HERMES_HOOK_TIMEOUT:g} (Hermes' default)"
+        else:
+            try:
+                limit = float(text)
+            except ValueError:
+                raise OSError(f"{host} -p {profile} config get plugins.hook_callback_timeout gave no number: {(read.stdout or read.stderr).strip()[-300:]}")
+        if 0 < limit <= wait:          # a value <= 0 disables Hermes' timeout
+            refused.append(f"profile {profile}: agents.hook_wait = {wait} is not under its plugins.hook_callback_timeout = {text}; "
                            "set agents.hook_wait lower or raise the profile's timeout")
     return refused
 

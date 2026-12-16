@@ -62,7 +62,7 @@ class Gate:
         found = entry(session_id)
         if found is None and (release := self.releases.pop(session_id, None)) is not None:
             try:
-                release.dispose()
+                release()
             except Exception:
                 pass
         return found

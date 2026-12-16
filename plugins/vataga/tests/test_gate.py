@@ -57,9 +57,8 @@ class Ctx:
 
     def register_session_env(self, names, resolver):
         entry = SimpleNamespace(names=list(names), resolver=resolver, disposed=0)
-        entry.dispose = lambda: setattr(entry, "disposed", entry.disposed + 1)
         self.envs.append(entry)
-        return entry
+        return lambda: setattr(entry, "disposed", entry.disposed + 1)   # recorded: a plain callable
 
 
 class Adapter:
@@ -249,6 +248,8 @@ def setup(tmp_path, monkeypatch, engine):
     def run(argv, **kw):
         calls.append(argv)
         if argv[3:5] == ["config", "get"]:
+            if timeouts.get(argv[2]) == "unset":
+                return subprocess.CompletedProcess(argv, 1, "", "Config key not set: plugins.hook_callback_timeout\n")
             return subprocess.CompletedProcess(argv, 0, f"{timeouts.get(argv[2], 30)}\n", "")
         return subprocess.CompletedProcess(argv, 0, "", "")
     monkeypatch.setattr(subprocess, "run", run)
@@ -281,6 +282,14 @@ def test_setup_refuses_hook_wait_over_hermes_timeout(setup, capsys):
     assert "alpha" in error and "agents.hook_wait" in error and "20" in error and "plugins.hook_callback_timeout" in error
     assert "beta" not in error
     assert "via" not in setup.config.read_text()
+
+
+def test_setup_unset_hermes_timeout_means_default(setup, capsys):
+    setup.timeouts["alpha"] = "unset"
+    assert setup.go('[agents]\nhook_wait = 20\n[agents.hermes.profiles]\nclaude = "alpha"\n') == 0
+    setup.timeouts["alpha"] = "unset"
+    assert setup.go('[agents]\nhook_wait = 30\n[agents.hermes.profiles]\nclaude = "alpha"\n') == 1
+    assert "alpha" in capsys.readouterr().err
 
 
 def test_hook_wait_shipped_value(engine):

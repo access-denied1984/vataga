@@ -33,3 +33,5 @@ setup: a temporary HERMES_HOME (never the user's); config.yaml `model.provider: 
    `hermes -p work plugins enable vataga` -> "Plugin vataga enabled." (exit 0; a note that the dashboard backend answered 404)
    `hermes -p work plugins list`   -> vataga: "enabled"
    `hermes -p work config get plugins.hook_callback_timeout` -> "30" (exit 0); an unset key: "Config key not set: ..." (exit 1)
+8. `register_session_env(names, resolver)` returns a plain callable (`release()`, no arguments); calling it drops the registration.
+   An unset plugins.hook_callback_timeout means Hermes' default 30s; a value <= 0 disables the timeout (hermes_cli/plugins.py).
