@@ -103,3 +103,26 @@ def test_release_waits_for_gone_and_scrub(tmp_path, monkeypatch):
     found.release_rounds()
     assert [e["handle"] for e in journal(tmp_path).read() if "released" in e] == [first]
     assert model_use.running(tmp_path / "state", "claude") == 0
+
+
+def test_release_retries_busy_journal(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from vataga.engine import inbox
+
+    state = tmp_path / "state"
+    log = Journal("a/b", "1", state)
+    log.append({"started": "worker", "handle": "h1", "runs": "agent", "model": "laptop:m"})
+    original = inbox.step_lock
+    attempts = []
+
+    @contextmanager
+    def busy_once(journal, wait):
+        attempts.append(journal.path)
+        if len(attempts) == 1:
+            raise inbox.AnswerError("busy")
+        with original(journal, wait):
+            yield
+
+    monkeypatch.setattr(inbox, "step_lock", busy_once)
+    assert run.release_runs(SimpleNamespace(state=state, loaded=LOADED), "laptop") == ["a/b#1"]
+    assert any("releasing" in entry for entry in log.read())

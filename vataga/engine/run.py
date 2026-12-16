@@ -2232,24 +2232,26 @@ def release_runs(engine, provider):
     found = []
     for repository, name in Journal.all(engine.state):
         journal = Journal(repository, name, engine.state)
-        try:
-            with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
-                entries = journal.read()
-                if stopping_of(entries):
-                    continue
-                live = entries[last_ended(entries) + 1:]
-                open_ = {(item["step"], item.get("token", "")) for item in open_releases(live)}
-                by_model = {}
-                for (step, token), started in unfinished(live).items():
-                    info = next((e for e in reversed(started) if e.get("handle")), None)
-                    if info and info.get("runs") == "agent" and str(info.get("model", "")).startswith(f"{provider}:") and (step, token) not in open_:
-                        by_model.setdefault(info["model"], []).append({"step": step, "token": token, "handle": info["handle"]})
-                for model, items in by_model.items():
-                    journal.append({"releasing": items, "model": model, "reason": "paused by the owner", "source": "owner"})
-                if by_model:
-                    found.append(f"{repository}#{name}")
-        except AnswerError:             # the journal is busy for longer than `inbox.answer_wait`: the next pause or tick sees it
-            continue
+        while True:
+            try:
+                with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+                    entries = journal.read()
+                    if stopping_of(entries):
+                        break
+                    live = entries[last_ended(entries) + 1:]
+                    open_ = {(item["step"], item.get("token", "")) for item in open_releases(live)}
+                    by_model = {}
+                    for (step, token), started in unfinished(live).items():
+                        info = next((e for e in reversed(started) if e.get("handle")), None)
+                        if info and info.get("runs") == "agent" and str(info.get("model", "")).startswith(f"{provider}:") and (step, token) not in open_:
+                            by_model.setdefault(info["model"], []).append({"step": step, "token": token, "handle": info["handle"]})
+                    for model, items in by_model.items():
+                        journal.append({"releasing": items, "model": model, "reason": "paused by the owner", "source": "owner"})
+                    if by_model:
+                        found.append(f"{repository}#{name}")
+            except AnswerError:
+                continue
+            break
     return found
 
 
