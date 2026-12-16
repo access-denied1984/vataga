@@ -373,8 +373,7 @@ class Run:
     def run(self) -> dict:
         spec = self.spec
         _STOP.clear()
-        if spec.endpoint is None:
-            protocol.hide([*self.secrets.get("hidden", []), *self.secret_env.values()])
+        protocol.hide([*self.secrets.get("hidden", []), *self.secret_env.values()])
         server = self.serve()
         gateway = hermes_gateway.connect(_profile(spec.client), _binary(spec.client))
         try:

@@ -225,6 +225,15 @@ def test_secret_masked_in_events(short, monkeypatch):
     assert run.tools() and "synthetic-secret" not in (run.home / "events.jsonl").read_text()
 
 
+def test_secret_masked_with_endpoint_without_key_file(short, monkeypatch):
+    run = Run(short, monkeypatch, "allow", plugin=before_tool(command="echo synthetic-secret synthetic-env"), hook="deny_exit_2",
+              endpoint=protocol.Endpoint("http://x/v1", None),
+              secrets={"hidden": ["synthetic-secret"], "secret_env": {"K": "synthetic-env"}})
+    assert run.tools()
+    written = (run.home / "events.jsonl").read_text() + json.dumps(run.outcome)
+    assert "synthetic-secret" not in written and "synthetic-env" not in written
+
+
 def test_unknown_socket_request_gets_no_answer(short, monkeypatch):
     def ask(run, session):
         with socket.socket(socket.AF_UNIX) as conn:
