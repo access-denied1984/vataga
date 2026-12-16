@@ -12,6 +12,7 @@ calibration are settings.
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+from . import outcomes
 from .entries import answered_by_role, closing_token, keeps_question, renames, role_of, token_of
 from .vocabulary import REPIN
 
@@ -207,6 +208,41 @@ def limits_block(entries_by_ref, start, end, tz, loaded, readings, roles, titles
             "not_recorded": state != "measured"}
 
 
+def models_block(entries_by_ref, start, end, tz, loaded):
+    """`{"models": [...], "model_starts": [...]}`: how the agent runs started in `[start, end)` ended, per `(model, role, machine)`, and how
+    the runtime starts of each provider went, per machine. Read from the journals through `outcomes.runs`."""
+    rows, starts = {}, {}
+    for key, entries in sorted(entries_by_ref.items(), key=lambda item: stream(item[0])):
+        ref, machine = stream(key)
+        entries = [e for e in entries if isinstance(e, dict)]
+        for found in outcomes.runs(entries, loaded, ref, machine):
+            if found.started is None or not start <= found.started.astimezone(tz) < end:
+                continue
+            rows.setdefault((found.model, found.role, machine), []).append(found)
+        for entry in entries:
+            at = local(entry.get("at"), tz)
+            if entry.get("runtime") == "start" and at is not None and start <= at < end:
+                starts.setdefault((str(entry.get("provider")), machine), []).append(entry)
+    models = []
+    for (model, role, machine), found in sorted(rows.items()):
+        per_task = defaultdict(int)
+        for one in found:
+            per_task[one.ref] += 1
+        minutes = [(one.ended - one.started).total_seconds() / 60 for one in found if one.ended is not None]
+        count = lambda end_kind: sum(one.end == end_kind for one in found)
+        models.append({"model": model, "role": role, "machine": machine, "runs": len(found),
+                       "failed": sum(one.end == "result" and one.result == "failed" for one in found),
+                       "stopped": count("stopped"), "aborted": count("aborted"), "released": count("released"), "going": count("going"),
+                       "accepted": sum(one.judged == "accepted" for one in found), "rejected": sum(one.judged == "rejected" for one in found),
+                       "rounds_per_task": median(list(per_task.values())), "run_minutes": median(minutes),
+                       "tasks": sorted(per_task)})
+    model_starts = [{"provider": provider, "machine": machine, "starts": len(found),
+                     "failed": sum(e.get("result") == "failed" for e in found),
+                     "start_seconds": median([e["seconds"] for e in found if e.get("result") == "ready" and isinstance(e.get("seconds"), (int, float))])}
+                    for (provider, machine), found in sorted(starts.items())]
+    return {"models": models, "model_starts": model_starts}
+
+
 def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *, loaded, titles=lambda ref: ref.partition("#")[2],
            epics=None, tasks=None, readings=(), tags_of=lambda ref: (lambda node: frozenset()), commit=""):
     """The `ReportJson` of `[start, end)` (aware datetimes in `tz`). `tags_of` as in `week`. `epics` and `tasks`:
@@ -301,4 +337,5 @@ def period(entries_by_ref, start, end, tz, pr_of=lambda ref: None, roles=None, *
         if at is not None and start <= at < end and labels & set(found.labels):
             stuck["fixes"].append(ref)
     stuck["fixes_since"] = min((found.first_listed for found in (tasks or {}).values()), default=None)
-    return {**out, "done": done, "limits": limits_block(entries_of, start, end, tz, loaded, readings, roles, titles), "stuck": stuck}
+    return {**out, "done": done, "limits": limits_block(entries_of, start, end, tz, loaded, readings, roles, titles), "stuck": stuck,
+            **models_block(entries_of, start, end, tz, loaded)}

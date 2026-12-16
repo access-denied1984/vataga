@@ -567,3 +567,114 @@ def test_epic_of_a_replica_delivery(tmp_path):
     server = fleet_server(tmp_path, {"alpha": {"a/b#1": [merge(2)]}})
     server.daemon.epics_stored = lambda: {"a/b#epic-10": epic()}
     assert [row["ref"] for row in get(server, week="2026-W49")["done"]["epics"]] == ["a/b#epic-10"]
+
+
+def test_models_block_outcomes_and_starts():
+    from datetime import datetime
+    start = datetime.fromisoformat('2026-12-07T00:00:00+00:00')
+    end = start + timedelta(days=7)
+    entries = [
+        entry('2026-12-07T01:00:00+00:00', started='worker', runs='agent', handle='h', model='p:m', role='worker'),
+        entry('2026-12-07T01:10:00+00:00', step='worker', result='failed'),
+        entry('2026-12-07T02:00:00+00:00', runtime='start', provider='p', result='ready', seconds=4),
+        entry('2026-12-07T03:00:00+00:00', runtime='start', provider='p', result='failed', seconds=9),
+    ]
+    block = report.models_block({'repo#1~host': entries}, start, end, TZ, LOADED)
+    assert block['models'] == [{'model': 'p:m', 'role': 'worker', 'machine': 'host', 'runs': 1, 'failed': 1,
+                                'stopped': 0, 'aborted': 0, 'released': 0, 'going': 0, 'accepted': 0, 'rejected': 0,
+                                'rounds_per_task': 1, 'run_minutes': 10, 'tasks': ['repo#1']}]
+    assert block['model_starts'] == [{'provider': 'p', 'machine': 'host', 'starts': 2, 'failed': 1, 'start_seconds': 4}]
+
+
+def test_models_block_empty():
+    from datetime import datetime
+    start = datetime.fromisoformat('2026-12-07T00:00:00+00:00')
+    assert report.models_block({}, start, start + timedelta(days=7), TZ, LOADED) == {'models': [], 'model_starts': []}
+
+
+
+def models(journals):
+    from datetime import datetime
+    start = datetime.fromisoformat("2026-12-07T00:00:00+00:00")
+    return report.models_block(journals, start, start + timedelta(days=7), timezone.utc, LOADED)
+
+
+def began(at, model="p:m", role="worker", step=None, token=None, handle="h"):
+    fields = {"started": step or role, "runs": "agent", "handle": handle, "model": model, "role": role}
+    return entry(at, **fields, **({"token": token} if token else {}))
+
+
+def test_models_rows_per_model_role_machine():
+    one = [began("2026-12-07T01:00:00+00:00"), began("2026-12-07T02:00:00+00:00", role="fixer", handle="g"),
+           began("2026-12-07T03:00:00+00:00", model="q:n", handle="i"),
+           began("2026-12-14T00:00:00+00:00", handle="late")]                         # outside the range
+    found = models({"a/b#1": one, "a/b#2~laptop": [began("2026-12-08T01:00:00+00:00")]})["models"]
+    assert [(r["model"], r["role"], r["machine"], r["runs"], r["tasks"]) for r in found] == [
+        ("p:m", "fixer", "", 1, ["a/b#1"]), ("p:m", "worker", "", 1, ["a/b#1"]), ("p:m", "worker", "laptop", 1, ["a/b#2"]),
+        ("q:n", "worker", "", 1, ["a/b#1"])]
+
+
+def test_models_runs_failed_stopped_aborted_released_going():
+    def run(handle, token, *after):
+        return [began("2026-12-07T01:00:00+00:00", token=token, handle=handle, step=f"worker{token}"), *after]
+    journal_ = [
+        *run("a", "1", entry("2026-12-07T01:05:00+00:00", step="worker1", token="1", result="failed")),
+        *run("b", "2", entry("2026-12-07T01:05:00+00:00", action="stop", aborted=["worker2"], source="owner")),
+        *run("c", "3", entry("2026-12-07T01:05:00+00:00", aborted="worker3", token="3", source="engine")),
+        *run("d", "4", entry("2026-12-07T01:05:00+00:00", released="worker4", token="4", handle="d", source="owner")),
+        *run("e", "5"),
+        *run("f", "6", entry("2026-12-07T01:05:00+00:00", step="worker6", token="6", result="done")),
+    ]
+    row = models({"a/b#1": journal_})["models"][0]
+    assert {k: row[k] for k in ("runs", "failed", "stopped", "aborted", "released", "going")} == {
+        "runs": 6, "failed": 1, "stopped": 1, "aborted": 1, "released": 1, "going": 1}
+
+
+def test_models_accepted_rejected():
+    def work(handle, commit, verdict, at):
+        return [began(at, handle=handle),
+                entry(at, step="worker", result="done", head="x", data={"commit": commit}),
+                entry(at, step="reviewer", result=verdict, head=commit)]
+    row = models({"a/b#1": work("a", "c1", "go", "2026-12-07T01:00:00+00:00") + work("b", "c2", "no_go", "2026-12-07T02:00:00+00:00")
+                  + [began("2026-12-07T03:00:00+00:00", handle="c")]})["models"][0]
+    assert (row["runs"], row["accepted"], row["rejected"]) == (3, 1, 1)
+
+
+def test_rounds_and_minutes_medians():
+    row = models({"a/b#1": [began("2026-12-07T01:00:00+00:00", handle="a", token="1"), entry("2026-12-07T01:10:00+00:00", step="worker", token="1", result="done"),
+                            began("2026-12-07T02:00:00+00:00", handle="b", token="2"), entry("2026-12-07T02:30:00+00:00", step="worker", token="2", result="done")],
+                  "a/b#2": [began("2026-12-07T03:00:00+00:00", handle="c")]})["models"][0]
+    assert row["rounds_per_task"] == 1 and row["run_minutes"] == 10
+    only = models({"a/b#1": [began("2026-12-07T03:00:00+00:00")]})["models"][0]
+    assert only["run_minutes"] is None and only["going"] == 1
+    assert models({"a/b#1": [entry("2026-12-07T03:00:00+00:00", step="merge", result="ok")]})["models"] == []
+
+
+def test_model_starts_block():
+    runtime = lambda at, provider, result, seconds, **kw: entry(at, runtime="start", provider=provider, result=result, seconds=seconds, source="engine", **kw)
+    found = models({"a/b#1": [runtime("2026-12-07T01:00:00+00:00", "p", "ready", 8), runtime("2026-12-07T02:00:00+00:00", "p", "failed", 3, reason="x"),
+                              runtime("2026-12-07T03:00:00+00:00", "p", "ready", 4), runtime("2026-12-20T03:00:00+00:00", "p", "ready", 1)],
+                    "a/b#2~laptop": [runtime("2026-12-07T01:00:00+00:00", "q", "failed", 5)]})["model_starts"]
+    assert found == [{"provider": "p", "machine": "", "starts": 3, "failed": 1, "start_seconds": 4},
+                     {"provider": "q", "machine": "laptop", "starts": 1, "failed": 1, "start_seconds": None}]
+
+
+def period_of(journals):
+    from datetime import datetime
+    start = datetime.fromisoformat("2026-12-07T00:00:00+00:00")
+    return report.period(journals, start, start + timedelta(days=7), timezone.utc, loaded=LOADED,
+                         tags_of=lambda ref: SHIPPED.tags, roles=["worker", "reviewer"])
+
+
+def test_blocks_present_empty():
+    found = period_of({})
+    assert found["models"] == [] and found["model_starts"] == []
+
+
+def test_first_review_unchanged():
+    reviews = [began("2026-12-07T01:00:00+00:00"), entry("2026-12-07T01:10:00+00:00", step="worker", result="done", head="x", data={"commit": "c1"}),
+               entry("2026-12-07T01:20:00+00:00", step="reviewer", result="no_go", head="c1"),
+               entry("2026-12-07T01:30:00+00:00", step="reviewer", result="go", head="c2")]
+    found = period_of({"a/b#1": reviews})
+    assert found["stuck"]["first_review"] == {"accepted": 0, "reviewed": 1}
+    assert found["models"][0]["rejected"] == 1
