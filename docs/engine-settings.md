@@ -928,7 +928,7 @@ With the fleet on, a role, a model rule or a choice fact may name a provider tha
 
 Stop, restart and repin of a task leased to another machine go to that machine, and the answer is what it answers. An offline machine gives 409 and nothing is sent. With no result within `hub.relay_wait` the answer is 202 `{"command": id, "state": "sent"}`; `GET /api/commands/{id}` then gives `{"state": "sent"}` or `{"state": "done", "status", "body"}`.
 
-A repository can set `machines`, `prefer`, and `on`; a repository workflow or role can set `machines`. These are lists of machine names, including names that have yet to join. When repository `machines` or `on` is unset, the hub machine is the default. `providers.<name>.account` identifies an account; when unset it is the provider name.
+A repository can set `machines`, `prefer`, and `on`; a repository workflow or role can set `machines`. These are lists of machine names, including names that have yet to join. When repository `machines` or `on` is unset, the hub machine is the default. `placement.rank` (any layer; shipped `["prefer", "slots"]`) is a non-empty list of unique keys; the machines that fit a task are sorted by the keys in order: `models` (for each role in workflow node order, the index in that role's model list of the first model the machine offers; none ranks last), `prefer` (position in the repository's `prefer`; unnamed machines last), `slots` (more free slots first, among machines `prefer` does not name). An unknown key is refused. `providers.<name>.account` identifies an account; when unset it is the provider name.
 
 ### Joining and revoking
 
