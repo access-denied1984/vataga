@@ -783,6 +783,42 @@ def post_stop_runs(server, query, headers, body):
         return 409, {"error": str(error)}
 
 
+def managed_providers(ask):
+    """`[{machine, name, state, paused_until}]` of the managed providers of the fleet, for the owner's bot: this machine's (`machine` `""`)
+    from `GET /api/providers`, then every other machine's from the capabilities `GET /api/machines` lists (a machine that is not a hub
+    answers none). `ask(path, body, method)` is the local daemon's JSON (`ask_local`)."""
+    found = [{"machine": "", "name": one["name"], "state": one["runtime"]["state"], "paused_until": one.get("paused_until")}
+             for one in ask("/api/providers") if one.get("runtime")]
+    try:
+        machines = ask("/api/machines")
+    except OSError:
+        return found
+    for machine in machines if isinstance(machines, list) else []:
+        if machine.get("hub"):
+            continue
+        for name, one in sorted((machine.get("local") or {}).items()):
+            if isinstance(one, dict) and "runtime" in one:
+                found.append({"machine": machine["name"], "name": name, "state": one.get("state"), "paused_until": one.get("paused_until")})
+    return found
+
+
+def pause_provider(ask, machine, provider, until):
+    """Set (`until` a string) or unset (None) `providers.<provider>.paused_until` on `machine` (`""`: this one; another through the hub's
+    `PUT /api/machines/{m}/settings`, relayed as `settings.put`), on the version it shows now; a refusal raises `LocalRefused`."""
+    from urllib.parse import quote
+    path = "/api/settings" if not machine else f"/api/machines/{quote(machine, safe='')}/settings"
+    key = f"providers.{provider}.paused_until"
+    body = {"version": ask(path, None, "GET")["version"]}
+    body.update({"set": {key: until}} if until is not None else {"reset": [key]})
+    return ask(path, body, "PUT")
+
+
+def stop_provider_runs(ask, provider):
+    """`POST /api/providers/{p}/stop-runs` (C11) through the local daemon: the references stopped, or None when the machine had not answered in time (`202`, the command is sent)."""
+    from urllib.parse import quote
+    return ask(f"/api/providers/{quote(provider, safe='')}/stop-runs", {}, "POST").get("stopped")
+
+
 def hidden_of(server, submitted=()):
     """Every string of a secret key in the merges the machine's settings give (without a repository and for each one they list),
     and the strings `submitted` gives for a secret key: what no answer of the settings endpoints may quote."""

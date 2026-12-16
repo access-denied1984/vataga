@@ -1,0 +1,130 @@
+"""The owner's `/providers` in the own bot: one message per managed provider with three buttons (C12), and what a tap does."""
+from vataga.engine import api, notify
+from vataga.engine.adapters.telegram_bot import BotNotify
+from tests.engine.test_telegram_bot import Api, Daemon
+
+LOCAL_ROWS = [
+    {"name": "local", "kind": "local", "state": "open", "reason": None, "reopens": None, "reading": None,
+     "runtime": {"state": "ready", "url": "http://x", "reason": None, "at": "2026-01-01T00:00:00+00:00"}, "paused_until": None},
+    {"name": "ext", "kind": "local", "state": "open", "reason": None, "reopens": None, "reading": None, "runtime": None, "paused_until": None},
+    {"name": "sub", "kind": "subscription", "state": "open", "reason": None, "reopens": None, "reading": None, "runtime": None, "paused_until": None},
+]
+MACHINES = [
+    {"name": "hub", "hub": True, "local": {"local": {"runtime": "system", "state": "ready", "paused_until": None}}},
+    {"name": "beta", "hub": False, "local": {
+        "big": {"runtime": "system", "state": "stopped", "open": True, "reason": None, "reopens": None, "paused_until": "2030-01-01T00:00:00+00:00", "at": "x"},
+        "plain": {"up": True, "at": "x"}}},
+]
+
+
+class Ask:
+    """The local daemon: records every call, answers by path."""
+
+    def __init__(self, hub=False, rows=None):
+        self.calls, self.hub, self.rows = [], hub, rows if rows is not None else LOCAL_ROWS
+
+    def __call__(self, path, body=None, method=None):
+        self.calls.append((path, body, method))
+        if path == "/api/providers":
+            return self.rows
+        if path == "/api/machines":
+            if not self.hub:
+                raise api.LocalRefused("not found")
+            return MACHINES
+        if path.endswith("/settings") and method == "GET":
+            return {"version": "v1", "sections": []}
+        if path.endswith("/stop-runs"):
+            return {"stopped": ["a#1", "a#2"]}
+        return {"version": "v2", "sections": []}
+
+
+def build(tmp_path, ask):
+    chat = Api()
+    return BotNotify("TOKEN", [42], chat, notify.Sent(tmp_path), Daemon(), machine_settings=ask), chat
+
+
+def say(bot, text="/providers", user=42):
+    bot.handle({"update_id": 1, "message": {"message_id": 7, "from": {"id": user}, "chat": {"id": user}, "text": text}})
+
+
+def tap(bot, chat, data, user=42, message=101):
+    chat.updates.append({"update_id": 2, "callback_query": {"id": "q", "from": {"id": user}, "data": data,
+                                                           "message": {"message_id": message, "chat": {"id": 42}}}})
+    bot.poll_once()
+    return chat.of("answerCallbackQuery")[-1]["text"]
+
+
+def sent_messages(chat):
+    return chat.of("sendMessage")
+
+
+def test_providers_message_lists_managed_only(tmp_path):
+    bot, chat = build(tmp_path, Ask())
+    say(bot)
+    (one,) = sent_messages(chat)
+    assert one["text"] == "local on this machine: ready"
+    assert [b["text"] for row in one["reply_markup"]["inline_keyboard"] for b in row] == [
+        "Not now — after the running role", "Not now — stop the running role", "Resume"]
+    assert [b["callback_data"] for row in one["reply_markup"]["inline_keyboard"] for b in row] == ["sp3:p:0:after", "sp3:p:0:stop", "sp3:p:0:resume"]
+
+
+def test_providers_lists_runner_provider_on_hub(tmp_path):
+    bot, chat = build(tmp_path, Ask(hub=True))
+    say(bot)
+    texts = [m["text"] for m in sent_messages(chat)]
+    assert texts == ["local on this machine: ready", "big on beta: stopped, paused until 2030-01-01T00:00:00+00:00"]
+    assert notify.Sent(tmp_path).providers_of(42, 102) == [["", "local"], ["beta", "big"]]
+
+
+def test_tap_after_sets_always_pause(tmp_path):
+    ask = Ask()
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert tap(bot, chat, "sp3:p:0:after") == "paused"
+    assert ask.calls[-2:] == [("/api/settings", None, "GET"), ("/api/settings", {"version": "v1", "set": {"providers.local.paused_until": "always"}}, "PUT")]
+    assert not [c for c in ask.calls if c[0].endswith("stop-runs")]
+
+
+def test_tap_after_relays_settings_put(tmp_path):
+    ask = Ask(hub=True)
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert tap(bot, chat, "sp3:p:1:after", message=102) == "paused"
+    assert ask.calls[-1] == ("/api/machines/beta/settings", {"version": "v1", "set": {"providers.big.paused_until": "always"}}, "PUT")
+
+
+def test_tap_stop_pauses_then_stops_runs(tmp_path):
+    ask = Ask()
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    said = tap(bot, chat, "sp3:p:0:stop")
+    assert said == "paused, 2 runs stopped"
+    assert [c[2] for c in ask.calls[-3:]] == ["GET", "PUT", "POST"] and ask.calls[-1][0] == "/api/providers/local/stop-runs"
+
+
+def test_tap_resume_unsets(tmp_path):
+    ask = Ask()
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert tap(bot, chat, "sp3:p:0:resume") == "resumed"
+    assert ask.calls[-1] == ("/api/settings", {"version": "v1", "reset": ["providers.local.paused_until"]}, "PUT")
+
+
+def test_tap_changed_list_refused(tmp_path):
+    ask = Ask(hub=True)
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    ask.hub = False                      # the runner went away: index 1 is not what the message showed
+    before = len(ask.calls)
+    assert tap(bot, chat, "sp3:p:1:after", message=102) == "changed"
+    assert not [c for c in ask.calls[before:] if c[2] in ("PUT", "POST")]
+
+
+def test_non_owner_refused(tmp_path):
+    ask = Ask()
+    bot, chat = build(tmp_path, ask)
+    say(bot, user=99)
+    assert [m["text"] for m in sent_messages(chat)] == ["not allowed"] and ask.calls == []
+    say(bot)
+    assert tap(bot, chat, "sp3:p:0:after", user=99) == "not allowed"
+    assert not [c for c in ask.calls if c[2] in ("PUT", "POST")]
