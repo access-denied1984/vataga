@@ -167,21 +167,27 @@ def test_chat_client_that_is_not_usable_fails_with_its_reason(tmp_path, hermes, 
 
 
 def test_chat_turn_stoppable(tmp_path, hermes):
+    """The owner's Stop finds a turn through the outbox: `stop_turns` asks the agent to stop its handle, and the turn ends `stopped`."""
     world, agent, engine = start(tmp_path)
     drive(engine, 5)
-    agent.chat_polls = 1000
-    original = agent.poll
+    agent.chat_polls = 10 ** 6
 
-    def stopped_on_second_look(handle):
-        if handle in agent.waiting and handle not in agent.stopped_turns and agent.waiting[handle] < 998:
-            agent.stopped_turns.append(handle)
-            agent.stop(handle)
-            agent.done[handle] = {"verdict": "stopped", "data": {}, "session": None, "usage": None}
-        return original(handle)
-    agent.stopped_turns = []
-    agent.poll = stopped_on_second_look
-    found = chat.send(engine, TASK, "long one")
-    assert found["state"] == "failed" and found["error"] == "stopped" and agent.stopped == [(agent.turns[0]["handle"], False)]
+    def stop(handle, force=False):
+        agent.stopped = getattr(agent, "stopped", []) + [(handle, force)]
+        agent.done[handle] = {"verdict": "stopped", "data": {}, "session": None, "usage": None}
+        agent.waiting[handle] = 0
+        return "gone"
+    agent.stop = stop
+    box = {}
+    thread = threading.Thread(target=lambda: box.update(found=chat.send(engine, TASK, "long one")))
+    thread.start()
+    while not agent.turns:
+        thread.join(0.01)
+    assert chat.stop_turns(engine, TASK) == ["gone"]
+    thread.join(10)
+    assert box["found"]["state"] == "failed" and box["found"]["error"] == "stopped"
+    assert agent.stopped == [(agent.turns[0]["handle"], False)]
+    assert chat.stop_turns(engine, TASK) == []          # a settled message is no turn
 
 
 def test_a_failing_run_is_a_failed_message(tmp_path, hermes):

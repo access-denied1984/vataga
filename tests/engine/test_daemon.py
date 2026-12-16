@@ -2735,7 +2735,7 @@ def test_chat_takes_slot(machine, monkeypatch):
     pool = Deferred()
     found = machine.daemon(pool=pool)
     engine, ref, sent = chat_of(machine, found, monkeypatch)
-    message = chat.send(engine, ref, "hi", flush=False)
+    message = chat.send(engine, ref, "hi", flush_now=False)
     assert message["state"] == "queued" and sent == [] and found.held_slots() == 0
     found.ask_chat(ref)
     found.flush_waiting_chats()
@@ -2750,7 +2750,7 @@ def test_chat_waits_for_slot(machine, monkeypatch):
     engine, ref, sent = chat_of(machine, found, monkeypatch)
     found.tick()
     assert machine.calls == [1] and found.free_for(REPOSITORY) == 0         # the only slot is the task's
-    message = chat.send(engine, ref, "hi", flush=False)
+    message = chat.send(engine, ref, "hi", flush_now=False)
     found.ask_chat(ref)
     found.tick()
     found.tick()
@@ -2765,7 +2765,7 @@ def test_chat_and_dispatch_never_exceed_parallel(machine, monkeypatch):
     pool = Deferred()
     found = machine.daemon(pool=pool)
     engine, ref, sent = chat_of(machine, found, monkeypatch)
-    chat.send(engine, ref, "hi", flush=False)
+    chat.send(engine, ref, "hi", flush_now=False)
     found.ask_chat(ref)
     found.tick()                                                            # one free slot, a dispatch and a chat flush ask for it
     assert len(machine.calls) + len(found.chatting) == 1 and found.held_slots() == 1

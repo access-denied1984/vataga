@@ -814,13 +814,13 @@ claim `dirty`: the slot stays taken and the reconcile does not touch it again. W
 
 ## `chat`: a message to a task's agent is a turn of its adapter
 
-A message the owner sends to a task's role (`POST /api/chat`, `vataga engine chat`) resumes the session of that role through the role's adapter program, as a run of its own:
-`RunSpec.kind = "chat"`, `resume` = the session, the repository's hooks, a run token (so a Stop finds it) and its own temporary folder. It holds a slot of
+A message the owner sends to a task's role (`POST /api/chat`) resumes the session of that role through the role's adapter program, as a run of its own:
+`RunSpec.kind = "chat"`, `resume` = the session, the repository's hooks, a handle the outbox records (the owner's Stop of the task reads it there and interrupts the client) and its own temporary folder. It holds a slot of
 `queue.parallel` (and of the repository's `parallel`) while it runs, and no result schema is sent: the reply is the last message the client said. A client that cannot
 run the turn (its `describe` fails, it cannot run a hook of the repository, it cannot be isolated where the repository requires it, the Hermes gate is not
 installed) fails the message with the reason, as it would close a model for a role. Inside the daemon (the API, the hub's relay to another machine) the call only
 admits the message and answers `202` `queued`; the daemon's loop sends it while a slot is free and `GET /api/chat` shows `replied` or `failed`. A message that finds every slot busy stays
-`queued` until one frees. The outbox line that marks a message `sending` records the handle of its turn: a daemon that restarts reads that run's outcome (or waits for the run) and never sends the message again.
+`queued` until one frees. The outbox line that marks a message `sending` records the handle of its turn: a daemon that restarts reads that run's outcome (or waits for the run) and never sends the message again. Such a turn goes on after a restart without asking for a slot (it holds one already), so chat runs can briefly exceed `queue.parallel` right after it.
 
 | Key | Shipped | Meaning |
 |---|---|---|

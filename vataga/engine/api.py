@@ -474,7 +474,7 @@ def post_chat(server, query, headers, body):
     if machine := chat_machine(server, ref.text(), machine):
         return relay.call(server, machine, "chat", {"reference": ref.text(), "entry": entry, "text": text})
     try:
-        found = chat.send(engine, ref, text, entry, flush=False)     # the daemon loop sends it under the slot check
+        found = chat.send(engine, ref, text, entry, flush_now=False)     # the daemon loop sends it under the slot check
         server.daemon.ask_chat(ref)
     except chat.NoSessionYet as error:
         return 409, {"error": str(error)}

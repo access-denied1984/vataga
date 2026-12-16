@@ -142,17 +142,12 @@ def running(engine, ref):
     return bool(daemon.handles_of(inbox.journal_of(engine, ref).read()))
 
 
-def drain(engine, ref):
-    """`flush`, under a name `send`'s own `flush` argument does not hide."""
-    return flush(engine, ref)
-
-
-def send(engine, ref, text, entry: int | None = None, id: str | None = None, flush: bool = True):
+def send(engine, ref, text, entry: int | None = None, id: str | None = None, flush_now: bool = True):
     """Admit the owner's `text` for the agent of reference `ref`; the reply when it is not busy, else the queued message.
     `entry` picks the session of the role result at that journal index (None: the last one at the time it is sent);
     `inbox.AnswerError` when none is recorded there.
     `id` names the message: one the outbox already holds is not admitted again, only flushed and returned.
-    With `flush` False (inside the daemon: the API, the fleet relay) the message is only admitted; the daemon loop sends it when a slot
+    With `flush_now` False (inside the daemon: the API, the fleet relay) the message is only admitted; the daemon loop sends it when a slot
     is free, so no thread races its dispatch.
 
     `NoSessionYet` when there is no session to talk to and no role about to record one; `inbox.AnswerError("busy")` when the
@@ -160,8 +155,8 @@ def send(engine, ref, text, entry: int | None = None, id: str | None = None, flu
     journal = inbox.journal_of(engine, ref)
     box = outbox(engine, ref)
     if id is not None and id in fold(box.read()):
-        if flush:
-            drain(engine, ref)
+        if flush_now:
+            flush(engine, ref)
         return get(engine, ref, id)
     message = id or uuid.uuid4().hex
     with inbox.step_lock(journal, engine.loaded.value("inbox.answer_wait")):
@@ -172,8 +167,8 @@ def send(engine, ref, text, entry: int | None = None, id: str | None = None, flu
             except inbox.NoSession:
                 raise NoSessionYet("no agent session yet") from None
         record(engine, ref, box, {"id": message, "text": text, "state": QUEUED, **({} if entry is None else {"entry": entry})})
-    if flush and not busy:
-        drain(engine, ref)
+    if flush_now and not busy:
+        flush(engine, ref)
     return get(engine, ref, message)
 
 
@@ -228,6 +223,13 @@ def turn(engine, model, session, folder, text, isolate=False, handle=None):
         return None, str(done["data"].get("reason") or done["verdict"])
     said = [event["text"] for event in protocol.read_events(agent.home(handle)) if event.get("type") == "message" and isinstance(event.get("text"), str)]
     return (said[-1].strip() if said else ""), None
+
+
+def stop_turns(engine, ref, force=False):
+    """The owner's Stop reaches the turns of reference `ref` that run (a `sending` message records its handle; no journal entry lists it):
+    each is stopped as a role's agent is. The states `agent.stop` answered, `[]` with no turn."""
+    return [engine.agent.stop(message["handle"], force) for message in fold(outbox(engine, ref).read()).values()
+            if message["state"] == SENDING and message["handle"]]
 
 
 def resuming(engine, ref):

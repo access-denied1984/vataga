@@ -1405,7 +1405,7 @@ class Daemon:
         if stopping is None:
             return
         force = self.clock() - datetime.fromisoformat(stopping["at"]).timestamp() > self.value("daemon.stop_grace")
-        found = run.stop_handles(engine, entries, stopping, force)
+        found = run.stop_handles(engine, entries, stopping, force) + chat.stop_turns(engine, ref, force)
         if any(state != "gone" for state in found):
             if "unknown" in found:
                 self.log(f"engine: {reference}: cannot confirm that its processes stopped")
