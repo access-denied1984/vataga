@@ -296,6 +296,22 @@ def test_a_task_woken_by_its_own_event_goes_before_those_a_sweep_woke(machine):
     assert machine.calls[0] == 2                    # its result is recorded first, not after the owner's earlier idle task
 
 
+def test_after_a_restart_a_task_asking_the_owner_goes_after_one_that_can_move(machine):
+    machine.set("[queue]\nparallel = 2\n")
+    for number in (1, 2):
+        machine.tracker.add(number)
+    found = machine.daemon()
+    found.tick()                                    # both workers run
+    machine.finish(1)
+    found.tick()                                    # task 1 is recorded and asks the owner, as the engine journals it
+    machine.journal(1).append({"asked": "owner yes on merge", "options": ["yes", "no", "stop"], "head": "h1", "source": "engine"})
+    machine.finish(2)                               # the agent of task 2 exits while the daemon restarts
+    machine.set('[queue]\nparallel = 1\norder = ["demo#1", "demo#2"]\n')
+    del machine.calls[:]
+    machine.daemon().tick()                         # a restart wakes every task with the same reason
+    assert machine.calls[0] == 2
+
+
 # ---- the queue: modes
 
 def test_pause_starts_nothing_new(machine):
