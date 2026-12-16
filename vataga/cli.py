@@ -729,6 +729,29 @@ def run_machine_update(args):
     return 0
 
 
+def run_machine_settings(args):
+    """`machine settings <m> show [key] | set <key>=<value> ... | reset <key> ...`: the machine's own settings, read and written through the
+    local daemon (a hub, which asks the machine). A refusal (`<m> offline`, a stale version, an unknown key) is printed as the hub gave it."""
+    from .engine import api, machine_settings, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        ask = lambda path, body=None, method=None: api.ask_local(loaded, path, body, method)
+        if args.settings_action == "show":
+            print("\n".join(machine_settings.show(ask, args.name, args.key)))
+            return 0
+        if args.settings_action == "set":
+            changes = machine_settings.parse_assignments(args.assignments)
+            machine_settings.write(ask, args.name, set_=changes)
+            print(f"{args.name}: set {len(changes)} key(s)")
+        else:
+            machine_settings.write(ask, args.name, reset=args.keys)
+            print(f"{args.name}: reset {len(args.keys)} key(s)")
+    except (settings.SettingsError, ValueError, OSError) as error:
+        print(f"machine: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def run_machine_move(args):
     """`machine move <ref> <machine> [--yes]`: move a leased task to another machine, which starts it at once (the local daemon, a
     hub, answers). It prints the commits the task's worktree holds that the remote has not (they stay on the old machine) and
@@ -1146,6 +1169,12 @@ def run(argv=None):
     machine_move.add_argument("--yes", action="store_true", help="move after seeing the commits that stay behind")
     machine_update = machine_actions.add_parser("update", help="have a machine install the hub's commit, when its checks passed (the local daemon, a hub, answers)")
     machine_update.add_argument("name", metavar="machine")
+    machine_settings = machine_actions.add_parser("settings", help="a machine's own settings: show, set <key>=<value> ..., reset <key> ... (the local daemon, a hub, answers)")
+    machine_settings.add_argument("name", metavar="machine")
+    settings_actions = machine_settings.add_subparsers(dest="settings_action", required=True)
+    settings_actions.add_parser("show", help="the keys of a section (default providers), with their layer").add_argument("key", nargs="?", default=None, help="a section or a key prefix")
+    settings_actions.add_parser("set", help="set keys; a value is a TOML value (3, true, \"a b\", [\"x\"]), else a string").add_argument("assignments", nargs="*", metavar="key=value")
+    settings_actions.add_parser("reset", help="drop the machine's own value of keys").add_argument("keys", nargs="+", metavar="key")
     hub = commands.add_parser("hub", help="this machine's place in the fleet: promote it to the hub, show its role")
     hub_actions = hub.add_subparsers(dest="hub_action", required=True)
     hub_actions.add_parser("promote", help="make this machine the hub with a higher term (needs hub.port and hub.listen_url; the daemon restarts)")
@@ -1156,7 +1185,7 @@ def run(argv=None):
     if args.command == "engine":
         return run_engine_command(args)
     if args.command == "machine":
-        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update}[args.machine_action](args)
+        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update, "settings": run_machine_settings}[args.machine_action](args)
     if args.command == "hub":
         return {"promote": run_hub_promote, "status": run_hub_status}[args.hub_action](args)
     if args.command == "hook":

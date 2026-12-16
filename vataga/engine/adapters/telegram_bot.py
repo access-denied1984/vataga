@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .. import look, notify, settings
+from .. import api, look, machine_settings, notify, settings
 from ..ports import NotifyError, Tap
 
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -25,6 +25,9 @@ NOT_MODIFIED = "message is not modified"
 RETRY_AFTER = 5                     # seconds before the poll thread asks again after a failure
 TEXT_LIMIT = 3500                   # of the output shown in a message
 MESSAGE_LIMIT = 4096                # characters of one Telegram message
+MACHINE = "/machine"                # the owner's message that reads or sets a machine's settings
+MACHINE_LIMIT = 1000                # of a refusal quoted back
+MACHINE_USAGE = "usage: /machine <machine> show [key] | /machine <machine> set <key>=<value> ..."
 
 
 def parse(data):
@@ -54,12 +57,14 @@ def post(url, payload, timeout):
 
 
 class BotNotify:
-    def __init__(self, token, owners, http, sent, answer, poll_timeout=25, log=print, menu_url=None, items=None, translate=None, link=None):
+    def __init__(self, token, owners, http, sent, answer, poll_timeout=25, log=print, menu_url=None, items=None, translate=None, link=None, machine_settings=None):
         """`answer(qid, key, user)`: what a tap does (a key of the item's `choices`); `items(qid)`: the open `ItemJson` of `qid`, or None;
-        `translate(option)`: the label of an engine option in the language of `look.language`; `link(item)`: the Open button's URL."""
+        `translate(option)`: the label of an engine option in the language of `look.language`; `link(item)`: the Open button's URL;
+        `machine_settings(path, body, method)`: the local daemon's JSON for the owner's `/machine` messages (none: they are not answered)."""
         self.token, self.owners, self.http, self.sent, self.answer = token, list(owners), http, sent, answer
         self.poll_timeout, self.log, self.menu_url = poll_timeout, log, menu_url
         self.items, self.translate, self.link = items or (lambda qid: None), translate or str, link
+        self.machine_settings = machine_settings
         self.offset_file = Path(sent.path).parent.parent / "telegram.offset"
         self.stopped, self.thread = threading.Event(), None
 
@@ -245,6 +250,8 @@ class BotNotify:
     def text_reply(self, message):
         """An owner's reply to the message of a question: its text, when the question takes one. Anything else is ignored."""
         user, chat, text = message.get("from", {}).get("id"), (message.get("chat") or {}).get("id"), message.get("text")
+        if text and text.split(None, 1)[:1] == [MACHINE]:
+            return self.machine_command(message, user, chat, text)
         replied = (message.get("reply_to_message") or {}).get("message_id")
         if user not in self.owners or not text or replied is None:
             return
@@ -267,6 +274,38 @@ class BotNotify:
             self.call("sendMessage", {"chat_id": chat, "text": said, "reply_parameters": {"message_id": message["message_id"]}})
         except NotifyError as error:
             self.log(f"engine: telegram: {error}")
+
+    def machine_command(self, message, user, chat, text):
+        """`/machine <m> set <key>=<value> ...` and `/machine <m> show [key]` of an owner: relayed to the machine's settings route; the answer
+        quotes the machine's reply (or its refusal as it gave it). Anyone else is told `not allowed` and nothing is relayed."""
+        if user not in self.owners:
+            said = "not allowed"
+        elif self.machine_settings is None:
+            return
+        else:
+            try:
+                said = self.machine_settings_said(text.split()[1:])
+            except (ValueError, OSError) as error:
+                said = str(error)[:MACHINE_LIMIT] or "failed"
+        try:
+            self.call("sendMessage", {"chat_id": chat, "text": said[:MESSAGE_LIMIT], "reply_parameters": {"message_id": message["message_id"]}})
+        except NotifyError as error:
+            self.log(f"engine: telegram: {error}")
+
+    def machine_settings_said(self, words):
+        if len(words) < 2 or words[1] not in ("show", "set") or (words[1] == "show" and len(words) > 3):
+            raise ValueError(MACHINE_USAGE)
+        machine, action = words[0], words[1]
+        if action == "show":
+            lines = machine_settings.show(self.machine_settings, machine, words[2] if len(words) > 2 else None)
+            return f"{machine}:\n" + "\n".join(lines)
+        try:
+            changes = machine_settings.parse_assignments(words[2:])
+        except ValueError as error:
+            raise ValueError(f"{error}\n{MACHINE_USAGE}") from None
+        answer = machine_settings.write(self.machine_settings, machine, set_=changes)
+        shown = machine_settings.lines_of(answer, "")
+        return f"{machine}: set " + ", ".join(changes) + "\n" + "\n".join(line for line in shown if line.split(" = ")[0] in changes)
 
     def handle(self, update):
         query = update.get("callback_query")
@@ -308,7 +347,8 @@ def build(loaded, log=print, answer=None, sent=None, http=post, items=None, **_)
         raise NotifyError("telegram.token_file is empty")
     return BotNotify(token, loaded.value("telegram.owners"), http, sent or notify.Sent(), answer or (lambda *_: "already answered"),
                      loaded.value("telegram.poll_timeout"), log,
-                     notify.open_url(loaded, None, None) if loaded.value("web.api_url") else None, items, translator(loaded), link(loaded))
+                     notify.open_url(loaded, None, None) if loaded.value("web.api_url") else None, items, translator(loaded), link(loaded),
+                     lambda path, body=None, method=None: api.ask_local(loaded, path, body, method))
 
 
 notify.NOTIFIERS["bot"] = build

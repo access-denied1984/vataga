@@ -581,14 +581,14 @@ def ask_local(loaded, path, body=None, method=None):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"http://{HOST}:{loaded.value('api.port')}{path}", headers=headers,
                                      data=None if body is None else json.dumps(body).encode(), method=method or ("GET" if body is None else "POST"))
-    hub = body is not None and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
+    hub = (body is not None or method is not None) and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
     wait = 30 + loaded.value("hub.relay_wait") if hub else 30
     refusals = (400, 403, 404, 409) if hub else (403, 409)   # 403: a listener outside web.settings_edit is refused
     try:
         with urllib.request.urlopen(request, timeout=wait) as answer:
             return json.loads(answer.read())
     except urllib.error.HTTPError as error:
-        if error.code in refusals and body is not None:
+        if error.code in refusals and (body is not None or method is not None):
             try:
                 reason = json.loads(error.read())["error"]
             except (ValueError, KeyError, TypeError):
