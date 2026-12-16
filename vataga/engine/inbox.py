@@ -816,7 +816,7 @@ def stop_task(engine, ref):
     """The owner's Stop of a running task (C5), under the step lock: one `stopping` entry listing every unfinished process handle,
     durable before anything is signalled (the daemon then signals and finishes it); with no process the terminal stop at once.
     `AnswerError` when the round has ended, or a stop is already recorded."""
-    from . import daemon        # the daemon imports this module
+    from . import chat, daemon        # both import this module
     journal = journal_of(engine, ref)
     with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         entries = journal.read()
@@ -831,6 +831,7 @@ def stop_task(engine, ref):
             journal.append({"stopping": handles, "source": "owner"})
         else:
             journal.append({"action": STOP, "aborted": [], "reason": "stopped by the owner", "source": "owner"})
+    chat.stop_turns(engine, ref)        # a chat turn is in no journal entry: the stop asks its client to interrupt, the daemon goes on until it is gone
     daemon.wake(engine.state, ref.text())
 
 

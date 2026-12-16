@@ -1729,12 +1729,13 @@ def seconds(moment):
     return moment.timestamp() if hasattr(moment, "timestamp") else float(moment)
 
 
-def capability_lacks(ctx, role=None):
+def capability_lacks(ctx, role=None, models=None, writes=None):
     """`lacks(model)` for a model whose adapter runs through a program: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
     cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks, `<adapter> runs tools outside the
     isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`); None
     for a model of the command path.
-    None itself when no model of the role's list has a program, so `choose` is given nothing to ask. `describe` is read inside the closure."""
+    None itself when no model of the role's list has a program, so `choose` is given nothing to ask. `describe` is read inside the closure.
+    A chat turn asks for its one model (`models`) and says whether it `writes`."""
     role = role or ctx.role
     loaded = ctx.loaded
 
@@ -1742,7 +1743,7 @@ def capability_lacks(ctx, role=None):
         name = agents.adapter_name(loaded, model.partition(":")[0])
         return name if agents.has_program(loaded, name) else None
 
-    if not any(adapter_of(model) for model in loaded.value(f"roles.{role}.models", [])):
+    if not any(adapter_of(model) for model in (models if models is not None else loaded.value(f"roles.{role}.models", []))):
         return None
     repository = ctx.engine.repository
     hooks = agent_hooks.entries(loaded, repository) if repository else {}
@@ -1761,7 +1762,7 @@ def capability_lacks(ctx, role=None):
             return lack
         if not capabilities.get("isolates", True) and isolated(ctx):
             return f"{name} runs tools outside the isolation boundary"
-        if name == "hermes" and (hooks or loaded.value(f"roles.{role}.writes_code", False)):
+        if name == "hermes" and (hooks or (loaded.value(f"roles.{role}.writes_code", False) if writes is None else writes)):
             return hermes_gate_lack(loaded, model, found)
         return None
     return lacks

@@ -3,7 +3,7 @@
 The outbox is `<state>/chat/<repository>/<reference name>.jsonl`, append-only, one line per change of a message:
 `{id, text, state: "queued", entry?, at}` -> `{id, state: "sending"}` -> `{id, state: "replied", reply, session}` or
 `{id, state: "failed", error}`. A message is what its lines say together (the last state wins); `sending` is shown as `sent`.
-Nothing else is kept: the reply is whatever the adapter's `chat_send` prints.
+`sending` records the `handle` of the turn's run. Nothing else is kept: the reply is the last `message` event of that run.
 
 Who may talk when:
 - `send` runs under the task's step lock (the one `run.step` holds), so a step cannot start a role between its check and the
@@ -12,8 +12,10 @@ Who may talk when:
 - A step that decides to START a role flushes the outbox first (`run.step`); recovery of a finished role never waits, since it
   is what records the session. The daemon flushes after a task's step ends, once at start and after an update that ends without
   a restart.
-- `flush` takes the task's flush lock, so one process sends at a time and, whoever holds it, a `sending` message nobody sends is
-  left from a crash: it is sent again (at least once). The session is read at flush time: the one at the message's
+- A message is a turn of the adapter's run (`turn`): it holds a slot of `queue.parallel` while it runs. Inside the daemon the daemon
+  alone flushes, and only while a slot is free; a message waits `queued` until one is.
+- `flush` takes the task's flush lock, so one process sends at a time. A `sending` message that records its turn's handle is not
+  sent again after a crash or a restart: the run is waited for and its outcome read. One without a handle is sent. The session is read at flush time: the one at the message's
   journal `entry`, else the last. A message that finds no session
   while no role runs is `failed` with `no agent session`.
 - Each send holds `<state>/chat/.sending` shared, whoever makes it. The daemon takes it alone to update its code and exit
@@ -21,13 +23,18 @@ Who may talk when:
 """
 import fcntl
 import os
-import subprocess
+import time
 import uuid
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import agents, api_json, events, inbox, isolation, processes
+from . import adapter_agent, agents, api_json, events, inbox, isolation
+from ..agents import protocol
+from .agent import FINISHED, RUNNING, UNKNOWN, AgentError
 from .journal import Journal, state_root
+from .settings import SettingsError
 
 QUEUED, SENDING, REPLIED, FAILED = "queued", "sending", "replied", "failed"
 NO_SESSION = "no agent session"
@@ -88,7 +95,7 @@ def fold(entries):
     found = {}
     for entry in entries:
         message = found.setdefault(entry["id"], {"id": entry["id"], "text": None, "state": QUEUED, "reply": None, "session": None,
-                                                 "error": None, "entry": None})
+                                                 "error": None, "entry": None, "handle": None})
         message.update({key: value for key, value in entry.items() if key in message})
     return found
 
@@ -135,18 +142,21 @@ def running(engine, ref):
     return bool(daemon.handles_of(inbox.journal_of(engine, ref).read()))
 
 
-def send(engine, ref, text, entry: int | None = None, id: str | None = None):
+def send(engine, ref, text, entry: int | None = None, id: str | None = None, flush_now: bool = True):
     """Admit the owner's `text` for the agent of reference `ref`; the reply when it is not busy, else the queued message.
     `entry` picks the session of the role result at that journal index (None: the last one at the time it is sent);
     `inbox.AnswerError` when none is recorded there.
     `id` names the message: one the outbox already holds is not admitted again, only flushed and returned.
+    With `flush_now` False (inside the daemon: the API, the fleet relay) the message is only admitted; the daemon loop sends it when a slot
+    is free, so no thread races its dispatch.
 
     `NoSessionYet` when there is no session to talk to and no role about to record one; `inbox.AnswerError("busy")` when the
     task's step lock stays taken for `inbox.answer_wait` seconds."""
     journal = inbox.journal_of(engine, ref)
     box = outbox(engine, ref)
     if id is not None and id in fold(box.read()):
-        flush(engine, ref)
+        if flush_now:
+            flush(engine, ref)
         return get(engine, ref, id)
     message = id or uuid.uuid4().hex
     with inbox.step_lock(journal, engine.loaded.value("inbox.answer_wait")):
@@ -157,7 +167,7 @@ def send(engine, ref, text, entry: int | None = None, id: str | None = None):
             except inbox.NoSession:
                 raise NoSessionYet("no agent session yet") from None
         record(engine, ref, box, {"id": message, "text": text, "state": QUEUED, **({} if entry is None else {"entry": entry})})
-    if not busy:
+    if flush_now and not busy:
         flush(engine, ref)
     return get(engine, ref, message)
 
@@ -171,38 +181,69 @@ def flushing(box):
         yield
 
 
-def run_command(engine, model, session, folder, text, isolate=False):
-    """`(reply, error)` of one message sent through the chosen adapter's `chat_send`; with `isolate` it runs inside the
-    boundary, which writes the folder only."""
-    argv = agents.chat_argv(engine.loaded, model, session, text)
-    cwd = folder if folder and Path(folder).is_dir() else None
-    own = {**(processes.task_tmpdir(cwd) if cwd else {}), **agents.agent_env(engine.loaded, model)}
-    try:
-        if isolate:
-            argv, env = isolation.launch(engine.loaded, argv, own, [cwd] if cwd else [])
-        else:
-            env = {**os.environ, **own}
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd=cwd)
-    except OSError as error:
-        return None, f"{argv[0]}: {error}"
-    if done.returncode:
-        return None, ((done.stderr or done.stdout).strip()[-300:] or f"exit code {done.returncode}")
-    return reply_of(done.stdout), None
+def lack_of(engine, model, permission):
+    """Why `model`'s client cannot run a chat turn (`run.capability_lacks`: not usable, a hook of the repository it cannot run, no boundary for a
+    run that must be isolated, the Hermes gate), or None."""
+    from . import run           # run imports this module's neighbours
+    lacks = run.capability_lacks(SimpleNamespace(loaded=engine.loaded, engine=engine, role="chat"), "chat", [model], permission == "write")
+    return lacks(model) if lacks else None
 
 
-def reply_of(output):
-    """What the agent said: the output without the trailing `session_id: ...` line of `hermes chat -Q`."""
-    lines = output.rstrip().split("\n")
-    if lines and lines[-1].startswith("session_id:"):
-        lines.pop()
-    return "\n".join(lines).strip()
+def turn(engine, model, session, folder, text, isolate=False, handle=None):
+    """`(reply, error)` of one message sent as a turn of the adapter's own run that resumes `session`: a `RunSpec` of kind `chat` with the
+    permission `chat.permission` and the repository's hooks, started under `handle` (a turn whose run is already known under it is
+    not started again, only waited for), polled every `chat.poll_interval` seconds until it has finished. The reply is the last `message`
+    event of the run; a client that cannot run the turn, a run that was stopped or failed is the error."""
+    agent, loaded = engine.agent, engine.loaded
+    handle = handle or uuid.uuid4().hex
+    permission = loaded.value("chat.permission", "read")
+    secrets = {}
+    if agent.poll(handle) == UNKNOWN:
+        if reason := lack_of(engine, model, permission):
+            return None, reason
+        try:
+            secrets = agents.secret_env(loaded, model)
+        except SettingsError as error:
+            return None, str(error)
+        where = folder if folder and Path(folder).is_dir() else os.getcwd()
+        spec = agents.spec_of(loaded, engine.repository, "chat", model, where, text, None, kind="chat", resume=session, permission=permission)
+        spec = replace(spec, tmpdir=str(adapter_agent.tmp_of(state_root(), where)))
+        try:
+            agent.start(spec, handle=handle, **({"env": secrets} if secrets else {}), **({"isolate": True} if isolate else {}))
+        except (AgentError, OSError) as error:
+            return None, str(error)
+    while (found := agent.poll(handle)) == RUNNING:
+        time.sleep(loaded.value("chat.poll_interval", 1))
+    if found != FINISHED:
+        return None, "the run of the turn is gone"
+    done = agent.result(handle, hidden=list(secrets.values())) if secrets else agent.result(handle)
+    if secrets and hasattr(agent, "scrub"):
+        agent.scrub(handle, list(secrets.values()))
+    if done["verdict"] != "replied":
+        return None, str(done["data"].get("reason") or done["verdict"])
+    said = [event["text"] for event in protocol.read_events(agent.home(handle)) if event.get("type") == "message" and isinstance(event.get("text"), str)]
+    return (said[-1].strip() if said else ""), None
+
+
+def stop_turns(engine, ref, force=False):
+    """The owner's Stop reaches the turns of reference `ref` that run (a `sending` message records its handle; no journal entry lists it):
+    each is stopped as a role's agent is. The states `agent.stop` answered, `[]` with no turn."""
+    return [engine.agent.stop(message["handle"], force) for message in fold(outbox(engine, ref).read()).values()
+            if message["state"] == SENDING and message["handle"]]
+
+
+def resuming(engine, ref):
+    """Whether the outbox of reference `ref` holds a message whose turn was started (it records its handle) and not settled: the run goes on,
+    or ended, without the daemon that started it."""
+    return any(message["state"] == SENDING and message["handle"] for message in fold(outbox(engine, ref).read()).values())
 
 
 def flush(engine, ref):
     """Send the queued (and the unfinished `sending`) messages of reference `ref`, oldest first, while no role of it runs.
 
-    Marks each `sending`, runs the adapter's `chat_send` with the session of the message's entry, else of the last role at this moment, and records `replied` or
-    `failed`; the messages this call settled, as `ChatJson`."""
+    Marks each `sending` with the handle of its turn, runs the turn (`turn`) with the session of the message's entry, else of the last role at
+    this moment, and records `replied` or `failed`; a `sending` message that records its handle (the daemon restarted) is not sent again: its
+    run is read. The messages this call settled, as `ChatJson`."""
     box = outbox(engine, ref)
     settled = []
     with flushing(box):
@@ -214,7 +255,9 @@ def flush(engine, ref):
             with sending(engine.state) as may:
                 if not may:
                     return settled
-                record(engine, ref, box, {"id": message["id"], "state": SENDING})
+                handle = message["handle"] or uuid.uuid4().hex
+                if not message["handle"]:
+                    record(engine, ref, box, {"id": message["id"], "state": SENDING, "handle": handle})
                 try:
                     model, session, folder = inbox.chat_target(engine, ref, message["entry"])
                 except inbox.NoSession:
@@ -227,7 +270,7 @@ def flush(engine, ref):
                     if reason:
                         answer, error = None, f"isolation required for {engine.repository}: {reason}"
                     else:
-                        answer, error = run_command(engine, model, session, folder, message["text"], **({"isolate": True} if isolate else {}))
+                        answer, error = turn(engine, model, session, folder, message["text"], isolate, handle)
                     record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
                            {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))

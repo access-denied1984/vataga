@@ -187,7 +187,6 @@ ADAPTER = Table({
     "program": Leaf("list", description="The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."),
     "command": Leaf("str", machine=True),       # the command that runs one role; the words {model} {effort} {folder} {prompt} {role} {provider} ...
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
-    "chat_send": Leaf("str", machine=True),     # sends text to a session without opening it: {session} {text}
     "write_args": Leaf("str", machine=True),    # {permission_mode} / {sandbox_args} of a role that writes code
     "read_args": Leaf("str", machine=True),     # the same for a role that does not
     "env": Each(Leaf("str", machine=True)),     # environment variables the command gets; {config_dir} is the provider's
@@ -388,6 +387,10 @@ SPEC = Table({
         "describe_timeout": Leaf("int", minimum=1, description="Seconds an adapter's `describe` may take before it counts as failed."),
         "limits_timeout": Leaf("int", minimum=1, description="Seconds an adapter's `limits` may take before the reading fails."),
         "question_reply": Leaf("str", description="What a client's question during a run is answered with (nobody answers during a run)."),
+    }),
+    "chat": Table({
+        "permission": Leaf("str", enum=("read", "write"), description="What the agent may do in a chat turn: `read` (it reads the task's folder) or `write` (it may change it too)."),
+        "poll_interval": Leaf("int", minimum=0, description="Seconds between the engine's looks at a chat turn's run while it waits for the reply."),
     }),
     "stands": Each(Table({
         "up": Leaf("str", machine=True, own=True, empty=True, description="The command that brings the stand up; empty: nothing to start."),
@@ -910,6 +913,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
             sub = spec.keys[key]
         elif key == "hooks_args" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: an adapter hands the hooks to its client itself; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif key == "chat_send" and path.startswith("agents."):
+            raise SettingsError(f"{file}: {here} is gone: a chat message is a turn of the adapter's own run; name the adapter in `agents.<a>.program`", here, toml_key(found))
         elif moved(here):
             raise SettingsError(f"{file}: {here} moved to {moved(here)}", here, toml_key(found))
         elif here.endswith("findings.queue_at_once"):
@@ -1372,19 +1377,6 @@ class Settings:
         if self.value("api.port") == self.value("api.public_port"):
             self.fail("api.public_port", f"must differ from api.port ({self.value('api.port')})")
 
-    def check_chat_send(self):
-        for adapter in NAMES:
-            path = f"agents.{adapter}.chat_send"
-            template = self.value(path)
-            if template is None:
-                continue
-            try:
-                names = {name for _, name, _, _ in string.Formatter().parse(template) if name is not None}
-            except ValueError as error:
-                self.fail(path, f"is not a valid template ({error}): {template!r}")
-            if not {"session", "text"} <= names:
-                self.fail(path, f"must hold the placeholders ['session', 'text']; it has {sorted(names)}")
-
     def check(self):
         """What refers to something else: a workflow's steps and `on`, a role's models; the templates, the schedule."""
         self.check_templates()
@@ -1400,7 +1392,6 @@ class Settings:
         self.check_languages()
         self.check_ports()
         self.check_pauses()
-        self.check_chat_send()
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()

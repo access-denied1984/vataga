@@ -324,10 +324,6 @@
               "type": "string",
               "minLength": 1
             },
-            "chat_send": {
-              "type": "string",
-              "minLength": 1
-            },
             "write_args": {
               "type": "string",
               "minLength": 1
@@ -422,10 +418,6 @@
               "type": "string",
               "minLength": 1
             },
-            "chat_send": {
-              "type": "string",
-              "minLength": 1
-            },
             "write_args": {
               "type": "string",
               "minLength": 1
@@ -517,10 +509,6 @@
               "minLength": 1
             },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat_send": {
               "type": "string",
               "minLength": 1
             },
@@ -631,6 +619,26 @@
           "type": "string",
           "minLength": 1,
           "description": "What a client's question during a run is answered with (nobody answers during a run)."
+        }
+      }
+    },
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "permission": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "read",
+            "write"
+          ],
+          "description": "What the agent may do in a chat turn: `read` (it reads the task's folder) or `write` (it may change it too)."
+        },
+        "poll_interval": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds between the engine's looks at a chat turn's run while it waits for the reply."
         }
       }
     },
