@@ -2287,6 +2287,8 @@ def record(ctx, step, done):
     if masked:
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     ctx.journal.append(entry)
+    if last.get("runs") == "agent" and (provider := str(last.get("model", "")).partition(":")[0]) and runtimes.managed(ctx.loaded, provider):
+        runtimes.used(ctx.engine.state if ctx.engine.state is not None else state_root(), provider)
     record_answer(ctx, entry, last)
     return Outcome(Step(step), done.result, done.note)
 
