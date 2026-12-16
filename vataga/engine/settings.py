@@ -82,6 +82,7 @@ class Leaf:
     own: bool | None = None
     pattern: str = ""
     max_words: int | None = None    # list of str: each entry has at most this many words
+    unique: bool = False            # list: entries must be distinct
     above: bool = False             # number: the value must be greater than `minimum`, not only at least
 
 
@@ -366,7 +367,7 @@ SPEC = Table({
         "replica_batch": Leaf("int", minimum=4096),
     }),
     "placement": Table({
-        "rank": Leaf("list", enum=PLACEMENT_RANKS, description="How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."),
+        "rank": Leaf("list", enum=PLACEMENT_RANKS, unique=True, description="How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."),
     }),
     "writes": Table({
         "recheck_after": Leaf("int", minimum=60, description="Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."),
@@ -820,7 +821,7 @@ def _leaf_problem(leaf, value):
                 return f"must be a list of: {', '.join(leaf.enum)}"
             if not value and not leaf.empty:
                 return f"must be a non-empty list of: {', '.join(leaf.enum)}"
-            if len(set(value)) != len(value):
+            if leaf.unique and len(set(value)) != len(value):
                 return "must not name a key twice"
         elif leaf.items == "list":
             if not isinstance(value, list) or not value or not all(
@@ -952,7 +953,8 @@ def schema():
             inner = {"int": {"type": "integer"}, "list": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}}
             members = {"type": "string", "enum": list(item.enum)} if item.enum else inner.get(item.items, {"type": "string", "minLength": 1, **({"pattern": whole(item.pattern)} if item.pattern else {})})
             return {"type": "array", **({} if item.empty else {"minItems": 1}),
-                    **({"maxItems": item.max_items} if item.max_items is not None else {}), "items": members}
+                    **({"maxItems": item.max_items} if item.max_items is not None else {}),
+                    **({"uniqueItems": True} if item.unique else {}), "items": members}
         if item.kind == "table":
             return {"type": "object"}
         if item.kind == "text_or_list":

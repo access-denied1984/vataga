@@ -138,3 +138,15 @@ def test_rank_unknown_key_refused(tmp_path):
     for bad in ('["nope"]', '[]', '["slots","slots"]'):
         with pytest.raises(settings.SettingsError):
             load(tmp_path, f"[placement]\nrank = {bad}\n")
+
+
+def test_slots_rank_ignores_prefer(tmp_path):
+    text = '[placement]\nrank=["slots"]\n' + repo('machines=["alpha","beta"]\non=["alpha","beta"]\nprefer=["alpha"]')
+    assert choose(load(tmp_path, text), "alpha", REF, {}, [cand("alpha", free=10), cand("beta", free=1)]) == Here()
+
+
+def test_duplicate_list_validation_and_schema(tmp_path):
+    loaded = load(tmp_path, '[web]\nsettings_edit=["local", "local"]\n')
+    assert loaded.value("web.settings_edit") == ["local", "local"]
+    rank = settings.schema()["properties"]["placement"]["properties"]["rank"]
+    assert rank["uniqueItems"] is True

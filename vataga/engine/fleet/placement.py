@@ -72,9 +72,8 @@ def rank_prefer(candidate: Candidate, ctx: Context) -> tuple:
 
 
 def rank_slots(candidate: Candidate, ctx: Context) -> tuple:
-    """More free slots first, among the machines `prefer` does not name."""
-    prefer = listed(ctx.loaded, f"repositories.{ctx.repository}.prefer") or []
-    return (0 if candidate.name in prefer else -candidate.slots_free,)
+    """More free slots first."""
+    return (-candidate.slots_free,)
 
 
 RANKS = {"models": rank_models, "prefer": rank_prefer, "slots": rank_slots}
