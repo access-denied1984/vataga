@@ -5,9 +5,9 @@
   "suites": {
     "engine": {
       "concurrency": "independent: temporary folders and repositories, fake commands, HTTP on port 0",
-      "cmd": ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "6", "--dist", "loadfile", "tests/engine"],
+      "cmd": ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "6", "--dist", "loadfile", "tests/engine", "tests/agents"],
       "partial": {
-        "files": ["tests/engine/test_*.py", "tests/engine/*/test_*.py"],
+        "files": ["tests/engine/test_*.py", "tests/engine/*/test_*.py", "tests/agents/test_*.py"],
         "cmd": [
           "python3",
           "-m",
@@ -167,6 +167,7 @@
         "loadfile",
         "tests",
         "--ignore=tests/engine",
+        "--ignore=tests/agents",
         "--ignore=tests/client",
         "--ignore=tests/product",
         "--ignore=tests/test_deny_terms.py"
@@ -295,6 +296,7 @@
     {"glob": "tests/fakes/*", "suites": ["engine", "client", "core", "product"], "despite_ignore": true},
     {"glob": "tests/fixtures/*", "suites": ["engine", "client", "core", "product"], "despite_ignore": true},
     {"glob": "tests/engine/*", "suites": ["engine"], "despite_ignore": true},
+    {"glob": "tests/agents/*", "suites": ["engine"], "despite_ignore": true},
     {"glob": "tests/engine/__init__.py", "suites": ["core"]},
     {"glob": "tests/engine/test_fleet_hub.py", "suites": ["product"]},
     {"glob": "tests/engine/test_telegram_auth.py", "suites": ["core"]},

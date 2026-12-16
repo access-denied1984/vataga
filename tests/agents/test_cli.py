@@ -5,7 +5,7 @@ import sys
 import types
 
 from vataga.agents import cli, protocol
-from tests.agents.test_protocol import spec
+from tests.agents.specs import spec
 
 
 def client(**more):

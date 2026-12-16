@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.agents.test_protocol import spec as base_spec
+from tests.agents.specs import spec as base_spec
 from tests.engine.test_isolation import available
 from vataga import shipped
 from vataga.engine import adapter_agent, journal, processes, settings
