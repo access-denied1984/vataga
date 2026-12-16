@@ -7,7 +7,6 @@ import subprocess
 import sys
 import threading
 
-LOG = os.environ["TEE_LOG"]
 lock = threading.Lock()
 
 
@@ -16,7 +15,7 @@ def note(who: str, line: str) -> None:
         message = json.loads(line)
     except ValueError:
         return
-    with lock, open(LOG, "a") as out:
+    with lock, open(os.environ["TEE_LOG"], "a") as out:
         out.write(json.dumps([who, message]) + "\n")
 
 
