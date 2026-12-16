@@ -55,10 +55,10 @@ def permitted_for(loaded, hub: str, ref: Ref, roles: list[str] | dict, candidate
     return permitted
 
 
-<<<<<<< HEAD
 def missing_role(roles_models, models):
     return next((role for role, choices in roles_models.items() if not any(model in models for model in choices)), None)
-=======
+
+
 @dataclass(frozen=True)
 class Context:
     """What a rank key may read besides the candidate: the settings, the repository and the models of each role."""
@@ -85,7 +85,6 @@ def rank_slots(candidate: Candidate, ctx: Context) -> tuple:
 
 RANKS = {"models": rank_models, "prefer": rank_prefer, "slots": rank_slots}
 assert tuple(RANKS) == settings.PLACEMENT_RANKS
->>>>>>> origin/master
 
 
 def choose(loaded, hub: str, ref: Ref, roles_models: dict[str, list[str]], candidates: list[Candidate]) -> Placement:
