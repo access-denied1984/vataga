@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import tomllib
+import time
 from pathlib import Path
 
 from ... import shipped
@@ -43,19 +44,33 @@ def ensure_profile(loaded, provider, name, run=subprocess.run, url=None):
     keyed provider (`key_file`) set to reach `url` (default: the provider's own) with the key read from its `.env`, not from argv. The
     config and the `.env` are rewritten when the url or the key file's content changes. `AgentError` (stderr tail) on a failed step."""
     lock_dir = Path.home() / ".hermes" / ".vataga-locks"
+    timeout = loaded.value("agents.hermes.profile_timeout", 120)
     try:
         lock_dir.mkdir(parents=True, exist_ok=True)
         with (lock_dir / hashlib.sha256(name.encode()).hexdigest()).open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise AgentError("Hermes profile lock timed out") from None
+                    time.sleep(min(loaded.value("agents.hermes.profile_lock_poll", 1), remaining))
             _ensure_profile(loaded, provider, name, run, url)
     except OSError as error:
         raise AgentError(f"cannot lock Hermes profile: {error.__class__.__name__}") from None
 
 
 def _ensure_profile(loaded, provider, name, run, url):
+    timeout = loaded.value("agents.hermes.profile_timeout", 120)
+
     def call(*words):
         try:
-            done = run(["hermes", *words], capture_output=True, text=True)
+            done = run(["hermes", *words], capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise AgentError("Hermes profile command timed out") from None
         except OSError as error:
             raise AgentError(f"cannot run hermes: {error.__class__.__name__}") from None
         if done.returncode:
@@ -64,7 +79,9 @@ def _ensure_profile(loaded, provider, name, run, url):
         return done
 
     try:
-        missing = run(["hermes", "profile", "show", name], capture_output=True, text=True).returncode
+        missing = run(["hermes", "profile", "show", name], capture_output=True, text=True, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        raise AgentError("Hermes profile command timed out") from None
     except OSError as error:
         raise AgentError(f"cannot run hermes: {error.__class__.__name__}") from None
     if missing:

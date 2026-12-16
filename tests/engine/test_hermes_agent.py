@@ -377,3 +377,29 @@ def test_interrupted_rewrite_repairs_restored_profile(tmp_path, monkeypatch):
     assert [call[5:] for call in fake.calls if call[3:5] == ["config", "set"]] == [
         ["model.provider", "custom"], ["model.base_url", URL], ["model.key_env", "VATAGA_MODEL_KEY"]]
     assert fake.env("laptop").read_text() == f"VATAGA_MODEL_KEY={KEY}\n"
+
+
+def test_profile_command_timeout_is_agent_error(tmp_path):
+    def hung(argv, **kwargs):
+        assert kwargs.get('timeout') == 2
+        raise subprocess.TimeoutExpired(argv, 2)
+    loaded = loaded_of(tmp_path, key=False)
+    original = loaded.value
+    loaded.value = lambda key, *args: 2 if key == 'agents.hermes.profile_timeout' else original(key, *args)
+    with pytest.raises(hermes_agent.AgentError, match='timed out'):
+        hermes_agent.ensure_profile(loaded, 'laptop', 'laptop', run=hung, url=URL)
+
+
+def test_profile_lock_timeout_is_agent_error(tmp_path, monkeypatch):
+    import fcntl
+    import hashlib
+    monkeypatch.setattr(hermes_agent.Path, 'home', lambda: tmp_path)
+    loaded = loaded_of(tmp_path, key=False)
+    original = loaded.value
+    loaded.value = lambda key, *args: 1 if key == 'agents.hermes.profile_timeout' else original(key, *args)
+    lock_dir = tmp_path / '.hermes' / '.vataga-locks'
+    lock_dir.mkdir(parents=True)
+    with (lock_dir / hashlib.sha256(b'laptop').hexdigest()).open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(hermes_agent.AgentError, match='lock timed out'):
+            hermes_agent.ensure_profile(loaded, 'laptop', 'laptop', run=FakeHermes(tmp_path), url=URL)

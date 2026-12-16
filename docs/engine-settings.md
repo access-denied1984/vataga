@@ -879,6 +879,8 @@ be reached inside the isolation boundary` and the role takes its next model.
 
 | Key | Type | Shipped | Meaning |
 |---|---|---|---|
+| `agents.hermes.profile_lock_poll` | int | `1` | Seconds between attempts to acquire a Hermes profile lock. |
+| `agents.hermes.profile_timeout` | int | `120` | Maximum seconds for each Hermes profile setup command and for acquiring its profile lock. |
 | `provider_defaults.endpoint` / `providers.<p>.endpoint` | bool | `false` | `external` runtime: the agent reaches the model at `url` through the adapter's `endpoint.command`. A managed provider always does. |
 | `agents.<a>.endpoint.command` | str | hermes: `hermes -p {profile} chat -Q --in {folder} --format stream-json --provider custom --base-url {url} -m {model} --reasoning {effort} -q {prompt}` | The command of a run on an endpoint provider. |
 | `agents.<a>.endpoint.chat` / `chat_send` | str | hermes: `hermes -p {profile} --resume {session}` / `hermes -p {profile} chat -Q --resume {session} -q {text}` | `chat` and `chat_send` for an endpoint provider. |

@@ -287,6 +287,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "profile_lock_poll": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds between Hermes profile lock attempts."
+            },
+            "profile_timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a Hermes profile command or lock may take."
+            },
             "command": {
               "type": "string",
               "minLength": 1
@@ -390,6 +400,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "profile_lock_poll": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds between Hermes profile lock attempts."
+            },
+            "profile_timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a Hermes profile command or lock may take."
+            },
             "command": {
               "type": "string",
               "minLength": 1
@@ -493,6 +513,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "profile_lock_poll": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds between Hermes profile lock attempts."
+            },
+            "profile_timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a Hermes profile command or lock may take."
+            },
             "command": {
               "type": "string",
               "minLength": 1

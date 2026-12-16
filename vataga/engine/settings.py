@@ -182,6 +182,8 @@ FINDINGS = Table({
 
 # `[agents.<adapter>]`: how an adapter starts a role, as data. A command line is a machine setting (it runs on the machine).
 ADAPTER = Table({
+    "profile_lock_poll": Leaf("int", minimum=1, machine=True, description="Seconds between Hermes profile lock attempts."),
+    "profile_timeout": Leaf("int", minimum=1, machine=True, description="Seconds a Hermes profile command or lock may take."),
     "command": Leaf("str", machine=True),       # the command that runs one role; the words {model} {effort} {folder} {prompt} {role} {provider} ...
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
     "chat_send": Leaf("str", machine=True),     # sends text to a session without opening it: {session} {text}

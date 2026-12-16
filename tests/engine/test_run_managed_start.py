@@ -310,3 +310,22 @@ def test_keyed_local_open_without_isolation(tmp_path, fake):
     (tmp_path / "engine.toml").write_text(SETTINGS.replace('window = 4096', f'window = 4096\nkey_file = "{key}"'))
     worker_step(settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR), tmp_path)
     assert starts(tmp_path, 7) == ["laptop:q"]
+
+
+def test_keyed_external_endpoint_closed_when_isolated(tmp_path, fake, monkeypatch):
+    monkeypatch.setattr(run.isolation, 'check', lambda loaded, folder=None: None)
+    key = tmp_path / 'key'
+    key.write_text('synthetic-key\n')
+    config = SETTINGS.replace('agent = "hermes"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
+                              f'agent = "hermes"\nurl = "{URL}"\ntimeout = 5\nendpoint = true\nkey_file = "{key}"')
+    (tmp_path / 'engine.toml').write_text(config + '[isolation]\nrequire = "all"\nadapter = "bwrap"\n')
+    loaded = settings.load(None, tmp_path / 'machine.toml', shipped=shipped.DIR)
+    to_the_worker(loaded, tmp_path, 7)
+    reasons = []
+    def choose(role, loaded_, now, **kwargs):
+        reasons.append(kwargs['lacks']('laptop:q'))
+        return providers.choose(role, loaded_, now, **kwargs)
+    engine = engine_of(loaded, tmp_path, 7, choose)
+    run.step(engine, ref(7))
+    assert reasons and all(reason == run.KEYED_LOCAL_REASON for reason in reasons)
+    assert starts(tmp_path, 7) == ['cloud:c']
