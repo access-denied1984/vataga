@@ -91,6 +91,8 @@ def check_settings(loaded) -> None:
         for leaf in CAPABILITY_KEYS:
             if written(leaf) and leaf not in runtime.can:
                 loaded.fail(f"providers.{provider}.{leaf}", f"is set, which runtime {name!r} cannot use")
+        if written("paused_until") and "pause" not in runtime.can:
+            loaded.fail(f"providers.{provider}.paused_until", f"is set, which runtime {name!r} cannot use")
         path = f"providers.{provider}.idle_unload"
         if name == "hermes" and written("idle_unload") and loaded.value(path) != HERMES_IDLE_UNLOAD:
             loaded.fail(path, f"is {loaded.value(path)!r}, but hermes unloads after its own {HERMES_IDLE_UNLOAD} s")
@@ -252,13 +254,18 @@ def _ready(loaded, state, provider) -> bool:
 
 
 def tend(loaded, state, provider, now_, pid, started, running: Callable[[], int], log=print) -> None:
-    """One look at a managed provider: the unit found ready or starting is recorded as this engine's; an idle one is unloaded."""
+    """One look at a managed provider: the unit found ready or starting is recorded as this engine's; an idle one, or one the owner paused
+    that nothing uses, is unloaded."""
     found = read(state, provider)
     if found["state"] in ("ready", "starting") and found["engine"] != {"pid": pid, "started": started}:
         own(state, provider, pid, started)
     if "unload" in of(loaded, provider).can:
+        from ..providers import paused
         try:
-            if unload_if(loaded, state, provider, lambda: _ready(loaded, state, provider) and idle(loaded, state, provider, now_, running())):
+            if paused(loaded, provider, now_) is not None:      # the owner's pause: the idle rule without its time condition
+                if unload_if(loaded, state, provider, lambda: quiet(state, provider, running())):
+                    log(f"engine: {provider}: unloaded: paused by the owner")
+            elif unload_if(loaded, state, provider, lambda: _ready(loaded, state, provider) and idle(loaded, state, provider, now_, running())):
                 log(f"engine: {provider}: unloaded after {loaded.provider_value(provider, 'idle_unload')} s without a run")
         except RuntimeError as error:
             log(f"engine: {provider}: not unloaded: {error}")

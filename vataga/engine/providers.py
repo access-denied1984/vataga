@@ -24,7 +24,7 @@ from ..accounts import endpoint, usage
 from ..accounts.governor import Limits, _blocking_window, pool_verdict
 from . import runtimes
 from .journal import state_root
-from .settings import SettingsError
+from .settings import SettingsError, pause_until
 
 READERS = {"claude": usage.claude_usage, "codex": usage.codex_usage, "local": endpoint.check}
 
@@ -338,11 +338,24 @@ def _external(loaded, provider, now_, read, record=None, context=None):
     return reading.up, reading.reason, None
 
 
+def paused(loaded, provider, now_):
+    """None when `provider` is not paused (a time that has passed is no pause), `""` for `always`, else `until <t>` (C10)."""
+    value = loaded.value(f"providers.{provider}.paused_until")
+    if value is None:
+        return None
+    if value == "always":
+        return ""
+    return f"until {value}" if now_ < pause_until(value) else None
+
+
 def _managed(loaded, provider, now_, read, record=None, context=None):
     """The verdict of a provider whose model server the engine keeps (C5): a failed start closes it for `retry_after`, a failed state
-    closes it with its reason, and `slots` runs (or starts, but the one of `context.starting_of`) close it; a stopped server is open.
+    closes it with its reason, the owner's pause closes it first, and `slots` runs (or starts, but the one of `context.starting_of`) close it; a stopped server is open.
     With `context.stored`, or no state root, the state is read from its file alone and the runtime's `check` never runs."""
     from . import model_use
+    if (pause := paused(loaded, provider, now_)) is not None:
+        until = pause_until(loaded.value(f"providers.{provider}.paused_until"))
+        return False, f"paused by the owner{' ' + pause if pause else ''}", until if pause else None
     root = context.state if context.state is not None else state_root()
     found = runtimes.read(root, provider)
     state, reason = found["state"], None

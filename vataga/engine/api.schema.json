@@ -658,10 +658,23 @@
       }
     },
     "provider": {
-      "type": "object", "additionalProperties": false, "required": ["name", "kind", "state", "reason", "reopens", "reading"],
+      "type": "object", "additionalProperties": false, "required": ["name", "kind", "state", "reason", "reopens", "reading", "runtime", "paused_until"],
       "properties": {
         "name": {"type": "string"}, "kind": {"type": "string"}, "state": {"enum": ["open", "closed"]},
         "reason": {"type": ["string", "null"]}, "reopens": {"type": ["string", "null"]},
+        "paused_until": {"type": ["string", "null"]},
+        "runtime": {
+          "anyOf": [
+            {"type": "null"},
+            {
+              "type": "object", "additionalProperties": false, "required": ["state", "url", "reason", "at"],
+              "properties": {
+                "state": {"type": "string"}, "url": {"type": ["string", "null"]}, "reason": {"type": ["string", "null"]},
+                "at": {"type": ["string", "null"]}
+              }
+            }
+          ]
+        },
         "reading": {
           "anyOf": [
             {"type": "null"},
