@@ -304,7 +304,7 @@ class BotNotify:
         for index, one in enumerate(found):
             until = one["paused_until"]
             text = (f"{one['name']} on {one['machine'] or 'this machine'}: {one['state']}"
-                    + (", paused" if until == PAUSE else f", paused until {until}" if until else ""))
+                    + (f", paused until {until}" if until else ""))
             keyboard = [[{"text": label, "callback_data": f"{PREFIX_PROVIDERS}:p:{index}:{action}"}] for action, label in PROVIDER_BUTTONS]
             try:
                 sent = self.call("sendMessage", {"chat_id": chat, "text": text, "reply_markup": {"inline_keyboard": keyboard}})

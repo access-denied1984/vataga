@@ -186,3 +186,10 @@ def test_tap_stop_does_not_stop_when_pause_is_unconfirmed(tmp_path):
     say(bot)
     assert tap(bot, chat, "sp3:p:1:stop", message=102) == "pause sent, not confirmed"
     assert not [call for call in ask.calls if call[0].endswith("stop-runs")]
+
+
+def test_providers_message_shows_always_pause_value(tmp_path):
+    rows = [dict(LOCAL_ROWS[0], paused_until="always")]
+    bot, chat = build(tmp_path, Ask(rows=rows))
+    say(bot)
+    assert sent_messages(chat)[0]["text"] == "local on this machine: ready, paused until always"
