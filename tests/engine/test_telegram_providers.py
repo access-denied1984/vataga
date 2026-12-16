@@ -128,3 +128,38 @@ def test_non_owner_refused(tmp_path):
     say(bot)
     assert tap(bot, chat, "sp3:p:0:after", user=99) == "not allowed"
     assert not [c for c in ask.calls if c[2] in ("PUT", "POST")]
+
+
+def test_tap_stop_on_runner_name_shared_with_another_machine_refused(tmp_path, monkeypatch):
+    monkeypatch.setitem(MACHINES[1]["local"], "local", {"runtime": "system", "state": "ready", "paused_until": None})
+    try:
+        ask = Ask(hub=True)
+        bot, chat = build(tmp_path, ask)
+        say(bot)
+        index = 2
+        assert notify.Sent(tmp_path).providers_of(42, 103)[index] == ["beta", "local"]
+        before = len(ask.calls)
+        assert "stop it from there" in tap(bot, chat, f"sp3:p:{index}:stop", message=103)
+        assert not [c for c in ask.calls[before:] if c[2] in ("PUT", "POST")]
+    finally:
+        MACHINES[1]["local"].pop("local", None)
+
+
+def test_tap_relayed_get_without_answer_is_refused(tmp_path):
+    ask = Ask(hub=True)
+    inner = ask.__call__
+    ask.__class__ = type("A", (Ask,), {"__call__": lambda self, path, body=None, method=None:
+                                       {"command": 1, "state": "sent"} if path.startswith("/api/machines/beta") and method == "GET" else inner(path, body, method)})
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert "did not answer in time" in tap(bot, chat, "sp3:p:1:after", message=102)
+
+
+def test_tap_relayed_put_only_sent_is_not_reported_done(tmp_path):
+    ask = Ask(hub=True)
+    inner = ask.__call__
+    ask.__class__ = type("A", (Ask,), {"__call__": lambda self, path, body=None, method=None:
+                                       {"command": 1, "state": "sent"} if path.startswith("/api/machines/beta") and method == "PUT" else inner(path, body, method)})
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert tap(bot, chat, "sp3:p:1:after", message=102) == "pause sent, not confirmed"

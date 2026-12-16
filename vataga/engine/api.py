@@ -804,13 +804,17 @@ def managed_providers(ask):
 
 def pause_provider(ask, machine, provider, until):
     """Set (`until` a string) or unset (None) `providers.<provider>.paused_until` on `machine` (`""`: this one; another through the hub's
-    `PUT /api/machines/{m}/settings`, relayed as `settings.put`), on the version it shows now; a refusal raises `LocalRefused`."""
+    `PUT /api/machines/{m}/settings`, relayed as `settings.put`), on the version it shows now; a refusal raises `LocalRefused`.
+    True when the machine confirmed the write, False when a relayed write was only sent (`202`)."""
     from urllib.parse import quote
     path = "/api/settings" if not machine else f"/api/machines/{quote(machine, safe='')}/settings"
     key = f"providers.{provider}.paused_until"
-    body = {"version": ask(path, None, "GET")["version"]}
+    shown = ask(path, None, "GET")
+    if "version" not in shown:            # a relayed read that got no answer in time (`202`)
+        raise LocalRefused(f"{machine} did not answer in time")
+    body = {"version": shown["version"]}
     body.update({"set": {key: until}} if until is not None else {"reset": [key]})
-    return ask(path, body, "PUT")
+    return "version" in ask(path, body, "PUT")
 
 
 def stop_provider_runs(ask, provider):

@@ -293,7 +293,7 @@ class BotNotify:
         if user not in self.owners:
             return self.say(chat, "not allowed", reply)
         if self.machine_settings is None:
-            return
+            return self.say(chat, "not available here", reply)
         try:
             found = api.managed_providers(self.machine_settings)
         except OSError as error:
@@ -331,11 +331,13 @@ class BotNotify:
             return "changed"
         machine, name = recorded[index]
         if action == "resume":
-            api.pause_provider(self.machine_settings, machine, name, None)
-            return "resumed"
-        api.pause_provider(self.machine_settings, machine, name, PAUSE)
+            return "resumed" if api.pause_provider(self.machine_settings, machine, name, None) else "resume sent, not confirmed"
+        if action == "stop" and machine and any(one["name"] == name and [one["machine"]] != [machine] for one in found):
+            # the stop route finds a provider by name: it would stop another machine's runs, so nothing is paused either
+            return f"{name} is also on another machine: stop it from there"
+        confirmed = api.pause_provider(self.machine_settings, machine, name, PAUSE)
         if action == "after":
-            return "paused"
+            return "paused" if confirmed else "pause sent, not confirmed"
         stopped = api.stop_provider_runs(self.machine_settings, name)
         return "paused, stop sent" if stopped is None else f"paused, {len(stopped)} runs stopped"
 
