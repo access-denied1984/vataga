@@ -145,3 +145,26 @@ def test_release_legacy_agent(tmp_path):
     assert run.release_runs(SimpleNamespace(state=state, loaded=LOADED), "laptop") == ["a/b#1"]
     assert any("releasing" in entry for entry in log.read())
 
+
+
+def test_release_multiple_handles_same_step_waits_for_all(tmp_path, monkeypatch):
+    world, agent, engine = worker_run(tmp_path)
+    log = journal(tmp_path)
+    first = started(tmp_path)[-1]
+    second = {**first, "handle": "other-handle"}
+    log.append(second)
+    gone = {first["handle"]}
+    agent.stop = lambda handle, force=False: "gone" if handle in gone else "signalled"
+    agent.scrub = lambda handle, hidden=None: True
+    daemon = daemon_of(tmp_path, monkeypatch, engine)
+    assert run.release_runs(engine, "claude")
+    [release] = [e for e in log.read() if "releasing" in e]
+    assert {item["handle"] for item in release["releasing"]} == {first["handle"], second["handle"]}
+    daemon.tick()
+    daemon.release_rounds()
+    assert [e["handle"] for e in log.read() if "released" in e] == [first["handle"]]
+    assert run.releasing_of(log.read(), "worker", "")["handle"] == second["handle"]
+    assert run.step(engine, TASK).decision == Wait("worker")
+    gone.add(second["handle"])
+    daemon.release_rounds()
+    assert {e["handle"] for e in log.read() if "released" in e} == {first["handle"], second["handle"]}

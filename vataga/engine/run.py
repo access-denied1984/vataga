@@ -2209,13 +2209,12 @@ STOPPERS = {"agent": lambda engine, handle, force: engine.agent.stop(handle, for
 def open_releases(entries):
     """`[{step, token, handle, model, at}]` of the runs a `releasing` entry lists whose `released` has not followed and whose start is still
     unfinished, in the order listed (C9)."""
-    given = {entry.get("handle") for entry in entries if isinstance(entry.get("released"), str)}
-    going = {(step, token): started[-1].get("handle") for (step, token), started in unfinished(entries).items()}
+    going = {(step, token, entry.get("handle")) for (step, token), started in unfinished(entries).items() for entry in started}
     found = []
     for entry in entries:
         for item in entry["releasing"] if isinstance(entry.get("releasing"), list) else ():
             key = (item.get("step"), item.get("token", ""))
-            if item.get("handle") not in given and going.get(key) == item.get("handle"):
+            if (*key, item.get("handle")) in going:
                 found.append({**item, "model": entry.get("model"), "at": entry.get("at")})
     return found
 
@@ -2240,12 +2239,12 @@ def release_runs(engine, provider):
                     if stopping_of(entries):
                         break
                     live = entries[last_ended(entries) + 1:]
-                    open_ = {(item["step"], item.get("token", "")) for item in open_releases(live)}
+                    open_ = {(item["step"], item.get("token", ""), item["handle"]) for item in open_releases(live)}
                     by_model = {}
                     for (step, token), started in unfinished(live).items():
-                        info = next((e for e in reversed(started) if e.get("handle")), None)
-                        if info and runs_of(live, step, info["handle"]) == "agent" and str(info.get("model", "")).startswith(f"{provider}:") and (step, token) not in open_:
-                            by_model.setdefault(info["model"], []).append({"step": step, "token": token, "handle": info["handle"]})
+                        for info in started:
+                            if info.get("handle") and runs_of(live, step, info["handle"]) == "agent" and str(info.get("model", "")).startswith(f"{provider}:") and (step, token, info["handle"]) not in open_:
+                                by_model.setdefault(info["model"], []).append({"step": step, "token": token, "handle": info["handle"]})
                     for model, items in by_model.items():
                         journal.append({"releasing": items, "model": model, "reason": "paused by the owner", "source": "owner"})
                     if by_model:
