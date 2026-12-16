@@ -79,12 +79,16 @@ def _ensure_profile(loaded, provider, name, run, url):
         return done
 
     try:
-        missing = run(["hermes", "profile", "show", name], capture_output=True, text=True, timeout=timeout).returncode
+        shown = run(["hermes", "profile", "show", name], capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise AgentError("Hermes profile command timed out") from None
     except OSError as error:
         raise AgentError(f"cannot run hermes: {error.__class__.__name__}") from None
-    if missing:
+    if shown.returncode:
+        missing = f"Error: Profile '{name}' does not exist."
+        if shown.returncode != 1 or (shown.stderr or "").strip() != missing:
+            output = (shown.stderr or "").strip() or (shown.stdout or "").strip() or "hermes profile failed"
+            raise AgentError(output.splitlines()[-1][:300])
         call("profile", "create", name)
     install = shlex.split(loaded.value("skills.superpowers.hermes.install") or "")
     if install and call("-p", name, "plugins", "list").stdout.find("superpowers") < 0:      # also retries an install that failed before

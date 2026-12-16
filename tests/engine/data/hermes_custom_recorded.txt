@@ -12,6 +12,6 @@ Recording P-L5 (2026-12-15, laptop, Hermes 9cabe6c1cb, against a running keyed l
   bundled skills are there (`systematic-debugging | builtin`), with it they are not.
 
 Calls the profile fake of tests/engine/test_hermes_agent.py copies (checked 2026-12-16 on the same machine):
-- `hermes profile show <missing>` exits 1; `hermes profile show <existing>` exits 0.
+- `hermes profile show <missing>` exits 1 with stderr `Error: Profile '<missing>' does not exist.`; `hermes profile show <existing>` exits 0.
 - `hermes -p <n> config env-path` prints the profile's `.env` path (`~/.hermes/profiles/<n>/.env`).
 - `hermes config set [--force] <key> <value>`.

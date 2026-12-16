@@ -181,7 +181,8 @@ class FakeHermes:
         if self.fail and words[:len(self.fail)] == self.fail:
             return subprocess.CompletedProcess(argv, 1, "", "boom\nlast line")
         if words[:2] == ["profile", "show"]:
-            return subprocess.CompletedProcess(argv, 0 if words[2] in self.existing else 1, "", "")
+            return subprocess.CompletedProcess(argv, 0 if words[2] in self.existing else 1, "",
+                                               "" if words[2] in self.existing else f"Error: Profile '{words[2]}' does not exist.\n")
         if words[2:4] == ["plugins", "list"]:
             return subprocess.CompletedProcess(argv, 0, "superpowers │ enabled\n" if words[1] in self.installed else "none\n", "")
         if words[2:4] == ["plugins", "install"]:
@@ -341,7 +342,7 @@ def test_concurrent_profile_setup_is_serialized(tmp_path, monkeypatch):
                 second_show.wait(0.3)
             else:
                 second_show.set()
-            return subprocess.CompletedProcess(argv, int(missing), "", "")
+            return subprocess.CompletedProcess(argv, int(missing), "", f"Error: Profile '{argv[3]}' does not exist.\n" if missing else "")
         return fake(argv, **kwargs)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -403,3 +404,10 @@ def test_profile_lock_timeout_is_agent_error(tmp_path, monkeypatch):
         fcntl.flock(lock, fcntl.LOCK_EX)
         with pytest.raises(hermes_agent.AgentError, match='lock timed out'):
             hermes_agent.ensure_profile(loaded, 'laptop', 'laptop', run=FakeHermes(tmp_path), url=URL)
+
+
+def test_profile_show_failure_does_not_create_profile(tmp_path):
+    fake = FakeHermes(tmp_path, fail=["profile", "show"])
+    with pytest.raises(hermes_agent.AgentError, match="last line"):
+        hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
+    assert fake.calls == [["hermes", "profile", "show", "laptop"]]
