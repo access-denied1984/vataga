@@ -1265,8 +1265,8 @@ class Daemon:
             stamp = None
         if reference not in self.handles or self.handles[reference][0] != stamp:
             entries = self.journal(engine, ref).read() if stamp else []
-            self.handles[reference] = (stamp, handles_of(entries), run.stopping_of(entries))
-        return self.handles[reference][1:]
+            self.handles[reference] = (stamp, handles_of(entries), run.stopping_of(entries), bool(run.open_releases(entries)))
+        return self.handles[reference][1:3]
 
     def handles_in(self, engine, reference, ref):
         """The handles of the reference's unfinished steps."""
@@ -1276,6 +1276,7 @@ class Daemon:
         """A task with fewer running agents than before is woken: an agent's exit. A Stop of the owner is carried on first."""
         self.stop_orphans()
         self.finish_stops()
+        self.release_rounds()
         self.scrub_leftovers()
         now = {}
         for reference, known in self.known.items():
@@ -1357,6 +1358,43 @@ class Daemon:
                 self.stop_round(engine, reference, known.ref)
             except Exception as error:      # one task's stop must not stop the others
                 self.log(f"engine: stopping {reference}: {error}")
+
+    def release_rounds(self):
+        """Every round with an open `releasing` entry (the owner paused the provider of its run): each run is signalled as a Stop does (SIGKILL
+        after `daemon.stop_grace` from the entry's time); once it is gone and its folder scrubbed, `released` is written and the round goes on."""
+        for reference, known in list(self.known.items()):
+            if not self.fleet.here(reference) or self.failed_migration(reference):
+                continue
+            engine = self.engine(known.repository)
+            if engine is None or reference in self.busy or self.looked_at(engine, reference, known.ref)[1] is not None:
+                continue
+            if not self.handles[reference][3]:
+                continue
+            try:
+                self.release_round(engine, reference, known.ref)
+            except Exception as error:      # one task's release must not stop the others
+                self.log(f"engine: releasing {reference}: {error}")
+
+    def release_round(self, engine, reference, ref):
+        journal = self.journal(engine, ref)
+        entries = journal.read()
+        if run.stopping_of(entries):
+            return              # the Stop of the owner ends the same processes
+        for item in run.open_releases(entries):
+            asked = {"stopping": [{"step": item["step"], "handle": item["handle"]}]}
+            force = self.clock() - datetime.fromisoformat(item["at"]).timestamp() > self.value("daemon.stop_grace")
+            found = run.stop_handles(engine, entries, asked, force)
+            if any(state != "gone" for state in found):
+                if "unknown" in found:
+                    self.log(f"engine: {reference}: cannot confirm that its process stopped")
+                continue
+            if not run.scrub_stopped(engine, entries, asked):
+                continue        # the entry that gives the run back waits for its folder to be scrubbed
+            with run.locked(journal.path.with_suffix(".lock")) as free:
+                if not free or not any(o["handle"] == item["handle"] for o in run.open_releases(journal.read())):
+                    continue
+                journal.append({"released": item["step"], "token": item.get("token", ""), "handle": item["handle"], "model": item["model"], "source": "owner"})
+            self.wake(reference, "released")
 
     def stop_round(self, engine, reference, ref):
         journal = self.journal(engine, ref)
