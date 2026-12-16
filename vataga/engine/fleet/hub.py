@@ -677,22 +677,27 @@ class Hub:
         reference = ref.text()
         known = daemon.known.get(reference)
         task = getattr(getattr(known, "facts", None), "task", None)
-        listed = daemon.listed_tasks.get(reference) if hasattr(daemon, "listed_tasks") else None
+        listed = daemon.listed_tasks.get(reference)
         labels = task.labels if task is not None else listed.labels if listed is not None else ()
         return {"task": choice_facts.TaskFacts(ref.repository, tuple(labels), tuple(self.journal_entries(ref, reference)))}
 
     def journal_entries(self, ref, reference):
         """The entries of the journal of the machine that last ran the task: the lease's machine while a lease holds, else the
-        journal (this machine's own or a replica's) whose last entry is the latest; `[]` when no journal is readable."""
+        journal (this machine's own or a replica's) whose last entry is the latest; `[]` when no journal is readable. Entry times
+        are whole seconds, so on equal times the longer journal wins, and on equal length the machine name (this machine's own
+        journal, named '', first): the choice is the same on every call."""
         lease = store.leases(self.state).get(reference)
         if lease is not None:
             root = self.state if lease.machine == self.name else replica.root_of(self.state, lease.machine)
             return self.read_journal(ref, root)
-        latest = []
-        for _machine, root in replica.roots(self.state):
+        best, latest = None, []
+        for machine, root in replica.roots(self.state):
             found = self.read_journal(ref, root)
-            if found and (not latest or str(found[-1].get("at", "")) > str(latest[-1].get("at", ""))):
-                latest = found
+            if not found:
+                continue
+            key = (str(found[-1].get("at", "")), len(found), machine)
+            if best is None or key > best:
+                best, latest = key, found
         return latest
 
     @staticmethod

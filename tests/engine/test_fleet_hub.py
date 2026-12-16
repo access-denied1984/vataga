@@ -450,6 +450,32 @@ def test_journal_entries_without_lease_from_latest_journal(machine):
     assert [entry["step"] for entry in entries] == ["worker"]
 
 
+def test_journal_entries_without_lease_picks_latest_and_settles_ties(machine):
+    import json
+    from vataga.engine.journal import Journal
+    found, engine, ref = ruled(machine)
+    own, beta = machine.state, replica.root_of(machine.state, "beta")
+
+    def write(root, *steps):
+        path = Journal(REPOSITORY, ref.name(), root).path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps({"step": step, "at": at}) + "\n" for step, at in steps))
+
+    def steps():
+        return [entry["step"] for entry in found.fleet.journal_entries(ref, REF)]
+
+    write(own, ("own", "2026-01-01T10:00:00+00:00"))
+    write(beta, ("beta", "2026-01-01T10:00:05+00:00"))
+    assert steps() == ["beta"]
+    write(own, ("own", "2026-01-01T10:00:00+00:00"), ("own2", "2026-01-01T10:00:09+00:00"))
+    assert steps() == ["own", "own2"]
+    same = "2026-01-01T10:00:09+00:00"
+    write(beta, ("beta", same), ("beta2", same), ("beta3", same))   # equal seconds: the longer journal wins
+    assert steps() == ["beta", "beta2", "beta3"]
+    write(own, ("a", same), ("b", same), ("c", same))               # equal length too: the machine name decides, every call
+    assert steps() == ["beta", "beta2", "beta3"] == steps()
+
+
 def test_move_respects_label_rule(machine, monkeypatch):
     from dataclasses import replace
     from vataga.engine.fleet import placement
@@ -460,6 +486,8 @@ def test_move_respects_label_rule(machine, monkeypatch):
     monkeypatch.setattr(placement, "permitted_for", lambda loaded, hub, ref, roles, candidates=None: seen.append(roles) or [])
     status, body = found.fleet.move(found, engine, ref, "alpha", 0)
     assert status == 409 and seen[0]["worker"] == ["box:q"]
+
+
 def move_setup(machine, monkeypatch, caps):
     from vataga.engine import refs
     machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
