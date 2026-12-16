@@ -18,6 +18,7 @@ from .ports import NotifyError
 
 NOTIFIERS = {}          # via -> a function `(loaded, log) -> Notify`; the adapters register themselves (adapters/notify_*.py)
 ALL, GAVE_UP = "all", "gave up"
+PROVIDERS = "providers"  # the `kind` of a line of sent.jsonl that records the provider list a `/providers` message was sent with
 KEYS = "keys"           # the `kind` of a line of sent.jsonl that records a keyboard generation
 SHORTS = (10, 16, 40)   # hex digits of a short, tried in turn
 
@@ -116,7 +117,16 @@ class Sent:
 
     def lines(self):
         """The delivery lines (sending, sent, closed); the `keys` records of the keyboards are `generation`'s."""
-        return [line for line in self.records() if line.get("kind") != KEYS]
+        return [line for line in self.records() if line.get("kind") not in (KEYS, PROVIDERS)]
+
+    def add_providers(self, chat, message, providers):
+        """Record the list `[[machine, name]]` the `/providers` message `message` of `chat` was sent with (machine `""`: this one)."""
+        self.add({"qid": f"{PROVIDERS}:{chat}:{message}", "kind": PROVIDERS, "chat": chat, "message": message, "providers": [list(one) for one in providers]})
+
+    def providers_of(self, chat, message):
+        """The list `[[machine, name]]` of that `/providers` message, or None when it is none."""
+        return next((line["providers"] for line in reversed(self.records())
+                     if line.get("kind") == PROVIDERS and line.get("chat") == chat and line.get("message") == message), None)
 
     def generation(self, short, g):
         """The choice keys of keyboard generation `g` of `short`, or None when there is none (never written)."""
