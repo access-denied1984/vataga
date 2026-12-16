@@ -29,7 +29,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, runtimes, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
-from .fleet import channel, relay, roots as fleet_roots, runner as fleet_runner, store, writers
+from .fleet import channel, known, relay, roots as fleet_roots, runner as fleet_runner, store, writers
 from .journal import Journal
 from .writes import gate, held, ledger, verify
 
@@ -758,6 +758,31 @@ def get_providers(server, query, headers, body):
     return 200, answer
 
 
+def post_stop_runs(server, query, headers, body):
+    """`POST /api/providers/{p}/stop-runs` (C11): the runs going on a managed provider are given back (`run.release_runs`) and their
+    references listed; 404 for an unknown provider, 409 for one the engine does not manage. A hub that does not declare the provider
+    asks the one machine that reported it (`provider.stop`, as `relay.call` answers); 409 when several did."""
+    name = headers[":name"]
+    if server.loaded.value(f"providers.{name}.kind") is None:
+        fleet = getattr(server.daemon, "fleet", None)
+        if getattr(fleet, "holder", None) is None:
+            return 404, {"error": f"no provider {name}"}
+        here = settings.machine_name(server.loaded)
+        machines = [one for one in known.providers_elsewhere(fleet.state).get(name, {}).get("machines", []) if one != here]
+        if not machines:
+            return 404, {"error": f"no provider {name}"}
+        if len(machines) > 1:
+            return 409, {"error": f"{name} is on {', '.join(machines)}"}
+        return relay.call(SimpleNamespace(state=fleet.state, loaded=server.loaded), machines[0], "provider.stop", {"provider": name})
+    if not runtimes.managed(server.loaded, name):
+        return 409, {"error": f"{name} is not a managed provider"}
+    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
+    try:
+        return 200, {"stopped": run.release_runs(SimpleNamespace(state=state, loaded=server.loaded), name)}
+    except inbox.AnswerError as error:
+        return 409, {"error": str(error)}
+
+
 def hidden_of(server, submitted=()):
     """Every string of a secret key in the merges the machine's settings give (without a repository and for each one they list),
     and the strings `submitted` gives for a secret key: what no answer of the settings endpoints may quote."""
@@ -1059,7 +1084,7 @@ ROUTES.update({("GET", "/api/roles/{name}/instruction"): get_instruction, ("PUT"
                ("DELETE", "/api/roles/{name}/instruction"): delete_instruction})
 
 
-ROUTES.update({("POST", "/api/task/stop"): post_stop, ("POST", "/api/task/restart"): post_restart, ("POST", "/api/repin"): post_repin, ("GET", "/api/providers"): get_providers, ("GET", "/api/settings"): get_settings, ("PUT", "/api/settings"): put_settings, ("POST", "/api/answer-tap"): post_answer_tap, ("GET", "/api/report"): get_report, ("POST", "/api/chat"): post_chat, ("GET", "/api/chat"): get_chat, ("PUT", "/api/queue"): put_queue, ("POST", "/api/answer"): post_answer, ("GET", "/api/tasks"): get_tasks, ("GET", "/api/task"): get_task, ("GET", "/api/inbox"): get_inbox,
+ROUTES.update({("POST", "/api/task/stop"): post_stop, ("POST", "/api/task/restart"): post_restart, ("POST", "/api/repin"): post_repin, ("GET", "/api/providers"): get_providers, ("POST", "/api/providers/{p}/stop-runs"): post_stop_runs, ("GET", "/api/settings"): get_settings, ("PUT", "/api/settings"): put_settings, ("POST", "/api/answer-tap"): post_answer_tap, ("GET", "/api/report"): get_report, ("POST", "/api/chat"): post_chat, ("GET", "/api/chat"): get_chat, ("PUT", "/api/queue"): put_queue, ("POST", "/api/answer"): post_answer, ("GET", "/api/tasks"): get_tasks, ("GET", "/api/task"): get_task, ("GET", "/api/inbox"): get_inbox,
                ("GET", "/api/queue"): get_queue, ("GET", "/api/look"): get_look,
                ("PUT", "/api/queue/repositories/{name}"): put_repository_queue,
                ("GET", "/api/writes"): get_writes, ("POST", "/api/writes/recheck"): post_writes_recheck})
@@ -1181,7 +1206,8 @@ def hub_route(server, method, path, headers, body):
 
 NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction"),     # the routes with a name in the path:
                 (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}"),                  # (path, the key ROUTES holds it under);
-                (re.compile(r"/api/queue/repositories/([^/]+)"), "/api/queue/repositories/{name}")]  # a second name is `headers[":repository"]`
+                (re.compile(r"/api/queue/repositories/([^/]+)"), "/api/queue/repositories/{name}"),
+                (re.compile(r"/api/providers/([^/]+)/stop-runs"), "/api/providers/{p}/stop-runs")]  # a second name is `headers[":repository"]`
 
 
 def dispatch(server, method, path, query, headers, body):

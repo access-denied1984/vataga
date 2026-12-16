@@ -241,6 +241,16 @@ def handle_settings_put(daemon, args):
     return "ok", {"status": status, "body": found}
 
 
+def handle_provider_stop(daemon, args):
+    """`provider.stop {provider}` (C11): the hub's stop-runs of a provider this machine declares, answered as the local route answers."""
+    from .. import api
+    provider = args.get("provider")
+    if not (isinstance(provider, str) and provider):
+        return "refused", {"reason": "expected {provider}"}
+    status, found = api.post_stop_runs(settings_server(daemon), {}, {":name": provider}, b"")
+    return "ok", {"status": status, "body": found}
+
+
 def handle_admit(daemon, args):
     """Another machine's write of a repository this one is the writer of: admitted by the ledger here (C11). The command
     delivered again is answered from its stored result and not admitted twice."""
@@ -355,7 +365,7 @@ def handle_update(daemon, args):
 
 HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
-            "update": handle_update, "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
+            "update": handle_update, "settings.get": handle_settings_get, "settings.put": handle_settings_put, "provider.stop": handle_provider_stop, "chat": handle_chat}
 
 
 def promotion(state):
