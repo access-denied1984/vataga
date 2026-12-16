@@ -1,6 +1,7 @@
 """Choosing a machine for a task: which machines may run it, which of them do, and which one is picked."""
 from dataclasses import dataclass
 
+from .. import settings
 from ..refs import Ref
 from .ports import Elsewhere, Here, Hold, Placement
 
@@ -54,8 +55,37 @@ def permitted_for(loaded, hub: str, ref: Ref, roles: list[str] | dict, candidate
     return permitted
 
 
+<<<<<<< HEAD
 def missing_role(roles_models, models):
     return next((role for role, choices in roles_models.items() if not any(model in models for model in choices)), None)
+=======
+@dataclass(frozen=True)
+class Context:
+    """What a rank key may read besides the candidate: the settings, the repository and the models of each role."""
+    loaded: object
+    repository: str
+    roles_models: dict[str, list[str]]
+
+
+def rank_models(candidate: Candidate, ctx: Context) -> tuple:
+    """For each role in workflow node order, the index in the role's list of the first model the candidate offers."""
+    return tuple(next((index for index, model in enumerate(models) if model in candidate.models), len(models))
+                 for models in ctx.roles_models.values())
+
+
+def rank_prefer(candidate: Candidate, ctx: Context) -> tuple:
+    prefer = listed(ctx.loaded, f"repositories.{ctx.repository}.prefer") or []
+    return (prefer.index(candidate.name) if candidate.name in prefer else len(prefer),)
+
+
+def rank_slots(candidate: Candidate, ctx: Context) -> tuple:
+    """More free slots first."""
+    return (-candidate.slots_free,)
+
+
+RANKS = {"models": rank_models, "prefer": rank_prefer, "slots": rank_slots}
+assert tuple(RANKS) == settings.PLACEMENT_RANKS
+>>>>>>> origin/master
 
 
 def choose(loaded, hub: str, ref: Ref, roles_models: dict[str, list[str]], candidates: list[Candidate]) -> Placement:
@@ -88,8 +118,8 @@ def choose(loaded, hub: str, ref: Ref, roles_models: dict[str, list[str]], candi
             fit.append(candidate)
     if not fit:
         return Hold(f"no machine on for {repository}: " + ", ".join(passed) if passed else f"no machine on for {repository}")
-    prefer = listed(loaded, f"repositories.{repository}.prefer") or []
-    rank = {name: index for index, name in enumerate(prefer)}
-    fit.sort(key=lambda candidate: (rank.get(candidate.name, len(rank)), -candidate.slots_free if candidate.name not in rank else 0))
+    ctx = Context(loaded, repository, roles_models)
+    keys = [RANKS[key] for key in loaded.value("placement.rank")]
+    fit.sort(key=lambda candidate: tuple(part for key in keys for part in key(candidate, ctx)))
     name = fit[0].name
     return Here() if name == hub else Elsewhere(name)
