@@ -101,3 +101,38 @@ def test_runner_refuses_a_provider_it_does_not_declare(world):
     from vataga.engine.fleet import runner
     assert runner.handle_provider_stop(daemon, {"provider": "ghost"}) == ("ok", {"status": 404, "body": {"error": "no provider ghost"}})
     assert runner.handle_provider_stop(daemon, {})[0] == "refused"
+
+
+def stop_on(server, name, machine):
+    return api.ROUTES[("POST", PATH)](server, {"machine": machine}, {":name": name}, b"")
+
+
+def test_stop_runs_with_machine_goes_to_that_machine_though_several_report_the_name(world):
+    heard(world)
+    declare(world, "beta", "gamma")
+    world.monkeypatch.setattr(world.server.loaded, "value", lambda path, original=world.server.loaded.value: 0 if path == "hub.relay_wait" else original(path))
+    status, body = stop_on(world.server, "laptop", "beta")
+    command, = store.pending(world.hub.state, "beta")
+    assert (status, body) == (202, {"command": command.id, "state": "sent"})
+    assert (command.kind, command.args) == ("provider.stop", {"provider": "laptop"})
+    assert store.pending(world.hub.state, "gamma") == []
+
+
+def test_stop_runs_with_machine_skips_a_local_declaration_of_the_name(world):
+    heard(world)
+    declare(world, "beta")
+    world.monkeypatch.setattr(world.server.loaded, "value",
+                              lambda path, original=world.server.loaded.value: "local" if path == "providers.laptop.kind" else 0 if path == "hub.relay_wait" else original(path))
+    status, body = stop_on(world.server, "laptop", "beta")
+    command, = store.pending(world.hub.state, "beta")
+    assert (status, body) == (202, {"command": command.id, "state": "sent"})
+
+
+def test_stop_runs_with_machine_offline_409(world):
+    declare(world, "beta")
+    assert stop_on(world.server, "laptop", "beta") == (409, {"error": "beta offline"})
+
+
+def test_stop_runs_with_this_machine_is_the_local_stop(tmp_path, monkeypatch):
+    server = local(tmp_path, monkeypatch)
+    assert stop_on(server, "box", settings.machine_name(server.loaded)) == (200, {"stopped": []})

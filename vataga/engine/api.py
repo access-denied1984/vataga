@@ -761,10 +761,16 @@ def get_providers(server, query, headers, body):
 def post_stop_runs(server, query, headers, body):
     """`POST /api/providers/{p}/stop-runs` (C11): the runs going on a managed provider are given back (`run.release_runs`) and their
     references listed; 404 for an unknown provider, 409 for one the engine does not manage. A hub that does not declare the provider
-    asks the one machine that reported it (`provider.stop`, as `relay.call` answers); 409 when several did."""
+    asks the one machine that reported it (`provider.stop`, as `relay.call` answers); 409 when several did. `?machine=<m>` names the
+    machine (another than this one, on a hub): the command goes to it whatever the name is elsewhere, and its answer is the answer."""
     name = headers[":name"]
+    target = query.get("machine") or ""
+    fleet = getattr(server.daemon, "fleet", None)
+    if target and target != settings.machine_name(server.loaded):
+        if getattr(fleet, "holder", None) is None:
+            return 404, {"error": f"no machine {target}"}
+        return relay.call(SimpleNamespace(state=fleet.state, loaded=server.loaded), target, "provider.stop", {"provider": name})
     if server.loaded.value(f"providers.{name}.kind") is None:
-        fleet = getattr(server.daemon, "fleet", None)
         if getattr(fleet, "holder", None) is None:
             return 404, {"error": f"no provider {name}"}
         here = settings.machine_name(server.loaded)
@@ -817,10 +823,12 @@ def pause_provider(ask, machine, provider, until):
     return "version" in ask(path, body, "PUT")
 
 
-def stop_provider_runs(ask, provider):
-    """`POST /api/providers/{p}/stop-runs` (C11) through the local daemon: the references stopped, or None when the machine had not answered in time (`202`, the command is sent)."""
+def stop_provider_runs(ask, provider, machine=""):
+    """`POST /api/providers/{p}/stop-runs` (C11) through the local daemon, for `machine` (`""`: this one; another by `?machine=`): the
+    references stopped, or None when the machine had not answered in time (`202`, the command is sent)."""
     from urllib.parse import quote
-    return ask(f"/api/providers/{quote(provider, safe='')}/stop-runs", {}, "POST").get("stopped")
+    path = f"/api/providers/{quote(provider, safe='')}/stop-runs" + (f"?machine={quote(machine, safe='')}" if machine else "")
+    return ask(path, {}, "POST").get("stopped")
 
 
 def hidden_of(server, submitted=()):

@@ -332,15 +332,12 @@ class BotNotify:
         machine, name = recorded[index]
         if action == "resume":
             return "resumed" if api.pause_provider(self.machine_settings, machine, name, None) else "resume sent, not confirmed"
-        if action == "stop" and machine and any(one["name"] == name and [one["machine"]] != [machine] for one in found):
-            # the stop route finds a provider by name: it would stop another machine's runs, so nothing is paused either
-            return f"{name} is also on another machine: stop it from there"
         confirmed = api.pause_provider(self.machine_settings, machine, name, PAUSE)
         if action == "after":
             return "paused" if confirmed else "pause sent, not confirmed"
         if not confirmed:
             return "pause sent, not confirmed"
-        stopped = api.stop_provider_runs(self.machine_settings, name)
+        stopped = api.stop_provider_runs(self.machine_settings, name, machine)
         return "paused, stop sent" if stopped is None else f"paused, {len(stopped)} runs stopped"
 
     def machine_command(self, message, user, chat, text):

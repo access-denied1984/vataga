@@ -33,7 +33,7 @@ class Ask:
             return MACHINES
         if path.endswith("/settings") and method == "GET":
             return {"version": "v1", "sections": []}
-        if path.endswith("/stop-runs"):
+        if "/stop-runs" in path:
             return {"stopped": ["a#1", "a#2"]}
         return {"version": "v2", "sections": []}
 
@@ -130,19 +130,48 @@ def test_non_owner_refused(tmp_path):
     assert not [c for c in ask.calls if c[2] in ("PUT", "POST")]
 
 
-def test_tap_stop_on_runner_name_shared_with_another_machine_refused(tmp_path, monkeypatch):
+def test_tap_stop_on_runner_name_shared_with_another_machine_targets_the_selected_machine(tmp_path, monkeypatch):
     monkeypatch.setitem(MACHINES[1]["local"], "local", {"runtime": "system", "state": "ready", "paused_until": None})
-    try:
-        ask = Ask(hub=True)
-        bot, chat = build(tmp_path, ask)
-        say(bot)
-        index = 2
-        assert notify.Sent(tmp_path).providers_of(42, 103)[index] == ["beta", "local"]
-        before = len(ask.calls)
-        assert "stop it from there" in tap(bot, chat, f"sp3:p:{index}:stop", message=103)
-        assert not [c for c in ask.calls[before:] if c[2] in ("PUT", "POST")]
-    finally:
-        MACHINES[1]["local"].pop("local", None)
+    ask = Ask(hub=True)
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    index = 2
+    assert notify.Sent(tmp_path).providers_of(42, 103)[index] == ["beta", "local"]
+    before = len(ask.calls)
+    assert tap(bot, chat, f"sp3:p:{index}:stop", message=103) == "paused, 2 runs stopped"
+    assert ("/api/providers/local/stop-runs?machine=beta", {}, "POST") in ask.calls[before:]
+
+
+def test_tap_stop_on_this_machine_names_no_machine(tmp_path):
+    ask = Ask()
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    tap(bot, chat, "sp3:p:0:stop")
+    assert ("/api/providers/local/stop-runs", {}, "POST") in ask.calls
+
+
+def test_tap_stop_pending_relay_is_not_reported_done(tmp_path):
+    ask = Ask(hub=True)
+    inner = ask.__call__
+    ask.__class__ = type("A", (Ask,), {"__call__": lambda self, path, body=None, method=None:
+                                       {"command": 1, "state": "sent"} if "stop-runs" in path else inner(path, body, method)})
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert tap(bot, chat, "sp3:p:1:stop", message=102) == "paused, stop sent"
+
+
+def test_tap_stop_refused_by_the_machine_is_reported(tmp_path):
+    ask = Ask(hub=True)
+    inner = ask.__call__
+
+    def refuse(self, path, body=None, method=None):
+        if "stop-runs" in path:
+            raise api.LocalRefused("beta offline")
+        return inner(path, body, method)
+    ask.__class__ = type("A", (Ask,), {"__call__": refuse})
+    bot, chat = build(tmp_path, ask)
+    say(bot)
+    assert "beta offline" in tap(bot, chat, "sp3:p:1:stop", message=102)
 
 
 def test_tap_relayed_get_without_answer_is_refused(tmp_path):
