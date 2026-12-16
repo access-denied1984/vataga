@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
+from tests.engine.test_fleet_hub import CAPS
 from vataga import cli
 from vataga.engine import api
 from vataga.engine.fleet import channel, claims, conflicts, lease_lifecycle, reconcile, store
@@ -30,7 +31,7 @@ def machine(tmp_path, monkeypatch):
 @pytest.fixture
 def server(machine):
     for name in ("alpha", "beta", "gamma"):
-        store.save_machine(machine.state, store.Machine(name, f"synthetic-{name}", store.now_text(), store.now_text(), hub=name == "alpha"))
+        store.save_machine(machine.state, store.Machine(name, f"synthetic-{name}", store.now_text(), store.now_text(), hub=name == "alpha", capabilities=CAPS))
     daemon = machine.daemon()
     daemon.fleet.start(daemon)
     found = api.Server(daemon, daemon.loaded, ports=(0, 0))
