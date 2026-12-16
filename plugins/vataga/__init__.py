@@ -1,6 +1,7 @@
-"""vataga has no agent-side tools or hooks: its work is the dashboard/ backend and the desktop/ window.
+"""vataga's work is the dashboard/ backend and the desktop/ window, and the command gate of its runs (gate.py).
 
-One thing runs in the Hermes gateway: with `telegram.via = "hermes"` the daemon puts buttons on the Hermes bot's messages
+The gate asks the vataga adapter of a session about each of its tool calls and gives that session its tool environment; a session
+that is not a vataga run is left alone. Besides it, one thing runs in the Hermes gateway: with `telegram.via = "hermes"` the daemon puts buttons on the Hermes bot's messages
 and the gateway, which owns the bot's updates, receives the taps; `taps_factory` forwards them to the local API.
 """
 import asyncio
@@ -17,6 +18,14 @@ UNKNOWN = "already answered"        # what the own bot says to a button it canno
 def core():
     """The dashboard's helper module, loaded from its file: the gateway imports this plugin as a bare module, not a package."""
     spec = importlib.util.spec_from_file_location("vataga_core", Path(__file__).parent / "dashboard" / "vataga_core.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def gate():
+    """gate.py, loaded from its file like `core`."""
+    spec = importlib.util.spec_from_file_location("vataga_gate", Path(__file__).parent / "gate.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -74,3 +83,5 @@ def taps_factory(native, adapter):
 
 def register(ctx):
     ctx.register_telegram_handler(taps_factory)
+    if hasattr(ctx, "register_hook"):          # a host without hooks keeps the taps and has no gate to run
+        gate().register(ctx)

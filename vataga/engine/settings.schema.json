@@ -591,6 +591,11 @@
           "minimum": 0,
           "description": "Seconds an adapter's `describe` answer is kept before the program is asked again."
         },
+        "hook_wait": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds a Hermes gate hook waits for the adapter's answer about a tool call (the socket timeout); it must stay under the profile's `plugins.hook_callback_timeout`, which `engine setup` checks."
+        },
         "describe_timeout": {
           "type": "integer",
           "minimum": 1,
