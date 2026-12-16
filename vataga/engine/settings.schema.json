@@ -1867,6 +1867,11 @@
             "type": "boolean",
             "description": "Local, runtime `external`: the agent reaches the model at `url` through the adapter's `endpoint.command` (a managed provider always does)."
           },
+          "paused_until": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The owner's pause: `\"always\"` or an ISO 8601 time with offset; the provider is closed for new choices until then (a time that has passed is no pause)."
+          },
           "budget": {
             "type": "integer",
             "minimum": 1

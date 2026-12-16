@@ -807,6 +807,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
 | `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |
 | `provider_defaults.check_timeout` / `providers.<p>.check_timeout` | int ≥ 1 | `5` | Seconds a runtime's check may take. |
+| `providers.<p>.paused_until` | str | – | The owner's pause: `"always"`, or an ISO 8601 time with an offset. A paused provider is closed for new choices (`paused by the owner[ until <t>]`) and its model is unloaded as soon as no run, start or chat uses it (checked once per `daemon.poll_interval`, whatever `idle_unload` says). A time that has passed is no pause: the provider loads open, and a write of a past time (`PUT /api/settings`, or relayed by the hub) is refused with 400 naming the key. Only a runtime that can pause takes it (`system`). `GET /api/providers` shows the pause and, for a managed provider, its runtime (`state`, `url`, `reason`, `at`). |
 
 Load refuses a `local` provider whose keys do not fit its runtime, naming the key and the runtime: a key the runtime `needs`
 that is unset (`external` needs `url`), a key it `refuses` (`external`: `model_path`, `model_id`), and `window`, `slots`,
