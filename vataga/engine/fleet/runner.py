@@ -21,7 +21,7 @@ from ..agents import AGENTS
 from ..journal import Journal
 from ..writes import context
 from ..writes import ledger as write_ledger
-from . import begun as begun_, clock, keys, ledger, reconcile, replica, store
+from . import begun as begun_, clock, keys, known as known_providers, ledger, reconcile, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
@@ -618,6 +618,9 @@ class Runner:
         if isinstance(tokens, dict) and tokens != self.tokens and all(isinstance(k, str) and isinstance(v, str) for k, v in tokens.items()):
             self.tokens = tokens
             self.save()
+        elsewhere = answer.get("providers")
+        if known_providers.valid(elsewhere):
+            known_providers.write(self.machine_file.parent, elsewhere)        # before the keys, which may name a provider of another machine
         sent, sha = answer.get("keys"), answer.get("keys_sha")
         if isinstance(sent, dict) and sha != self.keys_sha and all(isinstance(v, str) for v in sent.values()):
             changed = keys.write(self.machine_file.parent, sent)

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from .. import settings
 from . import claims as claim_store
-from . import clock, keys, ledger, replica, store, writers
+from . import clock, keys, known, ledger, replica, store, writers
 
 NOTIFY: dict[str, threading.Event] = {}     # a machine's poll waits on its event; `store.enqueue` sets it
 SEEN: dict[str, float] = {}                 # machine -> elapsed() at the receipt of its latest poll
@@ -179,6 +179,8 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
     hubs = [one for one in store.machines(state).values() if one.hub]
     row = term_row(state)
     sent = sent_keys(loaded)
+    elsewhere = known.providers_elsewhere(state)
+    known.write(loaded.files[settings.MACHINE].parent, elsewhere)       # the hub loads what it offers its runners (C16)
     newest = ledger.ingest(state, machine.name, body.get("readings"), loaded.value("report.readings_keep"))
     leases = {reference: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}
               for reference, lease in store.leases(state).items() if lease.machine == machine.name and lease.releasing is None}
@@ -186,7 +188,7 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
             "hub_url": (row or {}).get("hub_url") or loaded.value("hub.listen_url"),
             "hub_commit": hubs[0].commit if hubs else "",
             "commands": [vars(command) for command in commands],
-            "keys": sent, "keys_sha": keys.sha(sent),
+            "keys": sent, "keys_sha": keys.sha(sent), "providers": elsewhere,
             "writers": writers.table(state), "leases": leases,
             "unprotected": {"asks": reconcile.asks(state, loaded, machine.name)},
             "tokens": {one.name: one.token_sha256 for one in store.machines(state).values()},    # hashes only: a promoted runner rebuilds the rows
