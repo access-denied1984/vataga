@@ -1487,15 +1487,16 @@ class Daemon:
         return [{"name": name, **{key: self.repository_queue(name, key) for key in ("mode", "schedule", "parallel")},
                  "in_use": self.slots_in_use(name)} for name in self.served()]
 
-    def sort_key(self, reference, begun, place):
-        """References woken by their own event before those only a sweep (`SWEEPS`) woke; then begun references; then those the owner
-        named in `queue.order`; then by `queue.workflow_order`, each as discovered. A sweep wakes every waiting task, which with a small
-        `parallel` would otherwise step all of them before a task whose agent has just finished."""
+    def sort_key(self, reference, begun, place, asking=False):
+        """References woken by their own event before those only a sweep (`SWEEPS`) woke; then those not asking the owner (`asking`: an
+        open question in the journal) before those asking; then begun references; then those the owner named in `queue.order`; then by
+        `queue.workflow_order`, each as discovered. A sweep or a restart wakes every task, which with a small `parallel` would otherwise
+        step every task waiting for the owner before a task whose agent has just finished."""
         order = self.value("queue.workflow_order")
         workflow = self.known[reference].ref.workflow
         named = reference in self.owner_order()
         swept = self.woken.get(reference) in SWEEPS
-        return (swept, not begun, not named, 0 if named else order.index(workflow) if workflow in order else len(order), place[reference])
+        return (swept, asking, not begun, not named, 0 if named else order.index(workflow) if workflow in order else len(order), place[reference])
 
     def passed_over(self, known):
         """Whether a reference that has not begun is a card `queue.take` does not pick now: the next pick follows the settings as they are,
@@ -1536,7 +1537,7 @@ class Daemon:
                 entries[reference] = self.journal(engine, known.ref).read()
         place = rank(self.owner_order(), sorted(self.known, key=self.sequence.get))
         started = 0
-        for reference in sorted(entries, key=lambda r: self.sort_key(r, bool(entries[r]), place)):
+        for reference in sorted(entries, key=lambda r: self.sort_key(r, bool(entries[r]), place, inbox.open_ask(entries[r]) is not None)):
             known = self.known[reference]
             if known.ended or gave_up(entries[reference]):
                 del self.woken[reference]
