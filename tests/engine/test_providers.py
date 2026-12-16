@@ -103,7 +103,7 @@ def test_a_provider_is_read_once_per_call(tmp_path):
 def test_the_config_dir_of_a_claude_provider_is_a_setting(tmp_path):
     seen = []
     loaded = load(tmp_path, '[providers.claude]\nconfig_dir = "~/.claude-alt"\n')
-    providers.choose("worker", loaded, NOW, readers(claude=lambda config_dir: seen.append(config_dir) or windows(0, 0),
+    providers.choose("worker", loaded, NOW, readers(claude=lambda loaded, provider, model, config_dir: seen.append(config_dir) or windows(0, 0),
                                                        codex=windows(0, 0)))
     assert seen == ["~/.claude-alt"]
 

@@ -6,7 +6,7 @@ The recording is a list of `to` (host → client) and `from` (client → host) l
 kind (message type and request subtype) on stdin, then prints the `from` lines that follow it until the next `to` line. A
 `control_response` it prints carries the `request_id` of the request it answers; every line it receives is appended to
 `FAKE_CLAUDE_LOG` with the argv and `CLAUDE_CONFIG_DIR`, so a test can assert what the host sent. A SIGTERM ends it at once.
-`-p /usage` prints the recorded `describe` answer. `FAKE_CLAUDE_HANG=1`: after the last line it keeps running (a client that ignores a stop).
+`-p /usage` prints the recorded `describe` answer, or `FAKE_CLAUDE_USAGE=<recording>`. `FAKE_CLAUDE_HANG=1`: after the last line it keeps running (a client that ignores a stop).
 """
 import json
 import os
@@ -33,7 +33,8 @@ def segments(lines: list[dict]) -> list[tuple[dict | None, list[dict]]]:
 
 def describe() -> int:
     """`claude -p /usage ...` (the adapter's `describe`): the recorded answer, no stdin."""
-    for text in open(os.path.join(os.path.dirname(__file__), "data", "claude_describe.jsonl")):
+    path = os.environ.get("FAKE_CLAUDE_USAGE") or os.path.join(os.path.dirname(__file__), "data", "claude_describe.jsonl")
+    for text in open(path):
         line = json.loads(text)
         if line.get("dir") == "from":
             print(json.dumps(line["msg"]), flush=True)

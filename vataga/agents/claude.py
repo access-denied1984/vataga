@@ -11,6 +11,7 @@ import queue
 import subprocess
 import sys
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import vataga
@@ -22,7 +23,7 @@ REQUIRES = ("jsonschema",)      # nothing else: the host protocol is plain JSON 
 DESCRIBE_TIMEOUT = 60           # seconds for the `/usage` probe of `describe`
 CLOSE_WAIT = 5                  # seconds the client gets to exit after its stdin closes, before it is killed
 POLL = 0.2                      # seconds between looks at the stop flag while the client is silent
-CAPABILITIES = {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": False,
+CAPABILITIES = {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": True,
                 "events": ["before_tool", "after_tool", "prompt"]}
 CALLBACKS = {"before": "before_tool", "after": "after_tool", "prompt": "prompt"}
 HOOK_NAMES = {"before_tool": "PreToolUse", "after_tool": "PostToolUse", "prompt": "UserPromptSubmit"}
@@ -78,6 +79,57 @@ def describe(client: dict) -> dict:
             return {"protocol": protocol.PROTOCOL, "capabilities": CAPABILITIES, "skills": list(message.get("skills") or []),
                     "plugin": None, "hook_timeout": None, "version": str(message.get("claude_code_version") or "")}
     raise RuntimeError(f"the client printed no system/init (exit {done.returncode}): {done.stderr.strip()[-300:]}")
+
+
+LIMIT_KINDS = ("session", "weekly_all", "weekly_scoped")
+
+
+def _moment(value):
+    """A reset time of the report, as an ISO moment in UTC: the client prints an ISO text or epoch seconds."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value, timezone.utc).isoformat()
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
+
+
+def limits(client: dict) -> dict:
+    """The windows of the account's subscription, from the `usage_report` the client puts in the stream of `/usage` (no model turn).
+
+    No report means the account is not on a subscription (API billing costs money): an error, so the pool closes."""
+    env = {**os.environ}
+    if client.get("config_dir"):
+        env["CLAUDE_CONFIG_DIR"] = os.path.expanduser(client["config_dir"])
+    done = subprocess.run([client["binary"], "-p", "/usage", "--output-format", "stream-json", "--verbose"], capture_output=True,
+                          text=True, env=env, stdin=subprocess.DEVNULL, timeout=DESCRIBE_TIMEOUT)
+    report, turns = None, 0
+    for line in done.stdout.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(message, dict):
+            continue
+        if isinstance(message.get("usage_report"), dict):
+            report = message["usage_report"]
+        if message.get("type") == "result":
+            turns = message.get("num_turns") or 0
+            if isinstance(message.get("usage_report"), dict):
+                report = message["usage_report"]
+    if turns > 0:
+        raise RuntimeError("the reading ran a model turn")
+    found = ((report or {}).get("rate_limits") or {}).get("limits")
+    if not isinstance(found, list):
+        raise RuntimeError(f"not on the subscription: {(done.stderr.strip() or 'no usage report')[:120]}")
+    windows = []
+    for raw in found:
+        percent = raw.get("percent", raw.get("used_percent")) if isinstance(raw, dict) else None
+        if not isinstance(raw, dict) or raw.get("kind") not in LIMIT_KINDS or not isinstance(percent, (int, float)):
+            continue
+        windows.append({"kind": raw["kind"], "percent": percent, "resets_at": _moment(raw.get("resets_at"))})
+    if not any(w["kind"] in ("session", "weekly_all") for w in windows):
+        raise RuntimeError("no session or weekly window in the usage report")
+    return {"windows": windows, "credits": None}
 
 
 def _text_of(content) -> str:

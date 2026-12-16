@@ -1,7 +1,7 @@
 """Engine providers and limits: for a role, the first model of its settings whose provider is within its limits.
 
 What each kind of provider is checked by (all of it settings, `[providers.<name>]`):
-  subscription  the limit windows, read by `accounts/usage.py` for its `client` (claude: under `config_dir`; codex), judged by
+  subscription  the limit windows, read through its adapter (`accounts/adapter_limits.py`) for its `client` (claude: under `config_dir`; codex), judged by
                 `accounts/governor.py` against `limits` (`five_hour_max`, `weekly_max`, `weekly_buffer`); a codex
                 account past its plan goes on only if `credits` is "allow" (shipped: deny)
   local         its `url` answers (`accounts/endpoint.py`)
@@ -21,12 +21,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..accounts import endpoint, usage
+from ..accounts.adapter_limits import adapter_reading
 from ..accounts.governor import Limits, _blocking_window, pool_verdict
 from . import runtimes
 from .journal import state_root
 from .settings import SettingsError, pause_until
 
-READERS = {"claude": usage.claude_usage, "codex": usage.codex_usage, "local": endpoint.check}
+READERS = {"claude": adapter_reading("claude"), "codex": adapter_reading("codex"), "local": endpoint.check}
 
 
 def now():
@@ -319,7 +320,7 @@ def _subscription(loaded, provider, now_, read, record=None, reuse=None, context
     config_dir = _need(loaded, provider, "config_dir", "where the Claude account's files are") if client == "claude" else None
     reading = reuse(provider, client) if reuse else None
     if reading is None:
-        reading = read(provider, client, config_dir) if client == "claude" else read(provider, client)
+        reading = read(provider, client, loaded, provider, f"{provider}:", config_dir)      # the adapter reader: settings, provider, any model of it, its config_dir
         if record:
             record(provider, reading if client == "claude" else reading.under(credits))
     if client != "claude":
