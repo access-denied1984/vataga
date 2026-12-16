@@ -427,3 +427,12 @@ def test_lost_options_skip_machine_without_model(machine, monkeypatch):
     found, engine, ref = move_setup(machine, monkeypatch, {**CAPS, "providers": {}})
     lease = store.leases(machine.state)[REF]
     assert "move:beta" not in found.fleet.lost_options(found, lease, store.machines(machine.state))
+
+
+def test_move_refused_to_joined_hub_without_candidate(machine, monkeypatch):
+    from dataclasses import replace
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    beta = store.machines(machine.state)["beta"]
+    store.save_machine(machine.state, replace(beta, hub=True))
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "no model for role reviewer on beta"})
+    assert holder(machine) == "alpha"

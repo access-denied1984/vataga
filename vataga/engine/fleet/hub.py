@@ -504,7 +504,7 @@ class Hub:
                 return (409, {"error": f"{reference} is not leased"}) if reference in daemon.known else (404, {"error": f"no task {reference}"})
             candidates = self.model_candidates(engine, roles)
             candidate = next((item for item in candidates if item.name == target), None)
-            if candidate is not None and (role := placement.missing_role(roles, candidate.models)) is not None:
+            if (role := placement.missing_role(roles, candidate.models if candidate is not None else frozenset())) is not None:
                 return 409, {"error": f"no model for role {role} on {target}"}
             old = lease.machine
             if target not in machines:
