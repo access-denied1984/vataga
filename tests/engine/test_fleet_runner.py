@@ -995,6 +995,13 @@ def test_capabilities_local_managed_paused_and_in_retry_after(world, hub, monkey
     assert box["open"] is False and box["paused_until"] == "always" and "paused" in box["reason"]
 
 
+def test_capabilities_paused_reports_checked_state(world, hub, monkeypatch, tmp_path):
+    managed_world(world, monkeypatch, tmp_path, present=False, extra='paused_until = "always"\n')
+    box = local_reported(world, hub)["box"]
+    assert box["state"] == "failed"
+    assert box["open"] is False and "paused" in box["reason"]
+
+
 def test_capabilities_local_managed_retry_after(world, hub, monkeypatch, tmp_path):
     from datetime import datetime, timezone
     runtimes = managed_world(world, monkeypatch, tmp_path)

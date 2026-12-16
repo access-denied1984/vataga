@@ -357,18 +357,18 @@ def _managed(loaded, provider, now_, read, record=None, context=None):
 
 
 def managed_verdict(loaded, provider, now_, context):
-    """`(open, reason, reopens, state)` of a managed provider (C5); `state` is the runtime's state ("stopped" when the owner's pause came first
-    and the file says nothing else). With `context.slots` False the slot count does not close it."""
+    """`(open, reason, reopens, state)` of a managed provider (C5); `state` is the checked runtime state when available.
+    With `context.slots` False the slot count does not close it."""
     from . import model_use
     root = context.state if context.state is not None else state_root()
     found = runtimes.read(root, provider)
-    if (pause := paused(loaded, provider, now_)) is not None:
-        until = pause_until(loaded.value(f"providers.{provider}.paused_until"))
-        return False, f"paused by the owner{' ' + pause if pause else ''}", until if pause else None, found["state"]
     state, reason = found["state"], None
     if not (context.stored or context.state is None):
         checked = runtimes.of(loaded, provider).check(loaded, provider, root)
         state, reason = checked.state, checked.reason
+    if (pause := paused(loaded, provider, now_)) is not None:
+        until = pause_until(loaded.value(f"providers.{provider}.paused_until"))
+        return False, f"paused by the owner{' ' + pause if pause else ''}", until if pause else None, state
     attempt = found["attempt"]
     if attempt and attempt.get("result") == "failed":
         reopens = datetime.fromisoformat(attempt["at"]) + timedelta(seconds=loaded.provider_value(provider, "retry_after"))
