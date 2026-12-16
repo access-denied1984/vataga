@@ -502,13 +502,14 @@ class Hub:
             machines = store.machines(self.state)
             if lease is None:
                 return (409, {"error": f"{reference} is not leased"}) if reference in daemon.known else (404, {"error": f"no task {reference}"})
-            candidates = self.model_candidates(engine, roles)
-            candidate = next((item for item in candidates if item.name == target), None)
-            if (role := placement.missing_role(roles, candidate.models if candidate is not None else frozenset())) is not None:
-                return 409, {"error": f"no model for role {role} on {target}"}
             old = lease.machine
             if target not in machines:
                 return 409, {"error": f"{target} has not joined"}
+            candidates = self.model_candidates(engine, roles)
+            if roles and target not in placement.permitted_for(engine.loaded, self.name, ref, roles, candidates):
+                candidate = next((item for item in candidates if item.name == target), None)
+                role = placement.missing_role(roles, candidate.models if candidate is not None else frozenset())
+                return 409, {"error": f"no model for role {role} on {target}"}
             if old == target:
                 return 409, {"error": f"{reference} is on {target} already"}
             seen = machines[old].ahead.get(reference) if old in machines else None

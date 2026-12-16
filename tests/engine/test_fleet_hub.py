@@ -436,3 +436,17 @@ def test_move_refused_to_joined_hub_without_candidate(machine, monkeypatch):
     store.save_machine(machine.state, replace(beta, hub=True))
     assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "no model for role reviewer on beta"})
     assert holder(machine) == "alpha"
+
+
+def test_move_to_unjoined_machine_reports_join_first(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    monkeypatch.setattr(found.fleet, "model_candidates", lambda engine, roles: [])
+    machines = store.machines(machine.state)
+    monkeypatch.setattr(store, "machines", lambda state: {name: value for name, value in machines.items() if name != "beta"})
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "beta has not joined"})
+
+
+def test_lost_options_offer_machine_with_open_model(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    lease = store.leases(machine.state)[REF]
+    assert "move:beta" in found.fleet.lost_options(found, lease, store.machines(machine.state))
