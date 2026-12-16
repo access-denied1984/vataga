@@ -145,7 +145,7 @@ def test_routed_agent_passes_env_and_an_adapter_without_env_refuses(tmp_path, mo
     seen = []
 
     class Plain:
-        def start_spec(self, spec, handle=None, env=None, isolate=False):
+        def start(self, spec, handle=None, env=None, isolate=False):
             seen.append(env)
             if env:
                 raise AgentError("env not supported")
@@ -153,7 +153,7 @@ def test_routed_agent_passes_env_and_an_adapter_without_env_refuses(tmp_path, mo
 
     loaded = machine(tmp_path, "")
     routed = agents.RoutedAgent(loaded)
-    routed.built["claude"] = Plain()
+    routed.built["program:claude"] = Plain()
     spec = agents.spec_of(loaded, None, "worker", "claude:sonnet", "/f", "go", "medium")
     assert routed.start(spec, handle="h") == "h" and seen == [None]
     with pytest.raises(AgentError, match="env not supported"):

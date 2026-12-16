@@ -223,7 +223,7 @@ def build(tmp_path, script=((("draft", {"draft": DRAFT})),), text="", head=HEAD)
     world = World(tmp_path, head)
     agent = ReviewAgent(script)
     engine = run.Engine(machine(tmp_path, text), REPOSITORY, None, ReviewHost(world), ReviewGit(world), agent, state=tmp_path / "state",
-                        choose=lambda role, loaded, now: providers.Pick("claude:sonnet"))
+                        choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
     return world, agent, engine
 
 

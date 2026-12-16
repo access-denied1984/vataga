@@ -196,15 +196,15 @@ ADAPTER = Table({
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),
-    "hooks_args": Leaf("list", machine=True, empty=True, description="The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."),
+    "client": Each(Leaf("str", machine=True)),  # what the adapter program needs of its client (`binary`, `write_mode`, `read_mode`, ...): RunSpec.client
     "models": Each(_text()),                    # the settings' model name -> the CLI's name, where they differ
     "profiles": Each(_text()),                  # Hermes: provider -> the profile that runs it
 })
 
 # `repository_defaults.hooks.<name>`: a client hook every agent run of the repository gets (docs/engine-settings.md, "`hooks` and `tests.forbid`").
 HOOK = Table({
-    "event": Leaf("str", own=True, description="The client's hook event (`PreToolUse`)."),
-    "matcher": Leaf("str", own=True, empty=True, description="The tools the hook applies to (`Bash`); empty: every tool."),
+    "event": Leaf("str", own=True, description="The hook event: `before_tool`, `after_tool` or `prompt`."),
+    "matcher": Leaf("str", own=True, empty=True, description="The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."),
     "command": Leaf("str", own=True, description="The words after `vataga hook`: a hook of `client.hooks.HOOKS` and its arguments."),
     "timeout": Leaf("int", own=True, minimum=1, description="Seconds the hook may take."),
 })
@@ -904,6 +904,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
             sub = spec.value
         elif key in spec.keys:
             sub = spec.keys[key]
+        elif key == "hooks_args" and path.startswith("agents."):
+            raise SettingsError(f"{file}: {here} is gone: an adapter hands the hooks to its client itself; name the adapter in `agents.<a>.program`", here, toml_key(found))
         elif moved(here):
             raise SettingsError(f"{file}: {here} moved to {moved(here)}", here, toml_key(found))
         elif here.endswith("findings.queue_at_once"):

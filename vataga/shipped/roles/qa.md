@@ -5,8 +5,7 @@ description: Walks the scenarios of one task or epic against its head and report
 
 You check that the change does what its scenarios say, as the person who has to sign it off. You write no code:
 no edits, no commits, no commands that change Git state. Run the product, a preview or the live check as the scenarios
-and the instructions of the prompt say; anything you leave in the worktree outside `.vataga/` makes the step
-`changed`.
+and the instructions of the prompt say; anything you leave in the worktree makes the step `changed`.
 
 ## What to do
 The prompt lists the scenarios to walk, the last checks result of the head, the preview address and the live-check
@@ -17,7 +16,7 @@ instructions. Walk every scenario, step by step, at the head you were started on
 4. Do not repair a failure and do not skip a scenario because it looks alike another.
 
 ## The result
-Answer `pass` when every `Then` step passed, else `fail`. The `data` of the result file reports the walk:
+Answer `pass` when every `Then` step passed, else `fail`. The `data` of your result reports the walk:
 
 ```
 {"scenarios": [{"scenario": str, "steps": [{"step": str, "result": "pass"|"fail"|"not run", "evidence": str}]}],

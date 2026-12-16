@@ -262,7 +262,7 @@ def test_no_program_refused(tmp_path, monkeypatch):
     (tmp_path / "work").mkdir()
     loaded = settings.load(None, tmp_path / "machine.toml", "", shipped=shipped.DIR)
     with pytest.raises(AgentError, match="program"):
-        adapter_agent.AdapterAgent(loaded, "claude", tmp_path / "agents").start(spec_for(tmp_path, "done"))
+        adapter_agent.AdapterAgent(loaded, "codex", tmp_path / "agents").start(spec_for(tmp_path, "done"))      # no program shipped for it yet
 
 
 def test_secrets_too_large_refused(world):

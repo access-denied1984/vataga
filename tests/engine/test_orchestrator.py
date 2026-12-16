@@ -301,7 +301,7 @@ def at_the_limit(*answers):
     return {"worker": [("done", {})] * 4, "reviewer": [NO_GO] * 3 + [("go", {})], "orchestrator": list(answers)}
 
 
-def closed_model(role, loaded, now):
+def closed_model(role, loaded, now, **_):
     return providers.Wait(None, ["closed"]) if role == "orchestrator" else providers.Pick("claude:sonnet")
 
 
@@ -387,7 +387,7 @@ def test_answering_role_without_open_model_puts_question_to_owner(tmp_path):
     assert [a["asked"] for a in asked(tmp_path)] == [LIMIT] and asked(tmp_path)[0]["options"] == LIMIT_OPTIONS
     assert len([e for e in entries(tmp_path) if e.get("asked")]) == 1
     inbox.record(engine, TASK, "accept", asked=asked(tmp_path)[0])
-    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    engine.choose = lambda role, loaded, now, **_: providers.Pick("claude:sonnet")
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
     assert "orchestrator" not in roles(agent)
 
@@ -398,7 +398,7 @@ def test_second_answer_refused_as_stale(tmp_path):
     until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
     old = qid(tmp_path)
     agent.running = 1
-    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    engine.choose = lambda role, loaded, now, **_: providers.Pick("claude:sonnet")
     run.step(engine, TASK)                  # the orchestrator starts: the owner's question stays open
     assert qid(tmp_path) == old
     run.step(engine, TASK)
@@ -412,7 +412,7 @@ def test_the_owners_answer_given_while_the_role_runs_discards_the_roles(tmp_path
     engine.choose = closed_model
     until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
     agent.running = 1
-    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    engine.choose = lambda role, loaded, now, **_: providers.Pick("claude:sonnet")
     run.step(engine, TASK)
     inbox.answer_qid(engine, qid(tmp_path), "accept")
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")

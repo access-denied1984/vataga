@@ -173,7 +173,7 @@ LOADED = settings.load(None, machine_file=no_skills_machine(), shipped=shipped.D
 def build(tmp_path, verdicts=None, loaded=LOADED):
     world = World()
     engine = run.Engine(loaded, REPOSITORY, Tracker(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
-                        state=tmp_path / "state", choose=lambda role, loaded, now: providers.Pick("claude:sonnet"))
+                        state=tmp_path / "state", choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
     return world, engine
 
 

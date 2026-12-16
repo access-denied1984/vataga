@@ -239,6 +239,12 @@ def test_sigterm_interrupts(tmp_path):
     assert any(m["type"] == "control_request" and m["request"]["subtype"] == "interrupt" for m in sent)
 
 
+def test_argv_names_the_model_without_its_provider():
+    spec = base_spec(model="claude:sonnet", resume=None)
+    words = claude.argv(spec, {"binary": "claude", "write_mode": "w", "read_mode": "r"})
+    assert words[words.index("--model") + 1] == "sonnet"
+
+
 def test_argv_read_mode(tmp_path):
     spec = base_spec(permission="read", model="m", effort="high", title="T", resume=None, verdicts=("done",), result_schema=None)
     client = {"binary": "claude", "write_mode": "bypassPermissions", "read_mode": "acceptEdits"}

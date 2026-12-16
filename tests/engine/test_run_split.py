@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import run
+from tests.engine import claude_client
 from tests.engine.test_agents import env, run_agent  # noqa: F401  (fixture)
 
 
@@ -658,8 +659,9 @@ def test_order_split_rejects_anchor_closed_during_final_selection(tmp_path, monk
     assert not tracker.closed
 
 
-def test_splitter_session_label_is_splitter(env):
+def test_splitter_session_label_is_splitter(env, monkeypatch):
     tmp_path, folder = env
+    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "refuse", "data": {}}))
     _, argv = run_agent(tmp_path, folder, "", "splitter", "claude:sonnet")
     assert argv[argv.index("--name") + 1] == "splitter"
 

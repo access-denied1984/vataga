@@ -370,13 +370,12 @@
                 }
               }
             },
-            "hooks_args": {
-              "type": "array",
-              "items": {
+            "client": {
+              "type": "object",
+              "additionalProperties": {
                 "type": "string",
                 "minLength": 1
-              },
-              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
+              }
             },
             "models": {
               "type": "object",
@@ -461,13 +460,12 @@
                 }
               }
             },
-            "hooks_args": {
-              "type": "array",
-              "items": {
+            "client": {
+              "type": "object",
+              "additionalProperties": {
                 "type": "string",
                 "minLength": 1
-              },
-              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
+              }
             },
             "models": {
               "type": "object",
@@ -552,13 +550,12 @@
                 }
               }
             },
-            "hooks_args": {
-              "type": "array",
-              "items": {
+            "client": {
+              "type": "object",
+              "additionalProperties": {
                 "type": "string",
                 "minLength": 1
-              },
-              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
+              }
             },
             "models": {
               "type": "object",
@@ -2586,11 +2583,11 @@
               "event": {
                 "type": "string",
                 "minLength": 1,
-                "description": "The client's hook event (`PreToolUse`)."
+                "description": "The hook event: `before_tool`, `after_tool` or `prompt`."
               },
               "matcher": {
                 "type": "string",
-                "description": "The tools the hook applies to (`Bash`); empty: every tool."
+                "description": "The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."
               },
               "command": {
                 "type": "string",
@@ -3185,11 +3182,11 @@
                 "event": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "The client's hook event (`PreToolUse`)."
+                  "description": "The hook event: `before_tool`, `after_tool` or `prompt`."
                 },
                 "matcher": {
                   "type": "string",
-                  "description": "The tools the hook applies to (`Bash`); empty: every tool."
+                  "description": "The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."
                 },
                 "command": {
                   "type": "string",

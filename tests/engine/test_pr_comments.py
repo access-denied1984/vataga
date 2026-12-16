@@ -321,7 +321,7 @@ class Flow:
         (self.tmp / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\n{extra}')
         self.loaded = settings.load(None, machine_file=self.tmp / "machine.toml", shipped=shipped.DIR)
         self.engine = run.Engine(self.loaded, REPOSITORY, Tracker(), FlowHost(self), FlowGit(self), FlowAgent(self), state=self.state,
-                                 choose=lambda role, loaded, now: providers.Pick("claude:sonnet"))
+                                 choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
         self.ref = refs.parse(self.loaded, f"{REPOSITORY}#pr-{PR}")
         return self
 

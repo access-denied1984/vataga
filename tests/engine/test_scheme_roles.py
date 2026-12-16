@@ -53,7 +53,7 @@ def test_a_role_node_records_role_and_the_model_of_its_role(tmp_path):
     text = renamed("worker", "build") + '\n[roles.worker]\neffort = "high"\n[model_tiers]\nworker-model = "standard"\n'
     world, agent, engine = probe(tmp_path, text)
     chosen = []
-    engine.choose = lambda role, loaded, now: chosen.append(role) or providers.Pick(f"claude:{role}-model")
+    engine.choose = lambda role, loaded, now, **_: chosen.append(role) or providers.Pick(f"claude:{role}-model")
     until(engine, lambda e: e.get("step") == "build")
     started, results = of(engine, "build")
     assert chosen == ["worker"] * 2          # chosen, then confirmed with the start
@@ -209,7 +209,7 @@ STANDS_IN = '[roles.orchestrator]\nverdicts = ["answer", "done", "split", "ask_o
 def test_a_role_node_runs_the_role_its_setting_names(tmp_path):
     world, agent, engine = probe(tmp_path, BY_SETTING + STANDS_IN + '[model_tiers]\norchestrator-model = "standard"\n', {"orchestrator": [("done", {})], "reviewer": [("go", {})]}, ANSWERED_BY)
     chosen = []
-    engine.choose = lambda role, loaded, now: chosen.append(role) or providers.Pick(f"claude:{role}-model")
+    engine.choose = lambda role, loaded, now, **_: chosen.append(role) or providers.Pick(f"claude:{role}-model")
     until(engine, lambda e: e.get("step") == "worker")
     started, results = of(engine, "worker")
     assert chosen == ["orchestrator"] * 2
