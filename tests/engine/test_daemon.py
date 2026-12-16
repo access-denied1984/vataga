@@ -2574,7 +2574,7 @@ def test_turning_the_restart_off_releases_a_due_update(machine, remote):
     found.chatting[f"{REPOSITORY}#9"] = Future()         # something to wait for: the update stays due
     found.tick()
     assert machine.calls == []
-    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
+    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]").replace("parallel = 1", "parallel = 2"))     # the chat holds one slot
     later(machine, found)
     later(machine, found)
     assert machine.calls == [1] and found.exit_code is None and remote.head() == remote.first
@@ -2679,7 +2679,7 @@ def test_a_chat_message_queued_during_a_failed_update_is_sent_when_it_ends(machi
     remote.push("release")
     found = on_ref(machine, remote)
     sent, queued = [], []
-    monkeypatch.setattr(chat, "run_command", lambda *args, **options: sent.append(args) or ("hello", None))
+    monkeypatch.setattr(chat, "turn", lambda *args, **options: sent.append(args) or ("hello", None))
     monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
     monkeypatch.setattr(isolation, "required", lambda *args: False)
     engine = found.engine(REPOSITORY)
@@ -2701,16 +2701,90 @@ def test_a_chat_message_queued_during_a_failed_update_is_sent_when_it_ends(machi
     assert len(sent) == 1 and chat.get(engine, ref, queued[0]["id"])["state"] == "replied"
 
 
+class Deferred:
+    """A pool that keeps the work until the test runs it: a chat flush in flight."""
+
+    def __init__(self):
+        self.waiting = []
+
+    def submit(self, function, *args):
+        future = Future()
+        self.waiting.append((future, function, args))
+        return future
+
+    def run(self):
+        waiting, self.waiting = self.waiting, []
+        for future, function, args in waiting:
+            try:
+                future.set_result(function(*args))
+            except BaseException as error:
+                future.set_exception(error)
+
+
+def chat_of(machine, found, monkeypatch, number=7):
+    """The reference `demo#<number>` with a session to talk to and the turn answered `hello`; `(engine, ref, sent)`."""
+    sent = []
+    monkeypatch.setattr(chat, "turn", lambda *args, **options: sent.append(args) or ("hello", None))
+    monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
+    monkeypatch.setattr(isolation, "required", lambda *args: False)
+    engine = found.engine(REPOSITORY)
+    return engine, refs.parse(engine.loaded, f"{REPOSITORY}#{number}"), sent
+
+
+def test_chat_takes_slot(machine, monkeypatch):
+    pool = Deferred()
+    found = machine.daemon(pool=pool)
+    engine, ref, sent = chat_of(machine, found, monkeypatch)
+    message = chat.send(engine, ref, "hi", flush=False)
+    assert message["state"] == "queued" and sent == [] and found.held_slots() == 0
+    found.ask_chat(ref)
+    found.flush_waiting_chats()
+    assert found.held_slots() == 1 and found.held_slots(REPOSITORY) == 1 and found.free_for(REPOSITORY) == 0     # `parallel` is 1
+    pool.run()
+    assert found.held_slots() == 0 and chat.get(engine, ref, message["id"])["state"] == "replied"
+
+
+def test_chat_waits_for_slot(machine, monkeypatch):
+    machine.tracker.add(1)
+    found = machine.daemon()
+    engine, ref, sent = chat_of(machine, found, monkeypatch)
+    found.tick()
+    assert machine.calls == [1] and found.free_for(REPOSITORY) == 0         # the only slot is the task's
+    message = chat.send(engine, ref, "hi", flush=False)
+    found.ask_chat(ref)
+    found.tick()
+    found.tick()
+    assert chat.get(engine, ref, message["id"])["state"] == "queued" and sent == []
+    machine.finish(1)
+    found.tick()                                                            # the agent exit frees the slot: the message goes
+    assert chat.get(engine, ref, message["id"])["state"] == "replied" and len(sent) == 1 and found.chat_waiting == {}
+
+
+def test_chat_and_dispatch_never_exceed_parallel(machine, monkeypatch):
+    machine.tracker.add(1)
+    pool = Deferred()
+    found = machine.daemon(pool=pool)
+    engine, ref, sent = chat_of(machine, found, monkeypatch)
+    chat.send(engine, ref, "hi", flush=False)
+    found.ask_chat(ref)
+    found.tick()                                                            # one free slot, a dispatch and a chat flush ask for it
+    assert len(machine.calls) + len(found.chatting) == 1 and found.held_slots() == 1
+    pool.run()
+    found.tick()
+    pool.run()                                                              # the step the tick dispatched
+    assert machine.calls == [1] and len(sent) == 1
+
+
 def slow_chat(machine, found, monkeypatch):
     """A chat message of task 1 sent as the API and the hub's relay send it, not by the daemon; `(thread, reply event)`."""
     replying, reply = threading.Event(), threading.Event()
 
-    def run_command(*args, **options):
+    def turn(*args, **options):
         replying.set()
         reply.wait(30)
         return "hello", None
 
-    monkeypatch.setattr(chat, "run_command", run_command)
+    monkeypatch.setattr(chat, "turn", turn)
     monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
     monkeypatch.setattr(isolation, "required", lambda *args: False)
     engine = found.engine(REPOSITORY)
@@ -2743,7 +2817,7 @@ def test_no_chat_message_is_sent_once_the_code_is_updated(machine, remote, monke
     found.tick()
     assert found.exit_code == daemon.RESTART_CODE
     sent = []
-    monkeypatch.setattr(chat, "run_command", lambda *args, **options: sent.append(args) or ("hello", None))
+    monkeypatch.setattr(chat, "turn", lambda *args, **options: sent.append(args) or ("hello", None))
     monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
     engine = found.engine(REPOSITORY)
     message = chat.send(engine, refs.parse(engine.loaded, f"{REPOSITORY}#1"), "hi")

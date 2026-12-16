@@ -589,7 +589,7 @@ journal is migrated. A journal that is busy or cannot be read is logged with its
 stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
 holds every task of the repository.
 
-The Claude adapter names the session after its role (`--name`). A role on a provider whose adapter is `claude`, `codex` or `hermes` runs through `agents.<a>.program` (`codex` over `codex app-server`, `hermes` over the Hermes gateway, both with the command gate): its model writes no result file (it ends with one JSON object, which the adapter validates), and `command`, `hooks_args`, `write_args` and `read_args` are no longer shipped for any of them (`agents.<a>.chat` and `chat_send` stay; `agents.hermes.profiles` names the profile of each provider, the provider's own name by default, and the adapter gets it as `client.profile`).
+The Claude adapter names the session after its role (`--name`). A role on a provider whose adapter is `claude`, `codex` or `hermes` runs through `agents.<a>.program` (`codex` over `codex app-server`, `hermes` over the Hermes gateway, both with the command gate): its model writes no result file (it ends with one JSON object, which the adapter validates), and `command`, `hooks_args`, `write_args` and `read_args` are no longer shipped for any of them (`agents.<a>.chat`, which opens a session for the owner, stays; `agents.hermes.profiles` names the profile of each provider, the provider's own name by default, and the adapter gets it as `client.profile`).
 
 A model of a Hermes provider is closed, with the reason, and the role takes its next model, when: its run must be isolated (`isolation.required`), because the gateway runs tools outside the isolation boundary (`hermes runs tools outside the isolation boundary`); the repository has hook entries or the role writes code and the vataga plugin is not enabled in the profile at the protocol number the adapter speaks (`the vataga plugin is not enabled in Hermes profile <p>: run vataga engine setup --host hermes`); or, in the same case, `agents.hook_wait` is at or above the profile's `plugins.hook_callback_timeout` (`describe` reports it as `hook_timeout`; a profile that disables the timeout never closes the model). A read-only role of a repository with no hooks runs without the plugin.
 
@@ -811,6 +811,23 @@ its own layer included, require it; while they cannot be read or the boundary ma
 frees the slot and wakes the tasks waiting for the stand. A `down` that fails, outlives `timeout` or cannot be started leaves the
 claim `dirty`: the slot stays taken and the reconcile does not touch it again. While it cannot be confirmed that the processes of
 `up` or `down` stopped, the slot stays taken as well.
+
+## `chat`: a message to a task's agent is a turn of its adapter
+
+A message the owner sends to a task's role (`POST /api/chat`, `vataga engine chat`) resumes the session of that role through the role's adapter program, as a run of its own:
+`RunSpec.kind = "chat"`, `resume` = the session, the repository's hooks, a run token (so a Stop finds it) and its own temporary folder. It holds a slot of
+`queue.parallel` (and of the repository's `parallel`) while it runs, and no result schema is sent: the reply is the last message the client said. A client that cannot
+run the turn (its `describe` fails, it cannot run a hook of the repository, it cannot be isolated where the repository requires it, the Hermes gate is not
+installed) fails the message with the reason, as it would close a model for a role. Inside the daemon (the API, the hub's relay to another machine) the call only
+admits the message and answers `202` `queued`; the daemon's loop sends it while a slot is free and `GET /api/chat` shows `replied` or `failed`. A message that finds every slot busy stays
+`queued` until one frees. The outbox line that marks a message `sending` records the handle of its turn: a daemon that restarts reads that run's outcome (or waits for the run) and never sends the message again.
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `chat.permission` | `read` | What the agent may do in a chat turn: `read` or `write` (the adapter's `read_mode` or `write_mode` of its client table). |
+| `chat.poll_interval` | `1` | Seconds between the engine's looks at a turn's run while it waits for the reply (0 or more). |
+
+`agents.<a>.chat_send` is gone: a load that finds it fails naming the key, and says to name the adapter in `agents.<a>.program`. `agents.<a>.chat` stays: it is the command that opens the session for the owner at the terminal.
 
 ## Stopping a task: what the engine can see
 
