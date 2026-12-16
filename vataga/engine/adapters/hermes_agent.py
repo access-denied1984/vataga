@@ -59,7 +59,8 @@ def _ensure_profile(loaded, provider, name, run, url):
         except OSError as error:
             raise AgentError(f"cannot run hermes: {error.__class__.__name__}") from None
         if done.returncode:
-            raise AgentError((done.stderr or done.stdout or f"hermes {words[0]} failed").strip().splitlines()[-1][:300])
+            output = (done.stderr or "").strip() or (done.stdout or "").strip() or f"hermes {words[0]} failed"
+            raise AgentError(output.splitlines()[-1][:300])
         return done
 
     try:

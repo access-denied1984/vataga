@@ -244,6 +244,17 @@ def test_ensure_profile_failure_is_agent_error(tmp_path, failing):
         hermes_agent.ensure_profile(loaded_of(tmp_path), "laptop", "laptop", run=fake, url=URL)
 
 
+
+def test_profile_failure_with_whitespace_output_is_agent_error(tmp_path):
+    from vataga.engine.agent import AgentError
+    fake = FakeHermes(tmp_path)
+    def failing(argv, **kwargs):
+        if argv[1:3] == ["profile", "create"]:
+            return subprocess.CompletedProcess(argv, 1, " ", " \n")
+        return fake(argv, **kwargs)
+    with pytest.raises(AgentError, match="hermes profile failed"):
+        hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=failing, url=URL)
+
 def test_profile_installs_superpowers(tmp_path):
     fake = FakeHermes(tmp_path)
     hermes_agent.ensure_profile(loaded_of(tmp_path, key=False), "laptop", "laptop", run=fake, url=URL)
