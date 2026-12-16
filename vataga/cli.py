@@ -818,13 +818,36 @@ def run_engine_install(args):
     return 0
 
 
+def hermes_profiles(host, loaded):
+    """Prepare each Hermes profile of `agents.hermes.profiles` for the vataga plugin's gate: the plugin is enabled in it, and
+    `agents.hook_wait` must stay under the profile's `plugins.hook_callback_timeout`. The refusals as text (empty: all fine)."""
+    wait, refused = loaded.value("agents.hook_wait"), []
+    for profile in dict.fromkeys(loaded.table("agents.hermes.profiles").values()):
+        enabled = subprocess.run([host, "-p", profile, "plugins", "enable", "vataga"], capture_output=True, text=True)
+        if enabled.returncode != 0:
+            raise OSError(f"{host} -p {profile} plugins enable vataga failed: {(enabled.stderr or enabled.stdout).strip()[-300:]}")
+        read = subprocess.run([host, "-p", profile, "config", "get", "plugins.hook_callback_timeout"], capture_output=True, text=True)
+        try:
+            limit = float(read.stdout.strip())
+        except ValueError:
+            raise OSError(f"{host} -p {profile} config get plugins.hook_callback_timeout gave no number: {(read.stdout or read.stderr).strip()[-300:]}")
+        if wait >= limit:
+            refused.append(f"profile {profile}: agents.hook_wait = {wait} is not under its plugins.hook_callback_timeout = {read.stdout.strip()}; "
+                           "set agents.hook_wait lower or raise the profile's timeout")
+    return refused
+
+
 def run_engine_setup(args):
-    """`engine setup --host hermes`: `telegram.via = "hermes"` into the machine's engine.toml, only when the file does not set
-    `telegram.via` yet; an explicit value is never overwritten."""
+    """`engine setup --host hermes`: the vataga plugin enabled in each profile of `agents.hermes.profiles` (and `agents.hook_wait`
+    checked against each profile's hook timeout), then `telegram.via = "hermes"` into the machine's engine.toml, only when the
+    file does not set `telegram.via` yet; an explicit value is never overwritten."""
     import tomllib
     from .engine import machine_file, settings
     try:
         loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        if refused := hermes_profiles(args.host, loaded):
+            print("engine: " + "\nengine: ".join(refused), file=sys.stderr)
+            return 1
         file = settings.engine_file(args.config)
         try:
             present = "via" in tomllib.loads(file.read_text()).get("telegram", {})

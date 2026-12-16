@@ -1,0 +1,35 @@
+Hermes plugin probe of the vataga gate (task #1037, step 1)
+client: Hermes Agent v1.0.4 (2026.9.24) local 3158e0779add, stock, driven over `python -m tui_gateway.entry` (the gateway's stdio JSON-RPC:
+        session.create, prompt.submit), the interpreter of its own install (~/.hermes/tools/python-3.14.9/bin/python3)
+command: REC_DIR=<tmp> PROBE_MODE=<mode> SCRIPT='<model steps as JSON>' python3 plugins/vataga/tests/data/hermes_recorder/record.py
+setup: a temporary HERMES_HOME (never the user's); config.yaml `model.provider: custom` with `base_url` of a fake OpenAI-compatible
+       server written in record.py (streams chat completions, answers the scripted tool call to a request that carries `tools`);
+       `plugins.enabled: [probe]`; probe_plugin.py registers pre_tool_call, transform_tool_result, subagent_start and logs their kwargs.
+
+1. ids. session.create answered {"session_id": "ff9e1ced", "stored_session_id": "20261216_132431_b550b6", ...}.
+   pre_tool_call kwargs: tool_name="terminal", args={"command": "echo hi $HERMES_SESSION_ID"}, task_id, session_id="20261216_132431_b550b6",
+     tool_call_id, turn_id, api_request_id, middleware_trace, conversation_id, telemetry_schema_version.
+   => the hooks' `session_id` is the answer's `stored_session_id` (not the short `session_id`).
+   HERMES_SESSION_ID in the terminal command: "hi 20261216_132431_b550b6" = the same stored id.
+   Arguments arrive as keywords; `args` is a dict (the terminal's `command`, `workdir` when given).
+2. block: the hook returns {"action": "block", "message": "blocked by probe"}; the model's next request holds the tool message
+   '{"error": "blocked by probe"}'; the command did not run.
+3. raising hook: the tool result is not the command's output: Hermes turns the exception into the tool result
+   '{"error": "pre_tool_call plugin callback pre (plugin \'probe\') raised RuntimeError: probe raised"}'
+   (the plugin still catches: the message must be its own and carry no gate data).
+4. transform_tool_result kwargs: tool_name, args, result='{"output": "hi 20261216_...", "exit_code": 0, "error": null}' (a JSON string),
+   task_id, session_id (the stored id), tool_call_id, turn_id, api_request_id, conversation_id, duration_ms, status, error_type,
+   error_message, telemetry_schema_version. A returned string replaces the result: the model saw 'REPLACED by probe'.
+5. late session env: `ctx.register_session_env(["PROBE_LATE"], lambda sid: {"PROBE_LATE": "late-" + sid})` called inside the first
+   pre_tool_call (after the gateway started, the session already running). The same tool call's command, and the next one, printed
+   "late=late-20261216_132951_9ae147" / "late2=late-20261216_132951_9ae147": a late registration reaches the command.
+   The resolver gets the stored id.
+6. subagent_start (delegate_task goal "say hi"): kwargs parent_session_id="20261216_133116_45acb2", parent_turn_id, parent_subagent_id=None,
+   child_session_id="20261216_133122_6be6d6", child_subagent_id="sa-0-67ea6e59", child_role="leaf", child_goal="say hi",
+   telemetry_schema_version. The id of the child is `child_session_id`, of the parent `parent_session_id`.
+7. enabling (a temporary HERMES_HOME, profile `work` made by `hermes profile create work`, the plugin symlinked into
+   HERMES_HOME/plugins and HERMES_HOME/profiles/work/plugins as `vataga install` links it):
+   `hermes -p work plugins list`   -> vataga: "not enabled"
+   `hermes -p work plugins enable vataga` -> "Plugin vataga enabled." (exit 0; a note that the dashboard backend answered 404)
+   `hermes -p work plugins list`   -> vataga: "enabled"
+   `hermes -p work config get plugins.hook_callback_timeout` -> "30" (exit 0); an unset key: "Config key not set: ..." (exit 1)

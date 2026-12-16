@@ -5,6 +5,8 @@ Answers what the code under test reads from the board, with the output shapes of
 (`hermes kanban show <id> --json`, `hermes kanban list --json`; samples in tests/fixtures/hermes):
   FAKE_HERMES_BOARD  a folder: `<task id>.json` is the answer of `kanban show <id>`, `list.json` that of `kanban list`;
                      a task with no file is "no such task" (stderr, exit 1, as the real command); an empty board lists [].
+  FAKE_HERMES_HOOK_TIMEOUT  the answer of `-p <profile> config get plugins.hook_callback_timeout` (default 30, as the recording of
+                     plugins/vataga/tests/data/hermes_plugin_recorded.txt); `-p <profile> plugins enable <name>` always succeeds.
   FAKE_HERMES_LOG    when set, every call appends its argv as one JSON line.
 Any other call is refused with exit 97, so a test that needs more says so instead of reaching the real board.
 """
@@ -27,6 +29,10 @@ if args[:2] == ["kanban", "show"] and len(args) >= 3:
         print(f"no such task: {args[2]}", file=sys.stderr)
         sys.exit(1)
     sys.stdout.write(answer.read_text())
+elif len(args) == 5 and args[0] == "-p" and args[2:4] == ["plugins", "enable"]:
+    print(f"Plugin {args[4]} enabled.")
+elif len(args) == 5 and args[0] == "-p" and args[2:] == ["config", "get", "plugins.hook_callback_timeout"]:
+    print(os.environ.get("FAKE_HERMES_HOOK_TIMEOUT", "30"))
 elif args[:2] == ["kanban", "list"]:
     answer = board / "list.json" if board else None
     sys.stdout.write(answer.read_text() if answer and answer.is_file() else "[]\n")

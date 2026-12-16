@@ -450,6 +450,7 @@ too; inside it the package and the interpreter's virtual environment are bound r
 |---|---|---|
 | `agents.stop_grace` | `10` | Seconds after the first Stop of an adapter run during which only the adapter (the leader) gets SIGTERM, so it can interrupt its client and write the `stopped` outcome; after it every process of the run gets the signal. `daemon.stop_grace` then governs SIGKILL. |
 | `agents.result_retries` | `1` | More turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors. |
+| `agents.hook_wait` | `20` | Seconds the vataga plugin's gate hooks in a Hermes gateway wait for the adapter's answer about one tool call (the socket timeout of `before_tool`, `after_tool` and `env`); a timeout refuses the call. `engine setup --host hermes` refuses a value at or above `plugins.hook_callback_timeout` of any profile in `agents.hermes.profiles` (read with `hermes -p <profile> config get plugins.hook_callback_timeout`), naming the profile and both values, because Hermes would then give up first. |
 | `agents.describe_ttl` | `3600` | Seconds a `describe` answer is kept (`<state>/describe/<adapter>-<sha1 of the client table>[:12].json`). A failure is not kept. |
 | `agents.describe_timeout` | `30` | Seconds a `describe` may take before it counts as failed (its reason is the text). |
 | `agents.question_reply` | "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it." | What a client's question during a run is answered with. |
