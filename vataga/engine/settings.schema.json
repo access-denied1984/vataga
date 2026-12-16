@@ -1796,6 +1796,11 @@
             "minimum": 0,
             "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
           },
+          "paused_until": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The owner's pause: `\"always\"` or an ISO 8601 time with offset; the provider is closed for new choices until then (a time that has passed is no pause)."
+          },
           "budget": {
             "type": "integer",
             "minimum": 1

@@ -158,7 +158,7 @@ def test_providers_api(tmp_path, monkeypatch):
     server = providers_server(tmp_path, monkeypatch, [reading(now - timedelta(days=1)), latest])
     status, found = api.ROUTES[("GET", "/api/providers")](server, {}, {}, b"")
     by = {p["name"]: p for p in found}
-    assert status == 200 and set(by["claude"]) == {"name", "kind", "state", "reason", "reopens", "reading"}
+    assert status == 200 and set(by["claude"]) == {"name", "kind", "state", "reason", "reopens", "reading", "runtime", "paused_until"}
     assert by["claude"]["reading"] == {"at": latest["at"], "five_hour": 11, "week": 22,
                                       "five_hour_resets": None, "week_resets": None, "stale": False}
     assert by["codex"]["reading"] is None

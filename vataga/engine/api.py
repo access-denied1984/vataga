@@ -27,7 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, settings, settings_view, take, telegram_auth, webhooks
+from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, runtimes, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
 from .fleet import channel, relay, roots as fleet_roots, runner as fleet_runner, store, writers
 from .journal import Journal
@@ -720,6 +720,24 @@ def get_settings(server, query, headers, body):
     return 200, found
 
 
+def runtime_of(server, provider):
+    """`{state, url, reason, at}` of a managed provider's state file (no process is asked); None for any other provider."""
+    if not runtimes.managed(server.loaded, provider):
+        return None
+    found = runtimes.read(server.daemon.state, provider)
+    attempt = found["attempt"] or {}
+    failed = attempt.get("result") == "failed"
+    return {"state": found["state"], "url": found["url"], "reason": attempt.get("reason") if failed else None,
+            "at": attempt["at"] if failed else found["ready_at"] or found["last_use"]}
+
+
+def paused_until_of(server, provider):
+    """The provider's `paused_until` while it is in force; None when unset or passed."""
+    if providers.paused(server.loaded, provider, providers.now()) is None:
+        return None
+    return server.loaded.value(f"providers.{provider}.paused_until")
+
+
 def get_providers(server, query, headers, body):
     """`GET /api/providers`: each provider's verdict as `GET /api/settings` gives it, with its latest reading (`stale` when older than
     twice `report.reading_interval`; null before the first)."""
@@ -734,7 +752,8 @@ def get_providers(server, query, headers, body):
         if line is not None:
             line = {key: line[key] for key in ("at", "five_hour", "week", "five_hour_resets", "week_resets")}
             line["stale"] = providers.now() - datetime.fromisoformat(line["at"]) > stale_after
-        answer.append({key: one[key] for key in ("name", "kind", "state", "reason", "reopens")} | {"reading": line})
+        answer.append({key: one[key] for key in ("name", "kind", "state", "reason", "reopens")}
+                      | {"reading": line, "runtime": runtime_of(server, one["name"]), "paused_until": paused_until_of(server, one["name"])})
     return 200, answer
 
 
@@ -833,6 +852,8 @@ def put_settings(server, query, headers, body):
                 and isinstance(reset, list) and all(isinstance(key, str) for key in [*set_, *reset])):
             raise settings_view.Refused(400, None, "expected {version, repository?, set?: {key: value}, reset?: [key]}")
         submitted.update(set_)
+        if (refused := settings.check_pause_write(set_)):
+            raise settings_view.Refused(400, refused.split(' ')[0], refused)
         check_repository(server, repository)
 
         def build(text):

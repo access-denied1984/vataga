@@ -13,6 +13,7 @@ import socket
 import string
 import tomllib
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -502,6 +503,7 @@ SPEC = Table({
         "window": Leaf("int", minimum=1, description="Local: the context window (tokens) a managed runtime starts the model with."),
         "command": _text(),                             # local, runtime `system`: the server command; unset: `runtimes.system.command`
         **PROVIDER_VALUES,
+        "paused_until": Leaf("str", description='The owner\'s pause: `"always"` or an ISO 8601 time with offset; the provider is closed for new choices until then (a time that has passed is no pause).'),
         "budget": Leaf("int", minimum=1),               # api_key: the spend that closes it
         "spent": Leaf("int", machine=True, minimum=0,   # api_key: the spend so far
                       description="Entered by hand until a spend reader exists: nothing measures or writes it."),
@@ -699,6 +701,33 @@ def parse_key(text):
     if found is None or text[found[1]:].strip() or not text.strip():
         raise ValueError(f"not a TOML key: {text!r}")
     return found[0]
+
+
+def pause_until(value):
+    """`"always"`, the `datetime` of an ISO 8601 time with an offset, or None when `value` is neither."""
+    if value == "always":
+        return value
+    try:
+        found = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return found if found.utcoffset() is not None else None
+
+
+def check_pause_write(set_, now_=None):
+    """The message naming the key of a `providers.<p>.paused_until` an owner's write sets to a time that has passed, else None. A write
+    only: a pause that expires in the file is "not paused" (`Settings.check` does not call this)."""
+    now_ = now_ or datetime.now(timezone.utc)
+    for key, value in set_.items():
+        try:
+            parts = parse_key(key)
+        except (ValueError, TypeError):
+            continue
+        if len(parts) == 3 and parts[0] == "providers" and parts[2] == "paused_until":
+            until = pause_until(value)
+            if isinstance(until, datetime) and until <= now_:
+                return f"{key} {value} is not in the future"
+    return None
 
 
 def leaf_of(segments):
@@ -1292,6 +1321,13 @@ class Settings:
                     if value and value not in known:
                         self.fail(path, f"is {value!r}, which is no language tag (known: {', '.join(known)})", layer=layer)
 
+    def check_pauses(self):
+        """`providers.<p>.paused_until` is `"always"` or an ISO 8601 time with an offset."""
+        for path in self.values:
+            parts = self.segments[path]
+            if len(parts) == 3 and parts[0] == "providers" and parts[2] == "paused_until" and pause_until(self.values[path][0]) is None:
+                self.fail(path, f"is {self.values[path][0]!r}; it must be \"always\" or an ISO 8601 time with an offset")
+
     def check_ports(self):
         if self.value("api.port") == self.value("api.public_port"):
             self.fail("api.public_port", f"must differ from api.port ({self.value('api.port')})")
@@ -1322,6 +1358,7 @@ class Settings:
         self.check_look()
         self.check_languages()
         self.check_ports()
+        self.check_pauses()
         self.check_chat_send()
         self.check_adapters()
         self.check_question_bounds()

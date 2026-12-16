@@ -234,6 +234,8 @@ def handle_settings_put(daemon, args):
             continue                        # the write below says what is wrong with it
         if settings.leaf_of(found) is not None and not settings.is_own(key):
             return "ok", {"status": 400, "body": {"error": f"{key} is decided by the hub"}}
+    if isinstance(set_, dict) and (refused := settings.check_pause_write(set_)):
+        return "ok", {"status": 400, "body": {"path": refused.split(" ")[0], "error": refused}}
     body = json.dumps({"version": args.get("version"), "set": set_, "reset": reset}).encode("utf-8")
     status, found = api.put_settings(settings_server(daemon), {}, {":listener": api.LOCAL}, body)
     return "ok", {"status": status, "body": found}
