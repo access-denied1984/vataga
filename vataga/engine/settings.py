@@ -312,9 +312,8 @@ WORKFLOW = Table({
     "interrupts": Each(INTERRUPT),
 })
 
-# `[skills.superpowers.<agent>]`: where an agent keeps the skills of the set, and how the set is installed for it.
+# `[skills.superpowers.<agent>]`: how the set is installed for an agent (what is available is the client's own listing; `dirs` is refused).
 SKILL_PLACES = Table({
-    "dirs": Leaf("list", machine=True),         # folders (globs, `~` allowed) holding `<skill>/SKILL.md`
     "install": Leaf("str", machine=True),       # the command the owner runs to install the set for this agent
 })
 
@@ -913,6 +912,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
             sub = spec.keys[key]
         elif key == "hooks_args" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: an adapter hands the hooks to its client itself; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif key == "dirs" and path.startswith("skills.superpowers."):
+            raise SettingsError(f"{file}: {here} is gone: whether a skill is available is the client's own listing (`describe`), not a folder; remove it", here, toml_key(found))
         elif key == "chat_send" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: a chat message is a turn of the adapter's own run; name the adapter in `agents.<a>.program`", here, toml_key(found))
         elif moved(here):
