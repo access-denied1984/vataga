@@ -34,7 +34,7 @@ from vataga.engine.decisions import End, Wait, Step
 from vataga.engine.fleet import runner
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
-from vataga.engine.ports import Facts, QueueEntry, Task
+from vataga.engine.ports import Facts, Pr, QueueEntry, Task
 from vataga.engine.run import Outcome
 
 REPOSITORY = "demo"
@@ -1742,6 +1742,17 @@ def test_live_blockers_read_before_first_step(machine):
     found.tick()
     assert queue_tree.free(found.trees[REPOSITORY], 5)
     assert 5 not in machine.calls                           # the task waits, it does not start
+
+
+def test_a_waiting_task_starts_on_the_pr_its_begun_blocker_opened(machine):
+    machine.set("[queue]\nparallel = 3\n")
+    tracker, found, engine = tree_world(machine)
+    found.tick()                                            # member 11 begins; 12 waits for it in the tree
+    assert 11 in machine.calls and 12 not in machine.calls
+    machine.host.pr_for_branch = lambda branch: Pr(7, "open", "h11", "main", branch) if branch == "feat/sp-11/x" else None
+    machine.time += 301                                     # past `daemon.quiet_poll_interval`: the facts are read again
+    found.tick()
+    assert 12 in machine.calls                              # stacked on the open PR of 11, which stays open in the tree
 
 
 def test_a_blocker_closed_by_hand_wakes_the_freed_task_at_the_poll(machine):
