@@ -1,2 +1,9 @@
 import sys
-sys.stdin.read()
+
+
+def main():
+    sys.stdin.read()
+
+
+if __name__ == "__main__":
+    main()
