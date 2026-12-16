@@ -881,7 +881,21 @@ class Daemon:
         if tree is None or not name.isdigit() or works_on.member_text(engine, int(name)) != known.ref.text():
             return False
         node = tree.nodes.get(int(name))
-        return node is not None and node.state == "open" and not node.epic and not node.outside and not queue_tree.free(tree, node.number)
+        return node is not None and node.state == "open" and not node.epic and not node.outside and not queue_tree.free(tree, node.number) \
+            and not self.may_stack(engine, tree, node)
+
+    def may_stack(self, engine, tree, node):
+        """Whether `node` may start on a PR of one of its open blockers (`stack_on_blockers`): a blocker that has begun can have opened one,
+        which the tree does not show (a blocker stays open there until it closes), so the task's facts are read and `stacking` decides."""
+        if not engine.loaded.repository_value(engine.repository, "stack_on_blockers"):
+            return False
+        for number in node.blockers or ():
+            blocker = tree.nodes.get(number)
+            reference = works_on.member_text(engine, number) if blocker is not None and blocker.state == "open" else None
+            known = self.known.get(reference) if reference is not None else None
+            if known is not None and self.journal(engine, known.ref).read():
+                return True
+        return False
 
     # the queue tree
 
