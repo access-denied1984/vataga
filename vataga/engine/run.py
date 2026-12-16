@@ -43,11 +43,12 @@ import types
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, replace, field
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, probe, processes, providers, refs, settings, settings_view, skills, targets, test_runs, tools
+from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FINISHED, RESULT_FILE, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -191,6 +192,7 @@ class Ctx:
         self.task, self.subject, self.branch, self.model = facts.task, facts.subject, self.works.branch(engine, facts), None
         self.rules, self.commits = (), ()
         self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None without tools)
+        self.endpoint = None    # `{"url", "model"}` of the model server `role_run` started for a managed provider (None: none)
         self.tools = []     # the tools the role being started needs (`role_ready` sets them): handed to `Agent.start`
         self.args = {}      # the arguments of the node being run (the scheme runner sets them)
         self.do = ""        # the action of the node being run or recovered: its name, unless a scheme's node names another by `do`
@@ -1851,38 +1853,69 @@ def role_run(ctx, step):
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(step)      # what its result counts for,
              if fact != "head" and not PER[fact].at_end and PER[fact].applies(ctx.facts)}             # however long it runs
     root = ctx.engine.state if ctx.engine.state is not None else state_root()
-    with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
-        pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
-        if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
-            return Pending("model choice changed while preparing; chosen again")
-        ctx.rules, ctx.commits = pick.rules, pick.commits
-        entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
-                            "effort": ctx.loaded.value(f"roles.{role}.effort"),
-                            "tier": providers.tier_of(ctx.loaded, ctx.model),
-                            **({"rules": list(ctx.rules)} if ctx.rules else {}),
-                            "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
-                            **untouched_start(ctx, role, folder),
-                            **marks(ctx, step),
-                            **({"snapshot": snapshot} if snapshot else {}),
-                            **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
-                            **({"per": bound} if bound else {}),
-                            **({"hooks": ctx.agent.hooks_of(ctx.model)} if hasattr(ctx.agent, "hooks_of") else {})}        # known before the agent exists
-        if protect_stand_role(ctx, role):
-            hide = stand_actions.mask(ctx, role)
-            identifiers = [identifier for thread, comments in snapshot.items() for identifier in (thread, *comments)]
-            identity = {key: value for key, value in entry.items() if key != 'source'}
-            if hide(identity) != identity or any(hide(identifier) != identifier for identifier in identifiers):
-                return Pending(hide('Sensitive configuration collision'))
-            entry = stand_actions.mask_record(hide, entry)
-        ctx.journal.append(entry)
-        model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
+    provider = ctx.model.partition(":")[0]
+    managed = runtimes.managed(ctx.loaded, provider)
+    if managed:
+        with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
+            if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
+                return Pending("model choice changed while preparing; chosen again")
     try:
-        ctx.agent.start(role, ctx.model, folder, prompt,
-                        entry["effort"], handle=handle, **({"env": env} if env else {}),
-                        **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx))
-    except AgentError as error:
-        return Done("failed", {"reason": str(error)})
-    return Pending(f"agent {handle} on {ctx.model}", started=True)
+        if managed and (stop := start_model(ctx, root, provider)):
+            return stop
+        with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
+            pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}),
+                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role))
+            if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
+                return Pending("model choice changed while preparing; chosen again")
+            ctx.rules, ctx.commits = pick.rules, pick.commits
+            entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
+                                "effort": ctx.loaded.value(f"roles.{role}.effort"),
+                                "tier": providers.tier_of(ctx.loaded, ctx.model),
+                                **({"rules": list(ctx.rules)} if ctx.rules else {}),
+                                "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
+                                **untouched_start(ctx, role, folder),
+                                **marks(ctx, step),
+                                **({"snapshot": snapshot} if snapshot else {}),
+                                **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
+                                **({"per": bound} if bound else {}),
+                                **({"hooks": ctx.agent.hooks_of(ctx.model)} if hasattr(ctx.agent, "hooks_of") else {})}        # known before the agent exists
+            if protect_stand_role(ctx, role):
+                hide = stand_actions.mask(ctx, role)
+                identifiers = [identifier for thread, comments in snapshot.items() for identifier in (thread, *comments)]
+                identity = {key: value for key, value in entry.items() if key != 'source'}
+                if hide(identity) != identity or any(hide(identifier) != identifier for identifier in identifiers):
+                    return Pending(hide('Sensitive configuration collision'))
+                entry = stand_actions.mask_record(hide, entry)
+            ctx.journal.append(entry)
+            model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
+        try:
+            ctx.agent.start(role, ctx.model, folder, prompt,
+                            entry["effort"], handle=handle, **({"env": env} if env else {}),
+                            **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx))
+        except AgentError as error:
+            return Done("failed", {"reason": str(error)})
+        return Pending(f"agent {handle} on {ctx.model}", started=True)
+    finally:
+        if managed:
+            runtimes.release_slot(root, provider, handle)
+
+
+def start_model(ctx, root, provider):
+    """Bring up the model server of a managed `provider` (outside every lock but the runtime's own): None when it is ready (`ctx.endpoint` set),
+    else the `Pending` of a failed start, which also closes the provider for `retry_after` (its verdict reads the `attempt`). A start that
+    did work is a `runtime` entry of the journal."""
+    now = ctx.engine.now()
+    was_ready = runtimes.read(root, provider)["state"] == "ready"
+    found = runtimes.of(ctx.loaded, provider).ensure(ctx.loaded, provider, root, now + timedelta(seconds=ctx.loaded.provider_value(provider, "start_timeout")))
+    if isinstance(found, runtimes.Failed):
+        failure = {"at": now.isoformat(), "result": "failed", "reason": found.reason, "seconds": found.seconds}
+        runtimes.update(root, provider, lambda state: {**state, "attempt": failure})
+        ctx.journal.append({"runtime": "start", "provider": provider, "result": "failed", "reason": found.reason, "seconds": found.seconds, "source": "engine"})
+        return Pending("model start failed; chosen again")
+    if not was_ready:
+        ctx.journal.append({"runtime": "start", "provider": provider, "result": "ready", "seconds": found.seconds, "source": "engine"})
+    ctx.endpoint = {"url": found.url, "model": found.model}
+    return None
 
 
 def answered(data, snapshot):

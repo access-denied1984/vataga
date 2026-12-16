@@ -821,6 +821,11 @@ The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read
 `runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
 drops `starting` entries older than `start_timeout` and `using` entries whose process is gone.
 
+A role that chooses a managed provider takes a place in `starting` (under the model-choice lock, refused when the runs and the
+places taken reach `slots`), starts the model outside that lock (`ensure`, within `start_timeout`), then starts the agent and gives the
+place back. A start that did work leaves a `{"runtime": "start", ...}` entry in the task's journal; a failed one closes the provider
+(`start failed: <reason>`) for `retry_after` seconds and the role takes its next model.
+
 ### The `system` runtime
 
 `runtime = "system"` runs the model server as a transient user unit (`systemd-run --user --unit=vataga-model-<machine.name or local>-<p>

@@ -224,7 +224,7 @@ class System:
                 return found
             outcome["url"] = url = f"http://127.0.0.1:{port}"
             return {**found, "runtime": self.name, "state": "starting", "port": port, "url": url, "unit": unit_name(loaded, provider),
-                    "starting": {handle: {"since": _now().isoformat()}}}
+                    "starting": {**found["starting"], handle: {"since": _now().isoformat()}}}
 
         def finish(found, ready, reason=None, stop=False):
             if found["url"] != outcome["url"] or found["state"] not in ("starting", "ready"):

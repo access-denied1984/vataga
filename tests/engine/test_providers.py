@@ -8,7 +8,7 @@ import pytest
 from vataga import cli
 from vataga.accounts import endpoint
 from vataga.accounts.usage import Credits as usage_credits, UsageError, Window, Windows
-from vataga.engine import providers, settings
+from vataga.engine import providers, runtimes, settings
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 
@@ -728,3 +728,62 @@ def test_a_rule_that_may_still_add_a_high_enough_model_is_waited_for_by_the_poll
     assert (waiting["waiting_for"], waiting["tier_min"], waiting["pools"]) == ("pool", "strongest", [])
     [notice] = [e["notice"] for e in journal.read() if "notice" in e]
     assert "night" in notice and "strongest" in notice and "settings change" not in notice
+
+
+MANAGED = ('[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/m/q.gguf"\nwindow = 4096\n'
+           '[roles.worker]\nmodels = ["box:q"]\n')
+
+
+def managed(tmp_path, monkeypatch, **fields):
+    """A managed provider `box` whose runtime is a fake that reports the state file and counts its checks."""
+    calls = []
+
+    class Fake:
+        name, can, needs, refuses = "system", frozenset({"window", "slots", "port", "idle_unload"}), (), ()
+
+        def check(self, loaded, provider, state):
+            calls.append(provider)
+            found = runtimes.read(state, provider)
+            return runtimes.RuntimeState(found["state"], found["url"], found.get("reason"), NOW.isoformat())
+
+    monkeypatch.setitem(runtimes.RUNTIMES, "system", Fake())
+    state = tmp_path / "state"
+    runtimes.update(state, "box", lambda found: {**found, **fields})
+    return load(tmp_path, MANAGED + '[model_tiers]\n'), state, calls
+
+
+def box(loaded, state, **kwargs):
+    return providers.status("worker", loaded, NOW, state=state, **kwargs)[0]
+
+
+def test_a_stopped_managed_provider_is_open(tmp_path, monkeypatch):
+    loaded, state, calls = managed(tmp_path, monkeypatch)
+    assert box(loaded, state).open and calls == ["box"]
+
+
+def test_a_failed_attempt_closes_the_provider_until_retry_after(tmp_path, monkeypatch):
+    attempt = {"at": (NOW - timedelta(seconds=100)).isoformat(), "result": "failed", "reason": "no memory", "seconds": 1.0}
+    loaded, state, _ = managed(tmp_path, monkeypatch, attempt=attempt)
+    verdict = box(loaded, state)
+    assert (verdict.open, verdict.reason, verdict.reopens) == (False, "start failed: no memory", NOW + timedelta(seconds=500))
+    old = {**attempt, "at": (NOW - timedelta(seconds=601)).isoformat()}
+    runtimes.update(state, "box", lambda found: {**found, "attempt": old})
+    assert box(loaded, state).open
+
+
+def test_a_failed_state_closes_the_provider_with_its_reason(tmp_path, monkeypatch):
+    loaded, state, _ = managed(tmp_path, monkeypatch, state="failed", reason="the server does not answer /health")
+    verdict = box(loaded, state)
+    assert (verdict.open, verdict.reason) == (False, "the server does not answer /health")
+
+
+def test_starting_places_fill_the_slots_but_not_the_one_of_the_caller(tmp_path, monkeypatch):
+    loaded, state, _ = managed(tmp_path, monkeypatch, starting={"mine": {"since": datetime.now(timezone.utc).isoformat()}})
+    assert box(loaded, state).reason == "all 1 slots in use" and not box(loaded, state).open
+    assert box(loaded, state, starting_of="mine").open
+
+
+def test_a_stored_verdict_never_runs_the_check(tmp_path, monkeypatch):
+    loaded, state, calls = managed(tmp_path, monkeypatch)
+    assert providers.provider_status(loaded, "box", NOW, stored=lambda *a: None, state=state).open
+    assert calls == []
