@@ -19,17 +19,17 @@ class Superpowers:
         found = describe.of(self.loaded, agent, dict(words), time.time())
         return found if isinstance(found, str) else list(found.get("skills") or [])
 
-    def failure(self, agent, words):
-        """Why the client's listing failed, or None."""
-        found = self.listing(agent, words)
-        return found if isinstance(found, str) else None
-
-    def ready(self, agent_adapter, names, words):
-        """The `names` the client does not list; every one when its `describe` failed (`failure` says why)."""
+    def check(self, agent_adapter, names, words):
+        """Return missing names and the reason if the client's listing failed."""
+        if not names:
+            return [], None
         listed = self.listing(agent_adapter, words)
         if isinstance(listed, str):
-            return list(names)
-        return [name for name in names if not any(entry == name or entry.endswith(f":{name}") for entry in listed)]
+            return list(names), listed
+        return [name for name in names if not any(entry == name or entry.endswith(f":{name}") for entry in listed)], None
+
+    def ready(self, agent_adapter, names, words):
+        return self.check(agent_adapter, names, words)[0]
 
     def prompt(self, names):
         return PROMPT.format(lines="\n".join(f"- `{name}`" for name in names)) if names else ""

@@ -1828,11 +1828,10 @@ def skills_missing(ctx, step):
     port, names = skills.connect(ctx.loaded), role_skills(ctx.loaded, role)
     adapter = agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])
     words = agents.client_of(ctx.loaded, ctx.model)
-    missing = port.ready(adapter, names, words)
+    missing, failed = port.check(adapter, names, words)
     if not missing:
         return None
     how = port.install(adapter)
-    failed = port.failure(adapter, words)
     reason = (f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." if not failed else
               f"{role} needs skills ({', '.join(missing)}) but the {adapter} agent's skill listing failed: {failed}") + (f" Install: {how}" if how else "")
     if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)

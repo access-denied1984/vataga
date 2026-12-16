@@ -183,3 +183,37 @@ def test_role_probe_reports_from_describe(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "skills triage (superpowers, claude): systematic-debugging installed, verification-before-completion MISSING" in out
+
+
+def test_transient_listing_failure_is_reported_once(tmp_path, monkeypatch):
+    loaded = settings_with(tmp_path)
+    answers = iter(["temporary listing failure", {"skills": WORKER}])
+    monkeypatch.setattr(describe, "of", lambda *args: next(answers))
+    world, agent, engine = build(tmp_path, SCRIPT)
+    engine.loaded = loaded
+    drive(engine, 3)
+    engine_step(engine)
+    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
+    assert "temporary listing failure" in asked[0]["reason"]
+
+
+def test_empty_skills_do_not_query_client(tmp_path, monkeypatch):
+    from vataga.engine import probe
+    loaded = settings_with(tmp_path, '[roles.worker]\nskills = []\n')
+    def forbidden(*args):
+        raise AssertionError("client listing was queried")
+    monkeypatch.setattr(describe, "of", forbidden)
+    assert probe.report_skills("worker", "claude:sonnet", loaded)[0].endswith("none")
+    world, agent, engine = build(tmp_path, SCRIPT)
+    engine.loaded = loaded
+    drive(engine, 4)
+    assert agent.started
+
+
+def test_probe_reports_original_listing_failure(tmp_path, monkeypatch):
+    from vataga.engine import probe
+    loaded = settings_with(tmp_path)
+    answers = iter(["temporary listing failure", {"skills": WORKER}])
+    monkeypatch.setattr(describe, "of", lambda *args: next(answers))
+    line, _ = probe.report_skills("worker", "claude:sonnet", loaded)
+    assert "temporary listing failure" in line
