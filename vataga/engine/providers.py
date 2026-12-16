@@ -303,6 +303,7 @@ class KindContext:
     state: Path | None = None
     starting_of: str | None = None
     stored: bool = False
+    slots: bool = True           # False: the slot count does not close a managed provider (a runner's own verdict, C14)
 
 
 def _subscription(loaded, provider, now_, read, record=None, reuse=None, context=None):
@@ -352,12 +353,18 @@ def _managed(loaded, provider, now_, read, record=None, context=None):
     """The verdict of a provider whose model server the engine keeps (C5): a failed start closes it for `retry_after`, a failed state
     closes it with its reason, the owner's pause closes it first, and `slots` runs (or starts, but the one of `context.starting_of`) close it; a stopped server is open.
     With `context.stored`, or no state root, the state is read from its file alone and the runtime's `check` never runs."""
+    return managed_verdict(loaded, provider, now_, context)[:3]
+
+
+def managed_verdict(loaded, provider, now_, context):
+    """`(open, reason, reopens, state)` of a managed provider (C5); `state` is the runtime's state ("stopped" when the owner's pause came first
+    and the file says nothing else). With `context.slots` False the slot count does not close it."""
     from . import model_use
-    if (pause := paused(loaded, provider, now_)) is not None:
-        until = pause_until(loaded.value(f"providers.{provider}.paused_until"))
-        return False, f"paused by the owner{' ' + pause if pause else ''}", until if pause else None
     root = context.state if context.state is not None else state_root()
     found = runtimes.read(root, provider)
+    if (pause := paused(loaded, provider, now_)) is not None:
+        until = pause_until(loaded.value(f"providers.{provider}.paused_until"))
+        return False, f"paused by the owner{' ' + pause if pause else ''}", until if pause else None, found["state"]
     state, reason = found["state"], None
     if not (context.stored or context.state is None):
         checked = runtimes.of(loaded, provider).check(loaded, provider, root)
@@ -366,14 +373,15 @@ def _managed(loaded, provider, now_, read, record=None, context=None):
     if attempt and attempt.get("result") == "failed":
         reopens = datetime.fromisoformat(attempt["at"]) + timedelta(seconds=loaded.provider_value(provider, "retry_after"))
         if now_ < reopens:
-            return False, f"start failed: {attempt.get('reason')}", reopens
+            return False, f"start failed: {attempt.get('reason')}", reopens, state
     if state == "failed":
-        return False, reason or (attempt or {}).get("reason") or "the server failed", None
-    slots = loaded.provider_value(provider, "slots")
-    taken = len([handle for handle in found["starting"] if handle != context.starting_of])
-    if model_use.running(root, provider) + taken >= slots:
-        return False, f"all {slots} slots in use", None
-    return True, state, None
+        return False, reason or (attempt or {}).get("reason") or "the server failed", None, state
+    if context.slots:
+        slots = loaded.provider_value(provider, "slots")
+        taken = len([handle for handle in found["starting"] if handle != context.starting_of])
+        if model_use.running(root, provider) + taken >= slots:
+            return False, f"all {slots} slots in use", None, state
+    return True, state, None, state
 
 
 LOCAL_RUNTIMES = {"external": _external, "system": _managed}        # runtime name -> its verdict `(loaded, provider, now_, read, record, context)`
