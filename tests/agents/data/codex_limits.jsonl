@@ -1,0 +1,7 @@
+["client", {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "vataga", "version": "1"}, "capabilities": {"experimentalApi": true}}}]
+["server", {"id": 1, "result": {"userAgent": "vataga/0.178.0 (Debian 13.0.0; x86_64) unknown (vataga; 1)", "codexHome": "/codex-home", "platformFamily": "unix", "platformOs": "linux"}}]
+["server", {"method": "configWarning", "params": {"summary": "Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package manager. See the sandbox prerequisites: https://developers.openai.com/codex/concepts/sandboxing#prerequisites. Codex will use the bundled bubblewrap in the meantime.", "details": null}, "emittedAtMs": 1797426990391}]
+["server", {"method": "remoteControl/status/changed", "params": {"status": "disabled", "serverName": "server", "installationId": "installation", "environmentId": null}, "emittedAtMs": 1797426990391}]
+["client", {"method": "initialized"}]
+["client", {"id": 2, "method": "account/rateLimits/read"}]
+["server", {"error": {"code": -32600, "message": "codex account authentication required to read rate limits"}, "id": 2}]
