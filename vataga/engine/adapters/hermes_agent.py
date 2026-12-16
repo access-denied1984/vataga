@@ -78,18 +78,25 @@ def ensure_profile(loaded, provider, name, run=subprocess.run, url=None):
         pass
     for setting, value in (("model.provider", "custom"), ("model.base_url", url), ("model.key_env", KEY_VARIABLE)):
         call("-p", name, "config", "set", setting, value)
-    kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith(f"{KEY_VARIABLE}=")]
-    write_private(env, "\n".join([*kept, f"{KEY_VARIABLE}={key}"]) + "\n")
-    write_private(marker, json.dumps(wanted))
+    try:
+        kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith(f"{KEY_VARIABLE}=")]
+        write_private(env, "\n".join([*kept, f"{KEY_VARIABLE}={key}"]) + "\n")
+        write_private(marker, json.dumps(wanted))
+    except (OSError, UnicodeError) as error:
+        raise AgentError(f"cannot write Hermes profile: {error.__class__.__name__}") from None
 
 
 def write_private(path, text):
     """`text` into `path`, readable by the owner only."""
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(descriptor, 0o600)
+    except BaseException:
+        os.close(descriptor)
+        raise
     with os.fdopen(descriptor, "w") as handle:
         handle.write(text)
-    path.chmod(0o600)
 
 
 class HermesAgent(processes.ProcessAgent):

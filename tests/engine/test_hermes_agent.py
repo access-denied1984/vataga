@@ -281,3 +281,30 @@ def test_keyed_profile_keeps_other_env_lines(tmp_path):
     fake.env("laptop").write_text("OTHER=1\nVATAGA_MODEL_KEY=old\n")
     hermes_agent.ensure_profile(loaded_of(tmp_path), "laptop", "laptop", run=fake, url=URL)
     assert fake.env("laptop").read_text() == f"OTHER=1\nVATAGA_MODEL_KEY={KEY}\n"
+
+
+def test_existing_env_is_private_before_write(tmp_path, monkeypatch):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    env = fake.env("laptop")
+    env.parent.mkdir(parents=True)
+    env.write_text("OTHER=1\n")
+    env.chmod(0o644)
+    original = hermes_agent.os.fdopen
+
+    def checked(descriptor, *args, **kwargs):
+        assert hermes_agent.os.fstat(descriptor).st_mode & 0o777 == 0o600
+        return original(descriptor, *args, **kwargs)
+
+    monkeypatch.setattr(hermes_agent.os, "fdopen", checked)
+    hermes_agent.ensure_profile(loaded_of(tmp_path), "laptop", "laptop", run=fake, url=URL)
+
+
+def test_profile_filesystem_failure_is_agent_error(tmp_path, monkeypatch):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    loaded = loaded_of(tmp_path)
+    def fail(*args, **kwargs):
+        raise OSError(KEY)
+    monkeypatch.setattr(hermes_agent, "write_private", fail)
+    with pytest.raises(hermes_agent.AgentError) as error:
+        hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url=URL)
+    assert KEY not in str(error.value)
