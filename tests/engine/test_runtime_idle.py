@@ -1,5 +1,6 @@
 """Idle unload and the daemon's stop (runtimes/__init__.py `idle`, `unload_if`, `tend`, `stop_idle`; daemon `tend_models`, `stop_models`)."""
 import os
+import sys
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -140,8 +141,9 @@ def test_tick_adopts_cli_started_unit(tmp_path, monkeypatch):
     state = tmp_path / "state"
     Fake(monkeypatch, state)
     ready(state, engine=None, last_use=NOW.isoformat(), ready_at=NOW.isoformat())
-    found = daemon.Daemon(tmp_path / "machine.toml", state=state, log=lambda text: None, connect=lambda loaded, name: None)
-    found.tend_models(NOW.timestamp())
+    found = daemon.Daemon(tmp_path / "machine.toml", state=state, log=lambda text: None, connect=lambda loaded, name: None, clock=lambda: NOW.timestamp())
+    monkeypatch.setattr(found, "poll", lambda now, asked: None)
+    found.tick()
     assert runtimes.read(state, "box")["engine"]["pid"] == os.getpid()
 
 
@@ -149,3 +151,33 @@ def test_used_sets_last_use(tmp_path):
     state = tmp_path / "state"
     runtimes.used(state, "box", NOW)
     assert runtimes.read(state, "box")["last_use"] == NOW.isoformat()
+
+
+def run_worker(tmp_path, monkeypatch, used):
+    """One worker run on a provider made managed, its `used` replaced; returns the result entries of the worker."""
+    from tests.engine import test_run
+    monkeypatch.setattr(runtimes, "managed", lambda loaded, provider: sys._getframe(1).f_code.co_name == "record")     # the start path stays as it is
+    monkeypatch.setattr(runtimes, "used", used)
+    world, agent, engine = test_run.build(tmp_path, test_run.SCRIPT)
+    test_run.drive(engine, 5)
+    return test_run.journal(tmp_path)
+
+
+def test_record_sets_last_use_before_the_result_closes_the_run(tmp_path, monkeypatch):
+    from tests.engine import test_run
+    seen = []
+
+    def used(state, provider, now_=None):
+        seen.append((provider, [e for e in test_run.journal(tmp_path).read() if e.get("step") == "worker"]))
+
+    journal = run_worker(tmp_path, monkeypatch, used)
+    assert seen and seen[0][0] == "claude" and seen[0][1] == []         # no result yet: the run still counts as running
+    assert [e for e in journal.read() if e.get("step") == "worker"]
+
+
+def test_a_failed_last_use_does_not_lose_the_result(tmp_path, monkeypatch):
+    def used(state, provider, now_=None):
+        raise OSError("disk full")
+
+    journal = run_worker(tmp_path, monkeypatch, used)
+    assert [e for e in journal.read() if e.get("step") == "worker"]

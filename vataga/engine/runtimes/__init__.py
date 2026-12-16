@@ -246,6 +246,11 @@ def used(state, provider, now_=None) -> None:
     update(state, provider, lambda found: {**found, "last_use": stamp})
 
 
+def _ready(loaded, state, provider) -> bool:
+    """Cheap first look, so the journals are not scanned for a unit that is not ready or never idles."""
+    return loaded.provider_value(provider, "idle_unload") > 0 and read(state, provider)["state"] == "ready"
+
+
 def tend(loaded, state, provider, now_, pid, started, running: Callable[[], int], log=print) -> None:
     """One look at a managed provider: the unit found ready or starting is recorded as this engine's; an idle one is unloaded."""
     found = read(state, provider)
@@ -253,7 +258,7 @@ def tend(loaded, state, provider, now_, pid, started, running: Callable[[], int]
         own(state, provider, pid, started)
     if "unload" in of(loaded, provider).can:
         try:
-            if unload_if(loaded, state, provider, lambda: idle(loaded, state, provider, now_, running())):
+            if unload_if(loaded, state, provider, lambda: _ready(loaded, state, provider) and idle(loaded, state, provider, now_, running())):
                 log(f"engine: {provider}: unloaded after {loaded.provider_value(provider, 'idle_unload')} s without a run")
         except RuntimeError as error:
             log(f"engine: {provider}: not unloaded: {error}")
