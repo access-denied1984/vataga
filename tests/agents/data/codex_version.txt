@@ -1,0 +1,2 @@
+codex-cli 0.178.0
+python -m tests.agents.record_codex  # adapter -> tests/agents/tee_app_server.py -> codex app-server, CODEX_HOME temporary
