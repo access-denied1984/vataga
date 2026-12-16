@@ -16,6 +16,7 @@ A task with no lease is placed among the candidates: the hub itself and each joi
 roles' `machines`, `on` and `prefer` pick among them (`vataga/engine/fleet/placement.py`). A runner is a candidate only when it
 is online, has the repository in its `capabilities`, offers a model (`provider:model`; an external local provider only while it is up; a managed one only while its own verdict in `capabilities.local` is `open`: not paused, not failed, not inside `retry_after`, slots ignored; the hub's own candidate offers only models of providers declared in its own settings)
 for every role the workflow runs, and reported a free slot in its latest poll. A repository only the hub is `on` for stays local.
+Of the candidates that fit, `placement.rank` (shipped `["prefer", "slots"]`) orders them by its keys in turn: `models`, `prefer`, `slots` (see `docs/engine-settings.md`); the first is picked.
 
 When a runner is picked, the hub grants it the lease (admission, C3), then queues one `start {reference, term, lease: {id, seq}}`
 for it unless a `start` for that lease id is still unanswered. A task begun on the hub is never started on a runner. Later wakes of

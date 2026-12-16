@@ -4974,6 +4974,9 @@ env = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL",
 protected_env = ["GH_*", "GITHUB_*", "GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_CONFIG_*", "*_TOKEN"]   # variable names that never do
 timeout = 30                        # seconds for one command that tries the boundary or reads a credential for that
 
+[placement]
+rank = ["prefer", "slots"]      # how machines that fit a task are ranked: models, prefer, slots
+
 [hub]
 url = ""
 port = 0
