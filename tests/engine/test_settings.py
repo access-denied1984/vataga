@@ -1,8 +1,9 @@
 """Engine settings: the three layers, what each layer may hold, and `vataga engine settings show`."""
 from vataga import shipped
 import json
-import os
 import re
+import shutil
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -10,9 +11,8 @@ import pytest
 
 from vataga import cli
 from vataga.engine import settings
-from tests.engine import schemes
+from tests.engine import hermes_client, schemes
 
-FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class Home:
@@ -259,33 +259,39 @@ def test_a_repository_instruction_file_wins_over_the_shipped_one(home):
 
 # role-probe reads the role and the provider from the settings
 
-def probe(home, tmp_path, monkeypatch, *args):
-    monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_RESULT", '{"verdict": "go", "data": {}}')
-    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "log"))
-    monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
+@pytest.fixture
+def gateway(monkeypatch):
+    short = Path(tempfile.mkdtemp(prefix="s", dir="/tmp"))        # the run's unix socket lives in its state folder
+    monkeypatch.setattr("vataga.engine.processes.STATE", short)
+    yield
+    hermes_client.stop()
+    shutil.rmtree(short, ignore_errors=True)
+
+
+def probe(home, tmp_path, monkeypatch, *args, layer=""):
+    home.machine_layer(layer + hermes_client.install(tmp_path, monkeypatch, {"verdict": "go", "data": {}}))
     folder = tmp_path / "f"
     folder.mkdir(exist_ok=True)
     code = cli.run(["--config", str(home.machine), "engine", "role-probe", "--model", "claude:sonnet",
                     "--folder", str(folder), *args])
-    log = tmp_path / "log"
-    return code, (log.read_text().split() if log.exists() else [])
+    return code, hermes_client.sent("session.create")
 
 
-def test_probe_takes_effort_and_profile_from_the_settings(home, tmp_path, monkeypatch):
-    home.machine_layer('[roles.reviewer]\neffort = "high"\n[agent]\nadapter = "hermes"\n[agents.hermes.profiles]\nclaude = "alt"\n')
-    code, argv = probe(home, tmp_path, monkeypatch, "--role", "reviewer")
+@hermes_client.needs_gateway
+def test_probe_takes_effort_and_profile_from_the_settings(home, tmp_path, monkeypatch, gateway):
+    layer = '[roles.reviewer]\neffort = "high"\n[agent]\nadapter = "hermes"\n[agents.hermes.profiles]\nclaude = "alt"\n'
+    code, [created] = probe(home, tmp_path, monkeypatch, "--role", "reviewer", layer=layer)
     assert code == 0
-    assert argv[argv.index("--reasoning") + 1] == "high" and argv[argv.index("-p") + 1] == "alt"
+    assert created["reasoning"] == "high" and created["profile"] == "alt"
 
 
-def test_probe_of_a_role_the_settings_lack_is_refused(home, tmp_path, monkeypatch, capsys):
-    code, argv = probe(home, tmp_path, monkeypatch, "--role", "nobody")
-    assert code == 2 and argv == [] and "nobody" in capsys.readouterr().err
+@hermes_client.needs_gateway
+def test_probe_of_a_role_the_settings_lack_is_refused(home, tmp_path, monkeypatch, capsys, gateway):
+    code, created = probe(home, tmp_path, monkeypatch, "--role", "nobody")
+    assert code == 2 and created == [] and "nobody" in capsys.readouterr().err
 
 
 def test_probe_of_a_provider_the_settings_lack_is_refused(home, tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
     code = cli.run(["--config", str(home.machine), "engine", "role-probe", "--role", "reviewer",
                     "--model", "ghost:big", "--folder", str(tmp_path)])
     assert code == 2 and "ghost" in capsys.readouterr().err

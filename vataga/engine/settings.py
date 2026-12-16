@@ -1171,6 +1171,13 @@ class Settings:
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
+    def check_approval_answer(self):
+        """`agents.<a>.client.approval_answer` (what the adapter answers when the client asks to approve a command) is `deny` or `allow`."""
+        for adapter in self.names("agents"):
+            path = f"agents.{adapter}.client.approval_answer"
+            if path in self.values and self.value(path) not in ("deny", "allow"):
+                self.fail(path, f"is {self.value(path)!r}, which is not one of: deny, allow")
+
     def check_check_templates(self):
         """The templates of a check's table hold only the fields its registry entry fills; a role names a check that exists."""
         for path in self.values:
@@ -1382,6 +1389,7 @@ class Settings:
         """What refers to something else: a workflow's steps and `on`, a role's models; the templates, the schedule."""
         self.check_templates()
         self.check_check_templates()
+        self.check_approval_answer()
         self.check_base_order()
         self.check_works_on()
         self.check_stack_in_epic()

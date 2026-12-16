@@ -29,10 +29,14 @@ limits_timeout = 60                      # seconds an adapter's `limits` may tak
 question_reply = "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it."
 
 [agents.hermes]
-command = "hermes -p {profile} chat -Q --in {folder} --format stream-json -m {model} --reasoning {effort} -q {prompt}"
+program = ["{python}", "-P", "-m", "vataga.agents.hermes"]     # the adapter program (vataga/agents/hermes.py): it drives a session of the Hermes gateway
 chat = "hermes -p {profile} --resume {session}"
 chat_send = "hermes -p {profile} chat -Q --resume {session} -q {text}"
 profiles = { claude = "claude", codex = "codex" }     # provider -> the Hermes profile that runs it (default: the provider's name)
+
+[agents.hermes.client]
+binary = "hermes"
+approval_answer = "deny"                 # what the adapter answers when Hermes asks to approve a command: deny | allow (the hooks have judged it already)
 
 [agents.claude]
 program = ["{python}", "-P", "-m", "vataga.agents.claude"]     # the adapter program (vataga/agents/claude.py)
