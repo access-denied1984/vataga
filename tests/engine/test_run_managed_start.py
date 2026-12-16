@@ -312,7 +312,7 @@ def test_keyed_local_open_without_isolation(tmp_path, fake):
     assert starts(tmp_path, 7) == ["laptop:q"]
 
 
-def test_keyed_external_endpoint_closed_when_isolated(tmp_path, fake, monkeypatch):
+def test_keyed_external_endpoint_open_when_isolated(tmp_path, fake, monkeypatch):
     monkeypatch.setattr(run.isolation, 'check', lambda loaded, folder=None: None)
     key = tmp_path / 'key'
     key.write_text('synthetic-key\n')
@@ -323,9 +323,9 @@ def test_keyed_external_endpoint_closed_when_isolated(tmp_path, fake, monkeypatc
     to_the_worker(loaded, tmp_path, 7)
     reasons = []
     def choose(role, loaded_, now, **kwargs):
-        reasons.append(kwargs['lacks']('laptop:q'))
-        return providers.choose(role, loaded_, now, **kwargs)
+        reasons.append(kwargs.get('lacks'))
+        return providers.Pick('laptop:q')
     engine = engine_of(loaded, tmp_path, 7, choose)
     run.step(engine, ref(7))
-    assert reasons and all(reason == run.KEYED_LOCAL_REASON for reason in reasons)
-    assert starts(tmp_path, 7) == ['cloud:c']
+    assert reasons and all(reason is None for reason in reasons)
+    assert starts(tmp_path, 7) == ['laptop:q']

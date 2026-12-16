@@ -1721,11 +1721,11 @@ KEYED_LOCAL_REASON = "a keyed local model cannot be reached inside the isolation
 
 
 def local_lacks(ctx):
-    """`lacks(model)` of the isolation closure (C8): a model of an endpoint provider with a `key_file` is closed when the run must be inside the
+    """`lacks(model)` of the isolation closure (C8): a model of a managed provider with a `key_file` is closed when the run must be inside the
     boundary, since the key would have to be handed in; its reason says so. The model server itself is not touched."""
     def lacks(model):
         provider = model.partition(":")[0]
-        if isolated(ctx) and agents.endpoint_of(ctx.loaded, provider) and ctx.loaded.value(f"providers.{provider}.key_file"):
+        if isolated(ctx) and agents.runtimes_managed(ctx.loaded, provider) and ctx.loaded.value(f"providers.{provider}.key_file"):
             return KEYED_LOCAL_REASON
         return None
     return lacks
@@ -1734,7 +1734,7 @@ def local_lacks(ctx):
 def lacks_of(ctx, role, tools_lacks=None):
     """The `lacks` closure `choose` gets: the tools' and the isolation closure composed, each only where it applies (None: neither does)."""
     closures = [] if tools_lacks is None else [tools_lacks]
-    if isolated(ctx) and any(agents.endpoint_of(ctx.loaded, model.partition(":")[0]) and ctx.loaded.value(f"providers.{model.partition(':')[0]}.key_file")
+    if isolated(ctx) and any(agents.runtimes_managed(ctx.loaded, model.partition(":")[0]) and ctx.loaded.value(f"providers.{model.partition(':')[0]}.key_file")
                              for model in ctx.loaded.value(f"roles.{role}.models", [])):
         closures.append(local_lacks(ctx))
     if len(closures) < 2:
