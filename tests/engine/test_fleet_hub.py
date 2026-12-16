@@ -392,3 +392,38 @@ def test_hub_place_not_held_by_runner_provider(machine):
     FakeRunner(machine, caps=managed_caps()).poll()
     found = known(machine)
     assert found.fleet.place(found, REF, False, 1) == Elsewhere("beta")
+
+
+def move_setup(machine, monkeypatch, caps):
+    from vataga.engine import refs
+    machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
+    FakeRunner(machine, caps=caps).poll()
+    found = known(machine)
+    found.fleet.start(found)
+    store.grant(machine.state, REF, "alpha", (1, "alpha"))
+    engine = found.engine(REPOSITORY)
+    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref: {"reviewer": ["box:q"]})
+    return found, engine, refs.parse(found.loaded, REF)
+
+
+def test_move_refused_without_model_for_role(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, {**CAPS, "providers": {}})
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "no model for role reviewer on beta"})
+    assert holder(machine) == "alpha"
+
+
+def test_move_refused_to_closed_model(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps(open=False))
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "no model for role reviewer on beta"})
+
+
+def test_move_allowed_with_models(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    assert found.fleet.move(found, engine, ref, "beta", 0)[0] == 200
+    assert holder(machine) == "beta"
+
+
+def test_lost_options_skip_machine_without_model(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, {**CAPS, "providers": {}})
+    lease = store.leases(machine.state)[REF]
+    assert "move:beta" not in found.fleet.lost_options(found, lease, store.machines(machine.state))

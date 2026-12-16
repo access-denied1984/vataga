@@ -41,14 +41,21 @@ def allowed(loaded, hub: str, repository: str, workflow: str) -> list[str]:
     return switched_on(loaded, hub, repository, permitted)
 
 
-def permitted_for(loaded, hub: str, ref: Ref, roles: list[str] | dict) -> list[str]:
+def permitted_for(loaded, hub: str, ref: Ref, roles: list[str] | dict, candidates: list[Candidate] | None = None) -> list[str]:
     """The machines of the task's set: `may`, narrowed by the workflow (in `may`) and by the `machines` of each role it runs."""
     permitted = may(loaded, hub, ref.repository, ref.workflow)
     for role in roles:
         narrow = listed(loaded, f"roles.{role}.machines")
         if narrow is not None:
             permitted = [name for name in permitted if name in narrow]
+    if candidates is not None:
+        offered = {candidate.name: candidate.models for candidate in candidates}
+        permitted = [name for name in permitted if name in offered and missing_role(roles, offered[name]) is None]
     return permitted
+
+
+def missing_role(roles_models, models):
+    return next((role for role, choices in roles_models.items() if not any(model in models for model in choices)), None)
 
 
 def choose(loaded, hub: str, ref: Ref, roles_models: dict[str, list[str]], candidates: list[Candidate]) -> Placement:
