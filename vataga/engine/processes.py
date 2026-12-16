@@ -583,6 +583,10 @@ class ProcessAgent:
         """The handles whose folder holds a `hidden.json` and no `scrubbed`."""
         return unscrubbed(self.state)
 
+    def scrubbed_paths(self, home, info):
+        """The files of a run that may hold a live-check value."""
+        return (home / "out.jsonl", home / "err.txt", home / "result.json", Path(info["folder"]) / RESULT_FILE)
+
     def scrub(self, handle, hidden=None):
         """Once no process of the run is left: every file that may hold a live-check value (`out.jsonl`, `err.txt`, `result.json`, the worktree's
         result file) is rewritten with the `hidden` values masked, or deleted when they cannot be verified against `hidden.json` (`hidden`
@@ -600,7 +604,7 @@ class ProcessAgent:
             return False
         values = [text for text in (hidden or []) if text]
         verified = bool(values) and hidden_covered(home, values)
-        for path in (home / "out.jsonl", home / "err.txt", home / "result.json", Path(info["folder"]) / RESULT_FILE):
+        for path in self.scrubbed_paths(home, info):
             scrub_file(path, values if verified else None)
         (home / SECRETS_FILE).unlink(missing_ok=True)
         (home / self.SCRUBBED).touch()

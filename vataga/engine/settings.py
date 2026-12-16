@@ -184,6 +184,7 @@ FINDINGS = Table({
 
 # `[agents.<adapter>]`: how an adapter starts a role, as data. A command line is a machine setting (it runs on the machine).
 ADAPTER = Table({
+    "program": Leaf("list", description="The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."),
     "command": Leaf("str", machine=True),       # the command that runs one role; the words {model} {effort} {folder} {prompt} {role} {provider} ...
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
     "chat_send": Leaf("str", machine=True),     # sends text to a session without opening it: {session} {text}
@@ -378,7 +379,14 @@ SPEC = Table({
         "superpowers": Table({name: SKILL_PLACES for name in AGENTS}),
     }),
     "agent": Table({"adapter": Leaf("str", enum=tuple(AGENTS), own=True, description="The agent adapter that runs the roles: one of the registry's (vataga/engine/agents.py).")}),
-    "agents": Table({name: ADAPTER for name in AGENTS}),
+    "agents": Table({
+        **{name: ADAPTER for name in AGENTS},
+        "stop_grace": Leaf("int", minimum=0, description="Seconds after the first Stop of an adapter run before every process of the run gets a signal; until then only the adapter itself is asked to stop."),
+        "result_retries": Leaf("int", minimum=0, description="How many more turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors."),
+        "describe_ttl": Leaf("int", minimum=0, description="Seconds an adapter's `describe` answer is kept before the program is asked again."),
+        "describe_timeout": Leaf("int", minimum=1, description="Seconds an adapter's `describe` may take before it counts as failed."),
+        "question_reply": Leaf("str", description="What a client's question during a run is answered with (nobody answers during a run)."),
+    }),
     "stands": Each(Table({
         "up": Leaf("str", machine=True, own=True, empty=True, description="The command that brings the stand up; empty: nothing to start."),
         "down": Leaf("str", machine=True, own=True, empty=True, description="The command that takes the stand down; empty: nothing to stop."),
@@ -488,6 +496,7 @@ SPEC = Table({
         "skills": Leaf("list", empty=True),             # the practices the role is told to load (names in the skill set)
         "check": Leaf("str", description="The result check of the role: a key of the registry `CHECKS` (checks.py); unset: none."),
         "tools": Leaf("list", machine=True, own=True, empty=True, description="The tools the role is given: keys of `tools.TOOLS`."),
+        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
