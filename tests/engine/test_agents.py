@@ -361,7 +361,7 @@ def runner(tmp_path):
 def start(found, handle, command, folder):
     if isinstance(found, CommandCheck):
         return found.start(handle, folder, command)
-    return found.start("worker", "p:m", str(folder), command, handle=handle)
+    return found.start_spec(agents.spec_of(load(found.state.parent), None, "worker", "p:m", str(folder), command, "medium"), handle=handle)
 
 
 def info_of(found, handle):

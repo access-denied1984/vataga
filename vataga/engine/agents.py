@@ -36,7 +36,8 @@ def build(loaded, name, state=None, repository=None) -> Agent:
 
 
 def finish_text(loaded, model, verdicts=("done",)) -> str:
-    """The last paragraph of a role's prompt: how it hands its result back, by the path of the client that runs `model`."""
+    """The last paragraph of a role's prompt: how it hands its result back. Every client is on the command path until its adapter lands (C0), so
+    `loaded` and `model` do not yet choose between paths."""
     return (f"When you have finished, write the file {RESULT_FILE} in the folder (create .vataga/) with exactly\n"
             f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing else in it. Never commit that file.')
 
