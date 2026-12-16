@@ -899,3 +899,13 @@ def test_hermes_run_started_before_switch_read_by_process_agent(env):
     agent = agents.connect(load(tmp_path, '[providers.hermes]\nagent = "hermes"\n'))
     assert type(agent.of("old")) is processes.ProcessAgent and agent.of("old").adapter == "hermes" and agent.poll("old") == "finished"
     assert agent.result("old")["data"] == {"n": 2} and agent.result("old")["session"] == OLD_HERMES_SESSION
+
+
+def test_command_role_result_leaves_worktree_clean(runner):
+    subprocess.run(["git", "init", "-q", str(runner.folder)], check=True)
+    agent = runner()
+    start(agent, "role", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "role")
+    assert agent.result("role")["verdict"] == "done"
+    status = subprocess.run(["git", "-C", str(runner.folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True, check=True)
+    assert status.stdout == ""

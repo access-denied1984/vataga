@@ -2066,7 +2066,7 @@ def role_recover(ctx, step, started):
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
 
 
-SETUP, MARKER_DIR = "setup", ".vataga"      # the step, and the folder of the worktree whose file `setup` holds the digest of the command that ran
+SETUP, MARKER_DIR = "setup", ".vataga"      # setup step name and worktree status exclusion
 
 
 def setup_run(ctx, step):

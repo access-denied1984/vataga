@@ -621,6 +621,12 @@ class ProcessAgent:
         with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as handle_out:
             json.dump(done, handle_out)
         os.replace(handle_out.name, stored)
+        result_path = Path(info["folder"]) / RESULT_FILE
+        result_path.unlink(missing_ok=True)
+        try:
+            result_path.parent.rmdir()
+        except OSError:
+            pass  # Preserve any files belonging to the user.
         return done
 
 

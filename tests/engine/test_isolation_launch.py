@@ -301,8 +301,7 @@ class Runner:
 def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, action, require, reason):
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: reason)
     monkeypatch.setattr(run, "workspace", lambda ctx: str(tmp_path))
-    for name in ("unbound",):
-        monkeypatch.setattr(run, name, lambda *args: None)
+    monkeypatch.setattr(run, "unbound", lambda *args: None)
     monkeypatch.setattr(run, "checks_from", lambda *args: "command")
     monkeypatch.setattr(run, "repository_value", lambda ctx, key: "true")
     monkeypatch.setattr(run, "marks", lambda *args: {})
