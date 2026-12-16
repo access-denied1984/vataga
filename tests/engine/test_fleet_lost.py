@@ -32,7 +32,9 @@ def world(tmp_path, monkeypatch):
 
 def join(state):
     for name in ("alpha", "beta", "gamma", "delta"):
-        store.save_machine(state, store.Machine(name, f"synthetic-{name}", store.now_text(), SEEN, hub=name == "alpha"))
+        capabilities = {"providers": {"claude": {"kind": "subscription", "models": ["sonnet"]}}}
+        store.save_machine(state, store.Machine(name, f"synthetic-{name}", store.now_text(), SEEN,
+                                                hub=name == "alpha", capabilities=capabilities))
     store.grant(state, REF, "beta", TERM)
 
 

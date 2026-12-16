@@ -314,7 +314,9 @@ class Hub:
         try:
             ref = refs.parse(self.loaded, lease.reference)
             engine = daemon.engine(ref.repository)
-            permitted = placement.permitted_for(self.loaded, self.name, ref, self.roles_models(engine, ref)) if engine is not None else []
+            roles = self.roles_models(engine, ref) if engine is not None else {}
+            candidates = self.model_candidates(engine, roles) if engine is not None else []
+            permitted = placement.permitted_for(self.loaded, self.name, ref, roles, candidates) if engine is not None else []
         except (ValueError, SettingsError, OSError):
             return options
         for name in permitted:
@@ -503,6 +505,11 @@ class Hub:
             old = lease.machine
             if target not in machines:
                 return 409, {"error": f"{target} has not joined"}
+            candidates = self.model_candidates(engine, roles)
+            if roles and target not in placement.permitted_for(engine.loaded, self.name, ref, roles, candidates):
+                candidate = next((item for item in candidates if item.name == target), None)
+                role = placement.missing_role(roles, candidate.models if candidate is not None else frozenset())
+                return 409, {"error": f"no model for role {role} on {target}"}
             if old == target:
                 return 409, {"error": f"{reference} is on {target} already"}
             seen = machines[old].ahead.get(reference) if old in machines else None
@@ -617,6 +624,11 @@ class Hub:
                                              if model.partition(":")[0] in engine.loaded.names("providers")))
         # A task begun here stays here (it is adopted, never started twice): only this machine is a candidate for it.
         return placement.choose(engine.loaded, self.name, ref, roles, [here] if begun else [here, *self.runners()])
+
+    def model_candidates(self, engine, roles):
+        models = frozenset(model for choices in roles.values() for model in choices
+                           if model.partition(":")[0] in engine.loaded.names("providers"))
+        return [placement.Candidate(self.name, True, frozenset(), 0, models), *self.runners()]
 
     def runners(self):
         """The joined runners as candidates: online (C9), the repositories, the models (`provider:model` of a provider that is
