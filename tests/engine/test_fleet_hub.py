@@ -321,3 +321,64 @@ def test_the_task_and_queue_rows_show_the_last_hold_reason(machine):
     assert "beta no model for role" in next(one for one in queued if one["ref"] == REF)["hold"]
     found.fleet_waits.clear()
     assert api.get_queue(server, {}, {}, b"")[1]["tasks"][0]["hold"] == ""
+
+
+# a runner's managed provider: the hub offers its model by the runner's own verdict (C14)
+
+BOX = '[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/m/q.gguf"\nwindow = 4096\n[roles.worker]\nmodels = ["box:q"]\n'
+
+
+def managed_caps(**fields):
+    entry = {"runtime": "system", "state": "stopped", "open": True, "reason": None, "reopens": None, "paused_until": None,
+             "at": "2026-01-01T00:00:00+00:00", **fields}
+    return {**CAPS, "providers": {**CAPS["providers"], "box": {"kind": "local", "models": ["q"], "account": None}}, "local": {"box": entry}}
+
+
+def placed_on_runner(machine, **fields):
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB + BOX)
+    FakeRunner(machine, caps=managed_caps(**fields)).poll()
+    found = known(machine)
+    return found.fleet.place(found, REF, False, 1)
+
+
+@pytest.mark.parametrize("state", ["stopped", "ready"])
+def test_place_offers_open_runner_model(machine, state):
+    assert placed_on_runner(machine, state=state) == Elsewhere("beta")
+
+
+@pytest.mark.parametrize("fields", [
+    {"open": False, "reason": "paused by the owner always", "paused_until": "always"},
+    {"open": False, "reason": "the server does not answer /health", "state": "failed"},
+    {"open": False, "reason": "start failed: out of memory", "reopens": "2026-01-01T00:05:00+00:00"},
+])
+def test_place_skips_a_closed_runner_model(machine, fields):
+    placed = placed_on_runner(machine, **fields)
+    assert isinstance(placed, Hold) and "beta no model for role worker" in placed.reason
+
+
+def test_place_skips_paused_runner_model(machine):
+    placed = placed_on_runner(machine, open=False, state="ready", reason="paused by the owner always", paused_until="always")
+    assert isinstance(placed, Hold) and "no model for role" in placed.reason
+
+
+def test_place_skips_failed_runner_model(machine):
+    placed = placed_on_runner(machine, open=False, state="failed", reason="model file not found: /m/q.gguf")
+    assert isinstance(placed, Hold) and "no model for role" in placed.reason
+
+
+def test_place_skips_runner_model_in_retry_after(machine):
+    placed = placed_on_runner(machine, open=False, reason="start failed: x", reopens="2099-01-01T00:00:00+00:00")
+    assert isinstance(placed, Hold) and "no model for role" in placed.reason
+
+
+def test_here_offers_only_local_providers(machine, monkeypatch):
+    """A model of a provider the hub does not declare is the runner's alone: the hub is no candidate for it."""
+    from vataga.engine.fleet import placement
+    machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
+    found = known(machine)
+    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref: {"worker": ["claude:sonnet", "box:q"]})
+    given = []
+    monkeypatch.setattr(placement, "choose", lambda loaded, hub, ref, roles, candidates: given.extend(candidates) or Hold("x"))
+    found.fleet.place(found, REF, False, 1)
+    [here] = [c for c in given if c.name == "alpha"]
+    assert here.models == frozenset({"claude:sonnet"})

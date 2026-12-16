@@ -14,7 +14,7 @@ A task is stepped on the hub only under the hub's lease. A task with no lease ge
 
 A task with no lease is placed among the candidates: the hub itself and each joined runner. `repositories.<name>.machines`, the
 roles' `machines`, `on` and `prefer` pick among them (`vataga/engine/fleet/placement.py`). A runner is a candidate only when it
-is online, has the repository in its `capabilities`, offers a model (`provider:model`; a local provider only while it is up)
+is online, has the repository in its `capabilities`, offers a model (`provider:model`; an external local provider only while it is up; a managed one only while its own verdict in `capabilities.local` is `open`: not paused, not failed, not inside `retry_after`, slots ignored; the hub's own candidate offers only models of providers declared in its own settings)
 for every role the workflow runs, and reported a free slot in its latest poll. A repository only the hub is `on` for stays local.
 
 When a runner is picked, the hub grants it the lease (admission, C3), then queues one `start {reference, term, lease: {id, seq}}`

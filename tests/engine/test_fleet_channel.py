@@ -473,3 +473,12 @@ def test_revoked_during_pause(server, monkeypatch):
     thread.join(10)
     assert found == [(401, {"error": "refused"})]
     assert claims.holders(server.state, ONE) == {} and replicated(server) == b""
+
+
+def test_machines_route_shows_local(server):
+    token = joined(server)
+    entry = {"runtime": "system", "state": "ready", "open": False, "reason": "paused by the owner always", "reopens": None,
+             "paused_until": "always", "at": "2026-01-01T00:00:00+00:00"}
+    hub(server, "/api/hub/poll", {"machine": "beta", "capabilities": {"local": {"box": entry}}}, token)
+    by = {r["name"]: r for r in owner(server, "/api/machines")[1]}
+    assert by["beta"]["local"] == {"box": entry}

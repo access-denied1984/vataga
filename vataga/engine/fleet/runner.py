@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import events, machine_file as machine_files, model_use, providers as provider_checks, refs, settings
+from .. import events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
 from ..agents import AGENTS
 from ..journal import Journal
 from ..writes import context
@@ -747,6 +747,17 @@ class Runner:
             self.log(f"fleet: {ref.text()}: the commits of {branch} are not counted: {type(error).__name__}")
             return None
 
+    def managed_report(self, loaded, name, now):
+        """C14: a managed provider's state and its own verdict, slots ignored; a check that cannot run closes it with the reason."""
+        try:
+            is_open, reason, reopens, state = provider_checks.managed_verdict(loaded, name, now, provider_checks.KindContext(self.state, slots=False))
+        except (OSError, ValueError, RuntimeError, settings.SettingsError) as error:
+            is_open, reason, reopens, state = False, f"unreadable: {error}", None, "failed"
+        paused = loaded.value(f"providers.{name}.paused_until")
+        return {"runtime": runtimes.of(loaded, name).name, "state": state, "open": is_open, "reason": None if is_open else reason,
+                "reopens": reopens.isoformat() if reopens else None, "paused_until": paused if provider_checks.paused(loaded, name, now) is not None else None,
+                "at": now.isoformat()}
+
     def publish(self, daemon):
         loaded = daemon.loaded
         begun, ahead = [], {}
@@ -768,11 +779,15 @@ class Runner:
                             "account": provider_checks.account_of(loaded, name)}
                      for name in loaded.names("providers")}
         checks = provider_checks._checks(self.state)
-        local = {name: {"up": check["up"], "at": check["at"]}
+        now = datetime.now(timezone.utc)
+        local = {name: self.managed_report(loaded, name, now) for name in providers
+                 if providers[name]["kind"] == "local" and runtimes.managed(loaded, name)}
+        local.update({name: {"up": check["up"], "at": check["at"]}
                  for name, check in checks.items()
                  if name in providers and providers[name]["kind"] == "local" and isinstance(check, dict)
                  and check.get("url") == loaded.value(f"providers.{name}.url")
-                 and isinstance(check.get("up"), bool) and isinstance(check.get("at"), str)}
+                 and isinstance(check.get("up"), bool) and isinstance(check.get("at"), str)
+                 and not runtimes.managed(loaded, name)})
         from .. import api
         found = {"version": api.version(), "commit": daemon.started_at or "", "api_url": loaded.value("web.api_url") or "",
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
