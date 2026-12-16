@@ -282,10 +282,26 @@ def test_keyed_local_closed_when_isolated(tmp_path, fake, monkeypatch):
     key.write_text("synthetic-key\n")
     (tmp_path / "engine.toml").write_text(SETTINGS.replace('window = 4096', f'window = 4096\nkey_file = "{key}"') + '[isolation]\nrequire = "all"\nadapter = "bwrap"\n')
     loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
-    engine, outcome = worker_step(loaded, tmp_path)
+    to_the_worker(loaded, tmp_path, 7)
+    reasons, waits = [], []
+    real_wait = run.values_wait
+
+    def choose(role, loaded_, now, **kwargs):
+        reasons.append(kwargs["lacks"]("laptop:q"))
+        return providers.choose(role, loaded_, now, **kwargs)
+
+    def values_wait(ctx, env, words=None):
+        result = real_wait(ctx, env, words)
+        waits.append(result)
+        return result
+
+    monkeypatch.setattr(run, "values_wait", values_wait)
+    engine = engine_of(loaded, tmp_path, 7, choose)
+    run.step(engine, ref(7))
+    assert reasons and all(reason == "a keyed local model cannot be reached inside the isolation boundary" for reason in reasons)
     assert starts(tmp_path, 7) == ["cloud:c"]
     assert fake.ensured == []                       # the model server was never started for it
-    assert "values_wait" not in str(outcome.note)
+    assert waits == [None]
 
 
 def test_keyed_local_open_without_isolation(tmp_path, fake):
