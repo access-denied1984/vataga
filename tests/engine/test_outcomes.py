@@ -107,3 +107,10 @@ def test_stopped_and_bare_start():
     stop = {"action": "stop", "aborted": ["worker"], "source": "owner"}
     found = outcomes.runs([{"started": "worker", "head": "h"}, start(), stop], LOADED, "r", "laptop")
     assert [(r.end, r.machine, r.result) for r in found] == [("stopped", "laptop", None)]
+
+
+def test_pairs_released_end():
+    from vataga.engine import outcomes
+    entries = [{"started": "worker", "handle": "h1"}, {"started": "worker", "handle": "h2", "token": "fork/a"},
+               {"released": "worker", "token": "", "handle": "h1"}]
+    assert outcomes.pairs(entries) == [(0, 2, "released"), (1, None, "going")]

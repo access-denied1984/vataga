@@ -1966,6 +1966,8 @@ def role_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
+    if releasing_of(ctx.entries, step, entries_module.token_of(info)) is not None:
+        return Pending("releasing")         # the owner paused its provider: the daemon ends the run; no result is recorded for it
     state = ctx.agent.poll(info["handle"])
     if state not in (UNKNOWN, FINISHED):
         return Pending(f"agent {info['handle']} is running")
@@ -2202,6 +2204,53 @@ def runs_of(entries, step, handle):
 
 STOPPERS = {"agent": lambda engine, handle, force: engine.agent.stop(handle, force),
             "command": lambda engine, handle, force: command_runner(engine).stop(handle, force)}
+
+
+def open_releases(entries):
+    """`[{step, token, handle, model, at}]` of the runs a `releasing` entry lists whose `released` has not followed and whose start is still
+    unfinished, in the order listed (C9)."""
+    given = {entry.get("handle") for entry in entries if isinstance(entry.get("released"), str)}
+    going = {(step, token): started[-1].get("handle") for (step, token), started in unfinished(entries).items()}
+    found = []
+    for entry in entries:
+        for item in entry["releasing"] if isinstance(entry.get("releasing"), list) else ():
+            key = (item.get("step"), item.get("token", ""))
+            if item.get("handle") not in given and going.get(key) == item.get("handle"):
+                found.append({**item, "model": entry.get("model"), "at": entry.get("at")})
+    return found
+
+
+def releasing_of(entries, step, token):
+    """The open `releasing` item of the run of `step` and `token` (see `open_releases`), else None."""
+    return next((item for item in open_releases(entries) if (item["step"], item.get("token", "")) == (step, token)), None)
+
+
+def release_runs(engine, provider):
+    """Write `releasing` for every agent run going on `provider` over this state's journals (C9), one entry per journal and model; the daemon
+    ends each run as a Stop does and writes `released`. The references of the journals written, in order."""
+    from .inbox import step_lock, AnswerError         # the inbox imports this module
+    found = []
+    for repository, name in Journal.all(engine.state):
+        journal = Journal(repository, name, engine.state)
+        try:
+            with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+                entries = journal.read()
+                if stopping_of(entries):
+                    continue
+                live = entries[last_ended(entries) + 1:]
+                open_ = {(item["step"], item.get("token", "")) for item in open_releases(live)}
+                by_model = {}
+                for (step, token), started in unfinished(live).items():
+                    info = next((e for e in reversed(started) if e.get("handle")), None)
+                    if info and info.get("runs") == "agent" and str(info.get("model", "")).startswith(f"{provider}:") and (step, token) not in open_:
+                        by_model.setdefault(info["model"], []).append({"step": step, "token": token, "handle": info["handle"]})
+                for model, items in by_model.items():
+                    journal.append({"releasing": items, "model": model, "reason": "paused by the owner", "source": "owner"})
+                if by_model:
+                    found.append(f"{repository}#{name}")
+        except AnswerError:             # the journal is busy for longer than `inbox.answer_wait`: the next pause or tick sees it
+            continue
+    return found
 
 
 def running_handles(entries):

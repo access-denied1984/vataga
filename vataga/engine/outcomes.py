@@ -26,7 +26,7 @@ def pairs(entries):
     """`[(start index, end index or None, end kind)]` of every `started` entry, in the order they began. An entry of the step and the token ends
     every start open under that key: a `step` entry is a `result`, an `aborted` entry an `aborted`. The stop of the owner
     (`{action: stop, aborted: [step, ...]}`) ends every start of each step it lists, whatever its token: `stopped` with `source` `owner`,
-    else `aborted`."""
+    else `aborted`. A `released` entry (`{released: step, handle, ...}`) ends the starts of its step and token: `released`."""
     open_ = {}                          # (step, token) -> indices of its open starts
     found = []
     for index, entry in enumerate(entries):
@@ -40,6 +40,8 @@ def pairs(entries):
             keys = [key for key in open_ if key[0] in entry["aborted"]]
         elif entry.get("step"):
             kind, keys = "result", [(entry["step"], token)]
+        elif isinstance(entry.get("released"), str):        # the run was given back after the owner paused its provider (L8)
+            kind, keys = "released", [(entry["released"], token)]
         elif entry.get("aborted"):
             kind, keys = "aborted", [(entry["aborted"], token)]
         else:
