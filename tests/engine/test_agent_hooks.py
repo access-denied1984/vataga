@@ -110,7 +110,8 @@ def test_journal_hooks_field(tmp_path):
     loaded = load(tmp_path, '[providers.hermes]\nagent = "hermes"\n')
     routed = RoutedAgent(loaded, state=tmp_path / "agents", repository=REPO)
     assert routed.hooks_of("claude:sonnet") == ["command gate"]
-    assert routed.hooks_of("codex:terra") == "none: the codex command path takes no hooks"
+    assert routed.hooks_of("codex:terra") == ["command gate"]
+    assert routed.hooks_of("hermes:m") == "none: the hermes command path takes no hooks"
     assert RoutedAgent(loaded, state=tmp_path / "agents").hooks_of("claude:sonnet") == "none: the repository has no hooks"
     named = load(tmp_path, f'[repositories."{REPO}".hooks.audit]\nevent = "after_tool"\nmatcher = ""\ncommand = "output-gate claude"\ntimeout = 5\n')
     assert RoutedAgent(named, repository=REPO).hooks_of("claude:sonnet") == ["audit", "command gate"]

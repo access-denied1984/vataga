@@ -447,15 +447,17 @@ public listener shows `setup` and does not write it.
 
 ## `agents.<a>.program` and the adapter run settings
 
-An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude`:
-`["{python}", "-P", "-m", "vataga.agents.claude"]`, none yet for `codex` and `hermes`) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
+An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude` and `codex`:
+`["{python}", "-P", "-m", "vataga.agents.<a>"]`, none yet for `hermes`) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
 or `limits <client-json>`. The engine starts every such program with `PYTHONPATH` = the root of the running package, inside the isolation boundary
 too; inside it the package and the interpreter's virtual environment are bound read-only besides `isolation.expose`.
 
 | Key | Shipped | Meaning |
 |---|---|---|
-| `agents.<a>.client.binary` | claude: `claude` | The client's program (machine layer). The `client` table (`binary`, `write_mode`, `read_mode`, any other key the adapter reads) goes to the adapter as `RunSpec.client` and as the argument of `describe` and `limits`, with the provider's words (`provider`, `profile`, `config_dir`) laid over it; it holds no secret. |
-| `agents.<a>.client.write_mode`, `.read_mode` | claude: `bypassPermissions`, `acceptEdits` | The client's permission mode for a role that writes code (`roles.<r>.writes_code`) and for one that does not (machine layer). For Claude: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`. They replace the `write_args` and `read_args` of the claude command, which are gone for `claude`. |
+| `agents.<a>.client.binary` | claude: `claude`, codex: `codex` | The client's program (machine layer). The `client` table (`binary`, `write_mode`, `read_mode`, any other key the adapter reads) goes to the adapter as `RunSpec.client` and as the argument of `describe` and `limits`, with the provider's words (`provider`, `profile`, `config_dir`) laid over it; it holds no secret. |
+| `agents.<a>.client.write_mode`, `.read_mode` | claude: `bypassPermissions`, `acceptEdits`; codex: `danger-full-access`, `workspace-write` | The client's permission mode for a role that writes code (`roles.<r>.writes_code`) and for one that does not (machine layer). For Claude: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`; for Codex the sandbox: `read-only`, `workspace-write`, `danger-full-access`. They replace the `write_args` and `read_args` of the command, which are gone for `claude` and `codex`. |
+| `agents.codex.client.approval_policy` | codex: `untrusted` | Codex's `approvalPolicy` (a string such as `untrusted`, `on-request`, `on-failure`, `never`, or a table such as `{ granular = { ... } }`; machine layer; a table reaches the adapter as JSON text). The shipped `untrusted` makes `app-server` ask before each command, which is what lets the hooks (the command gate) judge it; a policy that never asks lets commands run unjudged. |
+| `agents.<a>.models` | codex: `terra = "gpt-6.1-terra"` | The client's name of a model where it differs from the settings' name; the adapter gets the result in `RunSpec.client` as `model` (the model without its provider when the table has no entry). |
 | `agents.stop_grace` | `10` | Seconds after the first Stop of an adapter run during which only the adapter (the leader) gets SIGTERM, so it can interrupt its client and write the `stopped` outcome; after it every process of the run gets the signal. `daemon.stop_grace` then governs SIGKILL. |
 | `agents.result_retries` | `1` | More turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors. |
 | `agents.hook_wait` | `20` | Seconds the vataga plugin's gate hooks in a Hermes gateway wait for the adapter's answer about one tool call (the socket timeout of `before_tool`, `after_tool` and `env`); a timeout refuses the call. `engine setup --host hermes` refuses a value at or above `plugins.hook_callback_timeout` of any profile in `agents.hermes.profiles` (read with `hermes -p <profile> config get plugins.hook_callback_timeout`), naming the profile and both values, because Hermes would then give up first. |
@@ -585,7 +587,7 @@ journal is migrated. A journal that is busy or cannot be read is logged with its
 stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
 holds every task of the repository.
 
-The Claude adapter names the session after its role (`--name`); the `codex` and `hermes` commands have no such flag. A role on a provider whose adapter is `claude` runs through `agents.claude.program`: its model writes no result file (it ends with one JSON object, which the adapter validates), and `agents.claude.command`, `hooks_args`, `write_args` and `read_args` are no longer shipped.
+The Claude adapter names the session after its role (`--name`); the `hermes` command has no such flag. A role on a provider whose adapter is `claude` or `codex` runs through `agents.<a>.program` (`codex` over `codex app-server`, with the command gate): its model writes no result file (it ends with one JSON object, which the adapter validates), and `command`, `hooks_args`, `write_args` and `read_args` are no longer shipped for either (`agents.codex.chat` and `chat_send` stay).
 
 ## `findings`: how the findings of a repository are found and decided
 

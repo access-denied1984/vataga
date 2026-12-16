@@ -45,11 +45,15 @@ write_mode = "bypassPermissions"         # --permission-mode of a role that writ
 read_mode = "acceptEdits"                # the same for a role that does not
 
 [agents.codex]
-command = "codex exec --json -C {folder} -m {model} -c model_reasoning_effort={effort} {sandbox_args} -- {prompt}"
+program = ["{python}", "-P", "-m", "vataga.agents.codex"]     # the adapter program (vataga/agents/codex.py): it runs `codex app-server`
 chat = "codex resume {session}"
 chat_send = "codex exec resume {session} {text}"
-write_args = "-s danger-full-access"     # --sandbox: read-only | workspace-write | danger-full-access
-read_args = "-s workspace-write"
+
+[agents.codex.client]
+binary = "codex"
+write_mode = "danger-full-access"        # the sandbox of a role that writes code: read-only | workspace-write | danger-full-access
+read_mode = "workspace-write"            # the same for a role that does not
+approval_policy = "untrusted"            # the server asks before each command, so the hooks judge it; a string or a table (`{ granular = { ... } }`)
 
 [agents.codex.models]
 terra = "gpt-6.1-terra"                  # the codex CLI refuses `terra` (HTTP 400: not supported with a ChatGPT account)

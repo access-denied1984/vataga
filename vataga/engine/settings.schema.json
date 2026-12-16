@@ -373,8 +373,16 @@
             "client": {
               "type": "object",
               "additionalProperties": {
-                "type": "string",
-                "minLength": 1
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
               }
             },
             "models": {
@@ -463,8 +471,16 @@
             "client": {
               "type": "object",
               "additionalProperties": {
-                "type": "string",
-                "minLength": 1
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
               }
             },
             "models": {
@@ -553,8 +569,16 @@
             "client": {
               "type": "object",
               "additionalProperties": {
-                "type": "string",
-                "minLength": 1
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
               }
             },
             "models": {
