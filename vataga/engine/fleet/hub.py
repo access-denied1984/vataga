@@ -613,7 +613,8 @@ class Hub:
         # A workflow that takes no slot runs however many are taken.
         slots = local_slots if daemon.takes_slot(reference) else max(local_slots, 1)
         here = placement.Candidate(self.name, True, frozenset(daemon.served()), slots,
-                                   frozenset(model for models in roles.values() for model in models))
+                                   frozenset(model for models in roles.values() for model in models
+                                             if model.partition(":")[0] in engine.loaded.names("providers")))
         # A task begun here stays here (it is adopted, never started twice): only this machine is a candidate for it.
         return placement.choose(engine.loaded, self.name, ref, roles, [here] if begun else [here, *self.runners()])
 
@@ -632,8 +633,10 @@ class Hub:
             for provider, info in providers_.items():
                 if not isinstance(info, dict) or not isinstance(info.get("models"), list):
                     continue
-                if info.get("kind") == "local" and not (isinstance(local.get(provider), dict) and local[provider].get("up") is True):
-                    continue
+                if info.get("kind") == "local":
+                    seen = local.get(provider)
+                    if not isinstance(seen, dict) or not (seen["open"] is True if "open" in seen else seen.get("up") is True):
+                        continue
                 models.update(f"{provider}:{model}" for model in info["models"] if isinstance(model, str))
             found.append(placement.Candidate(name, channel.online(machine, self.loaded),
                                              frozenset(r for r in repositories if isinstance(r, str)) if isinstance(repositories, list) else frozenset(),

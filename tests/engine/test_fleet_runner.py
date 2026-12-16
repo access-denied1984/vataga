@@ -940,3 +940,96 @@ def test_the_hub_stores_commits_ahead_with_the_polls_time(tmp_path):
                                                      "owner/app#2": {"count": 0, "at": now.isoformat()}}
     channel.heartbeat(tmp_path, "beta", "digest", {"commits_ahead": []}, now)
     assert store.machines(tmp_path)["beta"].ahead == {}
+
+
+# C14: the capabilities of a managed provider
+
+MANAGED_TOML = ('\n[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "{path}"\nwindow = 4096\nretry_after = 300\n')
+
+
+def managed_world(world, monkeypatch, tmp_path, present=True, extra=""):
+    from vataga.engine import runtimes
+
+    model = tmp_path / "q.gguf"
+    if present:
+        model.write_text("")
+
+    class Fake:
+        name, can, needs, refuses = "system", frozenset({"window", "slots", "port", "idle_unload", "unload", "pause"}), (), ()
+
+        def check(self, loaded, provider, state):
+            found = runtimes.read(state, provider)
+            if not model.is_file():
+                return runtimes.RuntimeState("failed", None, f"model file not found: {model}", "2026-01-01T00:00:00+00:00")
+            return runtimes.RuntimeState(found["state"], found["url"], None, "2026-01-01T00:00:00+00:00")
+
+        def unload(self, loaded, provider, state):
+            return None
+
+    monkeypatch.setitem(runtimes.RUNTIMES, "system", Fake())
+    with world.machine.engine_file.open("a") as file:
+        file.write(MANAGED_TOML.format(path=model) + extra)
+    return runtimes
+
+
+def local_reported(world, hub):
+    daemon = world.daemon()
+    daemon.fleet.start(daemon)
+    until(daemon, lambda: hub.polls)
+    return hub.polls[0][1]["capabilities"]["local"]
+
+
+def test_capabilities_local_managed(world, hub, monkeypatch, tmp_path):
+    managed_world(world, monkeypatch, tmp_path)
+    box = local_reported(world, hub)["box"]
+    assert box["runtime"] == "system" and box["state"] == "stopped" and box["open"] is True
+    assert box["reason"] is None and box["reopens"] is None and box["paused_until"] is None and box["at"]
+    assert set(box) == {"runtime", "state", "open", "reason", "reopens", "paused_until", "at"}
+
+
+def test_capabilities_local_managed_paused_and_in_retry_after(world, hub, monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    runtimes = managed_world(world, monkeypatch, tmp_path, extra='paused_until = "always"\n')
+    runtimes.update(world.machine.state, "box", lambda found: {**found, "attempt": {"at": datetime.now(timezone.utc).isoformat(), "result": "failed", "reason": "oom", "seconds": 1.0}})
+    box = local_reported(world, hub)["box"]
+    assert box["open"] is False and box["paused_until"] == "always" and "paused" in box["reason"]
+
+
+def test_capabilities_paused_reports_checked_state(world, hub, monkeypatch, tmp_path):
+    managed_world(world, monkeypatch, tmp_path, present=False, extra='paused_until = "always"\n')
+    box = local_reported(world, hub)["box"]
+    assert box["state"] == "failed"
+    assert box["open"] is False and "paused" in box["reason"]
+
+
+def test_capabilities_local_managed_retry_after(world, hub, monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    runtimes = managed_world(world, monkeypatch, tmp_path)
+    runtimes.update(world.machine.state, "box", lambda found: {**found, "attempt": {"at": datetime.now(timezone.utc).isoformat(), "result": "failed", "reason": "oom", "seconds": 1.0}})
+    box = local_reported(world, hub)["box"]
+    assert box["open"] is False and box["reason"] == "start failed: oom" and box["reopens"] and box["paused_until"] is None
+
+
+def test_capabilities_missing_model_file_not_open(world, hub, monkeypatch, tmp_path):
+    managed_world(world, monkeypatch, tmp_path, present=False)
+    box = local_reported(world, hub)["box"]
+    assert box["open"] is False and box["state"] == "failed" and "model file not found" in box["reason"]
+
+
+def test_capabilities_ignore_the_slot_count(world, hub, monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    runtimes = managed_world(world, monkeypatch, tmp_path)
+    runtimes.update(world.machine.state, "box", lambda found: {**found, "starting": {"h": {"since": datetime.now(timezone.utc).isoformat()}}})
+    assert local_reported(world, hub)["box"]["open"] is True
+
+
+def test_capabilities_local_external_unchanged(world, hub):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from vataga.engine import providers
+
+    with world.machine.engine_file.open("a") as file:
+        file.write('\n[providers.p2]\nkind = "local"\nurl = "http://localhost:1234"\n')
+    providers.record_check(world.machine.state, "p2", "http://localhost:1234",
+                           SimpleNamespace(up=True, reason="ok"), datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert local_reported(world, hub) == {"p2": {"up": True, "at": "2026-01-01T00:00:00+00:00"}}
