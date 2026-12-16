@@ -281,6 +281,21 @@ def test_a_task_already_begun_goes_before_a_queued_one_whatever_the_order(machin
     assert machine.calls[3] == 2
 
 
+def test_a_task_woken_by_its_own_event_goes_before_those_a_sweep_woke(machine):
+    machine.set("[queue]\nparallel = 2\n")
+    for number in (1, 2):
+        machine.tracker.add(number)
+    found = machine.daemon()
+    found.tick()                                    # both workers run
+    machine.finish(1)
+    found.tick()                                    # task 1 is recorded and waits for the owner
+    machine.set('[queue]\nparallel = 1\norder = ["demo#1", "demo#2"]\n')     # a settings change wakes every task
+    machine.finish(2)                               # and the agent of task 2 exits
+    del machine.calls[:]
+    found.tick()
+    assert machine.calls[0] == 2                    # its result is recorded first, not after the owner's earlier idle task
+
+
 # ---- the queue: modes
 
 def test_pause_starts_nothing_new(machine):
