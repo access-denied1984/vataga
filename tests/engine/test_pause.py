@@ -164,3 +164,10 @@ def test_paused_not_unloaded_while_starting(tmp_path, monkeypatch):
     state = tmp_path / "state"
     ready(state, starting={"h": {"since": NOW.isoformat()}})
     assert tend(load(tmp_path, "always"), state, monkeypatch) == []
+
+
+def test_pause_wins_over_failed_start(tmp_path):
+    state = tmp_path / "state"
+    runtimes.update(state, "laptop", lambda found: {**found, "attempt": {"at": NOW.isoformat(), "result": "failed", "reason": "boom", "seconds": 1.0}})
+    found = verdict(load(tmp_path, "always"), state)
+    assert (found.open, found.reason) == (False, "paused by the owner")

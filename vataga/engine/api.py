@@ -724,7 +724,8 @@ def runtime_of(server, provider):
     """`{state, url, reason, at}` of a managed provider's state file (no process is asked); None for any other provider."""
     if not runtimes.managed(server.loaded, provider):
         return None
-    found = runtimes.read(server.daemon.state, provider)
+    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
+    found = runtimes.read(state, provider)
     attempt = found["attempt"] or {}
     failed = attempt.get("result") == "failed"
     return {"state": found["state"], "url": found["url"], "reason": attempt.get("reason") if failed else None,

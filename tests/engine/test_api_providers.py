@@ -31,3 +31,15 @@ def test_get_providers_runtime_and_pause(tmp_path, monkeypatch):
     assert by["far"]["runtime"] is None and by["far"]["paused_until"] is None
     assert by["gone"]["paused_until"] is None           # an expired pause is no pause
     assert by["claude"]["runtime"] is None and by["claude"]["paused_until"] is None
+
+
+def test_get_providers_without_state_root(tmp_path, monkeypatch):
+    server = providers_server(tmp_path, monkeypatch)
+    from vataga import shipped
+    from vataga.engine import settings
+    (tmp_path / "engine.toml").write_text(MACHINE)
+    server.loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    server.daemon.state = None
+    monkeypatch.setattr(api.journal, "state_root", lambda: tmp_path / "root")
+    status, found = api.ROUTES[("GET", "/api/providers")](server, {}, {}, b"")
+    assert status == 200 and {row["name"] for row in found} >= {"box", "far"}
