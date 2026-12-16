@@ -64,7 +64,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,7 +72,7 @@ from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
 from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, stand_actions, stands,
-               store, take, watch, webhooks)
+               model_use, runtimes, store, take, watch, webhooks)
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -1717,6 +1717,7 @@ class Daemon:
             self.last_poll = now
             self.poll(now, asked)
             self.inbox_changed = True
+            self.tend_models(now)
             if (took := self.clock() - now) > self.value("daemon.poll_interval"):
                 self.log(f"engine: the poll took {took:.0f}s (daemon.poll_interval is {self.value('daemon.poll_interval')}s); GitHub requests of the last hour: {self.stats.counts()}")
         elif asked:
@@ -1742,6 +1743,27 @@ class Daemon:
         self.update_code()
         self.notify_owner()
         orphans.beat(folder(self.state), self.clock)
+
+    def tend_models(self, now):
+        """Once per poll, each managed provider: its unit is recorded as this daemon's, an idle one is unloaded (`runtimes.tend`)."""
+        pid = os.getpid()
+        started = runtimes.system._started(pid)
+        for provider in self.loaded.names("providers"):
+            try:
+                if runtimes.managed(self.loaded, provider):
+                    runtimes.tend(self.loaded, self.state, provider, datetime.fromtimestamp(now, timezone.utc), pid, started,
+                                  lambda provider=provider: model_use.running(self.state, provider), self.log)
+            except OSError as error:
+                self.log(f"engine: {provider}: the model is not tended: {error}")
+
+    def stop_models(self):
+        """A clean stop: the units no run uses are unloaded."""
+        for provider in self.loaded.names("providers"):
+            try:
+                if runtimes.managed(self.loaded, provider):
+                    runtimes.stop_idle(self.loaded, self.state, provider, lambda provider=provider: model_use.running(self.state, provider), self.log)
+            except OSError as error:
+                self.log(f"engine: {provider}: the model is not unloaded: {error}")
 
     def recheck_writes(self, now):
         """The writes open longer than `writes.recheck_after`: those a read proves are settled (`writes/verify.py`)."""
@@ -1898,6 +1920,7 @@ class Daemon:
             self.kick.wait(self.value("daemon.watch_interval"))
             self.kick.clear()
         self.fleet.stop()
+        self.stop_models()
         orphans.beat(folder(self.state), self.clock)        # the grace of `daemon.orphan_grace` counts from here
         if server is not None:
             server.stop()

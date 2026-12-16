@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 import tempfile
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -113,14 +114,26 @@ def read(state, provider) -> dict:
     return _empty() | found if isinstance(found, dict) else _empty()
 
 
+_HELD = threading.local()       # the lock files this thread holds: a hold taken again by the same thread (`unload_if` -> `unload` -> `update`) passes
+
+
 @contextmanager
 def locked(state, provider):
-    """Hold `<state>/runtimes/<p>.lock` exclusively (blocking). Order: `model_choice.locked` first; never held across a `/health` wait."""
+    """Hold `<state>/runtimes/<p>.lock` exclusively (blocking; re-entrant in one thread). Order: `model_choice.locked` first; never held
+    across a `/health` wait."""
     path = _file(state, provider, ".lock")
+    held = _HELD.__dict__.setdefault("paths", set())
+    if path in held:
+        yield
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
+        held.add(path)
+        try:
+            yield
+        finally:
+            held.discard(path)
 
 
 def _alive(pid):
@@ -198,6 +211,68 @@ def release_slot(state, provider, handle) -> None:
         return found
 
     update(state, provider, drop)
+
+
+def quiet(state, provider, running: int) -> bool:
+    """Whether the unit is ready and nothing uses it: no run (`running`), no place taken in `starting`, no chat in `using`."""
+    found = read(state, provider)
+    return found["state"] == "ready" and not found["starting"] and not found["using"] and running == 0
+
+
+def idle(loaded, state, provider, now_, running: int) -> bool:
+    """Whether the ready unit has been quiet (`quiet`) for `idle_unload` seconds counted from the later of `ready_at` and `last_use`;
+    `idle_unload` 0 is never."""
+    limit = loaded.provider_value(provider, "idle_unload")
+    if limit <= 0 or not quiet(state, provider, running):
+        return False
+    found = read(state, provider)
+    marks = [at for key in ("ready_at", "last_use") if (at := _since({"since": found[key]})) is not None]
+    return bool(marks) and now_ - max(marks) >= timedelta(seconds=limit)
+
+
+def unload_if(loaded, state, provider, rule: Callable[[], bool]) -> bool:
+    """Unload the provider's unit when `rule()` holds: the decision and `unload` are one hold of `locked`, so a `reserve` cannot land
+    between them. `rule` reads the state and the run count itself. Raises RuntimeError when `unload` does."""
+    with locked(state, provider):
+        if not rule():
+            return False
+        of(loaded, provider).unload(loaded, provider, state)
+        return True
+
+
+def used(state, provider, now_=None) -> None:
+    """Note a run's result on the provider: `last_use` is now."""
+    stamp = (now_ or datetime.now(timezone.utc)).isoformat()
+    update(state, provider, lambda found: {**found, "last_use": stamp})
+
+
+def _ready(loaded, state, provider) -> bool:
+    """Cheap first look, so the journals are not scanned for a unit that is not ready or never idles."""
+    return loaded.provider_value(provider, "idle_unload") > 0 and read(state, provider)["state"] == "ready"
+
+
+def tend(loaded, state, provider, now_, pid, started, running: Callable[[], int], log=print) -> None:
+    """One look at a managed provider: the unit found ready or starting is recorded as this engine's; an idle one is unloaded."""
+    found = read(state, provider)
+    if found["state"] in ("ready", "starting") and found["engine"] != {"pid": pid, "started": started}:
+        own(state, provider, pid, started)
+    if "unload" in of(loaded, provider).can:
+        try:
+            if unload_if(loaded, state, provider, lambda: _ready(loaded, state, provider) and idle(loaded, state, provider, now_, running())):
+                log(f"engine: {provider}: unloaded after {loaded.provider_value(provider, 'idle_unload')} s without a run")
+        except RuntimeError as error:
+            log(f"engine: {provider}: not unloaded: {error}")
+
+
+def stop_idle(loaded, state, provider, running: Callable[[], int], log=print) -> None:
+    """A clean stop of the daemon: unload the unit unless a run, a start or a chat uses it."""
+    if "unload" not in of(loaded, provider).can:
+        return
+    try:
+        if unload_if(loaded, state, provider, lambda: quiet(state, provider, running())):
+            log(f"engine: {provider}: unloaded at the stop")
+    except RuntimeError as error:
+        log(f"engine: {provider}: not unloaded at the stop: {error}")
 
 
 RUNTIMES: dict = _registry()     # last: the runtimes import `read` and `update` from here
