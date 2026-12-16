@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .. import providers, refs, settings
-from ..journal import state_root
+from ..journal import Journal, state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
@@ -314,7 +314,7 @@ class Hub:
         try:
             ref = refs.parse(self.loaded, lease.reference)
             engine = daemon.engine(ref.repository)
-            roles = self.roles_models(engine, ref) if engine is not None else {}
+            roles = self.roles_models(engine, ref, daemon) if engine is not None else {}
             candidates = self.model_candidates(engine, roles) if engine is not None else []
             permitted = placement.permitted_for(self.loaded, self.name, ref, roles, candidates) if engine is not None else []
         except (ValueError, SettingsError, OSError):
@@ -494,7 +494,7 @@ class Hub:
         """C15: the owner moves the leased task `ref` to `target`: `(status, body)` of `POST /api/task/move`. One step under
         `claims.admission`, so two moves cannot interleave; nothing is changed by an answer other than 200."""
         reference = ref.text()
-        roles = self.roles_models(engine, ref)
+        roles = self.roles_models(engine, ref, daemon)
         if target not in placement.permitted_for(engine.loaded, self.name, ref, roles):
             return 409, {"error": f"{target} may not run {ref.repository}"}
         with claims.admission(self.state):
@@ -616,7 +616,7 @@ class Hub:
     def choose(self, daemon, reference, local_slots, begun=False):
         ref = daemon.known[reference].ref
         engine = daemon.engine(ref.repository)
-        roles = self.roles_models(engine, ref)
+        roles = self.roles_models(engine, ref, daemon)
         # A workflow that takes no slot runs however many are taken.
         slots = local_slots if daemon.takes_slot(reference) else max(local_slots, 1)
         here = placement.Candidate(self.name, True, frozenset(daemon.served()), slots,
@@ -655,14 +655,54 @@ class Hub:
                                              machine.slots_free, frozenset(models)))
         return found
 
-    def roles_models(self, engine, ref):
+    def roles_models(self, engine, ref, daemon=None):
         """`{role: its models after the model rules}` of the roles the workflow of `ref` runs. A node whose setting names no
-        role (`questions.answered_by = "owner"`) runs no agent."""
+        role (`questions.answered_by = "owner"`) runs no agent. With a `daemon`, a role whose rules read a task fact is planned
+        with the facts of the task (`task_facts`), as the machine that runs it will choose."""
         from .. import run
         flow = run.workflow_of(engine, ref)
         if not isinstance(flow, SchemeFlow):
             return {}
         roles = dict.fromkeys(flow.role_of_node(node) for node in flow.scheme.nodes)
-        found = {role: providers.plan(role, engine.loaded, engine.now(), self.state).models for role in roles if role in engine.loaded.names("roles")}
+        found = {role: providers.plan(role, engine.loaded, engine.now(), self.state, **self.task_keyword(daemon, engine, ref, role)).models
+                 for role in roles if role in engine.loaded.names("roles")}
         # A list with nothing at or above the floor stays whole: the machine that takes it records the wait for the settings.
         return {role: [model for model in models if providers.meets(engine.loaded, role, model)] or models for role, models in found.items()}
+
+    def task_keyword(self, daemon, engine, ref, role):
+        """`{"task": TaskFacts}` when the rules for `role` read a task fact and the daemon knows the task, else nothing."""
+        from .. import choice_facts, model_rules
+        if daemon is None or ref is None or not model_rules.reads_task(engine.loaded, role):
+            return {}
+        reference = ref.text()
+        known = daemon.known.get(reference)
+        task = getattr(getattr(known, "facts", None), "task", None)
+        listed = daemon.listed_tasks.get(reference)
+        labels = task.labels if task is not None else listed.labels if listed is not None else ()
+        return {"task": choice_facts.TaskFacts(ref.repository, tuple(labels), tuple(self.journal_entries(ref, reference)))}
+
+    def journal_entries(self, ref, reference):
+        """The entries of the journal of the machine that last ran the task: the lease's machine while a lease holds, else the
+        journal (this machine's own or a replica's) whose last entry is the latest; `[]` when no journal is readable. Entry times
+        are whole seconds, so on equal times the longer journal wins, and on equal length the machine name (this machine's own
+        journal, named '', first): the choice is the same on every call."""
+        lease = store.leases(self.state).get(reference)
+        if lease is not None:
+            root = self.state if lease.machine == self.name else replica.root_of(self.state, lease.machine)
+            return self.read_journal(ref, root)
+        best, latest = None, []
+        for machine, root in replica.roots(self.state):
+            found = self.read_journal(ref, root)
+            if not found:
+                continue
+            key = (str(found[-1].get("at", "")), len(found), machine)
+            if best is None or key > best:
+                best, latest = key, found
+        return latest
+
+    @staticmethod
+    def read_journal(ref, root):
+        try:
+            return Journal(ref.repository, ref.name(), root).read()
+        except (ValueError, OSError):
+            return []
