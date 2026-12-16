@@ -1605,6 +1605,10 @@ class Settings:
     def lines(self):
         return [f"{path} = {json.dumps(value)}  ({layer})" for path, (value, layer) in self.values.items()]
 
+    def elsewhere_lines(self):
+        """A line for each provider other machines reported (C16): where it is, `on no machine` when none holds it."""
+        return [f"provider {name} ({one['kind']}): on {', '.join(one['machines']) or 'no machine'}" for name, one in self.known_providers.items()]
+
 
 def is_scheme(loaded, repository, workflow):
     """Whether the workflow is a scheme (has `nodes`) as `repository` sees it."""

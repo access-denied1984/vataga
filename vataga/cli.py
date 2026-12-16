@@ -1016,7 +1016,7 @@ def run_engine_command(args):
         if args.action == "settings":
             from .engine import scheme_cli
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
-            print("\n".join([*loaded.lines(), *scheme_cli.asks(loaded, args.repository)]))
+            print("\n".join([*loaded.lines(), *loaded.elsewhere_lines(), *scheme_cli.asks(loaded, args.repository)]))
             return 0
         if args.action == "scheme":
             from .engine import scheme_cli
