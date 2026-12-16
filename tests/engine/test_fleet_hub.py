@@ -376,7 +376,7 @@ def test_here_offers_only_local_providers(machine, monkeypatch):
     from vataga.engine.fleet import placement
     machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
     found = known(machine)
-    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref: {"worker": ["claude:sonnet", "box:q"]})
+    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref, daemon=None: {"worker": ["claude:sonnet", "box:q"]})
     given = []
     monkeypatch.setattr(placement, "choose", lambda loaded, hub, ref, roles, candidates: given.extend(candidates) or Hold("x"))
     found.fleet.place(found, REF, False, 1)
@@ -392,3 +392,59 @@ def test_hub_place_not_held_by_runner_provider(machine):
     FakeRunner(machine, caps=managed_caps()).poll()
     found = known(machine)
     assert found.fleet.place(found, REF, False, 1) == Elsewhere("beta")
+
+
+RULES = BOX.partition("[roles.worker]")[0] + """[roles.worker]
+models = ["claude:sonnet", "box:q"]
+[model_rules.small]
+when = "'small' in labels"
+action = "replace"
+models = ["box:q"]
+roles = ["worker"]
+[model_rules.retry]
+when = "failures('box') > 0"
+action = "replace"
+models = ["claude:sonnet"]
+roles = ["worker"]
+"""
+
+
+def ruled(machine):
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB + RULES)
+    FakeRunner(machine, caps=managed_caps()).poll()
+    found = known(machine)
+    return found, found.engine(REPOSITORY), found.known[REF].ref
+
+
+def test_roles_models_sees_labels_from_facts_store(machine):
+    from dataclasses import replace
+    found, engine, ref = ruled(machine)
+    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet", "box:q"]
+    task = replace(found.known[REF].facts.task, labels=("small",))
+    found.known[REF].facts = replace(found.known[REF].facts, task=task)
+    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["box:q"]
+
+
+def test_roles_models_failures_from_replica_journal(machine):
+    from vataga.engine.journal import Journal
+    found, engine, ref = ruled(machine)
+    assert found.fleet.journal_entries(ref, REF) == []
+    store.grant(machine.state, REF, "beta", found.fleet.term())
+    assert found.fleet.journal_entries(ref, REF) == []
+    entries = [{"started": "worker", "handle": "h1", "runs": "agent", "model": "box:q", "head": "h0", "role": "worker"},
+               {"step": "worker", "result": "done", "head": "h0"}, {"step": "reviewer", "result": "no_go", "head": "h0"}]
+    for entry in entries:
+        Journal(REPOSITORY, ref.name(), replica.root_of(machine.state, "beta")).append(entry)
+    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet"]
+
+
+def test_move_respects_label_rule(machine, monkeypatch):
+    from dataclasses import replace
+    from vataga.engine.fleet import placement
+    found, engine, ref = ruled(machine)
+    task = replace(found.known[REF].facts.task, labels=("small",))
+    found.known[REF].facts = replace(found.known[REF].facts, task=task)
+    seen = []
+    monkeypatch.setattr(placement, "permitted_for", lambda loaded, hub, ref, roles: seen.append(roles) or [])
+    status, body = found.fleet.move(found, engine, ref, "alpha", 0)
+    assert status == 409 and seen[0]["worker"] == ["box:q"]
