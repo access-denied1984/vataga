@@ -342,3 +342,27 @@ def test_concurrent_profile_setup_is_serialized(tmp_path, monkeypatch):
     assert shows == [True, False]
     assert fake.calls.count(["hermes", "profile", "create", "laptop"]) == 1
     assert len([call for call in fake.calls if call[3:5] == ["config", "set"]]) == 3
+
+
+def test_interrupted_rewrite_repairs_restored_profile(tmp_path, monkeypatch):
+    fake = FakeHermes(tmp_path, existing={"laptop"})
+    loaded = loaded_of(tmp_path)
+    hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url=URL)
+    original = hermes_agent.write_private
+
+    def interrupted(path, text):
+        if path.name == hermes_agent.MARKER:
+            raise OSError("interrupted")
+        original(path, text)
+
+    (tmp_path / "key").write_text("synthetic-other-789\n")
+    with monkeypatch.context() as patch:
+        patch.setattr(hermes_agent, "write_private", interrupted)
+        with pytest.raises(hermes_agent.AgentError):
+            hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url="http://127.0.0.1:9/v1")
+    (tmp_path / "key").write_text(KEY + "\n")
+    fake.calls.clear()
+    hermes_agent.ensure_profile(loaded, "laptop", "laptop", run=fake, url=URL)
+    assert [call[5:] for call in fake.calls if call[3:5] == ["config", "set"]] == [
+        ["model.provider", "custom"], ["model.base_url", URL], ["model.key_env", "VATAGA_MODEL_KEY"]]
+    assert fake.env("laptop").read_text() == f"VATAGA_MODEL_KEY={KEY}\n"

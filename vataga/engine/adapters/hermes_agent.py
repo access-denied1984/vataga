@@ -88,6 +88,10 @@ def _ensure_profile(loaded, provider, name, run, url):
             return
     except (OSError, ValueError):
         pass
+    try:
+        marker.unlink(missing_ok=True)  # An interrupted rewrite must never validate the old state.
+    except OSError as error:
+        raise AgentError(f"cannot write Hermes profile: {error.__class__.__name__}") from None
     for setting, value in (("model.provider", "custom"), ("model.base_url", url), ("model.key_env", KEY_VARIABLE)):
         call("-p", name, "config", "set", setting, value)
     try:
