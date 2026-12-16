@@ -287,6 +287,12 @@ ended with a result is judged by the first later result of a step in `report.rev
 result): `accepted` when the result is in that role's `passes`, `rejected` when it is in its `rejects`. Any other result of the reviewer (`failed`, `escalate`)
 is skipped and the next review of that head decides; none decides: the run is not judged. A review step with no `rejects` never rejects.
 
+The report (`GET /api/report`, `vataga engine report`) shows the result as two blocks, always present (empty lists without a run). `models`: one row per
+`(model, role, machine)` with a run started in the range (`machine` is `""` for this one): `runs`, `failed` (the agent's own `failed` result; a stop, an
+abort and a release are no failure), `stopped`, `aborted`, `released`, `going`, `accepted`, `rejected` (producer runs only), `rounds_per_task` (median of the
+row's runs per task), `run_minutes` (median of ended runs, start to end) and `tasks`; a figure with no data is `null`. `model_starts`: per provider and machine,
+the `runtime: start` entries in the range: `starts`, `failed`, `start_seconds` (median of the `ready` starts). `first_review` is computed as before.
+
 ## `web.first_screen_ms`
 
 The time budget in milliseconds of the reads the first screen of the Settings tab makes (`?section=look` and

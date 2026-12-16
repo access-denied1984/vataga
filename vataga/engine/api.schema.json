@@ -714,7 +714,7 @@
     },
     "report": {
       "type": "object", "additionalProperties": false,
-      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck", "commit"],
+      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck", "models", "model_starts", "commit"],
       "properties": {
         "week": {"type": ["string", "null"]}, "commit": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"},
         "merged": {
@@ -765,6 +765,31 @@
                   "added": {"type": "integer"}, "added_known": {"type": "boolean"}
                 }
               }
+            }
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["model", "role", "machine", "runs", "failed", "stopped", "aborted", "released", "going", "accepted", "rejected",
+                         "rounds_per_task", "run_minutes", "tasks"],
+            "properties": {
+              "model": {"type": "string"}, "role": {"type": "string"}, "machine": {"type": "string"}, "runs": {"type": "integer"},
+              "failed": {"type": "integer"}, "stopped": {"type": "integer"}, "aborted": {"type": "integer"}, "released": {"type": "integer"},
+              "going": {"type": "integer"}, "accepted": {"type": "integer"}, "rejected": {"type": "integer"},
+              "rounds_per_task": {"type": ["number", "null"]}, "run_minutes": {"type": ["number", "null"]},
+              "tasks": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "model_starts": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["provider", "machine", "starts", "failed", "start_seconds"],
+            "properties": {
+              "provider": {"type": "string"}, "machine": {"type": "string"}, "starts": {"type": "integer"}, "failed": {"type": "integer"},
+              "start_seconds": {"type": ["number", "null"]}
             }
           }
         },
