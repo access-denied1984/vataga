@@ -463,6 +463,7 @@ too; inside it the package and the interpreter's virtual environment are bound r
 | `agents.hook_wait` | `20` | Seconds the vataga plugin's gate hooks in a Hermes gateway wait for the adapter's answer about one tool call (the socket timeout of `before_tool`, `after_tool` and `env`); a timeout refuses the call. `engine setup --host hermes` refuses a value at or above `plugins.hook_callback_timeout` of any profile in `agents.hermes.profiles` (read with `hermes -p <profile> config get plugins.hook_callback_timeout`), naming the profile and both values, because Hermes would then give up first. |
 | `agents.describe_ttl` | `3600` | Seconds a `describe` answer is kept (`<state>/describe/<adapter>-<sha1 of the client table>[:12].json`). A failure is not kept. |
 | `agents.describe_timeout` | `30` | Seconds a `describe` may take before it counts as failed (its reason is the text). |
+| `agents.limits_timeout` | `60` | Seconds an adapter's `limits` (the account's limit windows, read through the client's own interface) may take before the reading fails as unreadable. |
 | `agents.question_reply` | "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it." | What a client's question during a run is answered with. |
 
 A run's temporary files live in `<state>/tmp/<sha256 of the folder's real path>[:16]`, outside the worktree; removing a task's worktree removes it.

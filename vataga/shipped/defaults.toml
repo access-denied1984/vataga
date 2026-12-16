@@ -25,6 +25,7 @@ result_retries = 1                       # more turns a run gets when the model 
 describe_ttl = 3600                      # seconds an adapter's `describe` answer is kept
 hook_wait = 20                           # seconds the Hermes gate waits for the adapter's answer; under the profile's plugins.hook_callback_timeout
 describe_timeout = 30                    # seconds an adapter's `describe` may take
+limits_timeout = 60                      # seconds an adapter's `limits` may take
 question_reply = "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it."
 
 [agents.hermes]
