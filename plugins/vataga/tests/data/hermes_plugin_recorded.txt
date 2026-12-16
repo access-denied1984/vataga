@@ -1,7 +1,7 @@
 Hermes plugin probe of the vataga gate (task #1037, step 1)
 client: Hermes Agent v1.0.4 (2026.9.24) local 3158e0779add, stock, driven over `python -m tui_gateway.entry` (the gateway's stdio JSON-RPC:
         session.create, prompt.submit), the interpreter of its own install (~/.hermes/tools/python-3.14.9/bin/python3)
-command: REC_DIR=<tmp> PROBE_MODE=<mode> SCRIPT='<model steps as JSON>' python3 plugins/vataga/tests/data/hermes_recorder/record.py
+command: HERMES_SRC=<hermes checkout> HERMES_PYTHON=<its python> REC_DIR=<tmp> PROBE_MODE=<mode> SCRIPT='<model steps as JSON>' python3 plugins/vataga/tests/data/hermes_recorder/record.py
 setup: a temporary HERMES_HOME (never the user's); config.yaml `model.provider: custom` with `base_url` of a fake OpenAI-compatible
        server written in record.py (streams chat completions, answers the scripted tool call to a request that carries `tools`);
        `plugins.enabled: [probe]`; probe_plugin.py registers pre_tool_call, transform_tool_result, subagent_start and logs their kwargs.
