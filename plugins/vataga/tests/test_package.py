@@ -18,6 +18,11 @@ class Manifests(unittest.TestCase):
         self.assertRegex(text, r"(?m)^name: vataga$")
         self.assertRegex(text, r"(?m)^manifest_version: 2$")
 
+    def test_plugin_version_carries_the_gate_protocol(self):
+        """The gateway's plugin listing shows only the manifest version: its major is the gate's protocol number."""
+        protocol = re.search(r"(?m)^PLUGIN = (\d+)$", (PLUGIN / "gate.py").read_text()).group(1)
+        self.assertRegex((PLUGIN / "plugin.yaml").read_text(), rf"(?m)^version: {protocol}\.")
+
     def test_one_dashboard_and_one_desktop_entry(self):
         manifest = json.loads((PLUGIN / "dashboard" / "manifest.json").read_text())
         self.assertEqual((manifest["name"], manifest["api"]), ("vataga", "plugin_api.py"))

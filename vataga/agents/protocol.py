@@ -167,6 +167,25 @@ def validate(spec: RunSpec, value) -> list[str]:
     return [f"{'/'.join(map(str, e.absolute_path)) or '<result>'}: {e.message}" for e in sorted(validator.iter_errors(value), key=lambda e: list(map(str, e.path)))]
 
 
+def sha256(text) -> str | None:
+    """The sha256 of a tool's output text, or None when it has none (the `output_sha` of a `tool` event)."""
+    import hashlib
+    return None if text is None else hashlib.sha256(str(text).encode()).hexdigest()
+
+
+def json_of(text: str):
+    """The JSON value of a final message: the whole text, or its fenced block; `ValueError` when there is none."""
+    text = text.strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    if text.startswith("```"):
+        body = text.split("\n", 1)[1] if "\n" in text else ""
+        return json.loads(body.rsplit("```", 1)[0])
+    raise ValueError("the final message is not a JSON object")
+
+
 def _selftest() -> int:
     """What the boundary probe runs (`tests/agents/data/boundary_recorded.txt`): which packages import and whether `TMPDIR` is writable."""
     import importlib.util
