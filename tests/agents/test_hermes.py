@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("websockets")     # a declared runtime dependency; an environment without it skips the gateway tests, as the boundary recording notes
+
 import vataga
 from vataga.agents import hermes, hooks, protocol
 from tests.agents.fake_gateway import FakeGateway
