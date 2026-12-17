@@ -163,10 +163,11 @@ other tasks on an epic branch or a blocker's branch. To run it by hand:
 - `feat/sp-1109/check-context-import-boundaries-in-tests` fails the check as it stands: it drops the tag
   `@task-1105` and adds a section to `product/README.md`.
 - A part of a split task works on a branch with the part's number, so it cannot turn on the examples tagged with the
-  split task. The parts of #1114 now under way (`feat/sp-1135-…`, `feat/sp-1138-…`) pass only if they reach `master`
-  before the check; after it, a split task's examples are retagged to its part by a design pull request.
-- With `epic_branch` on, the epic's own pull request into the target carries the changes of all its members under the
-  epic's branch name, which names no task, and fails the check. `epic_branch` is off in the shipped settings.
+  split task. No task is split any more once #1142 lands (ADR 0006), so the check has no case for parts: its task
+  waits for #1142 and for the parts now under way (#1109, #1110, #1135–#1141) to reach `master`.
+- An epic's branch (`epic_branch` on) names no task; its pull request into the target carries the changes its members'
+  pull requests already passed the check with. A branch that is an epic's branch may therefore turn on the examples of
+  any task, and changes nothing else. `epic_branch` is off in the shipped settings.
 - A fix of a glossary row's `Name in code` after a rename in code is a design pull request.
 - The check's own code (`tests/product/rules_guard.py`, `test_rules_guard.py`) is not a rule: a task may change it,
   and only the review sees a change that weakens it.
