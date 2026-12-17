@@ -72,6 +72,11 @@ class AdapterAgent(ProcessAgent):
         handle = handle or processes.uuid.uuid4().hex
         home = self.state / handle
         home.mkdir(parents=True)               # FileExistsError: the handle is used
+        words = {"{folder}": folder, "{run_dir}": str(home), "{secrets_file}": str(home / processes.SECRETS_FILE)}
+        spec = dataclasses.replace(spec, mcp_servers={key: protocol.McpServer(processes.replaced(server.command, words), tuple(processes.replaced(word, words) for word in server.args))
+                                                      for key, server in spec.mcp_servers.items()})
+        if any(words["{secrets_file}"] in word for server in spec.mcp_servers.values() for word in (server.command, *server.args)):
+            processes.write_secrets(home / processes.SECRETS_FILE, secrets)      # before the process; `scrub` deletes it
         protocol.write_run(home, spec)
         if env:
             processes.write_hidden(home, env)

@@ -40,6 +40,7 @@ CASES = {
     "retry_failed": dict(steps=[{"text": "no json here"}, {"text": '{"verdict": "nope", "data": {}}'}]),
     "clarify": dict(steps=[call("clarify", questions=[{"question": "Which one?", "choices": ["A", "B"]}]), {"text": GOOD}]),
     "approval": dict(steps=[call("terminal", command="rm -rf ./build"), {"text": GOOD}]),
+    "editor_mcp": dict(steps=[{"text": GOOD}], mcp=True),
     "interrupt": dict(steps=[{"wait": 30, "text": "late"}], interrupt=True),
 }
 
@@ -153,7 +154,9 @@ def main(names: list[str]) -> None:
                 hook = plan.get("hook")
                 entries = (protocol.HookEntry("h", "before_tool", "shell", hook, 10),) if hook else ()
                 run_spec = spec(folder=str(work), tmpdir=str(work), hooks=entries, resume=resume, kind=plan.get("kind", "role"),
-                                tools=(), mcp_servers={}, endpoint=protocol.Endpoint(server.url, str(key)), model="fake",
+                                tools=("browser",) if plan.get("mcp") else (),
+                                mcp_servers={"vataga_browser": protocol.McpServer(sys.executable, (str(FIX / "mcp_echo.py"),))} if plan.get("mcp") else {},
+                                endpoint=protocol.Endpoint(server.url, str(key)), model="fake",
                                 tool_env={"HOOK_LOG": str(work / "hook.log")}, client={"profile": "work"}, title="Recorded")
                 if plan.get("interrupt"):
                     def later():
@@ -215,6 +218,8 @@ def main(names: list[str]) -> None:
                     save("describe", list(frames))
                     continue
                 outcome, requests = record(case, CASES[case])
+                if case == "editor_mcp":
+                    print("tools offered", sorted(t["function"]["name"] for t in next(r for r in requests if r.get("tools"))["tools"]))
                 if case == "allow":
                     offered = [t["function"]["name"] for t in next(r for r in requests if r.get("tools"))["tools"]]
                     print("tools offered", offered)

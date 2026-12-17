@@ -11,7 +11,8 @@ import shlex
 from pathlib import Path
 
 from . import agent_hooks, machine_file, processes, test_runs
-from ..agents.protocol import RunSpec
+from . import tools as tools_port
+from ..agents.protocol import McpServer, RunSpec
 from .adapters import legacy_readers
 from .agent import RESULT_FILE, UNKNOWN, Agent, AgentError
 
@@ -71,7 +72,8 @@ def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), k
         permission=permission or ("write" if loaded.value(f"roles.{role}.writes_code", False) else "read"),
         hooks=tuple(found.values()), gate_data={"test_runs": agent_hooks.forbidden(loaded, repository)} if found else {},
         tool_env={**test_runs.run_env(loaded, repository), **{key: value for key, value in plain.items() if value}},
-        tools=tuple(tools), mcp_servers={}, client=client_of(loaded, model), title=role,
+        tools=tuple(tools),
+        mcp_servers={key: McpServer(words[0], tuple(words[1:])) for key, words in tools_port.servers(loaded, name, tools).items()}, client=client_of(loaded, model), title=role,
         question_reply=loaded.value("agents.question_reply", ""), result_retries=loaded.value("agents.result_retries", 1))
 
 

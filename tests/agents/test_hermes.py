@@ -96,7 +96,7 @@ class Run:
             client = {"binary": FAKE, "profile": "work", **more.pop("client", {})}
             (folder / "work").mkdir()
             self.spec = spec(folder=str(folder / "work"), tmpdir=str(folder / "tmp"), title="T", hooks=hook_entries,
-                             endpoint=more.pop("endpoint", None), tools=(), mcp_servers={}, resume=more.pop("resume", None), model="fake",
+                             endpoint=more.pop("endpoint", None), tools=more.pop("tools", ()), mcp_servers=more.pop("mcp_servers", {}), resume=more.pop("resume", None), model="fake",
                              question_reply="no", client=client, tool_env={"A": "b", "HOOK_LOG": str(self.hook_log)}, **more)
             self.outcome = hermes.run(self.home, self.spec, secrets or {"hidden": [], "secret_env": {}})
 

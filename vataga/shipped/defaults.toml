@@ -40,6 +40,12 @@ profiles = { claude = "claude", codex = "codex" }     # provider -> the Hermes p
 binary = "hermes"
 approval_answer = "deny"                 # what the adapter answers when Hermes asks to approve a command: deny | allow (the hooks have judged it already)
 
+[agents.hermes.tools.browser]
+# the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
+server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
+check = "npx --no-install @playwright/mcp@0.0.87 --version"     # answers from the npx cache: it never downloads
+install = "npx --yes @playwright/mcp@0.0.87 --version && npx --yes playwright install chromium"     # fills the npx cache, then fetches the browser
+
 [agents.claude]
 program = ["{python}", "-P", "-m", "vataga.agents.claude"]     # the adapter program (vataga/agents/claude.py)
 chat = "claude --resume {session}"
@@ -50,6 +56,12 @@ binary = "claude"
 write_mode = "bypassPermissions"         # --permission-mode of a role that writes code: acceptEdits | auto | bypassPermissions | manual | dontAsk | plan
 read_mode = "acceptEdits"                # the same for a role that does not
 
+[agents.claude.tools.browser]
+# the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
+server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
+check = "npx --no-install @playwright/mcp@0.0.87 --version"     # answers from the npx cache: it never downloads
+install = "npx --yes @playwright/mcp@0.0.87 --version && npx --yes playwright install chromium"     # fills the npx cache, then fetches the browser
+
 [agents.codex]
 program = ["{python}", "-P", "-m", "vataga.agents.codex"]     # the adapter program (vataga/agents/codex.py): it runs `codex app-server`
 chat = "codex resume {session}"
@@ -59,6 +71,12 @@ binary = "codex"
 write_mode = "danger-full-access"        # the sandbox of a role that writes code: read-only | workspace-write | danger-full-access
 read_mode = "workspace-write"            # the same for a role that does not
 approval_policy = "untrusted"            # the server asks before each command, so the hooks judge it; a string or a table (`{ granular = { ... } }`)
+
+[agents.codex.tools.browser]
+# the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
+server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
+check = "npx --no-install @playwright/mcp@0.0.87 --version"     # answers from the npx cache: it never downloads
+install = "npx --yes @playwright/mcp@0.0.87 --version && npx --yes playwright install chromium"     # fills the npx cache, then fetches the browser
 
 [agents.codex.models]
 terra = "gpt-6.1-terra"                  # the codex CLI refuses `terra` (HTTP 400: not supported with a ChatGPT account)

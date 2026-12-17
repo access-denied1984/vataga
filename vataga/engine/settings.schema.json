@@ -321,13 +321,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "args": {
+                  "server": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
                   },
                   "check": {
                     "type": "string",
@@ -415,13 +415,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "args": {
+                  "server": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
                   },
                   "check": {
                     "type": "string",
@@ -509,13 +509,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "args": {
+                  "server": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
                   },
                   "check": {
                     "type": "string",

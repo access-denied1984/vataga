@@ -20,7 +20,7 @@ import vataga
 from . import cli, hooks, protocol
 
 REQUIRES = ("jsonschema",)
-CAPABILITIES = {"isolates": True, "endpoint": True, "mcp": False, "usage": True, "limits": True, "events": ["before_tool", "prompt"]}
+CAPABILITIES = {"isolates": True, "endpoint": True, "mcp": True, "usage": True, "limits": True, "events": ["before_tool", "prompt"]}
 DEFAULTS = {"binary": "codex", "write_mode": "danger-full-access", "read_mode": "workspace-write", "approval_policy": "untrusted"}
 PROVIDER = "vataga"
 KEY_ENV = "VATAGA_ENDPOINT_KEY"
@@ -226,6 +226,8 @@ class Run:
             if spec.endpoint.key_file:
                 provider["env_key"] = KEY_ENV
             config = {"model_provider": PROVIDER, "model_providers": {PROVIDER: provider}}
+        if spec.mcp_servers:        # `thread/start` and `thread/resume` both carry it: the servers live in this run's thread only
+            config["mcp_servers"] = {name: {"command": server.command, "args": list(server.args)} for name, server in spec.mcp_servers.items()}
         params["config"] = config
         return params
 

@@ -796,8 +796,14 @@ All keys here are machine-layer keys and the machine's own: a settings-repositor
   the key and the name; unset: always), `tools` (keys of `tools.TOOLS`, shipped `[]`), `instructions` (`worktree:<relative path>`
   without `..`, or a path in the settings repository or the machine folder, as `live_check.instructions`) and `env.<NAME>` (only
   `{file:PATH}`, as `live_check.env`).
-- `roles.<r>.tools` (shipped `[]`): keys of `tools.TOOLS`. `agents.<a>.tools.<t>` (`args`, `check`, `install`) says how an adapter
-  starts and checks a tool; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
+- `roles.<r>.tools` (shipped `[]`): keys of `tools.TOOLS`. `agents.<a>.tools.<t>` (`server`, `check`, `install`) says how an adapter
+  gives a tool to a run and checks it. `server` (machine layer; a list) is the argv of the tool's MCP server (shipped for `browser` on `claude`, `codex` and `hermes`: `npx --yes @playwright/mcp@0.0.87 --browser chromium --headless --isolated --output-dir {run_dir}/browser --secrets {secrets_file} --image-responses omit`: a fresh in-memory profile per run, no image answers, the live-check values masked as `<secret>NAME</secret>` in the page snapshots; `server = []` removes it for a client); a role given
+  the tool gets the server as `vataga_<t>` for that run only, through the client's own API (Claude `--mcp-config`, Codex
+  `config.mcp_servers` of `thread/start` and `thread/resume`), never through a profile or configuration file. The words `{folder}`,
+  `{run_dir}` and `{secrets_file}` are replaced as plain text; a server that names `{secrets_file}` gets `browser.secrets` (mode 0600,
+  `NAME=value` lines of the live-check values) in the run's home, deleted by the scrub. `agents.<a>.tools.<t>.args` is refused at load
+  naming `.server`. An adapter whose `describe` reports `mcp: false` (Hermes: its gateway accepts `editor_mcp` only on `acp` sessions)
+  is refused a run with tools: `tools not supported`; the command path (`agents.<a>.command`) never supports tools; the shipped `check` of `browser` is `npx --no-install @playwright/mcp@0.0.87 --version`, which answers from the npx cache and never downloads, and the shipped `install` (`vataga engine tools install`) fills the cache and fetches Chromium; only a role that lists `browser` in `roles.<r>.tools` (or a live-check surface that does) is given the server; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
 
 `stands up` starts each claimed stand's `up`, one at a time in name order, in the worktree, without a shell; the words `{folder}`,
 `{head}`, `{branch}`, `{ref}`, `{stand}`, `{slot}`, `{file:PATH}` and `{env:NAME}` are replaced, the process gets only `RUN_DIR`, and

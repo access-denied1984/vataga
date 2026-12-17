@@ -23,7 +23,7 @@ REQUIRES = ("jsonschema",)      # nothing else: the host protocol is plain JSON 
 DESCRIBE_TIMEOUT = 60           # seconds for the `/usage` probe of `describe`
 CLOSE_WAIT = 5                  # seconds the client gets to exit after its stdin closes, before it is killed
 POLL = 0.2                      # seconds between looks at the stop flag while the client is silent
-CAPABILITIES = {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": True,
+CAPABILITIES = {"isolates": True, "endpoint": False, "mcp": True, "usage": True, "limits": True,
                 "events": ["before_tool", "after_tool", "prompt"]}
 CALLBACKS = {"before": "before_tool", "after": "after_tool", "prompt": "prompt"}
 HOOK_NAMES = {"before_tool": "PreToolUse", "after_tool": "PostToolUse", "prompt": "UserPromptSubmit"}
@@ -51,6 +51,8 @@ def argv(spec: protocol.RunSpec, client: dict) -> list[str]:
     words += ["--permission-mode", mode, "--permission-prompt-tool", "stdio", "--name", spec.title]
     if spec.kind == "role":
         words += ["--json-schema", json.dumps(protocol.result_schema(spec))]
+    if spec.mcp_servers:        # for this run only: the client's own profile and configuration files are not touched
+        words += ["--mcp-config", json.dumps({"mcpServers": {name: {"command": server.command, "args": list(server.args)} for name, server in spec.mcp_servers.items()}})]
     if spec.resume:
         words += ["--resume", spec.resume]
     return words

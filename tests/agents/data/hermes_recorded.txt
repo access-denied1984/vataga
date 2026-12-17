@@ -24,5 +24,7 @@ setup: HOME, HERMES_HOME and the XDG folders temporary; `hermes profile create w
 7. Tool names: terminal, read_file, write_file, patch, search_files, execute_code, delegate_task, clarify, and others.
 8. Read roles: `toolsets: ["safe"]` offers only web_search, web_extract, vision_analyze (hermes_toolsets.jsonl). The `file`
    toolset holds read_file together with write_file and patch: no toolset reads files without being able to write them.
+10. The gateway refuses `session.mutate editor_mcp` on a session created with `source: "tool"` (`invalid_params`: `prepare_editor_mcp`
+    requires `source == "acp"`); recorded in hermes_editor_mcp.jsonl.
 9. `hermes -p work chat --resume <id> -q again` opens a session the gateway created: it answered "Resumed session <id>" and the
    model saw the earlier user messages.
