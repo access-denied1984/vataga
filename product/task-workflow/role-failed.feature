@@ -18,6 +18,16 @@ Feature: A role that failed
       Then the reviewer of task 1 was run 2 times
       And the inbox holds no question of task 1 but the owner's yes on merge
 
+    @target @task-questions-1
+    Scenario: An orchestrator that failed is run again on the same question
+      Given the orchestrator answers the questions of the repository
+      And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
+      And the orchestrator leaves no result in its first run and answers "other-way" in its second
+      When the engine steps task 1 until the worker is started again
+      Then the orchestrator of task 1 was run 2 times
+      And the second prompt of the orchestrator holds the question "who?"
+      And the worker of task 1 was given the answer "other-way"
+
   Rule: A role that keeps failing is asked about at its round limit
 
     @target @task-questions-1
@@ -37,13 +47,23 @@ Feature: A role that failed
       And the orchestrator was asked "worker: round limit" with the options "one more round" and "stop"
 
     @target @task-questions-1
-    Scenario: An orchestrator that fails in every run gives the owner its own round limit
+    Scenario: An orchestrator that fails in every run leaves the question of the worker to the owner
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
       And the orchestrator leaves no result in every run
       When the engine steps task 1 until it waits
       Then the orchestrator of task 1 was run 5 times
-      And the inbox holds the question "orchestrator: round limit" of task 1
+      And the inbox holds the question "who?" of task 1
+      And its options are "by-hand" and "other-way"
+      And the output shown with it says that the orchestrator left no result
+
+    @target @task-questions-1
+    Scenario: The orchestrator of a finding that fails in every run asks its round limit
+      Given a finding of task 1 waits for the orchestrator
+      And the orchestrator leaves no result in every run
+      When the engine steps the finding until it waits
+      Then the orchestrator was started for the finding 5 times
+      And the inbox holds the question "orchestrator: round limit" of the finding
 
   Rule: Every role of the shipped settings has a route and a limit for the result failed
 
@@ -51,7 +71,18 @@ Feature: A role that failed
     Scenario: The shipped settings bound the result failed of every role
       When the shipped settings are loaded
       Then every role node of every workflow has an edge back to itself for the result failed
-      And every such node has a round limit that asks a question
+      And every such node has a round limit that asks a question, or gives the question it was given to the owner
+
+    @target @task-questions-1
+    Scenario Outline: The shipped settings load for a repository whatever answers its questions
+      Given the repository sets questions.answered_by to "<answered by>"
+      When the settings are loaded
+      Then they load without a problem
+
+      Examples:
+        | answered by  |
+        | owner        |
+        | orchestrator |
 
   Rule: A role that only reads is run again when the head moved under it
 
@@ -75,7 +106,7 @@ Feature: A role that failed
 
     @target @task-questions-1
     Scenario: An edge that reads the result failed of the worker loads
-      Given the settings hold an edge from the worker to the orchestrator when the result of the worker is failed
+      Given the settings hold an edge from the worker to the end "stop" when the result of the worker is failed
       When the settings are loaded
       Then they load without a problem
 
@@ -106,14 +137,14 @@ Feature: A role that failed
       When the engine steps task 1 until it waits
       Then the worktree of task 1 still holds ".venv/bin/python" and ".vataga/"
 
+  Rule: A role that only reads leaves no untracked file behind
+
     @target @task-questions-2
-    Scenario: A repository that turns the cleaning off keeps its files
-      Given the checks of the repository run its check command
-      And the repository sets checks_clean to false
-      And the worker of task 1 leaves the untracked file "uv.lock" in its first run only
+    Scenario: An untracked file a reviewer leaves is removed and the review stands
+      Given the reviewer of task 1 leaves the untracked file "tests/__pycache__/x.pyc"
       When the engine steps task 1 until it waits
-      Then the checks of task 1 were changed once
-      And the worker of task 1 was run 2 times
+      Then the reviewer of task 1 was run 1 time
+      And the journal of task 1 names "tests/__pycache__/x.pyc" as removed after the reviewer
 
   Rule: Checks that are changed go back to the `worker`
 

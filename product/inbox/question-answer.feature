@@ -34,6 +34,15 @@ Feature: A question and its answer are checked
       Then the worker of task 1 was run 3 times
       And the inbox holds the question "worker: round limit" of task 1
 
+  Rule: Only a question reaches the answering role
+
+    @target @task-questions-3
+    Scenario: An edge that sends the orchestrator a result that is no question is refused
+      Given the orchestrator answers the questions of the repository
+      And the settings hold an edge from the worker to the orchestrator when the worker did not pass and is not asking
+      When the settings are loaded
+      Then they are refused, and the problem names that edge
+
   Rule: The answering role is given the open question with its options
 
     @target @task-questions-4
@@ -43,14 +52,6 @@ Feature: A question and its answer are checked
       When the engine steps task 1 until the orchestrator is started
       Then the prompt of the orchestrator holds the question "who?"
       And it holds the option ids "by-hand" and "other-way"
-
-    @target @task-questions-4
-    Scenario: The answering role is not started for a route with no open question
-      Given the orchestrator answers the questions of the repository
-      And the journal of task 1 ends with the owner's retry of a question the orchestrator was asked, with no question open
-      When the engine steps task 1 until it waits
-      Then the orchestrator was not started
-      And the inbox holds the question "orchestrator: no question" of task 1
 
     @target @task-questions-4
     Scenario: The orchestrator of a finding is started with no question
@@ -72,6 +73,15 @@ Feature: A question and its answer are checked
       And the second prompt of the orchestrator says that "zzz" is none of the options
 
     @target @task-questions-4
+    Scenario: An answer in words without an option is passed on
+      Given the orchestrator answers the questions of the repository
+      And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
+      And the orchestrator answers with the text "do it by hand, then add a test" and no option
+      When the engine steps task 1 until the worker is started again
+      Then the orchestrator of task 1 was run 1 time
+      And the worker of task 1 was given the answer "do it by hand, then add a test"
+
+    @target @task-questions-4
     Scenario: An answer to the round limit is checked against the options of the scheme
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 leaves no result in every run
@@ -89,7 +99,7 @@ Feature: A question and its answer are checked
       Then the orchestrator of task 1 was run 5 times
       And the inbox holds the question "who?" of task 1
       And its options are "by-hand" and "other-way"
-      And the inbox shows beside it that "zzz" is none of the options
+      And the output shown with it says that "zzz" is none of the options
 
   Rule: An escalation without a reason goes back to the answering role
 
@@ -101,4 +111,4 @@ Feature: A question and its answer are checked
       When the engine steps task 1 until it waits
       Then the orchestrator of task 1 was run 2 times
       And the inbox holds the question "who?" of task 1
-      And the inbox shows the reason "the spec is silent" beside it
+      And the output shown with it holds the reason "the spec is silent"

@@ -30,5 +30,5 @@ Feature: The inbox on the command line
     Scenario: An id that is nobody's option is refused with both lists
       Given the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
       When the owner answers task 1 on the command line with "zzz"
-      Then the command line refuses it and names "by-hand", "other-way", "retry" and "stop"
+      Then the command line refuses it with the exit code 2 and names "by-hand", "other-way", "retry" and "stop"
       And the inbox still holds the question "who?" of task 1

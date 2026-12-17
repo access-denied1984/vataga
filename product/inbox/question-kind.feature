@@ -1,6 +1,6 @@
 Feature: The kind of a question
   A role may give its question a kind. A kind that is the owner's to decide sends the question to the owner;
-  any other kind is a claim the answering role checks before the owner is asked.
+  a kind that is a claim is checked by the answering role, with evidence, before the owner is asked.
 
   Rule: A question of a kind the owner decides goes to the owner
 
@@ -23,7 +23,12 @@ Feature: The kind of a question
       When the shipped settings are loaded
       Then questions.always_owner is "money", "keys" and "product"
 
-  Rule: A question of the kind `infrastructure` goes to the answering role first
+  Rule: A question of the kind `infrastructure` is a claim and goes to the answering role first
+
+    @target @task-questions-6
+    Scenario: The settings shipped name infrastructure as a claim
+      When the shipped settings are loaded
+      Then questions.claims is "infrastructure"
 
     @target @task-questions-6
     Scenario: A question marked infrastructure is given to the orchestrator with its kind as a claim
@@ -45,4 +50,13 @@ Feature: The kind of a question
       Then the orchestrator of task 1 was run 2 times
       And the second prompt of the orchestrator says that a claim is escalated only with evidence
       And the inbox holds the question "which interpreter?" of task 1
-      And the inbox shows beside it the command "pytest -x" and its exit 2
+      And the output shown with it holds the command "pytest -x" and its exit 2
+
+    @target @task-questions-6
+    Scenario: A question with no kind is escalated without evidence
+      Given the orchestrator answers the questions of the repository
+      And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
+      And the orchestrator escalates with the reason "the spec is silent" and no evidence
+      When the engine steps task 1 until it waits
+      Then the orchestrator of task 1 was run 1 time
+      And the inbox holds the question "who?" of task 1

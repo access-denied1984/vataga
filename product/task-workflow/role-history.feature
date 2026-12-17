@@ -21,6 +21,12 @@ Feature: What a role is told of its round
       Then the prompt of the reviewer holds the owner's answer "Keep the card to Claude and Codex"
 
     @target @task-questions-5
+    Scenario: An answer of the owner is told once
+      Given the worker of task 1 asked "keep it?" and the owner answered "Keep the card to Claude and Codex"
+      When the engine starts the worker of task 1 again
+      Then the prompt of the worker holds "Keep the card to Claude and Codex" once
+
+    @target @task-questions-5
     Scenario: An answer of the owner in an earlier round is not told
       Given the worker of task 1 asked "keep it?" and the owner answered "Keep the card to Claude and Codex" in a round that ended
       When the engine starts the worker of task 1 in a new round
@@ -31,7 +37,7 @@ Feature: What a role is told of its round
       Given the worker of task 1 asked "keep it?" and the owner answered with a text of 1500 characters
       When the engine starts the worker of task 1 again
       Then the prompt of the worker holds the first 1000 characters of the answer
-      And it names the number of the journal entry that holds the whole answer
+      And it names the index of the entry of task 1's journal that holds the whole answer
 
   Rule: A role is told the latest review since it handed over its work
 
