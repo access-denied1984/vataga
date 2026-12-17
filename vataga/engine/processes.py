@@ -462,7 +462,12 @@ class ProcessAgent:
     def inside(self, argv, own, folder, home):
         """`(argv, env)` of the run inside the boundary: it writes its worktree and its own folder."""
         from . import isolation            # it imports this module
+<<<<<<< HEAD
         return isolation.launch(self.loaded, argv, own, [folder, home, tmp_in_state(folder)], daemon=test_runs.inherited(os.environ))
+=======
+        return isolation.launch(self.loaded, argv, own, [folder, home], daemon=test_runs.inherited(os.environ),
+                                readable=isolation.program_paths())    # the capture runs on the engine's interpreter
+>>>>>>> origin/master
 
     def start_captured(self, home, folder, argv, added, values, info, isolate=False):
         """The run of an agent with live-check `values`, under the output capture: the values reach it over a pipe it inherits, the
