@@ -961,3 +961,13 @@ def test_stop_of_an_older_run_keeps_a_newer_run_result(runner):
     output_of(agent, "b")                                                # B's start removed A's file; B wrote its own and finished
     until(lambda: agent.stop("a") == "gone")
     assert json.loads((runner.folder / ".vataga" / "result.json").read_text())["data"] == {"run": "b"}   # B's file is untouched
+
+
+def test_fresh_result_of_older_run_preserves_newer_result(runner):
+    agent = runner()
+    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "a")
+    start(agent, "b", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"b\"}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "b")
+    assert agent.result("a")["verdict"] == "failed"
+    assert agent.result("b")["data"] == {"run": "b"}

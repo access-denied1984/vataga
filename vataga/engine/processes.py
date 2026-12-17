@@ -462,12 +462,8 @@ class ProcessAgent:
     def inside(self, argv, own, folder, home):
         """`(argv, env)` of the run inside the boundary: it writes its worktree and its own folder."""
         from . import isolation            # it imports this module
-<<<<<<< HEAD
-        return isolation.launch(self.loaded, argv, own, [folder, home, tmp_in_state(folder)], daemon=test_runs.inherited(os.environ))
-=======
-        return isolation.launch(self.loaded, argv, own, [folder, home], daemon=test_runs.inherited(os.environ),
+        return isolation.launch(self.loaded, argv, own, [folder, home, tmp_in_state(folder)], daemon=test_runs.inherited(os.environ),
                                 readable=isolation.program_paths())    # the capture runs on the engine's interpreter
->>>>>>> origin/master
 
     def start_captured(self, home, folder, argv, added, values, info, isolate=False):
         """The run of an agent with live-check `values`, under the output capture: the values reach it over a pipe it inherits, the
@@ -632,8 +628,11 @@ class ProcessAgent:
         info = json.loads((home / "agent.json").read_text())
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
-        verdict, data = read_verdict(Path(info["folder"]) / RESULT_FILE)
-        self.remove_result(info)          # the read is this run's answer: its own result file leaves the worktree here, once
+        if self.no_newer_run(info, handle):
+            verdict, data = read_verdict(Path(info["folder"]) / RESULT_FILE)
+            self.remove_result(info)
+        else:
+            verdict, data = FAILED, {"reason": "result unavailable: a newer run may own the result file"}
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         if code != "0":
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()
