@@ -364,6 +364,8 @@ banned = ["claude:sonnet"]
 server = ["browser-mcp"]
 check = "true"
 install = "install browser"
+[agents.codex.tools.browser]
+server = []
 """
     ctx = context(config)
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)

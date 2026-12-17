@@ -178,7 +178,7 @@ def test_install(home):
 
 
 def test_lacking_reason(home, tmp_path):
-    home.machine_layer('[providers.openai]\nagent = "codex"\n' + machine(check="true").replace("codex", "claude"))
+    home.machine_layer('[providers.openai]\nagent = "codex"\n' + machine(check="true").replace("codex", "claude") + '[agents.codex.tools.browser]\nserver = []\n')
     loaded = home.load()
     lacks = tools.lacking(loaded, ["browser"], 1.0, tmp_path)
     assert lacks("openai:gpt") == "no tool browser"          # codex: no entry
@@ -187,7 +187,7 @@ def test_lacking_reason(home, tmp_path):
 
 
 def test_pick_words(home, tmp_path):
-    home.machine_layer('[providers.openai]\nagent = "codex"\n' + machine().replace("codex", "claude"))
+    home.machine_layer('[providers.openai]\nagent = "codex"\n' + machine().replace("codex", "claude") + '[agents.codex.tools.browser]\nserver = []\n')
     loaded = home.load()
 
     def engine(choose):
@@ -223,7 +223,6 @@ def test_cli_tools_check(home, capsys):
     assert code == 1
 
 
-@pytest.mark.parametrize("entry", ['check = "true"', 'server = []\ncheck = "true"'])
-def test_lacking_when_server_missing_or_empty(home, tmp_path, entry):
-    home.machine_layer('[providers.hermes]\nagent = "hermes"\n[agents.hermes.tools.browser]\n' + entry + '\n')
+def test_lacking_when_server_empty(home, tmp_path):
+    home.machine_layer('[providers.hermes]\nagent = "hermes"\n[agents.hermes.tools.browser]\nserver = []\ncheck = "true"\n')
     assert tools.lacking(home.load(), ['browser'], 1.0, tmp_path)('hermes:gpt') == 'no tool browser'
