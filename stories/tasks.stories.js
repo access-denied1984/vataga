@@ -61,7 +61,7 @@ export const TwoRepositories = story(["tasks/grouped_by_epic.json", "tasks/queue
 // request, and posts the choice. A target state: its task removes the tags and lists it in states.json.
 const restarts = [];
 export const StoppedTaskRestart = {
-  tags: ["target", "task-stack-5", "!test"],
+  tags: ["target", "task-1132", "!test"],
   render: () => screen("tasks", "task", "demo/app#21"),
   parameters: { msw: { handlers: [...handlersFor("task/stopped.json"),
                                   handlerOf(fixtureOf("task/restart_ok.json"), (body) => restarts.push(body))] } },
