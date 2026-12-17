@@ -47,9 +47,9 @@ class Run:
         binary.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE / "fake_claude.py"}" "$@"\n')
         binary.chmod(0o755)
         client = {"binary": str(binary), "write_mode": "bypassPermissions", "read_mode": "acceptEdits", "config_dir": str(tmp_path / "cfg")}
-        self.spec = base_spec(endpoint=None, tools=(), mcp_servers={}, folder=str(tmp_path), tmpdir=str(tmp_path), hooks=(),
+        self.spec = base_spec(endpoint=None, folder=str(tmp_path), tmpdir=str(tmp_path), hooks=(),
                               client=client, resume=None, verdicts=("done", "split"), result_schema={"required": ["summary"]},
-                              **{"result_retries": 0, **more})
+                              **{"result_retries": 0, "tools": (), "mcp_servers": {}, **more})
         monkeypatch.setattr(hooks, "_argv", lambda words: [sys.executable, str(FIX / f"hook_{words[0]}.py"), *words[1:]])
         monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", str(self.script))
         monkeypatch.setenv("FAKE_CLAUDE_LOG", str(self.log))
@@ -246,7 +246,7 @@ def test_argv_names_the_model_without_its_provider():
 
 
 def test_argv_read_mode(tmp_path):
-    spec = base_spec(permission="read", model="m", effort="high", title="T", resume=None, verdicts=("done",), result_schema=None)
+    spec = base_spec(permission="read", model="m", effort="high", title="T", resume=None, verdicts=("done",), result_schema=None, mcp_servers={})
     client = {"binary": "claude", "write_mode": "bypassPermissions", "read_mode": "acceptEdits"}
     assert claude.argv(spec, client) == [
         "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "m", "--effort", "high",
@@ -271,7 +271,7 @@ def test_describe_lists_skills(tmp_path, monkeypatch):
     answer = claude.describe(run.spec.client)
     skills = next(l["msg"]["skills"] for l in recording("describe") if l["msg"].get("subtype") == "init")
     assert answer["skills"] == skills and "code-review" in skills and answer["protocol"] == 1
-    assert answer["capabilities"] == {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": True,
+    assert answer["capabilities"] == {"isolates": True, "endpoint": False, "mcp": True, "usage": True, "limits": True,
                                       "events": ["before_tool", "after_tool", "prompt"]}
     assert run.argv() == ["-p", "/usage", "--output-format", "stream-json", "--verbose"]
     assert answer["version"].startswith("2.")

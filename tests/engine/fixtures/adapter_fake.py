@@ -22,7 +22,7 @@ def interrupt():
 
 
 def describe(client):
-    return {"protocol": 1, "capabilities": {"isolates": False, "endpoint": False, "mcp": False, "usage": False, "limits": False, "events": []},
+    return {"protocol": 1, "capabilities": {"isolates": False, "endpoint": False, "mcp": bool(os.environ.get("FAKE_MCP")), "usage": False, "limits": False, "events": []},
             "skills": [], "plugin": None, "hook_timeout": None, "version": "fake"}
 
 
@@ -30,6 +30,10 @@ def run(home, spec, secrets):
     home = Path(home)
     seen = {"env": {k: os.environ.get(k) for k in ("TMPDIR", "PYTHONPATH", "AGENT_DIR", "VATAGA_RUN")}, "secret_names": sorted(secrets["secret_env"]),
             "outside": os.path.exists(spec.tool_env.get("OUTSIDE", "/nonexistent"))}
+    seen["mcp_servers"] = {name: {"command": server.command, "args": list(server.args)} for name, server in spec.mcp_servers.items()}
+    secrets_file = home / "browser.secrets"
+    if secrets_file.exists():
+        seen["secrets_file"], seen["secrets_mode"] = secrets_file.read_text(), oct(secrets_file.stat().st_mode & 0o777)[2:]
     (home / "seen.json").write_text(json.dumps(seen))
     protocol.append_event(home, {"type": "message", "text": "start " + " ".join(secrets["secret_env"].values())})
     word = spec.prompt.split()[0]

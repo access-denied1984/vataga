@@ -127,7 +127,7 @@ def test_tools_table():
 
 def test_keys_are_own_machine_keys():
     for key in ("stands.app.up", "stands.app.outputs.url", "stands.app.slots", "stand_defaults.timeout", "tools.check_ttl",
-                "roles.qa.tools", "agents.codex.tools.browser.args", "repositories.\"o/a\".live_check.surfaces.web.env.X"):
+                "roles.qa.tools", "agents.codex.tools.browser.server", "repositories.\"o/a\".live_check.surfaces.web.env.X"):
         assert settings.is_own(key) and settings.leaf_of(settings.parse_key(key)).machine, key
 
 

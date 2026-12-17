@@ -19,6 +19,10 @@
           "6",
           "--dist",
           "loadfile",
+          "tests/agents/test_claude.py",
+          "tests/agents/test_codex.py",
+          "tests/agents/test_hermes.py",
+          "tests/engine/test_adapter_agent.py",
           "tests/engine/test_agents.py",
           "tests/engine/test_answers.py",
           "tests/engine/test_api_reads.py",
@@ -77,6 +81,10 @@
           "{files}"
         ],
         "except": [
+          "tests/agents/test_claude.py",
+          "tests/agents/test_codex.py",
+          "tests/agents/test_hermes.py",
+          "tests/engine/test_adapter_agent.py",
           "tests/engine/test_agents.py",
           "tests/engine/test_answers.py",
           "tests/engine/test_api_reads.py",

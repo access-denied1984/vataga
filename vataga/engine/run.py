@@ -1757,6 +1757,8 @@ def capability_lacks(ctx, role=None, models=None, writes=None):
         if isinstance(found, str):
             return f"{name} is not usable: {found}"
         capabilities = found["capabilities"]
+        if getattr(ctx, "tools", ()) and not capabilities.get("mcp", False):
+            return f"no tool {ctx.tools[0]}"
         events = capabilities.get("events", [])
         if lack := next((f"{name} cannot run hook {entry.name} on {entry.event}" for entry in hooks.values() if entry.event not in events), None):
             return lack
