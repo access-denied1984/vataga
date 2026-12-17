@@ -635,13 +635,13 @@ class ProcessAgent:
 
     @staticmethod
     def remove_result(info):
+        """The run's result file out of its worktree; the `.vataga` folder goes with it only when the role left nothing else in it."""
         result_path = Path(info["folder"]) / RESULT_FILE
         result_path.unlink(missing_ok=True)
         try:
             result_path.parent.rmdir()
         except OSError:
             pass  # Preserve any files belonging to the user.
-
 
 
 def agent_options(loaded, name, repository=None):

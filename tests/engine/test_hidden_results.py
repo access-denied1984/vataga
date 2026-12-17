@@ -274,9 +274,9 @@ def test_result_file_scrubbed_before_read(tmp_path):
 def test_raw_files_scrubbed_after_read(tmp_path):
     adapter, handle, work = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
     adapter.result(handle, hidden=[SECRET])
-    assert SECRET in (work / ".vataga" / "result.json").read_text()          # reading redacts the answer, not the role's own file
+    assert not (work / ".vataga" / "result.json").exists()          # the read removes the role's own file from the worktree
     assert adapter.scrub(handle, [SECRET])
-    assert SECRET not in folder_text(tmp_path, handle) and SECRET not in (work / ".vataga" / "result.json").read_text()
+    assert SECRET not in folder_text(tmp_path, handle)
     assert (tmp_path / "agents" / handle / "result.json").exists() and (tmp_path / "agents" / handle / "scrubbed").exists()
 
 
