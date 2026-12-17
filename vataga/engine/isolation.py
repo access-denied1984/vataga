@@ -81,11 +81,11 @@ def _under(path, folder):
 
 def program_paths():
     """What an adapter program needs to run inside: the engine's package (every program is given the root that holds it as `PYTHONPATH`) and the
-    environment of the interpreter that runs it (`jsonschema`, `websockets`), read-only."""
+    environment of the interpreter that runs it (`jsonschema`, `websockets`) and the installation of that interpreter itself, wherever
+    it is (a base under `/opt/hostedtoolcache` or uv's `~/.local/share/uv` is not among `isolation.expose` by itself), read-only."""
     from .adapter_agent import pythonpath      # it imports this module's neighbours
-    found = {os.path.normpath(os.path.join(pythonpath(), "vataga"))}      # the package, not the clone around it
-    if sys.prefix != sys.base_prefix:
-        found.add(os.path.normpath(sys.prefix))
+    found = {os.path.normpath(os.path.join(pythonpath(), "vataga")),      # the package, not the clone around it
+             os.path.normpath(sys.prefix), os.path.normpath(sys.base_prefix)}
     return sorted(path for path in found if os.path.exists(path))
 
 
@@ -198,7 +198,7 @@ def wrap(loaded, argv: list[str], env: dict[str, str], writable: list[str], read
     if adapter == "none":
         return list(argv), dict(env)
     env = kept_env(loaded, {}, env)
-    return ADAPTERS[adapter](loaded, argv, env, writable, readable), env
+    return _resolved(ADAPTERS[adapter](loaded, argv, env, writable, readable)), env
 
 
 def launch(loaded, argv, own, writable, daemon=None, readable=()):
@@ -234,10 +234,17 @@ def _password(output):
     return next((line[len("password="):] for line in output.splitlines() if line.startswith("password=")), None)
 
 
+def _resolved(argv):
+    """`argv` with its program as the path `shutil.which` finds, so that the program the availability check saw is the one
+    run: given a bare name, `subprocess` passes over a found file it cannot execute and runs the next one on `PATH`."""
+    found = shutil.which(argv[0]) if argv and os.sep not in argv[0] else None
+    return [found, *argv[1:]] if found else list(argv)
+
+
 def _outside(loaded, argv, text=""):
     """The output of `argv` run outside the boundary when it exits 0; else None."""
     try:
-        done = subprocess.run(argv, input=text, capture_output=True, encoding="utf-8", errors="surrogateescape", cwd="/",
+        done = subprocess.run(_resolved(argv), input=text, capture_output=True, encoding="utf-8", errors="surrogateescape", cwd="/",
                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=_timeout(loaded))
     except FileNotFoundError:
         return None
