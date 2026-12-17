@@ -15,3 +15,31 @@ def test_contexts_file_lists_modules_and_legacy():
 def test_the_repository_keeps_the_import_rules(tmp_path):
     passed, output = boundaries.check(ROOT, ROOT / "product" / "contexts.md", tmp_path)
     assert passed, output
+
+
+def test_every_legacy_path_and_the_parent_of_every_module_exist():
+    modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
+    assert [name for name in legacy if not boundaries.exists(ROOT, name)] == []
+    assert [m for m in modules if not boundaries.exists(ROOT, m.rsplit(".", 1)[0])] == []
+
+
+def test_real_contexts_file_runs_against_a_tree_with_a_plan_domain(tmp_path):
+    tree = tmp_path / "tree"
+    modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
+    for name in legacy:
+        base = tree.joinpath(*name.split("."))
+        if ROOT.joinpath(*name.split(".")).is_dir():
+            base.mkdir(parents=True, exist_ok=True)
+            (base / "__init__.py").touch()
+        else:
+            base.parent.mkdir(parents=True, exist_ok=True)
+            base.with_suffix(".py").touch()
+    (tree / "vataga" / "__init__.py").touch()
+    for layer in ("domain", "application"):
+        (tree / "vataga" / "plan" / layer).mkdir(parents=True)
+        (tree / "vataga" / "plan" / layer / "__init__.py").touch()
+    (tree / "vataga" / "plan" / "__init__.py").touch()
+    work = tmp_path / "work"
+    work.mkdir()
+    passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+    assert passed, output

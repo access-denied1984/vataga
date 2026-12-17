@@ -3,6 +3,7 @@
 The modules and the legacy paths are read from that file; one contract per rule and module, so a failure names the
 module and the layer in the contract's name and the import it found.
 """
+import os
 import re
 import subprocess
 import sys
@@ -16,8 +17,9 @@ RUN = "import sys; from importlinter.cli import lint_imports_command as run; sys
 
 
 def dotted(path):
-    """`vataga/plan` -> `vataga.plan`; `vataga/cli.py` -> `vataga.cli`."""
-    return path.removesuffix(".py").strip("/").replace("/", ".")
+    """`vataga/plan` -> `vataga.plan`; `vataga/cli.py` -> `vataga.cli`; `vataga/__init__.py` -> `vataga`."""
+    name = path.removesuffix(".py").strip("/").replace("/", ".")
+    return name.removesuffix(".__init__")      # `vataga/__init__.py` is the package `vataga`
 
 
 def read_contexts(text):
@@ -81,5 +83,5 @@ def check(root, contexts, workdir):
     ini = Path(workdir) / "boundaries.ini"
     ini.write_text(config(rules, package), "utf-8")
     done = subprocess.run([sys.executable, "-c", RUN, str(ini), "--no-cache", "--no-logo"],
-                          cwd=root, env={"PYTHONPATH": str(root), "PATH": ""}, capture_output=True, text=True)
+                          cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, capture_output=True, text=True)
     return done.returncode == 0, done.stdout + done.stderr
