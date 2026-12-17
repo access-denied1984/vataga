@@ -971,3 +971,29 @@ def test_fresh_result_of_older_run_preserves_newer_result(runner):
     output_of(agent, "b")
     assert agent.result("a")["verdict"] == "failed"
     assert agent.result("b")["data"] == {"run": "b"}
+
+
+def test_result_file_stays_until_the_stored_result_is_durable(runner, monkeypatch):
+    agent = runner()
+    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "a")
+    real = processes.os.replace
+    monkeypatch.setattr(processes.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("crash")))
+    with pytest.raises(OSError):
+        agent.result("a")                                                # the engine dies before the result is stored
+    assert (runner.folder / ".vataga" / "result.json").exists()          # so the file is still there to read
+    monkeypatch.setattr(processes.os, "replace", real)
+    assert agent.result("a")["data"] == {"run": "a"}                     # the restarted engine reads it
+    assert not (runner.folder / ".vataga" / "result.json").exists()
+
+
+def test_start_waits_for_the_folder_cleanup_of_an_older_run(runner):
+    import threading
+    agent = runner()
+    started = threading.Event()
+    with agent.folder_lock(runner.folder):                               # an older run's result read or stop is in progress
+        thread = threading.Thread(target=lambda: (start(agent, "b", "true", runner.folder), started.set()))
+        thread.start()
+        assert not started.wait(0.5)                                     # the newer start does not clear or claim the file yet
+    thread.join(5)
+    assert started.is_set()
