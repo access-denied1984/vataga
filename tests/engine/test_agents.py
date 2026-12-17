@@ -828,7 +828,7 @@ def test_command_check_tmpdir_in_state(runner):
 
 
 def test_no_engine_file_in_worktree(runner):
-    """A role run (with its result), a chat turn, a command check and a command node leave the worktree's status as it was."""
+    """A role run (with its result), a chat turn, a command check leave the worktree's status as it was."""
     subprocess.run(["git", "init", "-q", str(runner.folder)], check=True)
 
     def status():
@@ -848,10 +848,7 @@ def test_no_engine_file_in_worktree(runner):
     start(check, "c", "touch $TMPDIR/y", runner.folder)
     output_of(check, "c")
     assert status() == before, "command check"
-    node = runner("check")
-    node.start_argv("n", runner.folder, ["sh", "-c", "touch $TMPDIR/z"], {})
-    output_of(node, "n")
-    assert status() == before, "command node"
+    # the command node is driven through command_node.run in tests/engine/test_command_node.py::test_command_node_leaves_worktree_as_it_was
     assert (adapter_agent.tmp_of(state_root(), str(runner.folder)) / "x").exists()
     assert not (runner.folder / ".vataga").exists()
 
