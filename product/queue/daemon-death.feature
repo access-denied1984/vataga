@@ -47,6 +47,14 @@ Feature: A daemon that died
       And the inbox holds no question of task 1
 
     @target @task-daemon-4
+    Scenario: A command node that ran when the daemon was killed is recorded as lost
+      Given task 1 is at a command node and its command runs
+      And the daemon is killed and the process of the command is gone
+      When a new daemon starts
+      Then the journal of task 1 records the command node as lost because its process was gone
+      And the command of task 1 is started again
+
+    @target @task-daemon-4
     Scenario: A step lost again and again is given to the owner
       Given the worker of task 1 was lost 4 times in a row and its run is lost again
       When the daemon steps task 1

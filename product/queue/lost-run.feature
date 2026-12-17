@@ -31,8 +31,9 @@ Feature: The work of a lost run
     Scenario: A lost reviewer keeps nothing
       Given task 1 is in review and its reviewer runs
       And the reviewer changed "a.py" and its process is gone
-      When the engine steps task 1
+      When the daemon steps task 1 until it waits
       Then the branch of task 1 has no new commit
+      And the worktree of task 1 has no changes but the engine's own folder
       And the reviewer of task 1 is started again
 
     @target @task-daemon-6

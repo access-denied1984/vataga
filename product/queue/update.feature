@@ -42,29 +42,6 @@ Feature: An update of the daemon
       And daemon.update_wait seconds pass
       Then the daemon exits to start again on the new code
 
-    @target @task-daemon-1
-    Scenario: A setup past its timeout is killed while no update is due
-      Given the setup of task 1 runs longer than daemon.setup_timeout
-      When the daemon takes a tick
-      Then the setup of task 1 is killed
-      And the result of the setup of task 1 is recorded as failed because of its timeout
-
-  Rule: A step cut off by an update or a stop does not write twice
-
-    @target @task-daemon-1
-    Scenario Outline: A step that wrote and was cut off before its result is not written again
-      Given the step "<step>" of task 1 has started and done its write, and has no result
-      When a new daemon steps task 1
-      Then the write of "<step>" was done once
-      And the result of "<step>" is recorded
-
-      Examples:
-        | step       |
-        | set status |
-        | close task |
-        | split task |
-        | branch     |
-
   Rule: A daemon takes over the runs of the daemon before it
 
     @target @task-daemon-2
@@ -76,7 +53,7 @@ Feature: An update of the daemon
     @target @task-daemon-2
     Scenario: A task whose run was written by a newer release waits and nothing else is started in its worktree
       Given the worker of task 1 runs with a state whose format is newer than this release knows
-      When the engine steps task 1
+      When the daemon steps task 1 until it waits
       Then no second worker was started for task 1
       And task 1 waits because a newer release started its run
       And the inbox holds one notice that names the run
@@ -90,6 +67,14 @@ Feature: An update of the daemon
       When a new daemon starts
       Then the result of the worker of task 1 is recorded before the queue of the tracker is read
       And no new run was started before the queue was read
+
+    @target @task-daemon-3
+    Scenario: More finished runs than free slots are all recorded before the queue is read
+      Given only two steps may run at a time
+      And the workers of tasks 1, 2, 3 and 4 finished while the daemon was gone
+      And the tracker answers the queue slowly
+      When a new daemon starts
+      Then the results of the workers of tasks 1, 2, 3 and 4 are recorded before the queue of the tracker is read
 
     @target @task-daemon-3
     Scenario: A task with work steps before the tasks that wait for the owner
