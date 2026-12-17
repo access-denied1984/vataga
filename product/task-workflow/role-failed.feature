@@ -1,0 +1,108 @@
+Feature: A role that failed
+  A role run that leaves no valid result is run again, and files nobody committed do not stop the checks.
+  The owner is asked only by a question, never because a result had no route.
+
+  Rule: A role that failed is run again
+
+    @target @task-questions-1
+    Scenario: A worker that left no result is run again and nobody is asked
+      Given the worker of task 1 leaves no result in its first run and finishes in its second
+      When the engine steps task 1 until it waits
+      Then the worker of task 1 was run 2 times
+      And the inbox holds no question of task 1 before the owner's yes on merge
+
+    @target @task-questions-1
+    Scenario: A reviewer whose result file holds two values is run again
+      Given the reviewer of task 1 writes two values into its result file in its first run and finishes in its second
+      When the engine steps task 1 until it waits
+      Then the reviewer of task 1 was run 2 times
+      And the inbox holds no question of task 1 before the owner's yes on merge
+
+  Rule: A role that keeps failing is asked about at its round limit
+
+    @target @task-questions-1
+    Scenario: The owner gets the round limit of a worker that fails in every run
+      Given the worker of task 1 leaves no result in every run
+      When the engine steps task 1 until it waits
+      Then the worker of task 1 was run 3 times
+      And the inbox holds the question "worker: round limit" of task 1
+      And its options are "one more round" and "stop"
+
+    @target @task-questions-1
+    Scenario: The answering role gets the round limit first
+      Given the orchestrator answers the questions of the repository
+      And the worker of task 1 leaves no result in every run
+      When the engine steps task 1 until it waits
+      Then the worker of task 1 was run 3 times
+      And the orchestrator was asked "worker: round limit" with the options "one more round" and "stop"
+
+  Rule: Checks that keep failing are asked about at the round limit of the `worker`
+
+    @target @task-questions-1
+    Scenario: A check that fails every time stops at the rounds of the worker
+      Given the checks of task 1 fail every time
+      When the engine steps task 1 until it waits
+      Then the worker of task 1 was run 3 times
+      And the inbox holds the question "worker: round limit" of task 1
+
+  Rule: The scheme check accepts the result failed of a role
+
+    @target @task-questions-1
+    Scenario: An edge that reads the result failed of the worker loads
+      Given the settings hold an edge from the worker to the orchestrator when the result of the worker is failed
+      When the settings are loaded
+      Then they load without a problem
+
+  Rule: An untracked file is removed before and after the checks
+
+    @target @task-questions-2
+    Scenario: An untracked file the worker left is removed before the checks run
+      Given the checks of the repository run its check command
+      And the worker of task 1 leaves the untracked file "uv.lock"
+      When the engine steps task 1 until it waits
+      Then the checks of task 1 passed
+      And the journal of task 1 names "uv.lock" as removed before the checks
+
+    @target @task-questions-2
+    Scenario: A file the check command writes is removed after it
+      Given the checks of the repository run its check command
+      And the check command writes the untracked file "tests/__pycache__/x.pyc"
+      When the engine steps task 1 until it waits
+      Then the checks of task 1 passed
+      And the worktree of task 1 holds no untracked file
+      And the journal of task 1 names "tests/__pycache__/x.pyc" as removed after the checks
+
+    @target @task-questions-2
+    Scenario: An ignored file stays
+      Given the checks of the repository run its check command
+      And the repository ignores ".venv"
+      And the worker of task 1 leaves the file ".venv/bin/python"
+      When the engine steps task 1 until it waits
+      Then the worktree of task 1 still holds ".venv/bin/python"
+
+    @target @task-questions-2
+    Scenario: A repository that turns the cleaning off keeps its files
+      Given the checks of the repository run its check command
+      And the repository sets checks_clean to false
+      And the worker of task 1 leaves the untracked file "uv.lock" in its first run only
+      When the engine steps task 1 until it waits
+      Then the checks of task 1 were changed once
+      And the worker of task 1 was run 2 times
+
+  Rule: Checks that are changed go back to the `worker`
+
+    @target @task-questions-2
+    Scenario: A tracked file edited under the check sends the task back to the worker
+      Given the checks of the repository run its check command
+      And the check command edits the tracked file "README.md" in its first run only
+      When the engine steps task 1 until it waits
+      Then the checks of task 1 were changed once
+      And the worker of task 1 was run 2 times
+      And the inbox holds no question of task 1 before the owner's yes on merge
+
+    @target @task-questions-2
+    Scenario: Checks that are changed every time stop at the rounds of the worker
+      Given the checks of task 1 return changed every time
+      When the engine steps task 1 until it waits
+      Then the worker of task 1 was run 3 times
+      And the inbox holds the question "worker: round limit" of task 1
