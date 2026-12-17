@@ -643,13 +643,20 @@ class ProcessAgent:
 
     def result(self, handle, hidden=()) -> AgentResult:
         """The result; `data` and `session` have every form of every `hidden` value masked before `result.json` is written (and
-        again when it is read). The fresh read removes the role's own result file from the worktree once it is read; a stored
-        result leaves the folder's file for the next run's cleanup."""
+        again when it is read). Remove the role's worktree result after storing it, including when resuming after a crash."""
         hidden = [text for text in hidden if text]
         home = self.state / handle
         stored = home / "result.json"
         if stored.exists():
-            return self.hide(json.loads(stored.read_text()), hidden)   # a stored result leaves the folder's file to the next run
+            try:
+                info = json.loads((home / "agent.json").read_text())
+            except (OSError, ValueError):
+                info = {}
+            if info.get("folder"):
+                with self.folder_lock(info["folder"]):
+                    if self.no_newer_run(info, handle):
+                        self.remove_result(info)
+            return self.hide(json.loads(stored.read_text()), hidden)
         if self.poll(handle) != FINISHED:
             raise RuntimeError(f"agent {handle} is still running")
         info = json.loads((home / "agent.json").read_text())

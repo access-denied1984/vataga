@@ -922,14 +922,14 @@ def test_command_role_result_leaves_worktree_clean(runner):
     assert status.stdout == ""
 
 
-def test_stored_result_leaves_the_worktree_file_alone(env):
+def test_stored_result_cleans_up_after_interruption(env):
     tmp_path, folder = env
     home = stored_home(processes.STATE, "interrupted", folder, "claude:sonnet")
     (home / "result.json").write_text('{"verdict":"done","data":{},"session":null,"usage":null}')
     (folder / ".vataga" / "user.txt").write_text("keep")
     agent = processes.ProcessAgent("", lambda lines: None, state=processes.STATE)
     assert agent.result("interrupted")["verdict"] == "done"
-    assert (folder / ".vataga" / "result.json").exists()        # a stored read leaves the folder's file for the next run's cleanup
+    assert not (folder / ".vataga" / "result.json").exists()
     assert (folder / ".vataga" / "user.txt").read_text() == "keep"
 
 
