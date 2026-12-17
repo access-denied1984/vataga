@@ -85,17 +85,14 @@ def test_codex_without_servers_has_no_mcp_servers(tmp_path, monkeypatch):
 
 # --- Hermes ---------------------------------------------------------------------------------------------------------------
 
-def test_hermes_editor_mcp(short, monkeypatch):  # noqa: F811
-    """The gateway refuses `session.mutate editor_mcp` on a session of `source: tool` (hermes_editor_mcp.jsonl): the run fails with the
-    gateway's reason and nothing is submitted, so the model is never started without the tools it was promised."""
-    run = test_hermes.Run(short, monkeypatch, "editor_mcp", tools=("browser",), mcp_servers=SERVERS)
-    [mutation] = run.sent("session.mutate")
-    assert mutation["operation"] == "editor_mcp"
-    assert mutation["payload"] == {"mcp_servers": [{"name": "vataga_browser", "command": sys.executable, "args": [ECHO, "--log", "/run/echo.log"], "env": []}]}
-    assert (mutation["expected_revision"], mutation["expected_generation"]) == (0, 0)
-    assert run.sent("prompt.submit") == []                     # before the first prompt, and none after the refusal
-    assert run.outcome["verdict"] == "failed" and "refused the MCP servers" in run.outcome["data"]["errors"][0]
-    assert hermes.CAPABILITIES["mcp"] is False                 # so `AdapterAgent.start` never hands Hermes a tool
+def test_hermes_editor_mcp():
+    entries = test_hermes.recording("editor_mcp")
+    mutation = next(m for who, m in entries if who == "client" and m.get("method") == "session.mutate")
+    answer = next(m for who, m in entries if who == "server" and m.get("id") == mutation["id"])
+    assert mutation["params"]["operation"] == "editor_mcp"
+    assert answer["error"]["message"] == "invalid_params"
+    assert hermes.CAPABILITIES["mcp"] is False
+    assert not hasattr(hermes.Run, "mutate_mcp")
 
 
 # --- no client file is touched ----------------------------------------------------------------------------------------------
@@ -114,5 +111,4 @@ def test_no_profile_file_changed(tmp_path, short, monkeypatch):  # noqa: F811
     claude_run.spec = dataclasses.replace(claude_run.spec, client={**claude_run.spec.client, "config_dir": str(claude_home)})
     claude_run.go()
     test_codex.Run(tmp_path, monkeypatch, "mcp", tools=("browser",), mcp_servers=SERVERS)
-    test_hermes.Run(short, monkeypatch, "editor_mcp", tools=("browser",), mcp_servers=SERVERS)
     assert tree(claude_home, codex_home, hermes_home) == before
