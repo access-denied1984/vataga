@@ -63,3 +63,8 @@ added here first.
 | **use case** | one action of a context, in its `application` layer, named with glossary words; the `When` step of an example calls one | filing an issue | — |
 | **legacy code** | code written before the contexts, listed in `product/contexts.md`; not checked, moved into a module only when reworked heavily | `vataga/engine` | — |
 | **boundary check** | the check, run with the tests and in CI, that modules use each other only through use cases and that layers depend inward | a domain that imports an adapter fails it | — |
+| **blocker** | a task that must be delivered before another starts; the tracker holds the edge (`blocked by`) | #313 blocks #314 | — |
+| **stacked** | a task that starts on the open PR branch of a blocker instead of the target, because that PR holds the work of every open blocker; it is moved onto the target when the blocker merges | #314 on the branch of #315 | setting:repositories.app.stack_on_blockers |
+| **branch name** | the name of a task's branch: made once per round when the task is taken, from `branch` and the title, or from `branch_fallback` when the title is not English, and kept in the journal; later reads take it from there | `feat/sp-12/fix-the-list`, `feat/sp-312` | setting:repositories.app.branch |
+| **fresh branch** | the branch a restarted task starts on: a new name (`branch_restart`), made from the target, holding none of the stopped round's commits; the old branch stays and its PR is closed with a note | `feat/sp-966/l5-r2` | — |
+| **status** | the tracker's column or label of a task; settings map the engine's events (`queue`, `taken`, `review`, `done`) to it, and an event with no status is not set | `statuses.review = "in-review"` | setting:repositories.app.statuses |

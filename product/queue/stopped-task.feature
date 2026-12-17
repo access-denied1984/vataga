@@ -11,3 +11,50 @@ Feature: A task the owner stopped
       Then the step adds nothing to the journal of task 1
       And no agent was started for task 1
       And task 1 shows as ended: stopped by the owner
+
+  Rule: A restarted task waits for its blockers like a new one
+
+    @target @task-stack-4
+    Scenario: A restart while a blocker is open takes no slot
+      Given task 2 was in work and the owner stopped it
+      And task 1 is open and blocks task 2
+      When the owner restarts task 2
+      And the daemon dispatches
+      Then no agent was started for task 2
+      And no slot is held for task 2
+      And task 2 shows as waiting: blocked by task 1
+
+  Rule: A restarted task starts on a fresh branch unless the owner keeps its branch
+
+    @target @task-stack-5
+    Scenario: A restart starts on a branch with a new name from the target
+      Given task 1 was in work on its branch and the owner stopped it
+      And the branch of task 1 is on the remote with an open pull request
+      When the owner restarts task 1
+      And the engine takes task 1 again
+      Then task 1 works on a branch named like its old branch with "-r2" at the end
+      And the new branch started from the target, not from the old branch
+      And the journal of task 1 names both branches
+
+    @target @task-stack-5
+    Scenario: The owner keeps the branch
+      Given task 1 was in work on its branch and the owner stopped it
+      When the owner restarts task 1 and keeps its branch
+      And the engine takes task 1 again
+      Then task 1 works on the same branch as before
+
+  Rule: The pull request of the old branch is closed with a note
+
+    @target @task-stack-6
+    Scenario: The old pull request is closed when the task starts on a fresh branch
+      Given task 1 was restarted on a fresh branch and its old branch has an open pull request
+      When the engine takes task 1 again
+      Then the old pull request is closed with a comment that task 1 was restarted
+      And the old branch is still on the remote
+
+    @target @task-stack-6
+    Scenario: The pull request stays open when the owner keeps the branch
+      Given task 1 has an open pull request and the owner stopped it
+      When the owner restarts task 1 and keeps its branch
+      And the engine takes task 1 again
+      Then the pull request of task 1 is still open
