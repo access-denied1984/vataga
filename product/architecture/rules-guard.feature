@@ -13,6 +13,20 @@ Feature: A task does not change the rules
       Then the rules check passes
 
     @target @task-guard-1
+    Scenario Outline: The task number is read from the branch
+      Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
+      And the branch "<branch>" turns "@target @task-12" into "@task-12"
+      When the rules check runs on the pull request of the branch
+      Then the rules check <result>
+
+      Examples:
+        | branch                     | result                                                                         |
+        | feat/sp-12                 | passes                                                                         |
+        | feat/sp-12-r2              | passes                                                                         |
+        | feat/sp-12/fix-the-list-r3 | passes                                                                         |
+        | feat/sp-123/x              | fails on "product/area/a.feature" with "turns on an example of another task"   |
+
+    @target @task-guard-1
     Scenario: A task that turns on the examples of another task fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-13"
       And the branch "feat/sp-12/fix-the-list" turns "@target @task-13" into "@task-13"
@@ -75,6 +89,24 @@ Feature: A task does not change the rules
       When the rules check runs on the pull request of the branch
       Then the rules check passes
 
+  Rule: An epic branch may only turn on examples, of any task
+
+    @target @task-guard-1
+    Scenario: An epic branch that turns on the examples of two tasks passes the rules check
+      Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
+      And the base holds an example in "product/area/b.feature" tagged "@target @task-13"
+      And the branch "epic/7-the-list" turns "@target @task-12" into "@task-12"
+      And the branch "epic/7-the-list" turns "@target @task-13" into "@task-13"
+      When the rules check runs on the pull request of the branch
+      Then the rules check passes
+
+    @target @task-guard-1
+    Scenario: An epic branch that changes a step fails the rules check
+      Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
+      And the branch "epic/7-the-list" changes a step of that example
+      When the rules check runs on the pull request of the branch
+      Then the rules check fails on "product/area/a.feature" with "changed"
+
   Rule: A branch that names no task may change no rule
 
     @target @task-guard-1
@@ -94,24 +126,29 @@ Feature: A task does not change the rules
       When the rules check runs on the pull request of the branch
       Then the rules check passes
 
-  Rule: The rules check needs the base of a pull request and runs only in one
+  Rule: The rules check runs in a pull request and needs its base commit
 
     @target @task-guard-1
-    Scenario: The rules check is skipped outside a pull request
-      Given no pull request is named in the environment
-      When the rules check runs
-      Then the rules check is skipped with "not a pull request: GITHUB_BASE_REF is not set"
+    Scenario: The test of the rules check fails in a pull request that changes a step
+      Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
+      And the branch "feat/sp-12/x" changes a step of that example
+      And the environment sets "GITHUB_BASE_REF" to "master" and "GITHUB_HEAD_REF" to "feat/sp-12/x"
+      When the test of the rules check runs on the merge of the pull request
+      Then the test fails with "rules change only through a design pull request"
 
     @target @task-guard-1
-    Scenario: A pull request whose base is not fetched fails the rules check
-      Given the branch "feat/sp-12/fix-the-list" of a pull request into "master" is checked out without "origin/master"
+    Scenario: The test of the rules check is skipped outside a pull request
+      Given the environment clears "GITHUB_BASE_REF" and "GITHUB_HEAD_REF"
+      When the test of the rules check runs
+      Then the test is skipped with "not a pull request: GITHUB_BASE_REF is not set"
+
+    @target @task-guard-1
+    Scenario: A pull request whose base commit is not fetched fails the rules check
+      Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
+      And the branch "feat/sp-12/fix-the-list" turns "@target @task-12" into "@task-12"
+      And the merge of the pull request is checked out without its parents
       When the rules check runs on the pull request of the branch
-      Then the rules check fails with "the base origin/master is not fetched: the checkout of pr.yml needs fetch-depth: 0"
-
-    @target @task-guard-1
-    Scenario: The pull request workflow fetches the base
-      When the workflow file ".github/workflows/pr.yml" is read
-      Then the checkout of its job "tests" has "fetch-depth: 0"
+      Then the rules check fails with "the base commit is not fetched: the checkout needs fetch-depth: 2"
 
   Rule: The worker and the reviewer are told that the examples of a task are its acceptance
 
@@ -124,5 +161,5 @@ Feature: A task does not change the rules
         | role     | words                                                                             |
         | worker   | are its acceptance. Make them pass and remove their `@target`                     |
         | worker   | Never edit an example, the glossary, the contexts, the product README or an ADR   |
-        | reviewer | other than removing `@target` from them is a `must`                               |
+        | reviewer | other than removing `@target` from them is a `must`, and the verdict is `no_go`   |
         | reviewer | rules change only through a design pull request                                   |
