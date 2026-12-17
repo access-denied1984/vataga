@@ -152,6 +152,7 @@ Feature: A role that failed
     Scenario: A tracked file edited under the check sends the task back to the worker
       Given the checks of the repository run its check command
       And the check command edits the tracked file "README.md" in its first run only
+      And the worker of task 1 undoes the edit of "README.md" in its second run
       When the engine steps task 1 until it waits
       Then the checks of task 1 were changed once
       And the worker of task 1 was run 2 times

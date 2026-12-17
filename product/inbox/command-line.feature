@@ -12,6 +12,14 @@ Feature: The inbox on the command line
       And they mark "by-hand" as recommended
       And they list the options of the engine "retry" and "stop"
 
+    @target @task-questions-7
+    Scenario: The inbox read through the running daemon shows the question of a role too
+      Given the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
+      And the daemon runs
+      When the owner reads the inbox on the command line
+      Then the lines of task 1 show the question "who?"
+      And they list the options of the role "by-hand" and "other-way"
+
   Rule: The command line answers with an option of the role or in the owner's own words
 
     @target @task-questions-7

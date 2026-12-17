@@ -27,7 +27,7 @@ The question is checked only for display, and the answer not at all:
   `label_max` and `detail_max` (`vataga/engine/inbox.py:150-215`). A question that fails it is shown to the owner "as it is,
   without the buttons" (`vataga/shipped/roles/worker.md:54`), and the role is never told.
 - The orchestrator's `answer` passes whatever option it names (`orchestrator: answer to worker` fires on `result == 'answer'`).
-  Only an answer to a scheme's ask is held to `node.options` (`record_answer`, `vataga/engine/run.py:2402-2417`). 5 of the
+  Only an answer to a scheme's ask is held to `node.options` (`record_answer`, `vataga/engine/run.py:2418-2429`). 5 of the
   orchestrator's 43 answers on the machine named an option nobody offered, and all five followed a `failed` worker. The
   workaround edge of the machine, `worker: failed orchestrator` (`when = "!passed() && result != 'split' && result !=
   'ask_owner' && role_answers('worker')"`), names `role_answers`, so the engine takes it for a route of a question
@@ -62,6 +62,8 @@ because it goes through the API (`inbox.apply_answer` with `choice`).
      or a role with `rounds`.
    - Without an answering role the owner gets the round-limit ask. With one, the answering role gets it first, as every other
      decision ask.
+   - A repository's own workflow routes `failed` as it wants; the scheme check warns about a role node that has no edge for
+     `failed`, since that result would reach the owner with no question.
    - A failed run, a `no_go` and an answered question all count toward the same `rounds`. The owner's #1060 wanted `failed` to
      go to the orchestrator at once; decision 3 of the design replaced that with "run again, then ask".
 2. **A role that writes no code is run again when the head moved under it or a tracked file changed**: an edge
@@ -89,20 +91,26 @@ because it goes through the API (`inbox.apply_answer` with `choice`).
    - A scheme's ask (a round limit) is a question too, but its options are the scheme's (`node.options`) and the role rule does
      not apply to them.
 5. **Only a question reaches the answering role, and its answer is checked.**
-   - The scheme check refuses an edge into the answering node that is not a route, and a route from a role node whose guard
-     names a result that is not one of the role's questions (`roles.<r>.asks`), or names none. The workaround edge of the
+   - The scheme check refuses an edge into the answering node that is not a route, other than the node's own edges back to
+     itself, and a route from a role node whose guard names a result that is not one of the role's questions
+     (`roles.<r>.asks`), or names none. The workaround edge of the
      machine is refused by it, and is removed by hand before this lands (see the description).
    - A run that answers no question, such as the orchestrator of a finding, is not checked.
-   - The answering role is given the question and the ids of its options, and its result is checked:
+   - The answering role is given the question and the ids of its options, as the input `question` already does
+     (`inputs.py:137-150`), and its result is checked:
      - an `answer` that names an option must name an offered one, and it carries a text; an answer to a scheme's ask must name
        one of its options (`record_answer` already needs it);
      - an escalation must carry a reason;
      - an escalation of a question whose kind is a claim must also carry `evidence` (decision 6).
    - A refused result gets the verdict `invalid answer`. A `failed`, a `changed` and an `invalid answer` of the answering role
-     each run it again on the same question, up to its `rounds`. After that the owner gets the asker's question with its
-     options, and the answering role's last result as the output shown with it: its `problems`, its reason or its error.
+     each run it again on the same question, up to its `rounds`. After that, and on an escalation, the owner gets the asker's
+     question with its options, and beside it what the answering role's last result says: its reason, its `evidence` (the
+     command, its exit code and the tail of its output), its `problems`, or the error of a `failed`.
    - The check is set on the role `orchestrator`. A repository whose `questions.answered_by` names another role sets
-     `check = "answer"` on it; the role needs no more verdicts for it (the scheme check adds the verdicts of a check).
+     `check = "answer"` on it to have its answers checked. Its settings load either way: the scheme check gives every
+     answering node the verdicts of the answer check.
+   - The verdicts that answer and escalate are the settings `roles.<r>.answers` and `roles.<r>.escalates`. The engine reads
+     `answers` wherever it asks today whether a result is `answer` (`interpret.py:229`, `record_answer` `run.py:2425`).
 6. **A kind is the owner's to decide, a claim, or neither.**
    - `questions.always_owner` holds the kinds the owner decides: `money`, `keys`, `product`.
    - `questions.claims` holds the kinds that are a claim of fact: `infrastructure`. No kind (`""`) and any other kind are
@@ -110,7 +118,8 @@ because it goes through the API (`inbox.apply_answer` with `choice`).
    - A question whose kind is a claim goes to the answering role, which is told the kind as the asker's claim. It checks the
      claim by running the failing command again in the task's worktree, and escalates it only with `evidence`: the command, its
      exit code and the tail of its output. What the command leaves untracked is removed after the run (decision 3).
-   - The orchestrator's instructions allow commands that change no Git state. The task of this decision first confirms that
+   - The orchestrator's instructions and the prompt of a role that writes no code (`run.py` `READS`, "Change nothing…") allow
+     commands that change no Git state. The task of this decision first confirms that
      its isolation lets it run the repository's check command. If it cannot, the task stops and says so instead of shipping a
      check no role can pass.
 7. **A role run's history** comes in two parts:
@@ -147,8 +156,9 @@ Declared here and built by the tasks of this design. Names in `backticks` are ne
 | `roles.<r>.escalates` | list of str | orchestrator `["escalate"]`, others `[]` | the verdicts that pass the open question to the owner |
 | `roles.<r>.check` (existing) | str | worker, reviewer, fixer: `"question"`; orchestrator: `"answer"` | the result check (`vataga/engine/checks.py` `CHECKS`) |
 
-`roles.<r>.verdicts` does not change: the verdicts of a check (`NONE`, `INVALID`) and the engine's results are not in it, so
-`agents.finish_text` (`run.py:1663`) never offers them to a role. `qa` (`walk`) and `splitter` (`cards`) keep their checks,
+`roles.<r>.verdicts` does not change: the verdicts of the two new checks (`NONE`, `INVALID`) and the engine's results are not
+in it, so `agents.finish_text` (`run.py:1663`) never offers them to a role. The existing checks keep their verdicts listed
+(`qa` and `splitter`, `defaults.toml:330`, `:345`). `qa` (`walk`) and `splitter` (`cards`) keep their checks,
 so their questions stay unchecked by this design.
 
 ### Scheme check (`vataga/engine/scheme_check.py`)
@@ -158,16 +168,21 @@ ENGINE_RESULTS = ("failed", "changed")      # "changed" only for a role that wri
 
 def _domain(scheme, live, node): ...
     # a role node: live.verdicts(role) + ("failed",) + ("changed",) when the role writes no code
-    #              + (check.NONE, check.INVALID) of CHECKS[roles.<role>.check] when it has one;
-    # an unresolved `{setting:…}` role keeps an empty domain, as now
+    #              + (check.NONE, check.INVALID) of CHECKS[roles.<role>.check] when it has one
+    #              + the verdicts of the answer check for an answering node, whatever its check;
+    # a role with no verdicts keeps an empty domain, as now: an unresolved `{setting:…}` role, and the owner, whom
+    # `questions.answered_by = "owner"` names (no role runs the node)
 def _check_role(scheme, live, node, path, err): ...
     # the results a route needs (`_named_results`) minus those _domain adds are checked against `verdicts`, as now
 def limited(node): ...       # inside check_graph
     # as now; and an answering node is limited, without `on_limit`, when its role for the repository is the owner or has `rounds`
 def _routes(scheme, live, err): ...
-    # an edge into an answering node that is not a route: "only a route reaches <node>";
+    # an edge into an answering node that is not a route, other than its own edges back to itself:
+    #   "only a route reaches <node>";
     # a route from a role node whose guard names no result, or a result outside roles.<r>.asks:
     # "<edge> sends <node> a result that is no question: <results>"
+def _failed_unrouted(scheme, live, warn): ...
+    # a warning for a role node with no edge whose guard names `failed`
 ```
 
 Every check runs once per repository (`live.repository`) as now; a test loads the shipped settings with a repository whose
@@ -180,6 +195,11 @@ Every check runs once per repository (`live.repository`) as now; a test loads th
   edge leads back (its limit, or a result no edge of its own routes) does it return `_owners_question(asker, entry)`.
 - `_Chain.route` is unchanged: at the limit of a node with no `on_limit` it leads to `@owner`, which `leave` turns into the
   asker's question.
+- `_owners_question(asker, entry)` sets the ask's `reason`, which the run journals as `shows` and the inbox shows as the
+  item's output (`interpret.py:186-188`, `run.py:2864-2866`, `inbox.py:488`), to `questions.owner_note(entry)`: one line per
+  part of the answering role's last result that it has, in this order: `reason`; `evidence` as `<command>: exit <exit>`
+  followed by its `tail`; each of `problems`; for a `failed` without a reason, `the <role> left no result`; for a `changed`, `the head moved or a tracked file
+  changed under the <role>`.
 
 ### Result checks (`vataga/engine/checks.py` `CHECKS`; the module protocol of `checks.py`, as `walk` and `cards_check`)
 
@@ -322,6 +342,7 @@ def question_of(asker: str, data: dict, limits: Limits) -> Question | None: ... 
 def question_problems(data: dict, limits: Limits) -> list[str]: ...              # [] when question_of gives a Question
 def scheme_question(asker: str, text: str, options: list[str]) -> Question: ...
 def is_claim(kind: str, claims: list[str]) -> bool: ...                          # kind != "" and kind in claims
+def owner_note(entry: dict) -> str: ...    # what the owner is shown beside the asker's question (see interpret above)
 def answer_problems(verdict: str, data: dict, record: dict) -> list[str]: ...
     # verdict in record["answers"]: data.text not empty; data.option, when given, in record["ids"]; record["scheme"]: data.option required
     # verdict in record["escalates"]: data.reason not empty; record["claim"]: data.evidence = {"command": str, "exit": int, "tail": str}
@@ -347,7 +368,7 @@ def resolve_answer(question: Question | None, engine_options: list[str], option:
     # `a:<id>` / `e:<option>` choose the side (old journals hold role ids equal to engine options); else UnknownOption
 ```
 
-### Git (`vataga/engine/ports.py` `Git`, `vataga/adapters/git.py`)
+### Git (`vataga/engine/ports.py` `Git`, `vataga/engine/adapters/git.py`)
 
 ```python
 def clean(self, folder: str, keep: list[str] = ()) -> list[str]: ...
@@ -356,7 +377,9 @@ def clean(self, folder: str, keep: list[str] = ()) -> list[str]: ...
 
 ### Journal
 
-- The checks' result entry gains `data.cleaned = {"before": [paths], "after": [paths]}`; a list that would be empty is left out.
+- The checks' started entry gains `cleaned: [paths]`, the files removed before the command, so a result recorded after a
+  restart still has them; the result entry gains `data.cleaned = {"before": [paths], "after": [paths]}`. A list that would be
+  empty is left out.
 - The result entry of a role that writes no code gains `data.cleaned = [paths]` when the engine removed files after it.
 - A started entry of a checked role carries `check`: for `question` it is `{"asks": [...], "limits": {...}}`; for `answer` it is
   the record above.
@@ -371,10 +394,9 @@ def clean(self, folder: str, keep: list[str] = ()) -> list[str]: ...
 - A new input `claim` (`vataga/engine/inputs.py` `INPUTS`, `roles.orchestrator.inputs`), empty unless the kind is a claim:
   `the asker marked this question "<kind>": a claim, not a fact; check it by running the failing command again, and escalate it
   only with evidence`.
-- The owner's question after the answering role's rounds is the asker's, with its options. The answering role's last result
-  (its `problems`, its reason and `evidence`, or the error of a `failed`) is the item's `output`, which the inbox already
-  shows with a question (`inbox.last_output`; the page's output block, `last output:` on the command line). No screen
-  changes, and the API does not change.
+- The owner's question after the answering role's rounds, or after its escalation, is the asker's, with its options. Beside
+  it is `owner_note` of the answering role's last result, as the item's `output`, which the inbox already shows with a
+  question (the page's output block, `last output:` on the command line). No screen changes, and the API does not change.
 
 ### The command line
 
