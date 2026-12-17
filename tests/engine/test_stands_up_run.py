@@ -359,13 +359,10 @@ next = "reviewer"
     assert len([e for e in journal(engine) if e.get("started") == "bring up" and e.get("handle")]) == 1
 
 
-def test_daemon_kills_an_overdue_up_while_an_update_waits(context):
-    from vataga.engine.daemon import Daemon
-
+def test_recover_kills_an_overdue_up(context):
     ctx = context(config(python("import time; time.sleep(60)"), extra="[stand_defaults]\ntimeout = 1\n"))
     start(ctx)
     [handle] = handles(ctx)
     time.sleep(1.2)
-    Daemon.kill_overdue(SimpleNamespace(log=lambda text: None), ctx.engine, "7", ctx.journal.entries, "bring up", handle)
     result = drive(ctx, recover(ctx), between=reconcile)
     assert result.result == "failed"

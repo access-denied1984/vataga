@@ -420,7 +420,8 @@ class Daemon:
         self.unreached = False                      # the update could not read the remote: tried again after the next look
         self.update_asked = None                    # the commit the hub asked to update to: no new step starts until it is done
         self.chat_gate = None                       # held from the update until the process exits: no chat message is sent
-        self.waits_for = ""                         # the runs the update waits for, as last logged
+        self.moved_at = None                        # when `moved_to` was first seen (`clock`): `daemon.update_wait` counts from it
+        self.waits_for = ""                         # "late" once the update logged that it stopped waiting
         self.exit_code = None
         self.keep_notifier = notifier is not None   # a notifier handed in stays
         self.notifier = notifier        # the Notify adapter of `telegram.via` (built at start, again after a change of `telegram.*`)
@@ -630,8 +631,10 @@ class Daemon:
         elif head == self.failed_for:
             self.moved_to = None
         elif head != self.moved_to:
-            self.log(f"the code of {repository} moved to {head[:12]}: no new step starts; restarting when the running steps and runs end")
+            self.log(f"the code of {repository} moved to {head[:12]}: no new step starts; restarting when the running steps end")
             self.moved_to = head
+            self.moved_at = self.clock()
+            self.waits_for = ""
 
     def not_updated(self, engine, ref, head, error):
         """The one inbox notice of an update that cannot be made, in journal 0 of the code's repository."""
@@ -651,63 +654,26 @@ class Daemon:
         if (ask := inbox.open_ask(notices.read())) and ask["asked"] == NOT_UPDATED:
             notices.append({"step": "daemon", "result": "updated", "head": head, "source": "daemon"})
 
-    def runs_alive(self):
-        """Whether an agent or a command of a started and unfinished step still runs, by the journals: a run of this daemon or of
-        an earlier one. A run of a repository that cannot be reached counts as alive: it cannot be looked at. A command past its
-        timeout is killed here: while the update is due, no step may be dispatched to do it."""
-        served, alive = set(self.served()), []
-        for repository, name in Journal.all(self.state):
-            if repository not in served:
-                continue
-            entries = Journal(repository, name, self.state).read()
-            for item in run.running_handles(entries):
-                step, handle = item["step"], item["handle"]
-                engine = self.engine(repository)
-                if engine is None:
-                    alive.append(f"{repository}#{name} {step} (the repository cannot be reached)")
-                    continue
-                command = run.runs_of(entries, step, handle) == "command"
-                port = run.command_runner(engine) if command else engine.agent
-                if port.poll(handle) != RUNNING:
-                    continue
-                alive.append(f"{repository}#{name} {step}")
-                if command:
-                    self.kill_overdue(engine, name, entries, step, handle)
-        waits = ", ".join(alive)
-        if waits and waits != self.waits_for:
-            self.log(f"the update waits for: {waits}")
-        self.waits_for = waits
-        return bool(alive)
-
-    def kill_overdue(self, engine, name, entries, step, handle):
-        """Kill the command run of `step` when it is older than its timeout: `daemon.setup_timeout`, or the `timeout` of the
-        command node in the round's pin (no pin: in the current scheme); a stand's `up`: `stands.<s>.timeout`. Its result is recorded
-        by the step's recover."""
-        try:
-            if (stand_timeout := stand_actions.up_timeout(engine.loaded, handle)) is not None:
-                timeout = stand_timeout
-            elif step == run.SETUP:
-                timeout = engine.loaded.value("daemon.setup_timeout")
-            else:
-                if (pinned := pin.pin_of(entries)) is not None:
-                    scheme = pin.pinned_scheme(pinned.get("name", ""), pinned)
-                else:
-                    workflow = next((k.ref.workflow for k in self.known.values()
-                                     if k.repository == engine.repository and str(k.ref.name()) == str(name)), None)
-                    scheme = engine.loaded.scheme(engine.repository, workflow) if workflow else None
-                node = scheme.nodes.get(step) if scheme is not None else None
-                timeout = node.timeout if node is not None and node.kind == "command" else None
-            runner = run.command_runner(engine)
-            if timeout is not None and runner.age(handle) > timeout:
-                self.log(f"engine: {engine.repository}#{name}: {step} ran longer than {timeout} s: killed")
-                runner.kill(handle)
-        except Exception as error:      # a pin or a scheme that cannot be read must not stop the daemon
-            self.log(f"engine: {engine.repository}#{name}: the timeout of {step} is not known: {error}")
-
     def steps_ended(self):
-        """Whether no step, run or agent of a chat is alive: the code may be replaced."""
+        """Whether no step is in flight and no chat reply is being started: the code may be replaced. A run (an agent or a command
+        that outlives its step) is not waited for: the next daemon finds it by its handle. A step still in flight is waited for at
+        most `daemon.update_wait` seconds from `moved_to`; then it counts as ended and the exit cuts it off."""
         replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
-        return not (self.busy or replying or self.runs_alive())
+        if not (self.busy or replying):
+            return True
+        if self.moved_at is not None and self.clock() - self.moved_at >= self.value("daemon.update_wait"):
+            if self.waits_for != "late":
+                self.log("the update waited long enough: exiting with the steps in flight")
+                self.waits_for = "late"
+            return True
+        return False
+
+    def leave(self, code):
+        """Exit the process with `code` at once: the bridges stop and the log is flushed, but the steps in flight are not waited for."""
+        bridge.stop_all()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
 
     def update_to(self, commit):
         """The hub's `update <commit>`: no new step starts while it is asked; once none runs the checkout is fast-forwarded to `commit`
@@ -742,7 +708,7 @@ class Daemon:
         return True
 
     def update_code(self):
-        """With no step and no run alive and the ref moved: update the checkout and ask to exit with `RESTART_CODE`."""
+        """With no step in flight (or `daemon.update_wait` passed) and the ref moved: update the checkout and ask to exit with `RESTART_CODE`."""
         repository, ref, remote = self.code_base() or (None, None, None)
         if repository is None or self.moved_to is None or self.unreached or not self.steps_ended():
             return
@@ -1985,7 +1951,7 @@ class Daemon:
             server.stop()
         stopped.set()
         watcher.join()
-        self.pool.shutdown(wait=True)
+        self.pool.shutdown(wait=self.exit_code != RESTART_CODE)     # an update does not wait for a step in flight (`leave`)
 
 
 # ---- the commands
@@ -2069,7 +2035,7 @@ def run_daemon(machine_file, log=print):
         finally:
             bridge.stop_all()
         found.log("daemon stopped")
-    return found.exit_code or 0
+    found.leave(found.exit_code or 0)
 
 
 @dataclass(frozen=True)
