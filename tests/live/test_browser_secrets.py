@@ -101,7 +101,7 @@ def test_browser_secret_masked(tmp_path):
         rpc.close()
         http.shutdown()
     text = json.dumps(answer)
-    assert "error" not in answer or "result" in answer, text
+    assert "result" in answer and not answer["result"].get("isError"), text
     assert SECRET not in text
     snapshots = sorted((run_dir / "browser").glob("*.yml"))
     assert snapshots, text
