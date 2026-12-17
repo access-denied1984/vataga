@@ -34,6 +34,14 @@ Feature: The branch of a task
       Then task 2 starts on the branch of task 1
 
     @target @task-stack-1
+    Scenario: The hub finds a blocker renamed on a runner by the branch its journal names
+      Given task 2 is blocked by task 1
+      And task 1 works on the machine alpha with an open pull request
+      And task 1 is renamed in the tracker
+      When the hub reads task 2
+      Then task 2 starts on the branch of task 1
+
+    @target @task-stack-1
     Scenario: A task begun before the names were journalled keeps the branch it has
       Given the journal of task 1 names the branch "feat/sp-1/old-title" only in its started entries
       When the engine steps task 1
@@ -67,3 +75,10 @@ Feature: The branch of a task
       Given epic 9 has the title "Новый бэкенд" and epic branches are on
       When the engine makes the epic branch of epic 9
       Then the journal of epic 9 names the epic branch "epic/9"
+
+    @target @task-stack-1
+    Scenario: An epic whose id is not a number gets the epic branch of its id
+      Given the epics of the repository have ids of letters and digits
+      And epic "k3x9q" has the title "Новый бэкенд" and epic branches are on
+      When the engine makes the epic branch of epic "k3x9q"
+      Then the journal of epic "k3x9q" names the epic branch "epic/k3x9q"

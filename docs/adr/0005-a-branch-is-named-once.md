@@ -10,7 +10,8 @@ Status: accepted when the owner merges the pull request that adds this file.
     - the facts (`works_on.task_facts`, `vataga/engine/works_on.py:91`) and `ctx.branch` (the `WORKS_ON["task"].branch`
       lambda, `works_on.py:503`, read by `run.py:192`, `api.py:173`, `inbox.py:341`, `daemon.py:1218`, `run.py:2592`);
     - `Git.prepare(task, …)` and `Git.cleanup(task)` (`adapters/git.py:201-202`, `:450-451`; called at
-      `vataga/engine/run.py:578`, `:829`), and the setup's folder (`engine.git.folder(facts.task)`, `run.py:2588`);
+      `vataga/engine/run.py:578`, `:829`), the setup's folder (`engine.git.folder(facts.task)`, `run.py:2591`) and the PR body's
+      (`ctx.git.folder(ctx.task)`, `run.py:1106`);
     - the stacking of another task (`vataga/engine/ports.py:338`, `:349`);
     - the branches of `pr_comments_on` (`works_on.task_branches`, `works_on.py:400`).
   - `slug` drops every letter outside `a-z0-9` and falls back to the literal `epic`
@@ -97,8 +98,8 @@ Status: accepted when the owner merges the pull request that adds this file.
    its turn in the queue: it is the owner's act.
 5. **A restart starts on a fresh branch** made from the target, named by `branch_restart` (`{name}-r{n}`):
    - `{name}` is the task's first name, so a second restart gives `-r3`, not `-r2-r3`;
-   - `{n}` is 2 for the first fresh round and one more for each after it. A name already on the remote is skipped for the next
-     `{n}`.
+   - `{n}` is 2 for the first fresh round and one more for each fresh round after it; a round that keeps the branch does not
+     count. A name already on the remote is skipped for the next `{n}`.
    - A fresh round works in a folder of its own: `folder(number, n)` is the folder of the template for `n = 1` and that
      folder with `-r{n}` after it for a fresh round, so a worktree kept for another reference (`run.py:2908-2912`) is never
      in its way.
@@ -107,7 +108,8 @@ Status: accepted when the owner merges the pull request that adds this file.
 
    The old branch stays on the remote. The new action `close replaced PR`, right after the step `branch` in `task`, closes
    the old branch's PR, if it is open, with the comment `restart_note`; in any other round it does nothing.
-   - With `keep_branch` the round uses the old name and folder, and the PR stays open.
+   - With `keep_branch` the round uses the old name and folder (the step `branch` journals the `n` it keeps), and the PR stays
+     open.
    - The owner asks for `keep_branch` on the command line, through the API, and on the page: "Start again" opens a choice,
      with "On a fresh branch" first and "On the old branch, the pull request stays" second.
    - The choice travels with the restart to the machine that holds the task.
@@ -151,20 +153,23 @@ Status: accepted when the owner merges the pull request that adds this file.
 {"restart": true, "source": "owner", "keep_branch": true, "at": "<iso>"}
 ```
 
-- `data.name` and `data.base` are new in the step `branch`; `data.n` is there only for a fresh round (absent: 1).
+- `data.name` and `data.base` are new in the step `branch`; `data.n` is there for a fresh round and for a round that keeps a
+  fresh round's branch (absent: 1).
 - `keep_branch` is left out when it is false.
 
 ```python
-# vataga/engine/branches.py
-def name_of(number: int, title: str, template: str, fallback: str) -> str: ...
+# vataga/engine/branches.py: the step is found by its tag `target_journal` (`works_on.tagged`, as the target is today),
+# not by the node's name; `flow` is the task's workflow
+def name_of(number: int | str, title: str, template: str, fallback: str) -> str: ...   # an epic's id may be a string (`id_pattern`)
     # the slug of the title when it has at least one letter and all of them are a-z/A-Z, else `fallback`
-def branch_of(entries: list[dict]) -> str | None: ...
+def branch_of(flow, entries: list[dict]) -> str | None: ...
     # the round's journalled name: the last data.name since the last restart that did not keep the branch;
     # with no such restart, the last data.name, else the `branch` of the first entry that names one; None when there is none
-def base_of(entries: list[dict]) -> str | None: ...       # data.base of the round's step `branch`
-def n_of(entries: list[dict]) -> int: ...                  # data.n of the round's step `branch`, else 1
-def fresh_name(entries: list[dict], template: str, number: int, exists: Callable[[str], bool]) -> tuple[str, int]: ...
-def begun_since_restart(entries: list[dict]) -> bool: ... # rounds.begun on the entries after restart_cut
+def base_of(flow, entries: list[dict]) -> str | None: ...       # data.base of the round's step `branch`
+def n_of(flow, entries: list[dict]) -> int: ...                  # data.n of the round's step `branch`, kept across a keep restart, else 1
+def replaced_of(flow, entries: list[dict]) -> str | None: ...    # the name before the last restart that did not keep the branch
+def fresh_name(flow, entries: list[dict], template: str, number: int, exists: Callable[[str], bool]) -> tuple[str, int]: ...
+def begun_since_restart(entries: list[dict], on_end: str | None) -> bool: ...   # rounds.begun(entries after restart_cut, on_end)
 ```
 
 ### Ports (`vataga/engine/ports.py`)
@@ -193,7 +198,8 @@ class CodeHost(Protocol):
 - `writes/scopes.READS`: `Git.exists` joins it and `Git.branch` leaves it; `Git.remove` is classified as `cleanup` is today
   (`tests/engine/test_write_scopes.py:90-94`).
 - `pin.REGISTRY` (`pin.py:11`) is bumped: the facts `branch` and `pr_open` and the action `close replaced PR` are added.
-- `Facts.branch: str | None` is the journalled name. `Facts.pr_open: bool` says whether the PR of `pr` is open. Both are
+- `Facts.branch: str | None` is the journalled name and `Facts.folder: str | None` the round's folder (`folder(number,
+  n_of(...))`); `setup_folder` (`run.py:2588-2593`) and `pr_body` (`run.py:1106`) read it instead of `Git.folder(task)`. `Facts.pr_open: bool` says whether the PR of `pr` is open. Both are
   registry facts (`fact_registry.py`), and `tests/engine/test_fact_registry.py` lists them.
 - `Daemon`: the test of blockers at `daemon.py:1545` reads `not branches.begun_since_restart(entries[reference])`; no other
   test of `not entries` changes.
@@ -270,6 +276,7 @@ POST /api/task/restart {"ref": str, "keep_branch"?: bool}     # the request shap
   `feat/sp-<n>`: readable, but not meaningful. A role that names branches in English can come later, if wanted.
 - In a fleet, a runner stacks on a blocker another machine works on only while that blocker keeps the name its title gives.
 - `wanted` of a task not begun asks `Git.contains` once per pair of blockers with open PRs; a task begun on a blocker asks
-  nothing new.
+  nothing new. The facts read it with `fetch = False`: a blocker head pushed from elsewhere and not fetched yet answers "no",
+  and the task waits until the next fetch instead of stacking. It never starts on a wrong base.
 - #1048 (a waiting task is read again once a blocker it may stack on has begun) reaches `master` before the stacking task
   (#1054). Without it, the daemon never asks `stacking` about a task in the queue tree.

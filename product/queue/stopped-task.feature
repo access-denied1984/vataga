@@ -69,6 +69,13 @@ Feature: A task the owner stopped
       And the old worktree still holds the old branch
 
     @target @task-stack-5
+    Scenario: A restart that keeps a fresh branch keeps its folder too
+      Given task 1 was restarted once and works on its branch with "-r2" at the end
+      When the owner stops task 1 and restarts it and keeps its branch
+      And the engine takes task 1 again
+      Then task 1 works on the branch with "-r2" at the end in the folder it had
+
+    @target @task-stack-5
     Scenario: The owner keeps the branch
       Given task 1 was in work on its branch and the owner stopped it
       When the owner restarts task 1 and keeps its branch
