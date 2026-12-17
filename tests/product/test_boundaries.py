@@ -62,3 +62,18 @@ def test_a_domain_importing_its_own_sibling_module_is_not_a_legacy_import(tmp_pa
     work.mkdir()
     passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
     assert passed, output
+
+
+def test_domain_import_of_legacy_root_is_reported(tmp_path):
+    tree = tmp_path / "tree"
+    domain = tree / "vataga" / "plan" / "domain"
+    domain.mkdir(parents=True)
+    for package in (tree / "vataga", tree / "vataga" / "plan", domain):
+        (package / "__init__.py").touch()
+    (domain / "goal.py").write_text("import vataga\n", "utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+    assert not passed
+    assert "the domain layer of plan does not import legacy code" in output
+    assert "vataga.plan.domain.goal -> vataga" in output

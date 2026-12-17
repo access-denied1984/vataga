@@ -46,8 +46,9 @@ def exists(root, name):
 def contracts(root, modules, legacy):
     """(name, source, forbidden) for each rule whose modules exist under `root`; a missing one has nothing to check."""
     rules = []
-    # the root package `vataga/__init__.py` is no forbidden module: it would cover every module, the checked one too
-    legacy = [name for name in legacy if exists(root, name) and not any(m.startswith(name + ".") for m in modules)]
+    legacy = [name for name in legacy if exists(root, name)]
+    ancestors = [name for name in legacy if any(m.startswith(name + ".") for m in modules)]
+    legacy = [name for name in legacy if name not in ancestors]
     for module in (m for m in modules if exists(root, m)):
         short = module.rsplit(".", 1)[-1]
         layers = {layer: f"{module}.{layer}" for layer in LAYERS if exists(root, f"{module}.{layer}")}
@@ -55,6 +56,8 @@ def contracts(root, modules, legacy):
             for target in INWARD.get(layer, ()):
                 if target in layers:
                     rules.append((f"the {layer} layer of {short} does not import its {target} layer", own, [layers[target]]))
+            if layer in NO_LEGACY and ancestors:
+                rules.append((f"the {layer} layer of {short} does not import legacy code", own + ".**", ancestors, False))
             if layer in NO_LEGACY and legacy:
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own, legacy))
         for other in (m for m in modules if m != module and exists(root, m)):
@@ -67,10 +70,11 @@ def contracts(root, modules, legacy):
 
 def config(rules, package):
     lines = ["[importlinter]", f"root_package = {package}", ""]
-    for number, (name, source, forbidden) in enumerate(rules):
+    for number, rule in enumerate(rules):
+        name, source, forbidden = rule[:3]
         lines += [f"[importlinter:contract:{number}]", f"name = {name}", "type = forbidden", f"source_modules = {source}",
                   "forbidden_modules =", *[f"    {item}" for item in forbidden],
-                  "allow_indirect_imports = true", ""]     # only the direct import counts, a path through legacy code does not
+                  "allow_indirect_imports = true", *(["as_packages = false"] if len(rule) == 4 else []), ""]     # only the direct import counts, a path through legacy code does not
     return "\n".join(lines)
 
 
