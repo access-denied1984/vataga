@@ -1,0 +1,84 @@
+{
+  "route": "GET /api/task",
+  "status": 200,
+  "schema": "74db6fab3060f273049662edab2f92711a22090ddeb070bb3833243a13ee2b45",
+  "body": {
+    "ref": "demo/app#21",
+    "workflow": "task",
+    "id": "21",
+    "number": 21,
+    "title": "Show the export button",
+    "closed": false,
+    "pr": "https://example.test/demo/app/pull/41",
+    "step": null,
+    "history": [
+      {
+        "index": 0,
+        "started": "worker",
+        "handle": "a1b2c3",
+        "branch": "feat/sp-21/show-the-export-button"
+      },
+      {
+        "index": 1,
+        "action": "stop",
+        "source": "owner"
+      },
+      {
+        "index": 2,
+        "ended": "stopped by the owner",
+        "source": "engine"
+      }
+    ],
+    "row": {
+      "ref": "demo/app#21",
+      "title": "Show the export button",
+      "step": "ended",
+      "state": "ended: stopped by the owner",
+      "since": "2026-12-07T09:00:00Z",
+      "last_output": null,
+      "pr": "https://example.test/demo/app/pull/41",
+      "workflow": "task",
+      "id": "21",
+      "number": 21,
+      "epic": {
+        "ref": "demo/app#e-1",
+        "title": "Onboarding",
+        "done": 1,
+        "all": 3,
+        "read": true
+      },
+      "position": 0,
+      "kind": "done",
+      "machine": "alpha",
+      "hold": ""
+    },
+    "pin": {
+      "differs": false
+    },
+    "actions": [
+      "restart"
+    ],
+    "machine": "alpha",
+    "ahead": {
+      "count": 2,
+      "as_of": "2026-12-07T10:00:00Z"
+    },
+    "runs": [
+      {
+        "machine": "alpha",
+        "entries": 3,
+        "ended": true,
+        "selected": true
+      }
+    ],
+    "sessions": [
+      {
+        "machine": "alpha",
+        "entry": 0,
+        "role": "worker",
+        "session": "s-21",
+        "open": "claude --resume s-21"
+      }
+    ]
+  }
+}
