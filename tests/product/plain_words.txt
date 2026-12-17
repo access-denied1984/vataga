@@ -173,3 +173,11 @@ outside
 started
 stays
 z
+# a task does not change the rules (design: rules-guard)
+change
+may
+need
+plain
+reviewer
+turn
+worker
