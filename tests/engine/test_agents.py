@@ -920,3 +920,22 @@ def test_command_role_result_leaves_worktree_clean(runner):
     assert agent.result("role")["verdict"] == "done"
     status = subprocess.run(["git", "-C", str(runner.folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True, check=True)
     assert status.stdout == ""
+
+
+def test_stored_result_recovers_interrupted_worktree_cleanup(env):
+    tmp_path, folder = env
+    home = stored_home(processes.STATE, "interrupted", folder, "claude:sonnet")
+    (home / "result.json").write_text('{"verdict":"done","data":{},"session":null,"usage":null}')
+    (folder / ".vataga" / "user.txt").write_text("keep")
+    agent = processes.ProcessAgent("", lambda lines: None, state=processes.STATE)
+    assert agent.result("interrupted")["verdict"] == "done"
+    assert not (folder / ".vataga" / "result.json").exists()
+    assert (folder / ".vataga" / "user.txt").read_text() == "keep"
+
+
+def test_stopped_command_removes_result_after_process_gone(runner):
+    agent = runner()
+    start(agent, "role", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{}}' > .vataga/result.json; sleep 30", runner.folder)
+    until(lambda: (runner.folder / ".vataga" / "result.json").exists())
+    until(lambda: agent.stop("role") == "gone")
+    assert not (runner.folder / ".vataga" / "result.json").exists()

@@ -596,7 +596,10 @@ class ProcessAgent:
             info = json.loads((self.state / handle / "agent.json").read_text())
         except (OSError, ValueError):
             return "gone"
-        return stop_run(info, force, self.clock())
+        status = stop_run(info, force, self.clock())
+        if status == "gone":
+            self.remove_result(info)
+        return status
 
     def result(self, handle, hidden=()) -> AgentResult:
         """The result; `data` and `session` have every form of every `hidden` value masked before `result.json` is written (and
@@ -605,6 +608,12 @@ class ProcessAgent:
         home = self.state / handle
         stored = home / "result.json"
         if stored.exists():
+            try:
+                info = json.loads((home / "agent.json").read_text())
+            except (OSError, ValueError):
+                info = None
+            if info and "folder" in info:
+                self.remove_result(info)
             return self.hide(json.loads(stored.read_text()), hidden)
         if self.poll(handle) != FINISHED:
             raise RuntimeError(f"agent {handle} is still running")
@@ -621,13 +630,18 @@ class ProcessAgent:
         with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as handle_out:
             json.dump(done, handle_out)
         os.replace(handle_out.name, stored)
+        self.remove_result(info)
+        return done
+
+    @staticmethod
+    def remove_result(info):
         result_path = Path(info["folder"]) / RESULT_FILE
         result_path.unlink(missing_ok=True)
         try:
             result_path.parent.rmdir()
         except OSError:
             pass  # Preserve any files belonging to the user.
-        return done
+
 
 
 def agent_options(loaded, name, repository=None):
