@@ -6,6 +6,7 @@ A module has the layers `domain`, `application` and `adapters`; the boundary che
 | Context | Kind | Module | What it is |
 |---|---|---|---|
 | plan | supporting | `vataga/plan` | the owner's plan in the tracker: goals, horizons, filing an issue, handing a task to the engine |
+| questions | core | `vataga/questions` | a role's question and its answer: which question and which answer are valid, which option ids are the engine's, what a role run is told of the answers of its round (`docs/adr/0003-a-question-reaches-whoever-can-answer-it.md`) |
 
 ## Legacy
 
