@@ -11,8 +11,7 @@ terra = "standard"
 # holding its command lines as data. One argument per word; the words {model} {effort} {folder} {prompt} {role} {provider}
 # are replaced in each argument, so a prompt needs no quoting. `{permission_mode}` is the role's `write_args` (a role that
 # writes code) or `read_args` as one word, the argument `{sandbox_args}` those arguments split into words. `command` runs in
-# `{folder}`. `--` ends the options: a role's text starts with `---` and would be read as one. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`), `chat_send` sends {text}
-# to it. `env` is added to the command's environment ({config_dir}: the provider's). `models` maps the settings' model name
+# `{folder}`. `--` ends the options: a role's text starts with `---` and would be read as one. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`) (a chat message is a turn of the adapter's program). `env` is added to the command's environment ({config_dir}: the provider's). `models` maps the settings' model name
 # to the CLI's where they differ. `write_args` / `read_args` are recorded from each CLI's --help (claude 2.1.306, codex-cli
 # 0.169.0); a role that must write `.vataga/result.json` cannot be given a sandbox that forbids it, so `read_args` is the
 # narrowest that still lets it.
@@ -28,10 +27,13 @@ describe_timeout = 30                    # seconds an adapter's `describe` may t
 limits_timeout = 60                      # seconds an adapter's `limits` may take
 question_reply = "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it."
 
+[chat]
+permission = "read"                     # what the agent may do in a chat turn: read | write
+poll_interval = 1                        # seconds between looks at a turn's run
+
 [agents.hermes]
 program = ["{python}", "-P", "-m", "vataga.agents.hermes"]     # the adapter program (vataga/agents/hermes.py): it drives a session of the Hermes gateway
 chat = "hermes -p {profile} --resume {session}"
-chat_send = "hermes -p {profile} chat -Q --resume {session} -q {text}"
 profiles = { claude = "claude", codex = "codex" }     # provider -> the Hermes profile that runs it (default: the provider's name)
 
 [agents.hermes.client]
@@ -41,7 +43,6 @@ approval_answer = "deny"                 # what the adapter answers when Hermes 
 [agents.claude]
 program = ["{python}", "-P", "-m", "vataga.agents.claude"]     # the adapter program (vataga/agents/claude.py)
 chat = "claude --resume {session}"
-chat_send = "claude -p --resume {session} {text}"
 env = { CLAUDE_CONFIG_DIR = "{config_dir}" }
 
 [agents.claude.client]
@@ -52,7 +53,6 @@ read_mode = "acceptEdits"                # the same for a role that does not
 [agents.codex]
 program = ["{python}", "-P", "-m", "vataga.agents.codex"]     # the adapter program (vataga/agents/codex.py): it runs `codex app-server`
 chat = "codex resume {session}"
-chat_send = "codex exec resume {session} {text}"
 
 [agents.codex.client]
 binary = "codex"
@@ -232,18 +232,14 @@ notice_after = 900                                # seconds a held write waits b
 [skills]
 adapter = "superpowers"          # the skill set the roles use: superpowers | none (vataga/engine/skills.py)
 
-# Where each agent adapter keeps the superpowers skills (`<skill>/SKILL.md` under a folder; globs and `~` allowed), recorded
-# from this machine (claude 2.1.306, hermes, codex-cli 0.169.0), and the command that installs the set for it.
+# Whether a skill is available is the client's own listing (`describe`); `install` is the command that installs the set for the agent.
 [skills.superpowers.claude]
-dirs = ["~/.claude/plugins/cache/*/superpowers/*/skills", "~/.claude/skills"]
 install = "claude plugin install superpowers@claude-plugins-official"
 
 [skills.superpowers.hermes]
-dirs = ["~/.hermes/plugins/superpowers/skills", "~/.hermes/skills", "~/.hermes/skills/*"]
 install = "hermes plugins install obra/superpowers"
 
 [skills.superpowers.codex]
-dirs = ["~/.codex/skills", "~/.codex/plugins/cache/*/superpowers/*/skills", "~/.codex/.tmp/plugins/plugins/superpowers/skills"]
 install = "codex plugin add superpowers"
 
 [roles.worker]

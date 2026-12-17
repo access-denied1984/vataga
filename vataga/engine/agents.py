@@ -55,19 +55,21 @@ def client_of(loaded, model) -> dict[str, str]:
     return {"hook_wait": str(loaded.value("agents.hook_wait", 20)), **client, **words_of(loaded, model), "model": loaded.table(f"agents.{name}.models").get(plain, plain)}
 
 
-def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role") -> RunSpec:
+def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role", resume=None, permission=None) -> RunSpec:
     """The `RunSpec` of one run of `role` on `model`: every field from the settings, `repository` (None: the probe's, no hooks) and
-    what the caller prepared (`folder`, `prompt`, `effort`, `tools`). A value a run resolves from `{env:}` or `{file:}` is not here:
+    what the caller prepared (`folder`, `prompt`, `effort`, `tools`; a chat turn: `kind` "chat", the `resume`d session and its `permission`). A value a run resolves from `{env:}` or `{file:}` is not here:
     it travels only in the stdin payload."""
     provider = model.partition(":")[0]
     name = adapter_name(loaded, provider)
     words = words_of(loaded, model)
     plain = {key: value.format(**words) for key, value in loaded.table(f"agents.{name}.env").items() if not EXTERNAL.fullmatch(value)}
     found = agent_hooks.entries(loaded, repository) if repository else {}
+    chat = kind == "chat"
     return RunSpec(
-        kind=kind, role=role, model=model, effort=effort, endpoint=None, folder=str(folder), tmpdir="", prompt=prompt, resume=None,
-        verdicts=tuple(loaded.value(f"roles.{role}.verdicts", ["done"])), result_schema=loaded.value(f"roles.{role}.result_schema", None),
-        permission="write" if loaded.value(f"roles.{role}.writes_code", False) else "read",
+        kind=kind, role=role, model=model, effort=effort, endpoint=None, folder=str(folder), tmpdir="", prompt=prompt, resume=resume,
+        verdicts=() if chat else tuple(loaded.value(f"roles.{role}.verdicts", ["done"])),
+        result_schema=None if chat else loaded.value(f"roles.{role}.result_schema", None),
+        permission=permission or ("write" if loaded.value(f"roles.{role}.writes_code", False) else "read"),
         hooks=tuple(found.values()), gate_data={"test_runs": agent_hooks.forbidden(loaded, repository)} if found else {},
         tool_env={**test_runs.run_env(loaded, repository), **{key: value for key, value in plain.items() if value}},
         tools=tuple(tools),
@@ -162,10 +164,10 @@ def words_of(loaded, model, **more):
             "config_dir": str(Path(config_dir).expanduser()) if config_dir else "", **more}
 
 
-def chat_argv(loaded, model, session, text=None):
-    """The command that opens `session` of the chosen adapter (`chat`), or sends `text` to it (`chat_send`)."""
-    command = loaded.value(f"agents.{adapter_name(loaded, model.partition(':')[0])}.{'chat' if text is None else 'chat_send'}")
-    words = words_of(loaded, model, session=session, text=text or "")
+def chat_argv(loaded, model, session):
+    """The command that opens `session` of the chosen adapter for the owner (`chat`). A message to it is a turn of the adapter's program."""
+    command = loaded.value(f"agents.{adapter_name(loaded, model.partition(':')[0])}.chat")
+    words = words_of(loaded, model, session=session, text="")
     return [word.format(**words) for word in shlex.split(command)]
 
 
@@ -197,4 +199,13 @@ def agent_env(loaded, model):
     words = words_of(loaded, model)
     adapter = adapter_name(loaded, model.partition(":")[0])
     found = {key: env_value(adapter, key, value, words) for key, value in loaded.table(f"agents.{adapter}.env").items()}
+    return {key: value for key, value in found.items() if value}
+
+
+def secret_env(loaded, model):
+    """The `agents.<a>.env` values of `model`'s adapter given as `{env:NAME}` or `{file:PATH}`, resolved: they travel to a run only in the
+    stdin payload (C2). A missing variable or file is a `SettingsError` naming the key."""
+    words = words_of(loaded, model)
+    adapter = adapter_name(loaded, model.partition(":")[0])
+    found = {key: env_value(adapter, key, value, words) for key, value in loaded.table(f"agents.{adapter}.env").items() if EXTERNAL.fullmatch(value)}
     return {key: value for key, value in found.items() if value}

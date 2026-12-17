@@ -394,7 +394,8 @@ class Daemon:
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
         self.handles = {}               # reference -> (the journal file's stamp, the handles of its unfinished steps): the watch reads a journal again only when it changed
         self.sequence = {}
-        self.chatting = {}              # reference -> the future of a chat flush in the pool
+        self.chatting = {}              # reference -> the future of a chat flush in the pool: it holds a slot until it ends
+        self.chat_waiting = {}          # reference -> Ref of a chat outbox with a message that waits for a free slot
         self.epics = {}                 # reference of an epic -> the references of its tasks, in dependency order
         self.paused_until, self.paused_in = None, None    # GitHub's reset time while the poll reads nothing, and the repository whose journal 0 shows the notice
         self.next_poll = 0.0
@@ -1404,7 +1405,7 @@ class Daemon:
         if stopping is None:
             return
         force = self.clock() - datetime.fromisoformat(stopping["at"]).timestamp() > self.value("daemon.stop_grace")
-        found = run.stop_handles(engine, entries, stopping, force)
+        found = run.stop_handles(engine, entries, stopping, force) + chat.stop_turns(engine, ref, force)
         if any(state != "gone" for state in found):
             if "unknown" in found:
                 self.log(f"engine: {reference}: cannot confirm that its processes stopped")
@@ -1458,11 +1459,13 @@ class Daemon:
         return self.loaded_of(ref.repository).workflow_value(ref.repository, ref.workflow, "takes_slot", True)
 
     def held_slots(self, repository=None):
-        """The slots taken (`repository`: only by its references): one per running agent, and one a step holds from its dispatch
-        until it is harvested, for the agent it may launch."""
+        """The slots taken (`repository`: only by its references): one per running agent, one a step holds from its dispatch
+        until it is harvested, for the agent it may launch, and one per chat flush in the pool that has not ended (its turn is a run)."""
         busy, flying = dict(self.busy), dict(self.flying)      # copies: the API and the fleet read from their own threads
-        return sum(flying.get(r, 0) + (r in busy) for r in busy.keys() | flying.keys()
-                   if (repository is None or self.known[r].repository == repository) and self.takes_slot(r))
+        chats = sum(1 for r, future in dict(self.chatting).items()
+                    if not future.done() and (repository is None or r.rpartition("#")[0] == repository))
+        return chats + sum(flying.get(r, 0) + (r in busy) for r in busy.keys() | flying.keys()
+                           if (repository is None or self.known[r].repository == repository) and self.takes_slot(r))
 
     def free_slots(self):
         """`queue.parallel` less the slots taken."""
@@ -1661,13 +1664,29 @@ class Daemon:
             return
         try:
             if not chat.pending(engine, ref) or chat.running(engine, ref):
+                self.chat_waiting.pop(reference, None)
                 return
+            resuming = chat.resuming(engine, ref)
         except (OSError, ValueError) as error:
             self.log(f"engine: {reference}: the chat outbox is not read: {error}")
             return
+        if not resuming and self.free_for(ref.repository) <= 0:      # a turn is a run: the message stays queued until a slot frees
+            self.chat_waiting[reference] = ref
+            return
+        self.chat_waiting.pop(reference, None)
         future = self.pool.submit(chat.flush, engine, ref)
         future.add_done_callback(lambda _: self.kick.set())
         self.chatting[reference] = future
+
+    def ask_chat(self, ref):
+        """A message was admitted outside the daemon's loop (the API, the fleet relay): the loop flushes it, under the slot check."""
+        self.chat_waiting[ref.text()] = ref
+        self.kick.set()
+
+    def flush_waiting_chats(self):
+        """Each outbox with a message that waited for a slot, flushed again (it waits on while no slot is free)."""
+        for ref in list(self.chat_waiting.values()):
+            self.flush_chat(ref)
 
     def flush_chats(self):
         """At start and after an update that ends without a restart: the messages left unsent (queued, or sending without a reply)
@@ -1776,6 +1795,7 @@ class Daemon:
         self.reconcile_stands()
         for _ in range(STEPS_AT_MOST):
             self.harvest()
+            self.flush_waiting_chats()          # before the dispatch: a slot is spent once, by whichever asks first
             if not self.dispatch():
                 break
         self.watch_idle(self.clock())

@@ -154,15 +154,6 @@ def test_an_isolated_program_gets_only_its_own_variables(secrets_of):
     assert runner.result("argv")["tail"] == "x [] []\n"
 
 
-@needs_boundary
-def test_an_isolated_chat(secrets_of, monkeypatch):
-    monkeypatch.setattr(chat.agents, "chat_argv", lambda *args: ["/bin/sh", "-c", 'echo "reply [$GH_TOKEN]"; ls ' + str(secrets_of)])
-    monkeypatch.setattr(chat.agents, "agent_env", lambda *args: {})
-    engine = SimpleNamespace(loaded=load(secrets_of, ADAPTER))
-    reply, error = chat.run_command(engine, "p:m", "s", str(secrets_of / "work"), "hi", isolate=True)
-    assert error is None and reply.startswith("reply []") and "private" not in reply
-
-
 @pytest.fixture
 def launched(monkeypatch, tmp_path):
     """Every command and environment `Popen` and `run` get, instead of starting it."""
@@ -201,9 +192,6 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
     runner = command_check.CommandCheck(state=tmp_path / "checks")
     runner.start("check", str(tmp_path), "true")
     runner.start_argv("argv", str(tmp_path), ["prog", "a"], {"OWN": "x"})
-    monkeypatch.setattr(chat.agents, "chat_argv", lambda *args: ["chat", "a"])
-    monkeypatch.setattr(chat.agents, "agent_env", lambda *args: {"CHAT": "y"})
-    chat.run_command(SimpleNamespace(loaded=None), "p:m", "s", None, "hi")
 
     def token(path):
         return json.loads(path.read_text())["run_token"]
@@ -216,14 +204,12 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
         ["sh", "-c", waits("AGENT_DIR") + 'exec "$@"', "sh", sys.executable, "-m", "vataga.engine.capture",
          "--dir", str(captured), "--values-fd", launched[1][0][10], "--", "agent", "go"],
         ["sh", "-c", exits("RUN_DIR", 'sh -c "$1"'), "sh", "true"],
-        ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"],
-        ["chat", "a"]]
+        ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"]]
     assert [env for _, env in launched] == [
         {**os.environ, "TMPDIR": tmp, "AGENT_DIR": str(plain), "VATAGA_RUN": token(plain / "agent.json")},
         {**os.environ, "TMPDIR": tmp, "PYTHONPATH": root, "AGENT_DIR": str(captured), "VATAGA_RUN": token(captured / "agent.json")},
         {**os.environ, "TMPDIR": tmp, "RUN_DIR": str(checked), "VATAGA_RUN": token(checked / "run.json")},
-        {"OWN": "x", "RUN_DIR": str(tmp_path / "checks" / "argv")},
-        {**os.environ, "CHAT": "y"}]
+        {"OWN": "x", "RUN_DIR": str(tmp_path / "checks" / "argv")}]
 
 
 def test_the_routing_agent_passes_isolate(monkeypatch, tmp_path):
@@ -332,13 +318,13 @@ def test_chat_of_a_required_repository_fails_without_an_adapter(tmp_path, monkey
     test_run.drive(engine, 5)
     engine.loaded.values["isolation.require"] = ("all", "test")
     ran = []
-    monkeypatch.setattr(chat, "run_command", lambda *args, **keys: ran.append(keys) or ("hi", None))
+    monkeypatch.setattr(chat, "turn", lambda *args, **keys: ran.append(args[5]) or ("hi", None))      # `turn(engine, model, session, folder, text, isolate, handle)`
     found = chat.send(engine, test_run.TASK, "hello")
     assert found["state"] == "failed" and found["error"] == "isolation required for demo: isolation.adapter is none"
     assert ran == []
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: None)
     assert chat.send(engine, test_run.TASK, "again")["state"] == "replied"
-    assert ran == [{"isolate": True}]
+    assert ran == [True]
 
 
 @pytest.mark.parametrize("name", agents.NAMES)

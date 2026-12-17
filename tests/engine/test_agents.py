@@ -123,7 +123,7 @@ def test_hermes_command_path_is_gone(tmp_path):
     assert loaded.value("agents.hermes.program") == ["{python}", "-P", "-m", "vataga.agents.hermes"]
     assert loaded.value("agents.hermes.command", None) is None
     assert loaded.table("agents.hermes.client") == {"binary": "hermes", "approval_answer": "deny"}
-    assert loaded.value("agents.hermes.chat") and loaded.value("agents.hermes.chat_send") and loaded.table("agents.hermes.profiles")
+    assert loaded.value("agents.hermes.chat") and loaded.value("agents.hermes.chat_send", None) is None and loaded.table("agents.hermes.profiles")
 
 
 def test_approval_answer_is_deny_or_allow(tmp_path):
@@ -161,7 +161,7 @@ def test_codex_command_path_is_gone(tmp_path):
         assert loaded.value(f"agents.codex.{key}", None) is None
     assert loaded.table("agents.codex.client") == {"binary": "codex", "write_mode": "danger-full-access", "read_mode": "workspace-write",
                                                    "approval_policy": "untrusted"}
-    assert loaded.value("agents.codex.chat") and loaded.value("agents.codex.chat_send")      # chat stays until P13
+    assert loaded.value("agents.codex.chat") and loaded.value("agents.codex.chat_send", None) is None
 
 
 def test_codex_gate_shipped_on(tmp_path, monkeypatch):
@@ -360,8 +360,6 @@ def test_chat_commands_come_from_the_adapters_tables(tmp_path):
     claude, codex = load(tmp_path, '[agent]\nadapter = "claude"\n'), load(tmp_path, '[agent]\nadapter = "codex"\n')
     assert agents.chat_argv(claude, "claude:sonnet", "S1") == ["claude", "--resume", "S1"]
     assert agents.chat_argv(codex, "codex:terra", "S1") == ["codex", "resume", "S1"]
-    assert agents.chat_argv(claude, "claude:sonnet", "S1", "hello there") == ["claude", "-p", "--resume", "S1", "hello there"]
-    assert agents.chat_argv(codex, "codex:terra", "S1", "hello") == ["codex", "exec", "resume", "S1", "hello"]
 
 
 def test_chat_env_is_the_adapters_env(tmp_path):

@@ -173,7 +173,11 @@ def handle_chat(daemon, args):
                 return "ok", {"status": 200, "body": chat.get(engine, ref, id)}
             except KeyError:
                 return "ok", {"status": 404, "body": {"error": "no such message"}}
-        sending = args["sending"] = daemon.pool.submit(chat.send, engine, ref, text, entry, args["command_id"])
+        def admit():
+            found = chat.send(engine, ref, text, entry, args["command_id"], flush_now=False)      # the daemon loop sends it under the slot check
+            daemon.ask_chat(ref)
+            return found
+        sending = args["sending"] = daemon.pool.submit(admit)
         sending.add_done_callback(lambda _: daemon.kick.set())
     if not sending.done():
         raise Pending()

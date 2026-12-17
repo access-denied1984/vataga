@@ -455,7 +455,8 @@ def chat_machine(server, reference, machine):
 
 def post_chat(server, query, headers, body):
     """`POST /api/chat {ref, text, entry?, machine?}`: the owner's message to the task's agent, `entry` the journal index of the role
-    result whose session is meant (default: the last). 200 with the reply, 202 while it is queued behind a running role step; 409
+    result whose session is meant (default: the last). 202 with the queued message (the daemon's loop sends it once the role is not running
+    and a slot is free; read it with `GET /api/chat`); 409
     when there is no agent session and no role about to record one, or none is recorded at `entry`.
     For another `machine` (default: the one of the task's selected journal) it is relayed there: its answer, 409 `<m> offline`
     (never queued), or 202 `{command, state}` when the reply takes longer than `hub.relay_wait`."""
@@ -473,7 +474,8 @@ def post_chat(server, query, headers, body):
     if machine := chat_machine(server, ref.text(), machine):
         return relay.call(server, machine, "chat", {"reference": ref.text(), "entry": entry, "text": text})
     try:
-        found = chat.send(engine, ref, text, entry)
+        found = chat.send(engine, ref, text, entry, flush_now=False)     # the daemon loop sends it under the slot check
+        server.daemon.ask_chat(ref)
     except chat.NoSessionYet as error:
         return 409, {"error": str(error)}
     except inbox.AnswerError as error:
