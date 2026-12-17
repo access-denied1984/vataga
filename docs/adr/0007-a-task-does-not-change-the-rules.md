@@ -110,10 +110,12 @@ pytest in the scratch repository.
   committed. The difference is the PR's own change: commits of other PRs that reached the base are on both sides, a
   stacked PR is compared with its blocker's branch, and a PR retargeted after its blocker merged is compared with the
   new target. When `HEAD^1` is not there the test fails with `BASE_MISSING`.
-- **When it runs again:** `pr.yml` runs on
-  `on: pull_request: types: [opened, synchronize, reopened, edited]`, and the job `tests` skips an edit that leaves
-  the base as it was: `if: github.event.action != 'edited' || github.event.changes.base != null`. So a PR the engine
-  retargets after its blocker merged is checked against its new base before vataga merges it.
+- A retarget re-runs the check alone: a new workflow `.github/workflows/pr-retarget.yml` runs on
+  `pull_request: types: [edited]` with `if: github.event.changes.base != null`, its own concurrency group
+  (`pr-retarget-<number>`), the checkout with `fetch-depth: 2`, and `python -m pytest -q tests/product/test_rules_guard.py`.
+  `pr.yml` keeps its triggers and its concurrency, so an edit of the title cancels nothing. A PR the engine retargets
+  (the `retarget` interrupt) is checked again against its new base; this matters because vataga merges task PRs
+  without the owner.
 
 ### What it compares
 
