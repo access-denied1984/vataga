@@ -596,11 +596,12 @@ class ProcessAgent:
     def no_newer_run(self, info, handle):
         """Whether the result file in the run's folder is this run's and may be removed: no other run of the same folder was made
         after this one. False when a newer run may own the file, or the state cannot be read well enough to tell (no folder or
-        creation time recorded, the state folder unreadable). A run without a creation time is an old one, started before run
+        the state folder unreadable). A run without a creation time is an old one, started before run
         tokens, so it cannot be newer than this run."""
         folder, created = info.get("folder"), info.get("created")
-        if not folder or created is None:
+        if not folder:
             return False
+        created = created or 0
         try:
             siblings = [p for p in Path(self.state).iterdir() if p.name != handle]
         except OSError:
