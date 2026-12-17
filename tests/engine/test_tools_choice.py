@@ -54,7 +54,9 @@ def open_readers():
     return {client: (lambda *a, **k: reading) for client in ("claude", "codex")}
 
 
-def test_model_without_tool_skipped(home, tmp_path):
+def test_model_without_tool_skipped(home, tmp_path, monkeypatch):
+    from vataga.engine import describe
+    monkeypatch.setattr(describe, "of", lambda *args: {"capabilities": {"mcp": True, "events": ["before_tool", "after_tool", "prompt"], "isolates": True}})
     home.machine_layer(MACHINE)
     loaded = home.load()
     engine = Engine(tmp_path, lambda kwargs: providers.choose("qa", loaded, 100.0, readers=open_readers(), **kwargs))
@@ -123,3 +125,18 @@ def test_tools_reach_agent_start(tmp_path):
 
 def test_no_tools_start_as_before(tmp_path):
     assert not started_with(tmp_path, "")["tools"]
+
+
+def test_tool_role_skips_adapter_without_mcp(home, tmp_path, monkeypatch):
+    from vataga.engine import describe
+    home.machine_layer('[roles.qa]\ntools = ["browser"]\nmodels = ["hermes:sonnet", "codex:terra"]\n'
+                       '[providers.hermes]\nagent = "hermes"\n'
+                       '[agents.hermes.tools.browser]\nserver = ["echo"]\ncheck = "true"\n'
+                       '[agents.codex.tools.browser]\nserver = ["echo"]\ncheck = "true"\n')
+    monkeypatch.setattr(describe, 'of', lambda loaded, name, client, now: {'capabilities': {'mcp': name != 'hermes', 'events': ['before_tool', 'after_tool', 'prompt'], 'isolates': True}})
+    monkeypatch.setattr(run, 'hermes_gate_lack', lambda *args: None)
+    loaded = home.load()
+    engine = Engine(tmp_path, lambda kwargs: providers.Pick('codex:terra') if kwargs['lacks']('hermes:sonnet') else providers.Pick('hermes:sonnet'))
+    ctx = ctx_of(loaded, engine)
+    assert run.role_ready(ctx, 'qa') is None
+    assert ctx.model == 'codex:terra'

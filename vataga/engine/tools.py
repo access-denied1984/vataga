@@ -80,8 +80,7 @@ def lacking(loaded, tools: list[str], now: float, state: Path) -> Callable[[str]
     def lacks(model):
         adapter = agents.adapter_name(loaded, model.partition(":")[0])
         for tool in tools:
-            has = any(parts[:4] == ("agents", adapter, "tools", tool) for parts in loaded.segments.values())
-            if not has or not ready(loaded, adapter, tool, now, state):
+            if not server(loaded, adapter, tool) or not ready(loaded, adapter, tool, now, state):
                 return f"no tool {tool}"
         return None
     return lacks

@@ -221,3 +221,9 @@ def test_cli_tools_check(home, capsys):
     assert "claude/browser: ready" in out
     assert "codex/browser: not ready: install it by hand" in out
     assert code == 1
+
+
+@pytest.mark.parametrize("entry", ['check = "true"', 'server = []\ncheck = "true"'])
+def test_lacking_when_server_missing_or_empty(home, tmp_path, entry):
+    home.machine_layer('[providers.hermes]\nagent = "hermes"\n[agents.hermes.tools.browser]\n' + entry + '\n')
+    assert tools.lacking(home.load(), ['browser'], 1.0, tmp_path)('hermes:gpt') == 'no tool browser'
