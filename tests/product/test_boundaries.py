@@ -43,3 +43,22 @@ def test_real_contexts_file_runs_against_a_tree_with_a_plan_domain(tmp_path):
     work.mkdir()
     passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
     assert passed, output
+
+
+def test_a_domain_importing_its_own_sibling_module_is_not_a_legacy_import(tmp_path):
+    tree = tmp_path / "tree"
+    modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
+    (tree / "vataga" / "engine").mkdir(parents=True)
+    (tree / "vataga" / "engine" / "__init__.py").touch()
+    (tree / "vataga" / "__init__.py").touch()
+    domain = tree / "vataga" / "plan" / "domain"
+    domain.mkdir(parents=True)
+    (tree / "vataga" / "plan" / "__init__.py").touch()
+    (domain / "__init__.py").touch()
+    (tree / "vataga" / "plan" / "shared.py").touch()
+    (domain / "goal.py").write_text("from vataga.plan.domain import horizon\nfrom vataga.plan import shared\n", "utf-8")
+    (domain / "horizon.py").touch()
+    work = tmp_path / "work"
+    work.mkdir()
+    passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+    assert passed, output

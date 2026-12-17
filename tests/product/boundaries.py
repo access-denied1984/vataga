@@ -46,7 +46,8 @@ def exists(root, name):
 def contracts(root, modules, legacy):
     """(name, source, forbidden) for each rule whose modules exist under `root`; a missing one has nothing to check."""
     rules = []
-    legacy = [name for name in legacy if exists(root, name)]
+    # the root package `vataga/__init__.py` is no forbidden module: it would cover every module, the checked one too
+    legacy = [name for name in legacy if exists(root, name) and not any(m.startswith(name + ".") for m in modules)]
     for module in (m for m in modules if exists(root, m)):
         short = module.rsplit(".", 1)[-1]
         layers = {layer: f"{module}.{layer}" for layer in LAYERS if exists(root, f"{module}.{layer}")}
