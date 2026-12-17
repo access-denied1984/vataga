@@ -252,7 +252,7 @@ def answering(tmp_path, advisor, limit=3):
 kind = "role"
 role = "{{setting:questions.answered_by}}"
 max_visits = {limit}
-on_limit = "worker: answers: limit"
+on_limit = "worker: answers: limit"    # the scheme needs a limited node on the cycle; the chain gives a spent limit to the owner without entering it
 
 [workflows."probe".nodes."worker: answers: limit"]
 kind = "ask"

@@ -228,7 +228,7 @@ class _Chain:
         entry = (self.r.latest(node) or {}) if self._answering(node) else {}
         asker = entry.get("answers")
         if asker in self.scheme.nodes and target == node:
-            return Step(node, answers=asker)        # the answering role retries the same question; a spent limit leaves by `on_limit`, to the owner
+            return Step(node, answers=asker)        # the answering role retries the same question; a spent limit routes elsewhere and the owner gets the question below
         if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") == "answer")):
             return self._owners_question(asker, entry)      # an ask's answer is recorded as the ask's own result: none was
         if target == OWNER:
