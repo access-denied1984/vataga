@@ -588,30 +588,47 @@ class ProcessAgent:
         except (OSError, ValueError):
             return "gone"
         status = stop_run(info, force, self.clock())
-        if status == "gone":
-            self.remove_result(info)
+        if status == "gone" and self.no_newer_run(info, handle):
+            self.remove_result(info)          # a newer run of the folder may own its result file: left for that run's cleanup
         return status
+
+    def no_newer_run(self, info, handle):
+        """Whether the result file in the run's folder is this run's and may be removed: no other run of the same folder was made
+        after this one. False when a newer run may own the file, or the state cannot be read well enough to tell (no folder or
+        creation time recorded, the state folder unreadable). A run without a creation time is an old one, started before run
+        tokens, so it cannot be newer than this run."""
+        folder, created = info.get("folder"), info.get("created")
+        if not folder or created is None:
+            return False
+        try:
+            siblings = [p for p in Path(self.state).iterdir() if p.name != handle]
+        except OSError:
+            return False
+        for sibling in siblings:
+            try:
+                other = json.loads((sibling / "agent.json").read_text())
+            except (OSError, ValueError):
+                continue                      # a directory without a readable agent.json is no handle: it owns no folder
+            if other.get("folder") == folder and (other.get("created") or 0) > created:
+                return False
+        return True
 
     def result(self, handle, hidden=()) -> AgentResult:
         """The result; `data` and `session` have every form of every `hidden` value masked before `result.json` is written (and
-        again when it is read)."""
+        again when it is read). The fresh read removes the role's own result file from the worktree once it is read; a stored
+        result leaves the folder's file for the next run's cleanup."""
         hidden = [text for text in hidden if text]
         home = self.state / handle
         stored = home / "result.json"
         if stored.exists():
-            try:
-                info = json.loads((home / "agent.json").read_text())
-            except (OSError, ValueError):
-                info = None
-            if info and "folder" in info:
-                self.remove_result(info)
-            return self.hide(json.loads(stored.read_text()), hidden)
+            return self.hide(json.loads(stored.read_text()), hidden)   # a stored result leaves the folder's file to the next run
         if self.poll(handle) != FINISHED:
             raise RuntimeError(f"agent {handle} is still running")
         info = json.loads((home / "agent.json").read_text())
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
         verdict, data = read_verdict(Path(info["folder"]) / RESULT_FILE)
+        self.remove_result(info)          # the read is this run's answer: its own result file leaves the worktree here, once
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         if code != "0":
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()
@@ -621,7 +638,6 @@ class ProcessAgent:
         with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as handle_out:
             json.dump(done, handle_out)
         os.replace(handle_out.name, stored)
-        self.remove_result(info)
         return done
 
     @staticmethod

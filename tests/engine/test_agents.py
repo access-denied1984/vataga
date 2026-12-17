@@ -922,14 +922,14 @@ def test_command_role_result_leaves_worktree_clean(runner):
     assert status.stdout == ""
 
 
-def test_stored_result_recovers_interrupted_worktree_cleanup(env):
+def test_stored_result_leaves_the_worktree_file_alone(env):
     tmp_path, folder = env
     home = stored_home(processes.STATE, "interrupted", folder, "claude:sonnet")
     (home / "result.json").write_text('{"verdict":"done","data":{},"session":null,"usage":null}')
     (folder / ".vataga" / "user.txt").write_text("keep")
     agent = processes.ProcessAgent("", lambda lines: None, state=processes.STATE)
     assert agent.result("interrupted")["verdict"] == "done"
-    assert not (folder / ".vataga" / "result.json").exists()
+    assert (folder / ".vataga" / "result.json").exists()        # a stored read leaves the folder's file for the next run's cleanup
     assert (folder / ".vataga" / "user.txt").read_text() == "keep"
 
 
@@ -939,3 +939,25 @@ def test_stopped_command_removes_result_after_process_gone(runner):
     until(lambda: (runner.folder / ".vataga" / "result.json").exists())
     until(lambda: agent.stop("role") == "gone")
     assert not (runner.folder / ".vataga" / "result.json").exists()
+
+
+def test_result_again_does_not_remove_a_newer_run_result(runner):
+    agent = runner()
+    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "a")
+    assert agent.result("a")["data"] == {"run": "a"}                     # the fresh read stores it and removes the worktree file
+    assert not (runner.folder / ".vataga" / "result.json").exists()
+    start(agent, "b", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"b\"}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "b")                                                # the newer run writes its own result file and finishes
+    assert agent.result("a")["data"] == {"run": "a"}                     # the stored result is returned again
+    assert json.loads((runner.folder / ".vataga" / "result.json").read_text())["data"] == {"run": "b"}   # the newer run's file is untouched
+
+
+def test_stop_of_an_older_run_keeps_a_newer_run_result(runner):
+    agent = runner()
+    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "a")
+    start(agent, "b", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"b\"}}' > .vataga/result.json", runner.folder)
+    output_of(agent, "b")                                                # B's start removed A's file; B wrote its own and finished
+    until(lambda: agent.stop("a") == "gone")
+    assert json.loads((runner.folder / ".vataga" / "result.json").read_text())["data"] == {"run": "b"}   # B's file is untouched
