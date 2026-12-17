@@ -13,6 +13,7 @@ from tests.engine import test_live_check as live_check, test_run as base
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 MACHINE = ('[roles.qa]\ntools = ["browser"]\nmodels = ["claude:sonnet", "codex:terra"]\n'
+           '[agents.claude.tools.browser]\nserver = []\n'     # claude has no server here (the shipped one is emptied)
            '[agents.codex.tools.browser]\nserver = ["--x"]\ncheck = "true"\ninstall = "install it"\n')
 
 
