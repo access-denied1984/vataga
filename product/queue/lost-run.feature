@@ -8,7 +8,7 @@ Feature: The work of a lost run
     Scenario: The files of a lost worker are committed and journalled
       Given task 1 is in work and its worker runs
       And the worker changed "a.py" and its process is gone
-      When the engine steps task 1
+      When the daemon steps task 1 until it waits
       Then the worktree of task 1 has no changes but the engine's own folder
       And the branch of task 1 has a commit "wip: work of a lost run (worker" that holds "a.py" and nothing of ".vataga/"
       And the journal of task 1 names that commit as the kept work of the worker

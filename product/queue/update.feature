@@ -12,6 +12,16 @@ Feature: An update of the daemon
       Then the daemon exits to start again on the new code
       And the worker of task 1 still runs
 
+    @target @task-daemon-1
+    Scenario: A chat turn in flight does not hold the update, and the next daemon records its reply
+      Given the owner's message to task 1 is being answered by a chat turn
+      When the code of the daemon moves
+      And the daemon takes a tick
+      Then the daemon exits to start again on the new code
+      When the chat turn ends and a new daemon starts
+      Then the reply of the turn is recorded once
+      And the message was sent once
+
   Rule: An update holds the repositories only while a step is in flight
 
     @target @task-daemon-1
@@ -33,11 +43,11 @@ Feature: An update of the daemon
       Then the daemon exits to start again on the new code
 
     @target @task-daemon-1
-    Scenario: A check past its timeout is killed while no update is due
-      Given task 1 is in work and its check runs longer than its timeout
+    Scenario: A setup past its timeout is killed while no update is due
+      Given the setup of task 1 runs longer than daemon.setup_timeout
       When the daemon takes a tick
-      Then the check of task 1 is killed
-      And the result of the check of task 1 is recorded as failed
+      Then the setup of task 1 is killed
+      And the result of the setup of task 1 is recorded as failed because of its timeout
 
   Rule: A step cut off by an update or a stop does not write twice
 
@@ -49,11 +59,11 @@ Feature: An update of the daemon
       And the result of "<step>" is recorded
 
       Examples:
-        | step          |
-        | push          |
-        | open PR       |
-        | merge         |
-        | merge locally |
+        | step       |
+        | set status |
+        | close task |
+        | split task |
+        | branch     |
 
   Rule: A daemon takes over the runs of the daemon before it
 

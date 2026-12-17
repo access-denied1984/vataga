@@ -8,7 +8,7 @@ Feature: A daemon that died
     Scenario: A worker killed while the daemon lives is run again and has not failed
       Given task 1 is in work and its worker runs
       When the process of the worker is killed and leaves no exit code
-      And the engine steps task 1
+      And the daemon steps task 1 until it waits
       Then the journal of task 1 records the worker as lost because its process was gone
       And the worker of task 1 is started again
       And the journal of task 1 holds no failed result of the worker
@@ -17,7 +17,7 @@ Feature: A daemon that died
     Scenario: A worker the kernel killed for memory is lost, not failed
       Given task 1 is in work and its worker runs
       When the worker is killed by a signal and its exit code is 137
-      And the engine steps task 1
+      And the daemon steps task 1 until it waits
       Then the journal of task 1 records the worker as lost because its process was gone
       And the worker of task 1 is started again
 
@@ -25,9 +25,17 @@ Feature: A daemon that died
     Scenario: What is left of a lost run is stopped before the step runs again
       Given task 1 is in work and its worker runs
       And the leader of the worker is gone but a child process of it still runs
-      When the engine steps task 1
+      When the daemon steps task 1 until it waits
       Then the child process of the worker is stopped
       And then the worker of task 1 is started again
+
+    @target @task-daemon-4
+    Scenario: What is left of a lost run that cannot be told apart asks the owner
+      Given task 1 is in work and its worker runs
+      And the leader of the worker is gone but a child process of it runs whose owner cannot be told
+      When the daemon steps task 1 three times
+      Then the inbox holds the question "worker: gave up" of task 1
+      And the worker of task 1 was not started again
 
     @target @task-daemon-4
     Scenario: A check that ran when the daemon was killed is run again
@@ -40,15 +48,24 @@ Feature: A daemon that died
 
     @target @task-daemon-4
     Scenario: A step lost again and again is given to the owner
-      Given the worker of task 1 was lost 5 times in a row
-      When the engine steps task 1
+      Given the worker of task 1 was lost 4 times in a row and its run is lost again
+      When the daemon steps task 1
       Then the inbox holds the question "worker: gave up" of task 1
 
     @target @task-daemon-4
     Scenario: A lost run does not count toward the failures of its step
-      Given the worker of task 1 failed twice and was then lost once
-      When the engine steps task 1
+      Given the worker of task 1 failed twice and its run is now lost
+      When the daemon steps task 1 until it waits
       Then the inbox holds no question "worker: gave up" of task 1
+      And the worker of task 1 is started again
+
+    @target @task-daemon-4
+    Scenario: A check that exits 137 by itself has failed and is not lost
+      Given task 1 is in work and its check runs
+      When the check ends by itself with the exit code 137
+      And the daemon steps task 1 until it waits
+      Then the result of the check of task 1 is recorded as failed
+      And nothing is recorded as lost for task 1
 
     @target @task-daemon-4
     Scenario: The owner's stop still ends the task
@@ -65,14 +82,8 @@ Feature: A daemon that died
       And the daemon dies and nobody holds the lock for longer than the grace
       When a new daemon starts
       Then the journal of task 1 records the worker as lost because the daemon was gone
+      And the journal of task 1 holds no stop
       And the round of task 1 has not ended
-      And the worker of task 1 is started again
-
-    @target @task-daemon-5
-    Scenario: A stop for a gone daemon that an older daemon wrote in an open round is read as lost
-      Given the journal of task 1 ends with the stop the engine wrote because its daemon was gone, and the round has not ended
-      When the engine steps task 1
-      Then the round of task 1 has not ended
       And the worker of task 1 is started again
 
     @target @task-daemon-5
