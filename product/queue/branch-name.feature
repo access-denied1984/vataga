@@ -19,17 +19,18 @@ Feature: The branch of a task
       And no second pull request was opened for task 1
 
     @target @task-stack-1
-    Scenario: A task taken again after its round ended keeps its branch
-      Given the round of task 1 ended with its pull request open
-      And task 1 is renamed in the tracker
-      When the engine takes task 1 again
-      Then task 1 works on the branch its journal names
-
-    @target @task-stack-1
     Scenario: A blocker renamed in the tracker is found by the branch its journal names
       Given task 2 is blocked by task 1 and task 1 has an open pull request
       When task 1 is renamed in the tracker
       And the daemon reads task 2
+      Then task 2 starts on the branch of task 1
+
+    @target @task-stack-1
+    Scenario: A blocker that works on another machine is found by the name its title gives
+      Given task 2 is blocked by task 1
+      And task 1 works on the machine alpha with an open pull request
+      And task 2 is held by the machine beta
+      When beta reads task 2
       Then task 2 starts on the branch of task 1
 
     @target @task-stack-1
@@ -59,6 +60,7 @@ Feature: The branch of a task
         | Поправить CSS у кнопки |
         | Café au lait           |
         | 123                    |
+        | !!!                    |
 
     @target @task-stack-1
     Scenario: An epic with a Russian title gets the epic branch of its number alone

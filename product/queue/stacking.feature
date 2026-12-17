@@ -46,6 +46,14 @@ Feature: A task starts on the work of its blockers
       And the engine steps task 3
       Then the pull request of task 3 is still on the branch of task 2
 
+    @target @task-stack-2
+    Scenario: A begun task with no pull request yet opens it on the blocker it started on
+      Given task 3 is blocked by tasks 1 and 2 and began on the branch of task 2
+      And task 3 has no pull request yet
+      When the pull request of task 1 gets a new commit that task 2 does not hold
+      And the engine steps task 3 until it opens its pull request
+      Then the pull request of task 3 is opened on the branch of task 2
+
   Rule: A part of a split can wait for an open task
 
     @target @task-stack-3
@@ -68,3 +76,11 @@ Feature: A task starts on the work of its blockers
       And the splitter of task 1 in epic 9 gives two parts, the first after task 6
       When the engine splits task 1
       Then the splitter is run again with the problem that task 6 waits for the parts
+
+    @target @task-stack-3
+    Scenario: A part that waits for a task further down the chain of the split task is refused
+      Given task 6 is open in epic 9 and is blocked by task 1
+      And task 8 is open in epic 9 and is blocked by task 6
+      And the splitter of task 1 in epic 9 gives two parts, the first after task 8
+      When the engine splits task 1
+      Then the splitter is run again with the problem that task 8 waits for the parts

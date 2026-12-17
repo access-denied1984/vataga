@@ -24,6 +24,14 @@ Feature: A task the owner stopped
       And no slot is held for task 2
       And task 2 shows as waiting: blocked by task 1
 
+    @target @task-stack-4
+    Scenario: A restart does not wait for its turn in the queue
+      Given the queue takes tasks in the owner's order and task 2 is not named in it
+      And task 2 was in work and the owner stopped it
+      When the owner restarts task 2
+      And the daemon dispatches
+      Then the worker of task 2 is started
+
   Rule: A restarted task starts on a fresh branch unless the owner keeps its branch
 
     @target @task-stack-5
@@ -50,6 +58,15 @@ Feature: A task the owner stopped
       When the owner restarts task 1
       And the engine takes task 1 again
       Then task 1 works on a branch named like its old branch with "-r3" at the end
+
+    @target @task-stack-5
+    Scenario: A fresh round works in a folder of its own
+      Given task 1 was in work on its branch and the owner stopped it
+      And the worktree of task 1 is kept for another reference
+      When the owner restarts task 1
+      And the engine takes task 1 again
+      Then task 1 works in a folder other than its old one
+      And the old worktree still holds the old branch
 
     @target @task-stack-5
     Scenario: The owner keeps the branch
