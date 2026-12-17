@@ -16,5 +16,5 @@ Feature: An agent's question
     Scenario: The chosen option is journalled for the role
       Given the worker of task 1 asks "who?" with the options "Retry it by hand" and "Another way", recommending the first
       When the owner chooses "Another way"
-      Then the journal of task 1 ends with the answer option "other"
+      Then the journal of task 1 ends with the answer option "other-way"
       And the inbox no longer holds the question

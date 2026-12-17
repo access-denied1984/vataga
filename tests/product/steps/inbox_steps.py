@@ -8,7 +8,7 @@ from tests.product.world import REPOSITORY, go
 
 @given(parsers.parse('the worker of task 1 asks "{text}" with the options "{first}" and "{second}", recommending the first'))
 def _asks(scene, text, first, second):
-    options = [{"id": "retry", "label": first, "recommended": True}, {"id": "other", "label": second}]
+    options = [{"id": "by-hand", "label": first, "recommended": True}, {"id": "other-way", "label": second}]   # never an option of the engine
     scene.ctx = serve(scene.tmp, {("worker", 1): ("ask_owner", {"question": text, "options": options})})
     go(scene.ctx.engine, 1, None)
 
