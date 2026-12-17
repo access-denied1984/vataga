@@ -342,6 +342,36 @@ def _covers(expr, option):
     return False
 
 
+def _possible_failed(expr):
+    """Possible truth values with result fixed to failed; other inputs are unknown."""
+    if isinstance(expr, cel.Not):
+        return {not value for value in _possible_failed(expr.expr)}
+    if isinstance(expr, (cel.And, cel.Or)):
+        left, right = _possible_failed(expr.left), _possible_failed(expr.right)
+        if isinstance(expr, cel.And):
+            return {a and b for a in left for b in right}
+        return {a or b for a in left for b in right}
+    if isinstance(expr, cel.Lit) and isinstance(expr.value, bool):
+        return {expr.value}
+    if isinstance(expr, cel.Cmp):
+        def value(part):
+            if isinstance(part, cel.Name) and part.parts == ("result",):
+                return FAILED
+            if isinstance(part, cel.Lit):
+                return part.value
+            if isinstance(part, cel.ListLit):
+                return [item.value for item in part.items]
+            raise ValueError
+        try:
+            a, b = value(expr.left), value(expr.right)
+            if expr.op == "in":
+                return {isinstance(a, str) and isinstance(b, (list, tuple)) and a in b}
+            return {cel._compare(expr.op, a, b)}
+        except ValueError:
+            pass
+    return {True, False}
+
+
 def _dominated(scheme, ask, target):
     """Whether every path from start to `target` passes `ask`: without the ask the target is unreachable."""
     out = {id: ([] if id == ask else ts) for id, ts in _successors(scheme).items()}
@@ -489,7 +519,7 @@ def _check_failed_edge(scheme, live, node, path, err):
     if answers_questions(node) and role_of(node, live) == NO_ROLE:
         return
     guards = [_parsed(e.when) for e in scheme.edges if e.from_ == node.id and e.when]
-    if not any(g is not None and _covers(g, FAILED) for g in guards):
+    if not any(g is not None and _covers(g, FAILED) and True in _possible_failed(g) for g in guards):
         err(path, "edges", f"the role node {node.id} has no edge on result == {FAILED!r}: a run that leaves no result is routed nowhere", "warning")
 
 

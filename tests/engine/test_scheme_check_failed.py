@@ -119,3 +119,16 @@ def test_the_answering_node_under_the_owner_needs_no_failed_edge():
 def test_the_answering_node_under_a_role_without_a_failed_edge_is_a_warning():
     found = run(table(answering_failed=False), Live("orchestrator", {"worker": 3, "orchestrator": 5}))
     assert [p.path for p in found if p.level == "warning"] == ["workflows.task.nodes.orchestrator"]
+
+
+def test_failed_guard_that_cannot_match_warns():
+    for guard in ("!(result == 'failed')", "result == 'failed' && false"):
+        t = table()
+        t['edges']['worker: failed']['when'] = guard
+        assert any(p.level == 'warning' and p.path.endswith('.worker') for p in run(t, Live(rounds={'worker': 3})))
+
+
+def test_failed_guard_with_another_possible_condition_does_not_warn():
+    t = table()
+    t['edges']['worker: failed']['when'] = "result == 'failed' && result != 'done'"
+    assert not any(p.level == 'warning' and p.path.endswith('.worker') for p in run(t, Live(rounds={'worker': 3})))
