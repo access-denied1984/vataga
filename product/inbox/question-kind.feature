@@ -18,6 +18,11 @@ Feature: The kind of a question
         | keys    |
         | product |
 
+    @target @task-questions-6
+    Scenario: The settings shipped name money, keys and product as the owner's
+      When the shipped settings are loaded
+      Then questions.always_owner is "money", "keys" and "product"
+
   Rule: A question of the kind `infrastructure` goes to the answering role first
 
     @target @task-questions-6
@@ -29,16 +34,15 @@ Feature: The kind of a question
       And the prompt of the orchestrator says that the worker claims the kind "infrastructure"
       And the inbox holds no question of task 1
 
+  Rule: A claim is escalated only with the evidence of a command run again
+
     @target @task-questions-6
-    Scenario: The settings shipped name money, keys and product as the owner's
-      When the shipped settings are loaded
-      Then questions.always_owner is "money", "keys" and "product"
-
-  Rule: The answering role checks a claim before the owner is asked
-
-    @doc
-    Scenario: The orchestrator runs the failing command again before it escalates an infrastructure claim
-      Given the worker of task 1 claims its tests cannot run because of the machine
-      When the orchestrator answers the question
-      Then it ran the failing command again in the worktree of task 1
-      And it escalates only with the output that shows the machine is at fault
+    Scenario: An escalation of an infrastructure claim without evidence is run again
+      Given the orchestrator answers the questions of the repository
+      And the worker of task 1 asks "which interpreter?" of the kind "infrastructure" with the options "fix-the-launch" and "waive-the-tests"
+      And the orchestrator escalates with a reason and no evidence in its first run and with the evidence of "pytest -x" that exited 2 in its second
+      When the engine steps task 1 until it waits
+      Then the orchestrator of task 1 was run 2 times
+      And the second prompt of the orchestrator says that a claim is escalated only with evidence
+      And the inbox holds the question "which interpreter?" of task 1
+      And the inbox shows beside it the command "pytest -x" and its exit 2

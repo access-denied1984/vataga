@@ -9,14 +9,14 @@ Feature: A role that failed
       Given the worker of task 1 leaves no result in its first run and finishes in its second
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 2 times
-      And the inbox holds no question of task 1 before the owner's yes on merge
+      And the inbox holds no question of task 1 but the owner's yes on merge
 
     @target @task-questions-1
-    Scenario: A reviewer whose result file holds two values is run again
-      Given the reviewer of task 1 writes two values into its result file in its first run and finishes in its second
+    Scenario: A reviewer that left an invalid result is run again
+      Given the reviewer of task 1 leaves an invalid result in its first run and finishes in its second
       When the engine steps task 1 until it waits
       Then the reviewer of task 1 was run 2 times
-      And the inbox holds no question of task 1 before the owner's yes on merge
+      And the inbox holds no question of task 1 but the owner's yes on merge
 
   Rule: A role that keeps failing is asked about at its round limit
 
@@ -32,9 +32,35 @@ Feature: A role that failed
     Scenario: The answering role gets the round limit first
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 leaves no result in every run
-      When the engine steps task 1 until it waits
+      When the engine steps task 1 until the orchestrator is started
       Then the worker of task 1 was run 3 times
       And the orchestrator was asked "worker: round limit" with the options "one more round" and "stop"
+
+    @target @task-questions-1
+    Scenario: An orchestrator that fails in every run gives the owner its own round limit
+      Given the orchestrator answers the questions of the repository
+      And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
+      And the orchestrator leaves no result in every run
+      When the engine steps task 1 until it waits
+      Then the orchestrator of task 1 was run 5 times
+      And the inbox holds the question "orchestrator: round limit" of task 1
+
+  Rule: Every role of the shipped settings has a route and a limit for the result failed
+
+    @target @task-questions-1
+    Scenario: The shipped settings bound the result failed of every role
+      When the shipped settings are loaded
+      Then every role node of every workflow has an edge back to itself for the result failed
+      And every such node has a round limit that asks a question
+
+  Rule: A role that only reads is run again when the head moved under it
+
+    @target @task-questions-1
+    Scenario: A reviewer whose head moved during the review is run again
+      Given the branch of task 1 gets a new commit while its reviewer runs
+      When the engine steps task 1 until it waits
+      Then the reviewer of task 1 was run 2 times
+      And the inbox holds no question of task 1 but the owner's yes on merge
 
   Rule: Checks that keep failing are asked about at the round limit of the `worker`
 
@@ -73,12 +99,12 @@ Feature: A role that failed
       And the journal of task 1 names "tests/__pycache__/x.pyc" as removed after the checks
 
     @target @task-questions-2
-    Scenario: An ignored file stays
+    Scenario: An ignored file and the engine's own folder stay
       Given the checks of the repository run its check command
       And the repository ignores ".venv"
       And the worker of task 1 leaves the file ".venv/bin/python"
       When the engine steps task 1 until it waits
-      Then the worktree of task 1 still holds ".venv/bin/python"
+      Then the worktree of task 1 still holds ".venv/bin/python" and ".vataga/"
 
     @target @task-questions-2
     Scenario: A repository that turns the cleaning off keeps its files
@@ -98,11 +124,12 @@ Feature: A role that failed
       When the engine steps task 1 until it waits
       Then the checks of task 1 were changed once
       And the worker of task 1 was run 2 times
-      And the inbox holds no question of task 1 before the owner's yes on merge
+      And the inbox holds no question of task 1 but the owner's yes on merge
 
     @target @task-questions-2
     Scenario: Checks that are changed every time stop at the rounds of the worker
-      Given the checks of task 1 return changed every time
+      Given the checks of the repository run its check command
+      And the check command edits the tracked file "README.md" in every run
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 3 times
       And the inbox holds the question "worker: round limit" of task 1

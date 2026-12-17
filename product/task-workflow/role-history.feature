@@ -31,7 +31,7 @@ Feature: What a role is told of its round
       Given the worker of task 1 asked "keep it?" and the owner answered with a text of 1500 characters
       When the engine starts the worker of task 1 again
       Then the prompt of the worker holds the first 1000 characters of the answer
-      And it names the journal entry that holds the whole answer
+      And it names the number of the journal entry that holds the whole answer
 
   Rule: A role is told the latest review since it handed over its work
 

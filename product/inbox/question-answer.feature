@@ -21,6 +21,13 @@ Feature: A question and its answer are checked
       And the second prompt of the worker says that "retry" is an option of the engine
 
     @target @task-questions-3
+    Scenario: An option whose label is longer than the settings allow is refused
+      Given the worker of task 1 asks "who?" with an option whose label is 65 characters long in its first run and finishes in its second
+      When the engine steps task 1 until it waits
+      Then the worker of task 1 was run 2 times
+      And the second prompt of the worker says that the label is longer than 64 characters
+
+    @target @task-questions-3
     Scenario: A role that never asks a valid question is asked about at its round limit
       Given the worker of task 1 asks "who?" without options in every run
       When the engine steps task 1 until it waits
@@ -38,12 +45,19 @@ Feature: A question and its answer are checked
       And it holds the option ids "by-hand" and "other-way"
 
     @target @task-questions-4
-    Scenario: The answering role is not started when no question is open
+    Scenario: The answering role is not started for a route with no open question
       Given the orchestrator answers the questions of the repository
-      And the orchestrator of task 1 is due with no open question
+      And the journal of task 1 ends with the owner's retry of a question the orchestrator was asked, with no question open
       When the engine steps task 1 until it waits
       Then the orchestrator was not started
-      And the inbox holds the question "no open question" of task 1
+      And the inbox holds the question "orchestrator: no question" of task 1
+
+    @target @task-questions-4
+    Scenario: The orchestrator of a finding is started with no question
+      Given a finding of task 1 waits for the orchestrator
+      When the engine steps the finding until it waits
+      Then the orchestrator was started for the finding
+      And its result was not checked as an answer
 
   Rule: An answer that is not one of the options goes back to the answering role
 
@@ -58,6 +72,15 @@ Feature: A question and its answer are checked
       And the second prompt of the orchestrator says that "zzz" is none of the options
 
     @target @task-questions-4
+    Scenario: An answer to the round limit is checked against the options of the scheme
+      Given the orchestrator answers the questions of the repository
+      And the worker of task 1 leaves no result in every run
+      And the orchestrator answers "retry" in its first run and "one more round" in its second
+      When the engine steps task 1 until the worker is started again
+      Then the orchestrator of task 1 was run 2 times
+      And the journal of task 1 holds the answer "one more round" to "worker: round limit"
+
+    @target @task-questions-4
     Scenario: The owner gets the question of the worker when the orchestrator never answers it
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
@@ -66,6 +89,7 @@ Feature: A question and its answer are checked
       Then the orchestrator of task 1 was run 5 times
       And the inbox holds the question "who?" of task 1
       And its options are "by-hand" and "other-way"
+      And the inbox shows beside it that "zzz" is none of the options
 
   Rule: An escalation without a reason goes back to the answering role
 
