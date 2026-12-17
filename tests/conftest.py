@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 FAKES = Path(__file__).resolve().parent / "fakes"
+PRIVATE_NAME_CHECK = "test_deny_terms.py"
 ROLE_SKILLS = ("test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review")
 
 
@@ -49,6 +50,19 @@ def own_engine_state(tmp_path_factory, monkeypatch):
     """No test reads or writes the engine state of the machine it runs on (`journal.state_root`, the `describe` cache
     among it): each test has its own. A test that sets XDG_STATE_HOME itself overrides it."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+
+
+@pytest.fixture(autouse=True)
+def own_forbidden_words(request, tmp_path_factory, monkeypatch):
+    """No test reads the machine's forbidden-word list: a guarded write refuses everything when the list cannot be read,
+    so a test that passes only where the list exists fails on CI. Each test has its own empty list; a test sets
+    VATAGA_DENY_TERMS itself to check words. The check that the repository names no private term
+    (tests/test_deny_terms.py) keeps the machine's list."""
+    if request.path.name == PRIVATE_NAME_CHECK:
+        return
+    words = tmp_path_factory.mktemp("deny") / "deny_terms.txt"
+    words.write_text("")
+    monkeypatch.setenv("VATAGA_DENY_TERMS", str(words))
 
 
 @pytest.fixture(autouse=True)

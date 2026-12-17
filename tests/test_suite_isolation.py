@@ -1,14 +1,37 @@
 """The suite does not depend on the machine it runs on: no test reads or writes the machine's engine state, and no test
 starts a real client to describe it (tests/conftest.py)."""
+import os
+import sys
+
 import pytest
 
 from vataga import shipped
-from vataga.engine import describe, settings
+from vataga.common import deny_terms
+from vataga.engine import describe, guard, settings
 from vataga.engine.journal import state_root
+
+ORIGINAL_LIST = os.environ.get("VATAGA_DENY_TERMS", "")     # read at import, as tests/test_deny_terms.py reads its list
 
 
 def test_the_state_folder_is_the_tests_own(tmp_path_factory):
     assert state_root().is_relative_to(tmp_path_factory.getbasetemp())
+
+
+def test_the_forbidden_words_are_the_tests_own_empty_list(tmp_path_factory):
+    """A guarded write refuses everything when the list cannot be read; a test must not depend on the machine's list."""
+    assert deny_terms.path().is_relative_to(tmp_path_factory.getbasetemp())
+    assert deny_terms.load(deny_terms.path()) == []
+    guard.Guard().check("a note", "any text")
+
+
+def test_the_private_name_check_still_reads_the_machines_list():
+    """The check that the repository names no private term reads the machine's list, never a test's own empty one."""
+    found = [module for module in list(sys.modules.values()) if (getattr(module, "__file__", "") or "").endswith("tests/test_deny_terms.py")]
+    if not found:
+        pytest.skip("tests/test_deny_terms.py is not collected in this run")
+    machine = deny_terms.path({key: value for key, value in os.environ.items() if key != deny_terms.ENV} | (
+        {deny_terms.ENV: ORIGINAL_LIST} if ORIGINAL_LIST else {}))
+    assert all(module.LIST == machine for module in found)
 
 
 def test_describe_starts_no_client(tmp_path):
