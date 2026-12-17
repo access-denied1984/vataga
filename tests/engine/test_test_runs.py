@@ -174,7 +174,7 @@ def test_isolated_start_gets_the_filtered_daemon_environment(tmp_path, monkeypat
     pollute(monkeypatch)
     calls = []
 
-    def launch(loaded, argv, own, writable, daemon=None):
+    def launch(loaded, argv, own, writable, daemon=None, readable=()):
         calls.append((daemon, dict(own)))
         return argv, dict(own)
 
