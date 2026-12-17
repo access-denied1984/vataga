@@ -2759,6 +2759,23 @@ def test_update_waits_for_a_chat_reply_the_daemon_did_not_start(machine, remote,
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
 
 
+def test_update_exits_after_update_wait_with_a_chat_send_in_flight(machine, remote, monkeypatch):
+    remote.clone()
+    moved = remote.push("release")
+    found = on_ref(machine, remote)
+    thread, reply = slow_chat(machine, found, monkeypatch)
+    try:
+        found.tick()
+        later(machine, found)
+        assert found.exit_code is None and remote.head() == remote.first
+        machine.time += 130
+        found.tick()
+        assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    finally:
+        reply.set()
+        thread.join(10)
+
+
 def test_no_chat_message_is_sent_once_the_code_is_updated(machine, remote, monkeypatch):
     remote.clone()
     remote.push("release")

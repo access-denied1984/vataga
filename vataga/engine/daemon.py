@@ -661,12 +661,16 @@ class Daemon:
         replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
         if not (self.busy or replying):
             return True
-        if self.moved_at is not None and self.clock() - self.moved_at >= self.value("daemon.update_wait"):
+        if self.overdue():
             if self.waits_for != "late":
                 self.log("the update waited long enough: exiting with the steps in flight")
                 self.waits_for = "late"
             return True
         return False
+
+    def overdue(self):
+        """Whether `daemon.update_wait` seconds have passed since `moved_to` was seen."""
+        return self.moved_at is not None and self.clock() - self.moved_at >= self.value("daemon.update_wait")
 
     def leave(self, code):
         """Exit the process with `code` at once: the bridges stop and the log is flushed, but the steps in flight are not waited for."""
@@ -714,8 +718,9 @@ class Daemon:
             return
         engine = self.engine(repository)
         gate = chat.hold_sends(self.state)          # a reply the API or the hub's relay waits for is in flight
-        if gate is None:
-            return
+        if gate is None and not self.overdue():
+            return                                  # past `daemon.update_wait` the send is cut off by the exit, as a step is
+        restarting = False
         try:
             ref = ref or engine.host.default_branch()
             self.checkout.update(remote, ref)
@@ -723,6 +728,7 @@ class Daemon:
             self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
             self.chat_gate = gate
             self.exit_code = RESTART_CODE
+            restarting = True
         except Unreachable as error:
             self.unreached = True
             self.log(f"engine: {repository}: the update failed, trying again after the next poll: {error}")
@@ -733,8 +739,9 @@ class Daemon:
             self.not_updated(engine, ref, self.moved_to, error)
             self.moved_to = None            # no restart: dispatching goes on
         finally:
-            if self.chat_gate is not gate:      # no restart: sends go on
-                gate.close()
+            if not restarting:                  # no restart: sends go on
+                if gate is not None:
+                    gate.close()
                 self.harvest_chats()        # a flush that ended is not to keep its reference from a new one
                 self.chats_held = False     # those of the start are among them
                 self.flush_chats()          # what was queued while the gate was held
