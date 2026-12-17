@@ -815,14 +815,20 @@ def test_role_gets_tmpdir_in_state(runner):
     assert wanted.is_dir()
 
 
-def test_adapter_env_tmpdir_wins(runner):
+def test_configured_tmpdir_cannot_override_state(runner):
     found = runner(env={"TMPDIR": "/var/custom"})
     start(found, "h", "echo $TMPDIR", runner.folder)
-    assert output_of(found, "h") == "/var/custom"
+    assert output_of(found, "h") == str(adapter_agent.tmp_of(state_root(), str(runner.folder)))
+
+
+def test_live_values_cannot_override_tmpdir(runner):
+    found = runner()
+    found.start("worker", "p:m", str(runner.folder), "echo $TMPDIR", handle="h", env={"TMPDIR": "/var/custom"})
+    assert output_of(found, "h") == str(adapter_agent.tmp_of(state_root(), str(runner.folder)))
 
 
 def test_command_check_tmpdir_in_state(runner):
-    found = runner("check")
+    found = runner("check", env={"TMPDIR": "/var/custom"})
     start(found, "h", "echo $TMPDIR", runner.folder)
     assert output_of(found, "h") == str(adapter_agent.tmp_of(state_root(), str(runner.folder)))
 

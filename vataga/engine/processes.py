@@ -458,10 +458,10 @@ class ProcessAgent:
             write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
         if env:
             info["capture"] = True        # recorded with the pid
-            process = self.start_captured(home, folder, argv, {"TMPDIR": str(tmp_in_state(folder)), **{k: v for k, v in added.items() if v}},
+            process = self.start_captured(home, folder, argv, {**{k: v for k, v in added.items() if v}, "TMPDIR": str(tmp_in_state(folder))},
                                           self.given(env, isolate), info, isolate)
         else:
-            own = {"TMPDIR": str(tmp_in_state(folder)), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
+            own = {**{k: v for k, v in added.items() if v}, **(env or {}), "TMPDIR": str(tmp_in_state(folder)), "AGENT_DIR": str(home),
                    TOKEN_ENV: info["run_token"]}
             command, environment = self.inside(argv, own, folder, home) if isolate else (argv, {**test_runs.inherited(os.environ), **own})
             with (home / "out.jsonl").open("wb") as out, (home / "err.txt").open("wb") as err:

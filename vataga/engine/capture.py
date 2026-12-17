@@ -76,6 +76,8 @@ def main(argv=None):
         given = json.loads(pipe.read())
     values, home = given["values"], Path(args.dir)
     env = {**os.environ, **values}
+    if "TMPDIR" in os.environ:
+        env["TMPDIR"] = os.environ["TMPDIR"]
     if given.get("pythonpath") is None:         # the path the capture was found by is not the agent's
         env.pop("PYTHONPATH", None)
     else:
