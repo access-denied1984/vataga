@@ -1,13 +1,14 @@
 Feature: The branch of a task
-  The name of a task's branch is made once, when the task is taken, and does not change after.
+  The name of a task's branch is made by the round's step branch, journalled there, and read from the journal after.
+  A title renamed in the tracker does not move the branch.
 
   Rule: The name is made once and is read from the journal
 
     @target @task-stack-1
-    Scenario: The name is in the journal
+    Scenario: The name is in the journal of the step branch
       Given the tracker shows task 1 with the title "Fix the list"
-      When the engine takes task 1
-      Then the journal of task 1 names the branch "feat/sp-1/fix-the-list"
+      When the engine steps task 1 until it waits
+      Then the step branch of task 1 names the branch "feat/sp-1/fix-the-list"
 
     @target @task-stack-1
     Scenario: A task renamed during the work keeps its branch and its pull request
@@ -16,6 +17,13 @@ Feature: The branch of a task
       And the engine steps task 1 until it waits
       Then task 1 still works on the branch its journal names
       And no second pull request was opened for task 1
+
+    @target @task-stack-1
+    Scenario: A task taken again after its round ended keeps its branch
+      Given the round of task 1 ended with its pull request open
+      And task 1 is renamed in the tracker
+      When the engine takes task 1 again
+      Then task 1 works on the branch its journal names
 
     @target @task-stack-1
     Scenario: A blocker renamed in the tracker is found by the branch its journal names
@@ -30,19 +38,27 @@ Feature: The branch of a task
       When the engine steps task 1
       Then task 1 still works on "feat/sp-1/old-title"
 
-  Rule: A title that is not English makes the name of its number alone
+    @target @task-stack-1
+    Scenario: A task blocked before its round begins writes nothing to its journal
+      Given task 2 is blocked by task 1 and task 1 has no pull request
+      When the daemon dispatches
+      Then the journal of task 2 is empty
+      And task 2 shows as waiting: blocked by task 1
+
+  Rule: A title with a letter outside a to z makes the name of its number alone
 
     @target @task-stack-1
-    Scenario: A Russian title gives the number alone
-      Given the tracker shows task 1 with the title "Исправить список"
-      When the engine takes task 1
-      Then the journal of task 1 names the branch "feat/sp-1"
+    Scenario Outline: A title that is not plain English letters gives the number alone
+      Given the tracker shows task 1 with the title "<title>"
+      When the engine steps task 1 until it waits
+      Then the step branch of task 1 names the branch "feat/sp-1"
 
-    @target @task-stack-1
-    Scenario: A title of Russian and English words gives the number alone
-      Given the tracker shows task 1 with the title "Поправить CSS у кнопки"
-      When the engine takes task 1
-      Then the journal of task 1 names the branch "feat/sp-1"
+      Examples:
+        | title                  |
+        | Исправить список       |
+        | Поправить CSS у кнопки |
+        | Café au lait           |
+        | 123                    |
 
     @target @task-stack-1
     Scenario: An epic with a Russian title gets the epic branch of its number alone

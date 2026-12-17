@@ -15,6 +15,7 @@ Feature: The status for review
       Given the tracker of the repository has no status for review
       When the engine steps task 1 until it waits
       Then the tracker shows task 1 with the status taken
+      And the engine never asked the tracker for a status it has not got
 
   Rule: A task taken again with an open pull request returns to the status for review
 
@@ -31,5 +32,13 @@ Feature: The status for review
       Given the tracker of the repository has a status for review
       And task 1 has an open pull request and the owner stopped it
       When the owner restarts task 1
+      And the engine takes task 1 again
+      Then the tracker shows task 1 with the status taken
+
+    @target @task-stack-7
+    Scenario: A task whose pull request was merged is taken as before
+      Given the tracker of the repository has a status for review
+      And the pull request of task 1 was merged and the owner stopped it
+      When the owner restarts task 1 and keeps its branch
       And the engine takes task 1 again
       Then the tracker shows task 1 with the status taken

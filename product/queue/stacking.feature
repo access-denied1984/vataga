@@ -1,6 +1,6 @@
 Feature: A task starts on the work of its blockers
   A task whose blockers have open pull requests starts on the one that already holds the others; when none holds the
-  others, it waits.
+  others, it waits. Once begun, it stays on that base while the pull request it is stacked on is open.
 
   Rule: A task starts on the blocker that holds the others
 
@@ -36,6 +36,16 @@ Feature: A task starts on the work of its blockers
       When the daemon reads task 3
       Then task 3 waits, blocked by tasks 1 and 2
 
+  Rule: A begun task stays on the blocker it started on
+
+    @target @task-stack-2
+    Scenario: A new commit of another blocker does not move a begun task
+      Given task 3 is blocked by tasks 1 and 2 and began on the branch of task 2
+      And the pull request of task 3 is open on the branch of task 2
+      When the pull request of task 1 gets a new commit that task 2 does not hold
+      And the engine steps task 3
+      Then the pull request of task 3 is still on the branch of task 2
+
   Rule: A part of a split can wait for an open task
 
     @target @task-stack-3
@@ -51,3 +61,10 @@ Feature: A task starts on the work of its blockers
       And the splitter of task 1 in epic 9 gives two parts, the first after task 7
       When the engine splits task 1
       Then the splitter is run again with the problem that task 7 is not an open task it was shown
+
+    @target @task-stack-3
+    Scenario: A part that waits for a task the split task blocks is refused
+      Given task 6 is open in epic 9 and is blocked by task 1
+      And the splitter of task 1 in epic 9 gives two parts, the first after task 6
+      When the engine splits task 1
+      Then the splitter is run again with the problem that task 6 waits for the parts

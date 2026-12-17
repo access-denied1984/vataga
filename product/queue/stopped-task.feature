@@ -37,11 +37,32 @@ Feature: A task the owner stopped
       And the journal of task 1 names both branches
 
     @target @task-stack-5
+    Scenario: A second restart counts from the first name
+      Given task 1 was restarted once and works on its branch with "-r2" at the end
+      When the owner stops task 1 and restarts it
+      And the engine takes task 1 again
+      Then task 1 works on a branch named like its first branch with "-r3" at the end
+
+    @target @task-stack-5
+    Scenario: A fresh name already on the remote is skipped
+      Given task 1 was in work on its branch and the owner stopped it
+      And a branch named like it with "-r2" at the end is already on the remote
+      When the owner restarts task 1
+      And the engine takes task 1 again
+      Then task 1 works on a branch named like its old branch with "-r3" at the end
+
+    @target @task-stack-5
     Scenario: The owner keeps the branch
       Given task 1 was in work on its branch and the owner stopped it
       When the owner restarts task 1 and keeps its branch
       And the engine takes task 1 again
       Then task 1 works on the same branch as before
+
+    @target @task-stack-5
+    Scenario: The owner keeps the branch of a task another machine holds
+      Given task 1 is held by the machine beta and the owner stopped it
+      When the owner restarts task 1 and keeps its branch on the machine alpha
+      Then the journal of task 1 on beta holds the restart that keeps the branch
 
   Rule: The pull request of the old branch is closed with a note
 
@@ -49,7 +70,7 @@ Feature: A task the owner stopped
     Scenario: The old pull request is closed when the task starts on a fresh branch
       Given task 1 was restarted on a fresh branch and its old branch has an open pull request
       When the engine takes task 1 again
-      Then the old pull request is closed with a comment that task 1 was restarted
+      Then the old pull request is closed with a comment that names the fresh branch
       And the old branch is still on the remote
 
     @target @task-stack-6
