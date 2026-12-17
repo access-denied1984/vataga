@@ -828,17 +828,31 @@ def test_command_check_tmpdir_in_state(runner):
 
 
 def test_no_engine_file_in_worktree(runner):
+    """A role run (with its result), a chat turn, a command check and a command node leave the worktree's status as it was."""
     subprocess.run(["git", "init", "-q", str(runner.folder)], check=True)
 
     def status():
         return subprocess.run(["git", "-C", str(runner.folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True).stdout
     before = status()
-    start(runner(), "h", "touch $TMPDIR/x", runner.folder)
-    output_of(runner(), "h")
-    start(runner("check"), "c", "touch $TMPDIR/y", runner.folder)
-    output_of(runner("check"), "c")
+    role = runner()
+    start(role, "r", "mkdir -p .vataga && echo '{\"verdict\": \"done\", \"data\": {}}' > .vataga/result.json; touch $TMPDIR/x", runner.folder)
+    output_of(role, "r")
+    role.result("r")
+    assert status() == before, "role run"
+    chat = runner()
+    chat.start_spec(agents.spec_of(load(chat.state.parent), None, "worker", "p:m", str(runner.folder), "touch $TMPDIR/chat", "medium", kind="chat"),
+                    handle="t")
+    output_of(chat, "t")
+    assert status() == before, "chat turn"
+    check = runner("check")
+    start(check, "c", "touch $TMPDIR/y", runner.folder)
+    output_of(check, "c")
+    assert status() == before, "command check"
+    node = runner("check")
+    node.start_argv("n", runner.folder, ["sh", "-c", "touch $TMPDIR/z"], {})
+    output_of(node, "n")
+    assert status() == before, "command node"
     assert (adapter_agent.tmp_of(state_root(), str(runner.folder)) / "x").exists()
-    assert status() == before
     assert not (runner.folder / ".vataga").exists()
 
 

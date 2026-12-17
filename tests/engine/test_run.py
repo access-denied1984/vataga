@@ -1475,3 +1475,16 @@ def test_role_run_passes_run_spec(tmp_path):
     assert spec.prompt.endswith(agents.finish_text(loaded, spec.model, spec.verdicts))
     reviewer = next(s for s in agent.started if s["role"] != "worker")["spec"]
     assert reviewer.permission == "read"
+
+
+def test_no_engine_file_in_worktree_after_setup(tmp_path):
+    """The setup step leaves `git status --ignored` of the worktree as it was."""
+    import subprocess
+    world, agent, engine = setup_engine(tmp_path, "echo prepared")
+    folder = tmp_path / "sp-7"
+    drive(engine, 3)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    status = lambda: subprocess.run(["git", "-C", str(folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True).stdout
+    before = status()
+    until_setup_done(engine)
+    assert status() == before
