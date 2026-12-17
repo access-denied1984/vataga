@@ -5,14 +5,14 @@ Feature: A task does not change the rules
 
   Rule: A task may only turn on the examples of its own task
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A task that turns on its own examples passes the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/fix-the-list" turns "@target @task-12" into "@task-12"
       When the rules check runs on the pull request of the branch
       Then the rules check passes
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario Outline: The task number is read from the branch
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "<branch>" turns "@target @task-12" into "@task-12"
@@ -26,7 +26,7 @@ Feature: A task does not change the rules
         | feat/sp-12/fix-the-list-r3 | passes                                                                         |
         | feat/sp-123/x              | fails on "product/area/a.feature" with "turns on an example of another task"   |
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A task that turns on the examples of another task fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-13"
       And the branch "feat/sp-12/fix-the-list" turns "@target @task-13" into "@task-13"
@@ -34,14 +34,14 @@ Feature: A task does not change the rules
       Then the rules check fails on "product/area/a.feature" with "turns on an example of another task"
       And its message says "rules change only through a design pull request"
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A task that drops the tag of its task fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/fix-the-list" removes the line "@target @task-12"
       When the rules check runs on the pull request of the branch
       Then the rules check fails on "product/area/a.feature" with "lines added or removed"
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A task that edits a step of its own example fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/fix-the-list" turns "@target @task-12" into "@task-12"
@@ -49,7 +49,7 @@ Feature: A task does not change the rules
       When the rules check runs on the pull request of the branch
       Then the rules check fails on "product/area/a.feature" with "changed"
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario Outline: A task that adds or removes an example fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/fix-the-list" <does>
@@ -62,7 +62,7 @@ Feature: A task does not change the rules
         | removes the example of "product/area/a.feature"                | product/area/a.feature | lines added or removed |
         | adds the file "product/area/b.feature" with one example        | product/area/b.feature | added                  |
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario Outline: A task that changes a rule other than an example fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/fix-the-list" <does> "<file>"
@@ -80,7 +80,7 @@ Feature: A task does not change the rules
 
   Rule: A design may change the rules
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A design branch that changes examples, the glossary and an ADR passes the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "design/topic" changes a step of that example
@@ -91,7 +91,7 @@ Feature: A task does not change the rules
 
   Rule: An epic branch may only turn on examples, of any task
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: An epic branch that turns on the examples of two tasks passes the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the base holds an example in "product/area/b.feature" tagged "@target @task-13"
@@ -100,7 +100,7 @@ Feature: A task does not change the rules
       When the rules check runs on the pull request of the branch
       Then the rules check passes
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: An epic branch that changes a step fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "epic/7-the-list" changes a step of that example
@@ -109,7 +109,7 @@ Feature: A task does not change the rules
 
   Rule: A branch that names no task may change no rule
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A branch with no task number that turns on an example fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "fix-the-list" turns "@target @task-12" into "@task-12"
@@ -118,7 +118,7 @@ Feature: A task does not change the rules
 
   Rule: The plain words and the step code are not rules
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A task that changes the plain words and the step code passes the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/fix-the-list" changes "tests/product/plain_words.txt"
@@ -128,7 +128,7 @@ Feature: A task does not change the rules
 
   Rule: The rules check runs in a pull request and needs its base commit
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: The test of the rules check fails in a pull request that changes a step
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/x" changes a step of that example
@@ -136,13 +136,13 @@ Feature: A task does not change the rules
       When the test of the rules check runs on the merge of the pull request
       Then the test fails with "rules change only through a design pull request"
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: The test of the rules check is skipped outside a pull request
       Given the environment clears "GITHUB_BASE_REF" and "GITHUB_HEAD_REF"
       When the test of the rules check runs
       Then the test is skipped with "not a pull request: GITHUB_BASE_REF is not set"
 
-    @target @task-guard-1
+    @target @task-1145
     Scenario: A pull request whose base commit is not fetched fails the rules check
       Given the base holds an example in "product/area/a.feature" tagged "@target @task-12"
       And the branch "feat/sp-12/fix-the-list" turns "@target @task-12" into "@task-12"
@@ -152,7 +152,7 @@ Feature: A task does not change the rules
 
   Rule: The worker and the reviewer are told that the examples of a task are its acceptance
 
-    @target @task-guard-2
+    @target @task-1146
     Scenario Outline: The instructions of a role name the examples of its task and the rules it may not change
       When the shipped instructions of the role "<role>" are read
       Then they hold "<words>", with line breaks read as spaces
