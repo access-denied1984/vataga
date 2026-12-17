@@ -98,7 +98,7 @@ def _worker_runs(scene, count):
     assert len([start for start in scene.ctx.engine.agent.starts if start[:2] == ("worker", 1)]) == count
 
 
-@then(parsers.parse('the inbox holds the question "{question}" of task 1'))
+@then(parsers.parse('the journal of task 1 holds the question "{question}"'))
 def _question(scene, question):
     entries = journal(scene.ctx).read()
     assert inbox.qid_of(REFERENCE, entries)
