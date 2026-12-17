@@ -361,7 +361,7 @@ tools = ["browser"]
 [models]
 banned = ["claude:sonnet"]
 [agents.claude.tools.browser]
-args = []
+server = []
 check = "true"
 install = "install browser"
 """
@@ -385,7 +385,7 @@ def test_real_tool_choice_closed_capable_waits(context, monkeypatch):
 tools = ["browser"]
 models = ["claude:sonnet"]
 [agents.claude.tools.browser]
-args = []
+server = []
 check = "true"
 install = "install browser"
 """
