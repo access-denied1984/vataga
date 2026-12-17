@@ -4,6 +4,8 @@ from dataclasses import replace
 
 from datetime import datetime, timezone
 
+import pytest
+
 from vataga.accounts.usage import Window, Windows
 from vataga.engine import providers, run
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
@@ -27,6 +29,12 @@ class Engine:
     def choose(self, role, loaded, now, **kwargs):
         self.calls.append(kwargs)
         return self.pick(kwargs)
+
+
+@pytest.fixture(autouse=True)
+def skills_listed(monkeypatch):
+    """These tests choose models; the role's skills are not asked of a real client (`describe` of the machine's own program)."""
+    monkeypatch.setattr(run, "skills_missing", lambda ctx, step: None)
 
 
 def ctx_of(loaded, engine, round_=(), role="qa"):

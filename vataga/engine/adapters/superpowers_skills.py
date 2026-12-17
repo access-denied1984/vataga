@@ -1,25 +1,35 @@
-"""The `Skills` port on the superpowers skill set: a skill is a folder `<name>/SKILL.md` in one of the places the agent keeps its skills.
+"""The `Skills` port on the superpowers skill set: whether a skill is available is what the client itself lists (`describe`, C3).
 
-Where each agent keeps them (`dirs`, globs, `~` allowed) and how the set is installed for it (`install`) are the settings
-`skills.superpowers.<agent>`, recorded from this machine.
+A name is available when the listing holds it, or holds `<set>:<name>`. How the set is installed for an agent (`install`) is the
+setting `skills.superpowers.<agent>.install`.
 """
-import glob
-import os
+import time
 
 PROMPT = ("Working practices: before you start, load each skill below with your agent's skill mechanism and follow it "
           "for the whole task:\n{lines}\n")
 
 
 class Superpowers:
-    def __init__(self, dirs_of, install_of=lambda agent: ""):
-        self.dirs_of, self.install_of = dirs_of, install_of
+    def __init__(self, loaded, install_of=lambda agent: ""):
+        self.loaded, self.install_of = loaded, install_of
 
-    def installed(self, agent, name):
-        return any(glob.glob(os.path.join(os.path.expanduser(folder), glob.escape(name), "SKILL.md"))
-                   for folder in self.dirs_of(agent))
+    def listing(self, agent, words):
+        """What the client of `agent` (its `client` words) lists as skills, or the reason the listing failed."""
+        from .. import describe
+        found = describe.of(self.loaded, agent, dict(words), time.time())
+        return found if isinstance(found, str) else list(found.get("skills") or [])
 
-    def ready(self, agent_adapter, names):
-        return [name for name in names if not self.installed(agent_adapter, name)]
+    def check(self, agent_adapter, names, words):
+        """Return missing names and the reason if the client's listing failed."""
+        if not names:
+            return [], None
+        listed = self.listing(agent_adapter, words)
+        if isinstance(listed, str):
+            return list(names), listed
+        return [name for name in names if not any(entry == name or entry.endswith(f":{name}") for entry in listed)], None
+
+    def ready(self, agent_adapter, names, words):
+        return self.check(agent_adapter, names, words)[0]
 
     def prompt(self, names):
         return PROMPT.format(lines="\n".join(f"- `{name}`" for name in names)) if names else ""
@@ -29,5 +39,4 @@ class Superpowers:
 
 
 def connect(loaded):
-    return Superpowers(lambda agent: loaded.value(f"skills.superpowers.{agent}.dirs", []),
-                       lambda agent: loaded.value(f"skills.superpowers.{agent}.install", ""))
+    return Superpowers(loaded, lambda agent: loaded.value(f"skills.superpowers.{agent}.install", ""))

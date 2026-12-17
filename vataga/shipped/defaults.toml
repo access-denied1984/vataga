@@ -232,18 +232,14 @@ notice_after = 900                                # seconds a held write waits b
 [skills]
 adapter = "superpowers"          # the skill set the roles use: superpowers | none (vataga/engine/skills.py)
 
-# Where each agent adapter keeps the superpowers skills (`<skill>/SKILL.md` under a folder; globs and `~` allowed), recorded
-# from this machine (claude 2.1.306, hermes, codex-cli 0.169.0), and the command that installs the set for it.
+# Whether a skill is available is the client's own listing (`describe`); `install` is the command that installs the set for the agent.
 [skills.superpowers.claude]
-dirs = ["~/.claude/plugins/cache/*/superpowers/*/skills", "~/.claude/skills"]
 install = "claude plugin install superpowers@claude-plugins-official"
 
 [skills.superpowers.hermes]
-dirs = ["~/.hermes/plugins/superpowers/skills", "~/.hermes/skills", "~/.hermes/skills/*"]
 install = "hermes plugins install obra/superpowers"
 
 [skills.superpowers.codex]
-dirs = ["~/.codex/skills", "~/.codex/plugins/cache/*/superpowers/*/skills", "~/.codex/.tmp/plugins/plugins/superpowers/skills"]
 install = "codex plugin add superpowers"
 
 [roles.worker]

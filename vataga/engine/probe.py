@@ -22,8 +22,11 @@ def report_skills(role, model, loaded):
     """The practices the role gets and whether the agent that runs `model` has them installed: `(report line, prompt lines)`."""
     port, names = skills.connect(loaded), loaded.value(f"roles.{role}.skills", [])
     agent = agents.adapter_name(loaded, model.partition(":")[0])
-    missing = port.ready(agent, names)
+    words = agents.client_of(loaded, model)
+    missing, failed = port.check(agent, names, words)
     shown = ", ".join(f"{name} {'MISSING' if name in missing else 'installed'}" for name in names) or "none"
+    if failed:
+        shown += f" (listing failed: {failed})"
     return f"skills {role} ({loaded.value('skills.adapter', 'superpowers')}, {agent}): {shown}", port.prompt(names)
 
 
