@@ -56,3 +56,10 @@ added here first.
 | **slot** | one of the copies a stand may run at once (`stands.<s>.slots`); a round holds one slot of each stand it uses | `app#1` | setting:stands.app.slots |
 | **claim** | a round's hold on a slot of a stand, kept in the machine folder until the stand is down | the claim of `owner/app#12` on `app#1` | — |
 | **tool** | something besides a model a role is given to work with, a key of the code-side list `tools.TOOLS`; a role or a surface asks for it, an agent adapter says how it is started and checked | `browser` | setting:roles.qa.tools, module:vataga.engine.tools |
+| **design PR** | a pull request from a branch `design/<topic>` that holds a change's rules and examples, new glossary words, its contract, stories and ADRs; the owner's merge is the decision (`docs/adr/0001-a-design-is-a-pull-request.md`) | the design PR of filing into the tracker | — |
+| **context** | one part of what vataga does, with its own words and rules; `product/contexts.md` lists each with its kind and module | `plan` | — |
+| **module** | the code of one context: a package with the layers `domain`, `application` and `adapters` | `vataga/plan` | — |
+| **layer** | one of the three parts of a module, depending inward: `domain` (rules, no I/O), `application` (use cases), `adapters` (command line, trackers, files, legacy code) | `domain` of `plan` | — |
+| **use case** | one action of a context, in its `application` layer, named with glossary words; the `When` step of an example calls one | filing an issue | — |
+| **legacy code** | code written before the contexts, listed in `product/contexts.md`; not checked, moved into a module only when reworked heavily | `vataga/engine` | — |
+| **boundary check** | the check, run with the tests and in CI, that modules use each other only through use cases and that layers depend inward | a domain that imports an adapter fails it | — |
