@@ -2026,7 +2026,7 @@ def install(machine_file, directory=None):
 
 
 def run_daemon(machine_file, log=print):
-    """Serve in the foreground until SIGTERM or SIGINT, or until the code moved; the exit code (0, or `RESTART_CODE`).
+    """Serve in the foreground until SIGTERM or SIGINT, or until the code moved; exit with 0 or `RESTART_CODE`.
     AlreadyRunning when another daemon holds the lock."""
     found = Daemon(machine_file, log=lambda text: log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"))
     stop = threading.Event()
