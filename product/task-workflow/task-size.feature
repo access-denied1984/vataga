@@ -16,7 +16,8 @@ Feature: The size of a task
 
     @target @task-1142
     Scenario: A worker that answers split anyway files no task
-      Given the worker of task 1 answers "split" with two parts
+      Given cards are filed without asking
+      And the worker of task 1 answers "split" with two parts
       When the engine steps task 1 until it waits
       Then no task is filed for task 1
       And the owner is asked about the worker of task 1
@@ -36,8 +37,10 @@ Feature: The size of a task
 
     @target @task-1142
     Scenario: An answer that leaves the rest as a remainder files it as a task of its own
-      Given the worker of task 1 asks "the task holds two mechanisms"
+      Given the orchestrator answers the questions of task 1
+      And cards are filed without asking
+      And the worker of task 1 asks "the task holds two mechanisms"
       And the orchestrator answers with the remainder "show the export errors in the list"
       When the engine steps task 1 until it waits
-      Then a remainder of task 1 holds "show the export errors in the list"
+      Then a task is filed for the remainder "show the export errors in the list" by "add tasks"
       And the worker of task 1 is run again with the answer

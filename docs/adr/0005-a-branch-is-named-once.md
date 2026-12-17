@@ -1,7 +1,8 @@
 # 5. A branch is named once; a task stacks on the blocker that holds the others
 
 Status: accepted when the owner merges the pull request that adds this file.
-Decision 3 (a split part may name open tasks it depends on) is withdrawn by `0006-a-task-is-cut-by-whoever-files-it.md`.
+Decision 3 (a split part may name open tasks it depends on) and its contract "Split part" are withdrawn by
+`0006-a-task-is-cut-by-whoever-files-it.md`.
 
 ## Context
 
@@ -206,6 +207,9 @@ class CodeHost(Protocol):
   test of `not entries` changes.
 
 ### Split part (`data.tasks[i]` of the splitter)
+
+*(Withdrawn by ADR 0006 with decision 3: no shipped workflow cuts a task; `after`, `shown`, `blocks` and these problems
+are not built.)*
 
 ```json
 {"title": str, "body": str, "result": str, "size"?: str, "needs"?: [int], "after"?: [int]}
