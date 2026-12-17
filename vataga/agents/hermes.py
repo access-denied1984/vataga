@@ -265,6 +265,7 @@ class Run:
         self.session = snapshot.get("session_id") or spec.resume
         self.stored = snapshot.get("stored_session_id") or self.session
         self.generation = snapshot.get("execution_generation")
+
     def note_usage(self, payload: dict) -> None:
         self.last_usage = payload
 
