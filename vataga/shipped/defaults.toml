@@ -43,7 +43,7 @@ approval_answer = "deny"                 # what the adapter answers when Hermes 
 [agents.hermes.tools.browser]
 # the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
 server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
-check = "python3 -m vataga.engine.browser_check --no-install @playwright/mcp@0.0.87"     # starts the cached server and browser
+check = "{python} -P -m vataga.engine.browser_check"     # starts the cached server and browser
 install = "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"     # installs the browser used by the pinned server
 
 [agents.claude]
@@ -59,7 +59,7 @@ read_mode = "acceptEdits"                # the same for a role that does not
 [agents.claude.tools.browser]
 # the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
 server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
-check = "python3 -m vataga.engine.browser_check --no-install @playwright/mcp@0.0.87"     # starts the cached server and browser
+check = "{python} -P -m vataga.engine.browser_check"     # starts the cached server and browser
 install = "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"     # installs the browser used by the pinned server
 
 [agents.codex]
@@ -75,7 +75,7 @@ approval_policy = "untrusted"            # the server asks before each command, 
 [agents.codex.tools.browser]
 # the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
 server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
-check = "python3 -m vataga.engine.browser_check --no-install @playwright/mcp@0.0.87"     # starts the cached server and browser
+check = "{python} -P -m vataga.engine.browser_check"     # starts the cached server and browser
 install = "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"     # installs the browser used by the pinned server
 
 [agents.codex.models]

@@ -1,4 +1,6 @@
 """The shipped `agents.<a>.tools.browser` settings: the isolated Playwright MCP server for every client."""
+from pathlib import Path
+
 import pytest
 
 from vataga import shipped
@@ -22,11 +24,9 @@ def test_browser_server_shipped_for_three_clients(tmp_path, adapter):
 
 
 @pytest.mark.parametrize("adapter", ["claude", "codex", "hermes"])
-def test_check_does_not_download(tmp_path, adapter):
+def test_check_runs_browser_probe_without_download(tmp_path, adapter):
     check = shipped_only(tmp_path).value(f"agents.{adapter}.tools.browser.check")
-    words = check.split()
-    assert "--no-install" in words and "--yes" not in words and "install" not in words[1:2]
-    assert "@playwright/mcp@0.0.87" in words
+    assert check.split() == ["{python}", "-P", "-m", "vataga.engine.browser_check"]
 
 
 def test_roles_without_browser_get_no_server(tmp_path):
@@ -39,7 +39,34 @@ def test_shipped_install_uses_pinned_mcp_browser(tmp_path, adapter):
     assert tools.install(shipped_only(tmp_path), adapter, "browser") == "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"
 
 
-def test_browser_check_rejects_missing_browser(tmp_path, monkeypatch):
-    # The MCP package can be present even when its browser is absent.
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "empty"))
+FAKE_NPX = """#!/usr/bin/env python3
+import json, sys
+assert "--no-install" in sys.argv
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("id") == 2:
+        result = {"isError": %s, "content": []}
+        print(json.dumps({"jsonrpc": "2.0", "id": 2, "result": result}), flush=True)
+        break
+"""
+
+
+def fake_npx(tmp_path, monkeypatch, is_error):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "npx"
+    script.write_text(FAKE_NPX % ("True" if is_error else "False"))
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[2]))  # the checkout under test, not an installed copy
+
+
+def test_browser_check_ready_when_page_opens(tmp_path, monkeypatch):
+    fake_npx(tmp_path, monkeypatch, False)
+    assert tools.ready(shipped_only(tmp_path), "claude", "browser", 0, tmp_path / "state")
+
+
+def test_browser_check_fails_when_browser_missing(tmp_path, monkeypatch):
+    # The server starts, but the tool call answers that the browser is not installed.
+    fake_npx(tmp_path, monkeypatch, True)
     assert not tools.ready(shipped_only(tmp_path), "claude", "browser", 0, tmp_path / "state")

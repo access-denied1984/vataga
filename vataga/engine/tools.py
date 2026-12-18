@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Callable
@@ -61,7 +62,7 @@ def ready(loaded, adapter: str, tool: str, now: float, state: Path) -> bool:
         return bool(kept.get("ready"))
     command = loaded.value(f"agents.{adapter}.tools.{tool}.check")
     try:
-        found = bool(command) and subprocess.run(shlex.split(command), timeout=loaded.value("tools.check_timeout"), stdin=subprocess.DEVNULL,
+        found = bool(command) and subprocess.run([sys.executable if word == "{python}" else word for word in shlex.split(command)], timeout=loaded.value("tools.check_timeout"), stdin=subprocess.DEVNULL,
                                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     except (subprocess.TimeoutExpired, OSError, ValueError):
         found = False
