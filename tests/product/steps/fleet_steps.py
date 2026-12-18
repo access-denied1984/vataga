@@ -165,7 +165,10 @@ def _promoted(scene, request):
 def _answers(scene):
     import time
     scene.hub_beta.tell_former(scene.beta_daemon)
-    time.sleep(0.2)
+    deadline = time.monotonic() + 20
+    while store.term(scene.alpha / "state") != (4, "beta"):
+        assert time.monotonic() < deadline, "alpha did not receive beta's term before the deadline"
+        time.sleep(0.05)
     back = scene.back
     scene.redirect = back.call(scene.alpha_url, "poll", back.TOKEN["gamma"], {"machine": "gamma", "term": [3, "alpha"]})
     scene.exit_code = stop_former(scene)
