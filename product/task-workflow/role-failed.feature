@@ -104,7 +104,7 @@ Feature: A role that failed
 
   Rule: The scheme check accepts the result failed of a role
 
-    @task-1114
+    @target @task-1114
     Scenario: An edge that reads the result failed of the worker loads
       Given the settings hold an edge from the worker to the end "stop" when the result of the worker is failed
       When the settings are loaded
