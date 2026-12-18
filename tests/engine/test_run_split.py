@@ -97,6 +97,23 @@ def test_split_part_is_blocked_by_the_open_task_it_names_after():
     assert tracker.edges == {(101, 100), (100, 5), (102, 5), (102, 6)}
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_split_accepts_a_named_blocker_that_has_closed(existing):
+    class OpenBlockersTracker(Tracker):
+        def blockers(self, number):
+            return [b for b in super().blockers(number) if b not in self.closed]
+
+    tracker = OpenBlockersTracker()
+    tracker.closed[5] = "completed"
+    if existing:
+        tracker.edges.add((100, 5))
+    parts = tasks(None)
+    parts[0]["after"] = [5]
+    assert run.run_split(ctx_for(tracker, parts), "split task").result == "ok"
+    assert (100, 5) in tracker.edges
+    assert 9 in tracker.closed
+
+
 def test_split_moves_dependents_to_parts():
     tracker = Tracker(blocking=[40, 41])
     run.run_split(ctx_for(tracker, tasks(None, [0])), "split task")

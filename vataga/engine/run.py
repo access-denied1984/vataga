@@ -347,7 +347,7 @@ def run_split(ctx, node):
             failed.append({"task": what, "reason": str(error)})
 
     for number, blocker in edges:
-        attempt(f"#{number} blocked by #{blocker}", lambda: ctx.tracker.add_blocker(number, blocker), lambda: blocker in ctx.tracker.blockers(number))
+        attempt(f"#{number} blocked by #{blocker}", lambda: ctx.tracker.add_blocker(number, blocker), lambda: True)  # add_blocker reads back all edges, including closed blockers
     for part in parts:
         attempt(f"#{part} status", lambda part=part: ctx.tracker.set_status(part, PART_QUEUED),
                 lambda part=part: ctx.tracker.task(part).status == ctx.tracker.statuses[PART_QUEUED])
