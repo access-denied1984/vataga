@@ -49,7 +49,7 @@ class Tracker(Numbered):
     def blockers(self, number):
         if self.w.unreadable:
             raise RuntimeError(self.w.unreadable)
-        return [b for b in self.w.blockers.get(number, []) if self.w.states[b] == "open"]
+        return [b for b in self.w.blockers.get(number, []) if self.w.states.get(b, "open") == "open"]
 
     def blocking(self, number): return [n for n, found in self.w.blockers.items() if number in found and self.w.states.get(n) == "open"]
     def epic_tasks(self, number): return self.w.members.get(number, [])
