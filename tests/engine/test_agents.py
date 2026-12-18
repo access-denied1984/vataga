@@ -199,8 +199,8 @@ def test_model_mapping_kept(env):
 
 
 def put_result(folder, text):
-    """The result file of a command-path role: in the engine state (processes.result_file), never in the worktree."""
-    file = processes.result_file(folder)
+    """The result file written by a command-path role before the update."""
+    file = folder / ".vataga" / "result.json"
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(text)
 
@@ -915,3 +915,13 @@ def test_hermes_run_started_before_switch_read_by_process_agent(env):
     assert type(agent.of("old")) is processes.ProcessAgent and agent.of("old").adapter == "hermes" and agent.poll("old") == "finished"
     assert agent.result("old")["data"] == {"n": 2} and agent.result("old")["session"] == OLD_HERMES_SESSION
 
+
+
+def test_old_result_scrubbed_after_restart(env):
+    tmp_path, folder = env
+    home = stored_home(processes.STATE, "old-scrub", folder, "claude:sonnet")
+    put_result(folder, '{"verdict": "done", "data": {"value": "synthetic-secret"}}')
+    processes.write_hidden(home, {"TOKEN": "synthetic-secret"})
+    agent = agents.connect(load(tmp_path))
+    assert agent.scrub("old-scrub", ["synthetic-secret"])
+    assert "synthetic-secret" not in (folder / ".vataga" / "result.json").read_text()

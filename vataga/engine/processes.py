@@ -400,6 +400,13 @@ def result_file(folder) -> Path:
     return adapter_agent.tmp_of(journal.state_root(), str(Path(folder).resolve())) / "result.json"
 
 
+def run_result_file(info):
+    """Select the result location recorded by the process that started the run."""
+    if info.get("result_in_state"):
+        return result_file(info["folder"])
+    return Path(info["folder"]) / ".vataga" / "result.json"
+
+
 class ProcessAgent:
     def __init__(self, command, session_of, usage_of=lambda lines: None, state=None, models=None, env=None, write_args="", read_args="",
                  writes_code=lambda role: False, context=lambda provider: {}, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE,
@@ -441,7 +448,7 @@ class ProcessAgent:
         home.mkdir(parents=True)               # FileExistsError: the handle is used
         if env:
             write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
-        info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model,
+        info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model, "result_in_state": True,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
         if env:
@@ -564,7 +571,7 @@ class ProcessAgent:
 
     def scrubbed_paths(self, home, info):
         """The files of a run that may hold a live-check value."""
-        return (home / "out.jsonl", home / "err.txt", home / "result.json", result_file(info["folder"]))
+        return (home / "out.jsonl", home / "err.txt", home / "result.json", run_result_file(info))
 
     def scrub(self, handle, hidden=None):
         """Once no process of the run is left: every file that may hold a live-check value (`out.jsonl`, `err.txt`, `result.json`, the
@@ -610,7 +617,7 @@ class ProcessAgent:
         info = json.loads((home / "agent.json").read_text())
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
-        verdict, data = read_verdict(result_file(info["folder"]))
+        verdict, data = read_verdict(run_result_file(info))
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         if code != "0":
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()

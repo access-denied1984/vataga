@@ -129,7 +129,7 @@ threads (`pool.shutdown(wait=True)`, `daemon.py:1988`), and systemd kills it aft
      and `pid` (`processes.launch_identity(home)`), never `read_launch`.
    - The heartbeat file is no longer written: nothing reads it.
 6. **The work of a lost run of a role that writes code is kept** as a commit on the task's branch.
-   - The commit message is the setting `kept_message`. `.vataga/` is excluded from the status check, and the
+   - The commit message is the setting `kept_message`. `.vataga/` stays out (`keep_result_out_of_git` runs first), and the
      commit uses the engine's identity (as `merge_base` does).
    - The journal names the commit, and the next run of the step is told of it in its history.
    - Nothing is kept for a command run, or for a worktree that is not on the task's branch (an epic target, a detached PR
