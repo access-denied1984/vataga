@@ -793,6 +793,7 @@ from = "checks"
 to = "worker"
 when = "result == 'failed'"
 order = 1
+limit_of = "worker"
 
 [workflows."task".edges."checks: has PR"]
 from = "checks"
@@ -1566,12 +1567,14 @@ from = "checks"
 to = "worker"
 when = "result == 'failed'"
 order = 1
+limit_of = "worker"
 
 [workflows."task local".edges."checks: changed"]
 from = "checks"
 to = "worker"
 when = "result == 'changed'"
 order = 1
+limit_of = "worker"
 
 [workflows."task local".edges."owner yes on merge: no"]
 from = "owner yes on merge"
@@ -4244,12 +4247,14 @@ from = "checks"
 to = "fixer"
 when = "result == 'failed'"
 order = 1
+limit_of = "fixer"
 
 [workflows."pr comments".edges."checks: changed"]
 from = "checks"
 to = "fixer"
 when = "result == 'changed'"
 order = 1
+limit_of = "fixer"
 
 [workflows."pr comments".edges."push: moved"]
 from = "push"
