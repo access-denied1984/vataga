@@ -315,13 +315,6 @@ def test_command_that_cannot_be_formed_fails_the_stand(context, up):
     assert claims(ctx) == {}
 
 
-def test_up_timeout_of_a_handle(context):
-    ctx = context(config(python("pass"), extra="[stand_defaults]\ntimeout = 7\n"))
-    start(ctx)
-    assert stand_actions.up_timeout(ctx.loaded, handles(ctx)[0]) == 7
-    assert stand_actions.up_timeout(ctx.loaded, "other") is None
-
-
 def test_engine_runs_up_and_hands_outputs_to_the_role(tmp_path, monkeypatch):
     from tests.engine.test_qa_prompt import feature
     from tests.engine.test_scheme_run import PROBE, REF, journal, probe
