@@ -231,3 +231,84 @@ def test_a_node_with_a_plain_role_name_works_as_before(tmp_path):
     world, agent, engine = probe(tmp_path, PROBE, repository=ANSWERED_BY)
     until(engine, lambda e: e.get("step") == "worker")
     assert [e["role"] for e in of(engine, "worker")[1]] == ["worker"]
+
+
+# ---- an answering node that returns to itself
+
+ASKING = {"question": "Which key?", "options": [{"id": "staging", "label": "The staging key"}]}
+
+
+DECISIONS = ["worker: round limit", "reviewer: round limit", "base conflict: round limit", "split task: round limit", "worker: answers: limit"]
+ROUTES = "".join(f'''
+[workflows."probe".edges."{ask}: answering"]
+from = "{ask}"
+to = "worker: answers"
+when = "role_answers('{ask}')"
+order = 0
+''' for ask in DECISIONS)
+
+
+def answering(tmp_path, advisor, limit=3):
+    """The probe where the worker's question goes to the answering node `worker: answers` (the orchestrator), which returns to itself on `retry`."""
+    text = PROBE + f'''
+[workflows."probe".nodes."worker: answers"]
+kind = "role"
+role = "{{setting:questions.answered_by}}"
+max_visits = {limit}
+on_limit = "worker: answers: limit"    # the scheme needs a limited node on the cycle; the chain gives a spent limit to the owner without entering it
+
+[workflows."probe".nodes."worker: answers: limit"]
+kind = "ask"
+options = ["stop"]
+
+[workflows."probe".edges."worker: ask"]
+from = "worker"
+to = "worker: answers"
+when = "result == 'ask_owner' && role_answers('worker')"
+order = 0
+
+[workflows."probe".edges."worker: answers: retry"]
+from = "worker: answers"
+to = "worker: answers"
+when = "result == 'retry'"
+order = 1
+
+[workflows."probe".edges."worker: answers: answer"]
+from = "worker: answers"
+to = "worker"
+when = "result == 'answer'"
+order = 2
+
+[workflows."probe".edges."worker: answers: limit: stop"]
+from = "worker: answers: limit"
+to = "stop"
+when = "result == 'stop'"
+
+[workflows."probe".edges."worker: answers: limit: owner"]
+from = "worker: answers: limit"
+to = "@owner"
+
+[workflows."probe".edges."worker: answers: owner"]
+from = "worker: answers"
+to = "@owner"
+''' + ROUTES + STANDS_IN.replace('verdicts = ["answer",', 'verdicts = ["answer", "retry",')
+    return probe(tmp_path, text, {"worker": [("ask_owner", ASKING), ("done", {})], "reviewer": [("go", {})], "orchestrator": advisor}, ANSWERED_BY)
+
+
+def test_an_answering_node_that_returns_to_itself_runs_again_with_the_original_question(tmp_path):
+    world, agent, engine = answering(tmp_path, [("retry", {"reason": "look again"}), ("answer", {"text": "use staging"})])
+    until(engine, lambda e: e.get("step") == "worker" and e.get("result") == "done")
+    asked = [a["prompt"] for a in agent.started if a["role"] == "orchestrator"]
+    assert len(asked) == 2 and all("Which key?" in prompt and "staging" in prompt for prompt in asked)
+    assert not any("asked" in e for e in journal(engine))
+    assert "use staging" in [a for a in agent.started if a["role"] == "worker"][-1]["prompt"]
+
+
+def test_an_answering_node_that_runs_out_of_retries_returns_the_original_question_to_the_owner(tmp_path):
+    world, agent, engine = answering(tmp_path, [("retry", {"reason": "first look", "detail": "checked one key"}), ("retry", {"reason": "last look", "detail": "checked both keys"})] * 5, 2)
+    until(engine, lambda e: "asked" in e)
+    assert [a["role"] for a in agent.started].count("orchestrator") == 2
+    item = inbox.find(engine, REF)
+    assert item.question.text == "Which key?" and [o.id for o in item.question.options] == ["staging"]
+    assert "last look" in item.output and "checked both keys" in item.output
+    assert "first look" not in item.output and "checked one key" not in item.output
