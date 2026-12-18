@@ -15,7 +15,8 @@ def test_answers_waits_for_delayed_term(tmp_path, monkeypatch):
         def notice():
             time.sleep(0.3)
             store.set_term(alpha / "state", 4, "beta", "https://beta.example:2")
-        threading.Thread(target=notice).start()
+        scene.hub_beta.notice = threading.Thread(target=notice)
+        scene.hub_beta.notice.start()
     def poll(*_args):
         return store.term(alpha / "state")
     scene = SimpleNamespace(alpha=alpha, alpha_url="http://alpha", hub_beta=SimpleNamespace(tell_former=deliver),
