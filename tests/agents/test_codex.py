@@ -353,33 +353,21 @@ def _describe_with(tmp_path, monkeypatch, extra):
     return codex.describe({'binary': FAKE})['skills']
 
 
-def _base_skills(tmp_path, monkeypatch):
-    return _describe_with(tmp_path, monkeypatch, [
-        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}], ['server', {'id': 3, 'result': {'marketplaces': []}}]])
+def test_describe_propagates_plugin_list_failure(tmp_path, monkeypatch):
+    with pytest.raises(codex.AppServerError, match="plugin/list: boom"):
+        _describe_with(tmp_path, monkeypatch, [
+            ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
+            ['server', {'id': 3, 'error': {'code': -1, 'message': 'boom'}}]])
 
 
-def test_describe_keeps_skills_when_plugin_list_fails(tmp_path, monkeypatch):
-    base = _base_skills(tmp_path, monkeypatch)
-    assert base
-    skills = _describe_with(tmp_path, monkeypatch, [
-        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
-        ['server', {'id': 3, 'error': {'code': -32601, 'message': 'no such method'}}]])
-    assert skills == base
-
-
-def test_describe_skips_only_the_plugin_whose_read_fails(tmp_path, monkeypatch):
-    base = _base_skills(tmp_path, monkeypatch)
-    skills = _describe_with(tmp_path, monkeypatch, [
-        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
-        ['server', {'id': 3, 'result': {'marketplaces': [{'name': 'market', 'path': '/market', 'plugins': [
-            {'name': 'broken', 'installed': True, 'enabled': True},
-            {'name': 'superpowers', 'installed': True, 'enabled': True}]}]}}],
-        ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'broken', 'marketplacePath': '/market'}}],
-        ['server', {'id': 4, 'error': {'code': -1, 'message': 'boom'}}],
-        ['client', {'id': 5, 'method': 'plugin/read', 'params': {'pluginName': 'superpowers', 'marketplacePath': '/market'}}],
-        ['server', {'id': 5, 'result': {'plugin': {'skills': [{'name': 'systematic-debugging', 'enabled': True}]}}}]])
-    assert set(base) <= set(skills) and 'superpowers:systematic-debugging' in skills
-    assert not any(name.startswith('broken:') for name in skills)
+def test_describe_propagates_plugin_read_failure(tmp_path, monkeypatch):
+    with pytest.raises(codex.AppServerError, match="plugin/read: boom"):
+        _describe_with(tmp_path, monkeypatch, [
+            ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
+            ['server', {'id': 3, 'result': {'marketplaces': [{'name': 'market', 'path': '/market', 'plugins': [
+                {'name': 'broken', 'installed': True, 'enabled': True}]}]}}],
+            ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'broken', 'marketplacePath': '/market'}}],
+            ['server', {'id': 4, 'error': {'code': -1, 'message': 'boom'}}]])
 
 
 def test_describe_reads_a_remote_marketplace_plugin_by_name(tmp_path, monkeypatch):
