@@ -3,7 +3,7 @@
 import pytest
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application, findings, inbox
+from vataga.engine import application, findings, inbox, replay, scheme_check, settings
 from vataga.engine.scheme_check import answers_questions
 from tests.product.steps import settings_steps
 from tests.product.steps.workflow_steps import BRANCH, REFERENCE, ctx_of, journal, settings_of, step_until_it_waits
@@ -169,12 +169,29 @@ def role_nodes(scene):
                 yield workflow, scheme, node
 
 
+def _self_route(scheme, node, result):
+    """Whether an edge of the node returns to it on `result`, spelled `result == '<x>'` or in a list."""
+    for edge in scheme.edges_from(node.id):
+        if edge.to != node.id or not edge.return_ or not edge.when:
+            continue
+        if scheme_check._covers(scheme_check._parsed(edge.when), result):
+            return True
+    return False
+
+
 @then("every role node of every workflow has an edge back to itself for the result failed")
 def _failed_edges(scene):
+    """Every role node is routed back to itself on `failed`; a read-only role is routed back to itself on `changed` too (a moved head),
+    which is the other half of the card's bounded routes. The following step and the scheme check keep the loops bounded."""
     found = list(role_nodes(scene))
     assert found
-    lacking = [f"{workflow}: {node.id}" for workflow, scheme, node in found
-               if not any(edge.to == node.id and edge.return_ and edge.when == "result == 'failed'" for edge in scheme.edges_from(node.id))]
+    live = settings.SettingsLive(scene.loaded, None)
+    lacking = []
+    for workflow, scheme, node in found:
+        if not _self_route(scheme, node, "failed"):
+            lacking.append(f"{workflow}: {node.id} (result failed)")
+        if not live.writes_code(replay.role_of(node, live)) and not _self_route(scheme, node, "changed"):
+            lacking.append(f"{workflow}: {node.id} (result changed)")
     assert not lacking
 
 

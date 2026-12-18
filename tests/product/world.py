@@ -265,8 +265,6 @@ class Agent:
             effect(self.w)
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
         self.prompt = prompt
-        self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
-        self.prompt = prompt
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
     def result(self, handle): return self.done[handle]

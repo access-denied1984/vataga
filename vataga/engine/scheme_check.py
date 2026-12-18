@@ -206,7 +206,8 @@ def _do(node):
 
 
 def engine_results(live, role):
-    """The results the engine may give a run of `role` beside its verdicts: `failed`, and `changed` for a role that writes no code."""
+    """The results the engine may give a run of `role` beside its verdicts: `failed`, and `changed` for a role that writes no code and
+    leaves the worktree changed (the engine overrides a run's verdict to `changed` only then)."""
     return ENGINE_ROLE_RESULTS if live.writes_code(role) else ENGINE_ROLE_RESULTS + (CHANGED,)
 
 
