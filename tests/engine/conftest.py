@@ -35,6 +35,12 @@ def problems(key, status, body):
 
 
 @pytest.fixture(autouse=True)
+def engine_state_home(monkeypatch, tmp_path_factory):
+    """The engine's state root (TMPDIR of the runs, the setup markers) is a folder of the test, never the user's."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("xdg-state")))
+
+
+@pytest.fixture(autouse=True)
 def api_contract(monkeypatch):
     """Yields the violations found so far; the test fails at its end when any is left. They are collected, not raised: a raise
     in the server's thread would only turn into a 500."""
