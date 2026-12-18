@@ -103,3 +103,14 @@ def _twice(scene):
 @then("the second review is recorded for the new head")
 def _new_head(scene):
     assert [entry["head"] for entry in reviews(scene)] == ["head-1", "head-2"]
+
+
+@given("the checks of task 1 fail every time")
+def _checks_fail(scene):
+    scene.ctx = serve(scene.tmp)
+    scene.ctx.world.checks_result = "failed"
+
+
+@then(parsers.parse("the worker of task 1 was run {count:d} times"))
+def _worker_runs(scene, count):
+    assert len([start for start in scene.ctx.engine.agent.starts if start[:2] == ("worker", 1)]) == count
