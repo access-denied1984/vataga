@@ -302,9 +302,10 @@ def test_an_answering_node_that_returns_to_itself_runs_again_with_the_original_q
 
 
 def test_an_answering_node_that_runs_out_of_retries_returns_the_original_question_to_the_owner(tmp_path):
-    world, agent, engine = answering(tmp_path, [("retry", {"reason": "look again", "detail": "checked both keys"})] * 9, 2)
+    world, agent, engine = answering(tmp_path, [("retry", {"reason": "first look", "detail": "checked one key"}), ("retry", {"reason": "last look", "detail": "checked both keys"})] * 5, 2)
     until(engine, lambda e: "asked" in e)
     assert [a["role"] for a in agent.started].count("orchestrator") == 2
     item = inbox.find(engine, REF)
     assert item.question.text == "Which key?" and [o.id for o in item.question.options] == ["staging"]
-    assert "look again" in item.output and "checked both keys" in item.output
+    assert "last look" in item.output and "checked both keys" in item.output
+    assert "first look" not in item.output and "checked one key" not in item.output
