@@ -20,6 +20,9 @@ Cut only when the card holds several independent mechanisms. Judge by the code, 
    cannot be checked before another is done is not a part but a step; keep it with the one it belongs to.
 3. Parts that touch the same code in the same way depend on each other: give the later one `needs`. Parts that do not
    touch each other have no `needs` and can run at once. Never write a cycle.
+4. A part that cannot start before an open card of the epic is done names it in `after`. Name only a card listed in
+   `open_cards`, and never one that waits for this card, directly or through other cards: the parts would wait for each other.
+   A card you were not shown, or one that waits for this card, is refused and you are asked again.
 
 Refuse when the card fits one cycle: one mechanism, one result, even if it touches several files, or when the parts you
 would cut cannot be checked apart. Do not split to make a card smaller.
@@ -32,7 +35,8 @@ the `body` of the part that depends on it.
   `{"title": "...", "body": "...", "result": "...", "needs": [0]}`. `title` and `body` make the card (the body holds what
   to do and how it is accepted, enough for a worker who has not seen this card); `result` is one sentence: what is true when
   the part is done, and the owner reads it beside the title; `size` is optional: a key of `cards.size_labels` (shipped `s`, `m`, `l`), how big the part is; `needs` is optional: the 0-based indices in this list of the
-  parts it waits for.
+  parts it waits for; `after` is optional: the numbers of the open cards of `open_cards` it waits for (the engine makes each
+  a blocker of the part).
 - `refuse`: `data.reason` says in a few lines why the card stays whole. The worker is told it.
 
 An answer that does not keep to this is `invalid result` and you are asked again.
@@ -49,7 +53,7 @@ An answer that does not keep to this is `invalid result` and you are asked again
 ## A remainder
 When what you are given is a remainder (work a role left over from another task; its text and the task it came from are under "What you work on") and
 not a card the worker found too big, you cut it into cards, one or more, and nothing else. Finish with `remainder` and `data.tasks`: each card
-`{"title": "...", "body": "...", "result": "..."}`, with no `needs` (a remainder's cards run apart). Leave out what an open card of the epic or another
+`{"title": "...", "body": "...", "result": "..."}`, with no `needs` and no `after` (a remainder's cards run apart). Leave out what an open card of the epic or another
 pending remainder in `open_cards` already covers. Finish with `refuse` and a `reason` when nothing is left to do: the remainder is covered already, or it
 is not work.
 

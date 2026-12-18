@@ -240,9 +240,9 @@ REVIEW_CHECKOUT = "review checkout"
 CLOSE = "close task"        # closes the merged task in the tracker, with the reason of the setting `close_reason`
 
 
-def needs_of(item):
-    """The indices a part of a `split` verdict waits for: the integers of its `needs`."""
-    found = item.get("needs")
+def needs_of(item, key="needs"):
+    """The numbers a part of a `split` verdict waits for: the integers of its `needs` (indices of the parts) or `after` (open tasks)."""
+    found = item.get(key)
     return [n for n in found if isinstance(n, int) and not isinstance(n, bool)] if isinstance(found, list) else []
 
 
@@ -253,12 +253,13 @@ def part_body(item):
 
 
 def split_tasks(entries):
-    """The tasks the last `split` verdict listed: `[{title, body, needs, size?}]` (a plain string is a title); [] when it listed none."""
+    """The tasks the last `split` verdict listed: `[{title, body, needs, after?, size?}]` (a plain string is a title); [] when it listed none."""
     for entry in reversed(entries):
         found = (entry.get("data") or {}).get("tasks") if entry.get("result") == "split" else None
         if isinstance(found, list):
             tasks = [{"title": item, "body": "", "needs": []} if isinstance(item, str) else
                      {"title": item.get("title"), "body": part_body(item), "needs": needs_of(item),
+                      **({"after": needs_of(item, "after")} if needs_of(item, "after") else {}),
                       **({"size": item["size"]} if isinstance(item.get("size"), str) else {})} for item in found
                      if isinstance(item, str) or isinstance(item, dict)]
             return [task for task in tasks if isinstance(task["title"], str) and task["title"].strip()]
@@ -330,6 +331,7 @@ def run_split(ctx, node):
     parts, unlabelled = split_with_sizes(ctx, tasks)
     extra = {"unlabelled": unlabelled} if unlabelled else {}
     edges = [(parts[i], parts[need]) for i, task in enumerate(tasks) for need in task["needs"] if 0 <= need < len(parts) and need != i]
+    edges += [(part, after) for part, task in zip(parts, tasks) for after in task.get("after", ())]
     edges += [(dependent, part) for dependent in ctx.tracker.blocking(ctx.task.number) for part in parts]
     failed = []
 

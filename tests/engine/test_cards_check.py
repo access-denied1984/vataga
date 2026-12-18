@@ -1,5 +1,11 @@
 """The result check `cards`: what makes the answer of the splitter role invalid."""
+from types import SimpleNamespace
+
+import pytest
+
 from vataga.engine import cards_check, checks
+from vataga.engine.inputs import InputUnavailable
+from vataga.engine.ports import TrackerError
 
 
 def part(**more):
@@ -74,3 +80,57 @@ def test_select_carries_the_size_keys():
     ctx = SimpleNamespace(loaded=loaded, engine=SimpleNamespace(repository="r"))
     selection = cards_check.select(ctx, "splitter", "folder")
     assert selection == {"sizes": ["s", "xl"]} and cards_check.record(selection, str) == selection
+
+
+SEEN = {"shown": [5, 6, 8], "blocks": [6, 8]}
+
+
+def after_problems(*numbers, record=SEEN):
+    return cards_check.problems("split", {"tasks": [part(after=list(numbers)), part(needs=[0])]}, record)
+
+
+def test_after_names_an_open_task_that_was_shown():
+    assert after_problems(5) == []
+    assert after_problems() == []
+
+
+def test_after_refuses_a_task_that_was_not_shown_or_waits_for_the_parts():
+    assert after_problems(7) == ["part 0: #7 is not an open task you were shown"]
+    assert after_problems(6) == ["part 0: #6 waits for the parts"]
+    assert after_problems(8) == ["part 0: #8 waits for the parts"]
+    assert after_problems(5, 5) == ["part 0: #5 is named twice in after"]
+    assert after_problems(5, record={})             # nothing was shown: nothing can be named
+
+
+def test_after_is_a_list_of_integers_and_a_remainder_has_none():
+    assert cards_check.problems("split", {"tasks": [part(after="5"), part()]}, SEEN)
+    assert cards_check.problems("split", {"tasks": [part(after=[True]), part()]}, SEEN)
+    assert cards_check.problems("remainder", {"tasks": [part(after=[5])]}, SEEN)
+
+
+class Tracker:
+    def __init__(self, blocking, members, epic="9", fail=False):
+        self.edges, self.members, self.epic, self.fail = blocking, members, epic, fail
+
+    def epic_of(self, number):
+        if self.fail:
+            raise TrackerError("down")
+        return self.epic
+
+    def epic_members(self, id): return [SimpleNamespace(number=n, state=s) for n, s in self.members.items()]
+    def blocking(self, number): return self.edges.get(number, [])
+
+
+def role_ctx(tracker):
+    return SimpleNamespace(tracker=tracker, facts=SimpleNamespace(task=SimpleNamespace(number=1)), loaded=None)
+
+
+def test_select_shows_the_open_tasks_of_the_epic_and_follows_the_chain_that_waits():
+    tracker = Tracker({1: [6], 6: [8], 8: [6]}, {1: "open", 5: "open", 6: "open", 8: "open", 4: "closed"})
+    assert cards_check.select(role_ctx(tracker), "splitter", "f") == {"shown": [5, 6, 8], "blocks": [6, 8]}
+
+
+def test_select_outside_an_epic_shows_nothing_and_a_failed_read_is_not_a_start():
+    assert cards_check.select(role_ctx(Tracker({1: [7]}, {}, epic=None)), "splitter", "f") == {"shown": [], "blocks": [7]}
+    with pytest.raises(InputUnavailable):
+        cards_check.select(role_ctx(Tracker({}, {}, fail=True)), "splitter", "f")

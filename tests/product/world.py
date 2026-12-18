@@ -31,7 +31,8 @@ class World:
 
 
 class Tracker(Numbered):
-    def epic_of(self, number): return None
+    def epic_of(self, number): return next((epic for epic, members in self.w.members.items() if number in members), None)
+    def epic_members(self, id): return [self.task(n) for n in self.w.members.get(int(id), [])]
 
     def __init__(self, w): self.w = w
 
@@ -48,9 +49,9 @@ class Tracker(Numbered):
     def blockers(self, number):
         if self.w.unreadable:
             raise RuntimeError(self.w.unreadable)
-        return [b for b in self.w.blockers[number] if self.w.states[b] == "open"]
+        return [b for b in self.w.blockers.get(number, []) if self.w.states[b] == "open"]
 
-    def blocking(self, number): return []
+    def blocking(self, number): return [n for n, found in self.w.blockers.items() if number in found and self.w.states.get(n) == "open"]
     def epic_tasks(self, number): return self.w.members.get(number, [])
     def mentions(self, me, since): return []
     statuses = {"queue": "queue"}

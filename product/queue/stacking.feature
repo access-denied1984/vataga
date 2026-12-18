@@ -56,28 +56,28 @@ Feature: A task starts on the work of its blockers
 
   Rule: A part of a split can wait for an open task
 
-    @target @task-1130
+    @task-1130
     Scenario: A part names an open task it depends on
       Given task 5 is open in epic 9
       And the splitter of task 1 in epic 9 gives two parts, the first after task 5
       When the engine splits task 1
       Then the first part is blocked by task 5 in the tracker
 
-    @target @task-1130
+    @task-1130
     Scenario: A part that names a task the splitter was not shown is refused
       Given task 7 is open outside epic 9
       And the splitter of task 1 in epic 9 gives two parts, the first after task 7
       When the engine splits task 1
       Then the splitter is run again with the problem that task 7 is not an open task it was shown
 
-    @target @task-1130
+    @task-1130
     Scenario: A part that waits for a task the split task blocks is refused
       Given task 6 is open in epic 9 and is blocked by task 1
       And the splitter of task 1 in epic 9 gives two parts, the first after task 6
       When the engine splits task 1
       Then the splitter is run again with the problem that task 6 waits for the parts
 
-    @target @task-1130
+    @task-1130
     Scenario: A part that waits for a task further down the chain of the split task is refused
       Given task 6 is open in epic 9 and is blocked by task 1
       And task 8 is open in epic 9 and is blocked by task 6

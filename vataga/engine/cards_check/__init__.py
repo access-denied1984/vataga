@@ -1,7 +1,10 @@
 """The result check `cards`: a role that cuts a card into parts (or refuses to) and reports the parts (the registry entry in `..checks`).
 
-There is nothing to choose before the role starts, so `select` gives an empty selection: the start journals a `check` and `problems` reads the answer.
+There is nothing to choose before the role starts: `select` reads what `problems` checks the answer against (the size keys, the open tasks of the
+split task's epic the role was shown, and the open tasks that wait for the split task); the start journals it as the `check`.
 """
+from ..inputs import InputUnavailable
+from ..ports import TrackerError
 NAME = "cards"
 NONE = "no cards"                # never returned by `select`: the role is always started
 INVALID = "invalid result"       # the answer does not keep to the shape of the parts
@@ -10,10 +13,35 @@ TEMPLATES = {}
 CUTTING = ("split", "remainder")
 
 
+def waiting_for(tracker, number):
+    """The open tasks that wait for task `number`, directly or through other open tasks (`blocking` followed from it over the open tasks)."""
+    found, queue = [], [number]
+    while queue:
+        for one in tracker.blocking(queue.pop()):
+            if one != number and one not in found:
+                found.append(one)
+                queue.append(one)
+    return sorted(found)
+
+
 def select(ctx, role, folder):
-    """`{"sizes": [keys of cards.size_labels]}`: what a part's `size` is checked against; empty without a settings view."""
+    """`{"sizes": [keys of cards.size_labels], "shown": [...], "blocks": [...]}`: what a part's `size` is checked against; `shown` the numbers of the open
+    tasks of the split task's epic (`open_cards` lists them, without the split task) and `blocks` the open tasks that wait for the split task, directly
+    or through other open tasks. Each is left out without a settings view or a tracker."""
+    selection = {}
     loaded = getattr(ctx, "loaded", None)
-    return {"sizes": sorted(loaded.repository_value(ctx.engine.repository, "cards.size_labels") or {})} if loaded is not None else {}
+    if loaded is not None:
+        selection["sizes"] = sorted(loaded.repository_value(ctx.engine.repository, "cards.size_labels") or {})
+    tracker = getattr(ctx, "tracker", None)
+    number = ctx.facts.task.number if tracker is not None and getattr(ctx.facts, "task", None) else None
+    if number is not None:
+        try:
+            epic = tracker.epic_of(number)
+            selection["shown"] = sorted(t.number for t in tracker.epic_members(epic) if t.state == "open" and t.number != number) if epic else []
+            selection["blocks"] = waiting_for(tracker, number)
+        except TrackerError as error:
+            raise InputUnavailable(str(error)) from None
+    return selection
 
 
 def refusal(ctx, selection):
@@ -64,6 +92,21 @@ def _needs(parts):
     return found
 
 
+def _after(parts, record):
+    """What is wrong with the `after` of the parts: not integers, a task the role was not shown, one that waits for the parts, a repeated one."""
+    found = []
+    shown, blocks = set(record.get("shown", ())), set(record.get("blocks", ()))
+    for i, one in enumerate(parts):
+        after = one.get("after", [])
+        if not isinstance(after, list) or not all(isinstance(n, int) and not isinstance(n, bool) for n in after):
+            found.append(f"part {i}: after is a list of integers, the numbers of the open tasks it waits for")
+            continue
+        found += [f"part {i}: #{n} is not an open task you were shown" for n in after if n not in shown]
+        found += [f"part {i}: #{n} waits for the parts" for n in after if n in shown and n in blocks]
+        found += [f"part {i}: #{n} is named twice in after" for n in sorted({n for n in after if after.count(n) > 1})]
+    return found
+
+
 def problems(verdict, data, record):
     """What makes `data` of a role that answered `verdict` invalid; [] when valid."""
     data = data if isinstance(data, dict) else {}
@@ -89,5 +132,5 @@ def problems(verdict, data, record):
         if found:
             return found
     if verdict == "remainder":
-        return [f"part {i}: a remainder's part has no needs" for i, one in enumerate(parts) if "needs" in one]
-    return _needs(parts)
+        return [f"part {i}: a remainder's part has no {key}" for i, one in enumerate(parts) for key in ("needs", "after") if key in one]
+    return _needs(parts) or _after(parts, record if isinstance(record, dict) else {})

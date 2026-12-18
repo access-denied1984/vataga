@@ -561,7 +561,10 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 A worker's `split` is a proposal. The node `splitter` (role `splitter`, shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts
 `split`, `refuse` and the check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) decides it:
 
-- `split` carries `data.tasks`, at least two parts `{title, body, result, needs}` (`needs`: 0-based indices of the parts it waits for, no self, no cycle).
+- `split` carries `data.tasks`, at least two parts `{title, body, result, needs, after}` (`needs`: 0-based indices of the parts it waits for, no self, no cycle;
+  `after`: numbers of open tasks of the split task's epic that the splitter was shown in `open_cards`, each made a blocker of the part. The check refuses a
+  number it was not shown, a repeated one, and a task that waits for the split task, directly or through other open tasks: the parts block that task, so
+  they would wait for each other. The splitter is run again with the problem).
   With `cards.confirm = "owner"` the owner is asked at `worker: split` and sees one line `- <title> — <result>` per part; with `none` the step `split task` runs
   at once. Each part's body starts with the line `Result: <result>`. While the split is pending (and until the owner says `no`) the interrupts `setup`,
   `retarget`, `redo` and the conflict ones start nothing on the task.

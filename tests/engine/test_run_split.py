@@ -89,6 +89,14 @@ def test_split_parts_get_needs_edges():
     assert tracker.edges == {(101, 100), (102, 100), (102, 101)}
 
 
+def test_split_part_is_blocked_by_the_open_task_it_names_after():
+    tracker = Tracker()
+    parts = tasks(None, [0], None)
+    parts[0]["after"], parts[2]["after"] = [5], [5, 6]
+    assert run.run_split(ctx_for(tracker, parts), "split task").result == "ok"
+    assert tracker.edges == {(101, 100), (100, 5), (102, 5), (102, 6)}
+
+
 def test_split_moves_dependents_to_parts():
     tracker = Tracker(blocking=[40, 41])
     run.run_split(ctx_for(tracker, tasks(None, [0])), "split task")
@@ -190,6 +198,11 @@ def test_a_part_keeps_its_result_as_the_first_body_line():
         {"title": "a", "body": "Do a.", "result": "a works"}, {"title": "b", "body": "", "result": "b works", "needs": [0]}]}}]
     assert run.split_tasks(entries) == [{"title": "a", "body": "Result: a works\n\nDo a.", "needs": []},
                                         {"title": "b", "body": "Result: b works", "needs": [0]}]
+
+
+def test_a_part_keeps_the_open_tasks_it_waits_for():
+    entries = [{"result": "split", "data": {"tasks": [{"title": "a", "after": [5, True, "x"]}, {"title": "b"}]}}]
+    assert run.split_tasks(entries) == [{"title": "a", "body": "", "needs": [], "after": [5]}, {"title": "b", "body": "", "needs": []}]
 
 
 def test_task_local_still_splits_from_the_workers_list():
