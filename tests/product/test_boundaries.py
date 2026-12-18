@@ -1,6 +1,8 @@
 """The repository itself keeps the import rules of `docs/adr/0002-new-code-by-context.md`; the normal run and CI run this."""
 from pathlib import Path
 
+import pytest
+
 from tests.product import boundaries
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -106,6 +108,13 @@ def _touch(path):
     path.touch()
 
 
+def _plan_module(tmp_path):
+    """The listed module `app/plan` with its three layers and what a real module holds."""
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "__init__.py")
+
+
 def test_unlisted_folder_fails_even_without_import_contracts(tmp_path):
     (tmp_path / "app" / "extra" / "nested").mkdir(parents=True)
     (tmp_path / "app" / "extra" / "nested" / "code.py").touch()
@@ -145,10 +154,82 @@ def test_nested_module_under_a_container_is_allowed(tmp_path):
     for layer in ("domain", "application", "adapters"):
         _touch(tmp_path / "app" / "group" / "plan" / layer / "__init__.py")
     _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
-    _touch(tmp_path / "app" / "group" / "__init__.py")
+    # app/group is a namespace container: no __init__.py and no code of its own
     contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert passed, output
+
+
+def test_namespace_container_with_non_code_files_is_allowed(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "group" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "readme.md")
+    _touch(tmp_path / "app" / "group" / "logo.png")
+    contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
+
+
+def test_regular_container_with_a_listed_module_is_reported(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "group" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "__init__.py")      # a regular package, not a namespace
+    contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/group" in output
+
+
+def test_container_with_its_own_code_file_is_reported(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "group" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "utils.py")          # the namespace container's own code
+    contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/group" in output
+
+
+def test_container_with_its_own_code_folder_is_reported(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "group" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "tools" / "code.py")  # the namespace container's own code folder
+    contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/group/tools" in output
+
+
+@pytest.mark.parametrize("folder,file", (
+    ("stubs", "file.pyi"),
+    ("cython", "file.pyx"),
+    ("pxd", "file.pxd"),
+    ("components", "file.vue"),
+    ("svelte", "file.svelte"),
+    ("new-language", "file.zig"),
+))
+def test_unlisted_folder_with_other_source_languages_fails(tmp_path, folder, file):
+    _plan_module(tmp_path)
+    (tmp_path / "app" / folder / file).parent.mkdir(parents=True)
+    (tmp_path / "app" / folder / file).touch()
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert f"app/{folder}" in output
+
+
+def test_unlisted_folder_with_an_unknown_extension_fails_closed(tmp_path):
+    _plan_module(tmp_path)
+    (tmp_path / "app" / "mystery" / "file.zzz").parent.mkdir(parents=True)
+    (tmp_path / "app" / "mystery" / "file.zzz").touch()
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/mystery" in output
 
 
 def test_unlisted_sibling_of_nested_module_is_reported(tmp_path):
