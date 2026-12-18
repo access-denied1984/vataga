@@ -13,7 +13,7 @@ from . import epics, findings, queue_tree, remainders, targets
 from .flow import tagged
 from .journal import Journal
 from .ports import Facts, IncompleteRead, read_facts
-from .refs import Ref, of_name
+from .refs import Ref, enabled, of_name
 from .settings import EVERYONE
 from .vocabulary import TOUCHED
 
@@ -192,7 +192,7 @@ def tracker_queue(engine, workflow, since, queue):
 def member_text(engine, number):
     """The reference text of task `number` as the workflow that reads the tracker's queue names it, or None when no workflow does."""
     loaded = engine.loaded
-    for workflow in loaded.repository_value(engine.repository, "workflows"):
+    for workflow in enabled(loaded, engine.repository):
         if loaded.workflow_value(engine.repository, workflow, "starts_from") == "tracker queue":
             prefix = loaded.workflow_value(engine.repository, workflow, "prefix") or ""
             return Ref(engine.repository, workflow, str(number), prefix).text()

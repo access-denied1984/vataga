@@ -320,7 +320,7 @@ def find(engine, create, queue=None):
     """The references the workflows of the repository find through their sources, `[(Ref, version)]`, with the groups (epics) they name.
     `queue` is the poll's read of the tracker's queue (`works_on.QueueRead`, None when it failed); the sources of the queue take it. A workflow that starts from now and has no starting point yet is skipped when `create` is off, written when on."""
     loaded, found = engine.loaded, Found()
-    for workflow in loaded.repository_value(engine.repository, "workflows"):
+    for workflow in refs.enabled(loaded, engine.repository):
         value = lambda key: loaded.workflow_value(engine.repository, workflow, key)
         since = None
         if value("starts_from_now"):
@@ -464,11 +464,14 @@ class Daemon:
         self.seen = found
         try:
             loaded = self.load(None, self.machine_file)
+            renamed = list(loaded.renamed)
             for repository in loaded.names("repositories"):
-                self.load(repository, self.machine_file)
+                renamed += [item for item in self.load(repository, self.machine_file).renamed if item not in renamed]
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
             return
+        for file, old in renamed:
+            self.log(f"engine: {file}: repository_defaults.workflows is read as repository_defaults.enabled_workflows; rename it")
         telegram = lambda found: {key: value for key, value in found.values.items() if key.startswith("telegram.")}
         changed = telegram(loaded) != telegram(self.loaded)
         self.loaded, self.cache = loaded, {}
@@ -1012,7 +1015,7 @@ class Daemon:
         (the tree stays and nothing is found from unread data). Read only when a workflow starts from the tracker's queue or from its epics."""
         loaded = engine.loaded
         if not any(loaded.workflow_value(repository, w, "starts_from") in ("tracker queue", "epics")
-                   for w in loaded.repository_value(repository, "workflows")):
+                   for w in refs.enabled(loaded, repository)):
             return None
         tree = self.read_queue(engine, repository)
         return None if tree is None or self.queue_rows.get(repository) is None else works_on.QueueRead(tree, self.queue_rows[repository])

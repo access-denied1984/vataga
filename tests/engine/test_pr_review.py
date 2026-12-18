@@ -380,5 +380,5 @@ def test_the_shipped_workflow_and_role_are_in_the_settings():
     assert sorted(n for n, node in scheme.nodes.items() if list(node.per) == ["head"]) == sorted(["review checkout", "pr reviewer", "owner yes on review", "post review"])
     assert (loaded.value("workflows.pr review.again_when"), loaded.value("workflows.pr review.starts_when")) == ("head", "unreviewed")
     assert loaded.value("roles.pr reviewer.verdicts") == ["draft", "skip"] and loaded.value("roles.pr reviewer.writes_code") is False
-    assert "pr review" in loaded.repository_value("o/r", "workflows")
+    assert "pr review" in refs.enabled(loaded, "o/r")
     assert run.ACTIONS["post review"].approved_by == "owner yes on review"

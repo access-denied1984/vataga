@@ -245,12 +245,29 @@ def _readonly(key, value, listener, edit, public_readonly):
             or (listener == "public" and any(matches(pattern, key) for pattern in public_readonly)))
 
 
+OLD_DEFAULT_WORKFLOWS = "repository_defaults.workflows"        # the old name of the list, read as the new one and shown under it
+NEW_DEFAULT_WORKFLOWS = "repository_defaults.enabled_workflows"
+
+
+def _shown(loaded, path):
+    """`(value, layer)` the settings page shows for `path`: for the new list key, the old key's value when the new key holds only the shipped one,
+    so the page shows the old key under the new name and the move from one to the other is one edit."""
+    if path == NEW_DEFAULT_WORKFLOWS:
+        held = loaded.history.get(path, [])
+        if not held or held[-1][0] != settings.SHIPPED:
+            return loaded.value(path), held[-1][0] if held else None
+        old = loaded.history.get(OLD_DEFAULT_WORKFLOWS, [])
+        if old and old[-1][0] != settings.SHIPPED:
+            return old[-1][1], old[-1][0]
+    return loaded.values.get(path, (None, None))
+
+
 def _sections(loaded, leaves, schema, listener):
     edit, patterns = loaded.value("web.settings_edit"), loaded.value("web.public_readonly")
     found = []
     for segments in leaves:
         path, leaf = ".".join(segments), settings.leaf_of(segments)
-        value, layer = loaded.values.get(path, (None, None))
+        value, layer = _shown(loaded, path)
         shown = settings.toml_key(segments)
         lower = loaded.history.get(path, [])[:-1]
         below = {"value": mask(segments, lower[-1][1]), "layer": lower[-1][0]} if lower else None

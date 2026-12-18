@@ -3,7 +3,7 @@ on the head of the target when it has a `## QA` section; what a `pass` and a `cl
 from vataga import shipped
 import pytest
 
-from vataga.engine import interpret, scheme_check, settings
+from vataga.engine import interpret, refs, scheme_check, settings
 from vataga.engine.ports import Epic, Facts
 from tests.engine.cases import e, through_stands
 
@@ -210,8 +210,8 @@ def test_invalid_verdict_walks_once_more_then_asks():
 # ---- what is shipped
 
 def test_disabled_by_default():
-    assert WORKFLOW not in LOADED.repository_value("demo", "workflows")
-    assert WORKFLOW not in settings.load(None, machine_text='[repositories.demo]\nbase = "master"\n', shipped=shipped.DIR).repository_value("demo", "workflows")
+    assert WORKFLOW not in refs.enabled(LOADED, "demo")
+    assert WORKFLOW not in refs.enabled(settings.load(None, machine_text='[repositories.demo]\nbase = "master"\n', shipped=shipped.DIR), "demo")
     works_on = settings.load(None, machine_text="", shipped=shipped.DIR).workflow_value("demo", WORKFLOW, "works_on")
     assert works_on == "epic"
     assert LOADED.workflow_value("demo", WORKFLOW, "starts_from") == "epics"
