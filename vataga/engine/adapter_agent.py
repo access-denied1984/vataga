@@ -34,6 +34,11 @@ def tmp_of(root: Path, folder: str) -> Path:
     return Path(root) / "tmp" / hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:16]
 
 
+def setup_marker_of(root: Path, folder: str) -> Path:
+    """The file whose text is the digest of the `setup` command that ran in `folder`: `<root>/setup/<sha256(realpath(folder))[:16]>`."""
+    return Path(root) / "setup" / hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:16]
+
+
 def program_of(loaded, name: str) -> list[str]:
     """`agents.<name>.program` with `{python}` replaced by the engine's interpreter."""
     words = loaded.value(f"agents.{name}.program", None)

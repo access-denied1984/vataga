@@ -14,7 +14,7 @@ from . import interpret, processes, settings_view
 from .adapters.command_check import FINISHED, TAIL, UNKNOWN
 from .per import PER, recorded_value
 from .rounds import stopping_of
-from .run import (Done, Pending, boundary_wait, command_check, isolated, isolation_mark, keep_result_out_of_git, marks_token,
+from .run import (Done, Pending, boundary_wait, command_check, isolated, isolation_mark, marks_token,
                   values_wait, workspace)
 
 
@@ -64,7 +64,6 @@ def run(ctx, node):
     if node.done_when and interpret.condition(ctx.flow.scheme, node.done_when, ctx.facts, ctx.entries, ctx.flow.live):
         return Done("ok", note="already done")
     folder = workspace(ctx)
-    keep_result_out_of_git(folder)
     if stop := boundary_wait(ctx, folder):
         return stop
     words = {"folder": str(folder), "branch": ctx.branch or "", "head": ctx.facts.head or "", "ref": ctx.ref.text()}
