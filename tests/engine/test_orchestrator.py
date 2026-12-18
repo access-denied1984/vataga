@@ -18,6 +18,7 @@ from tests.engine.test_run import REPOSITORY, TASK, build, journal
 QUESTION = {"question": "Cache the result?", "options": [{"id": "cache", "label": "Cache it", "recommended": True}, {"id": "plain", "label": "Do not"}]}
 ANSWER = {"option": "cache", "reason": "the spec says repeated calls are common (task body)", "text": "Cache it, keyed by the arguments."}
 ANALYSIS = {"reason": "the choice changes the price of the plan; I would take the cheaper one"}
+ESCALATION_OUTPUT = 'orchestrator: escalate {"reason": "the choice changes the price of the plan; I would take the cheaper one"}'
 NO_GO = ("no_go", {"findings": ["power(0, 0) is not defined"]})
 
 
@@ -147,7 +148,7 @@ def test_an_escalation_opens_one_inbox_item_for_the_owner_with_the_analysis(tmp_
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
     found = asked(tmp_path)
     assert [a["asked"] for a in found] == ["worker"] and roles(agent) == ["worker", "orchestrator"]
-    assert found[0]["shows"] == ANALYSIS["reason"]
+    assert found[0]["shows"] == ESCALATION_OUTPUT
 
 
 def test_the_owners_answer_to_an_escalation_reaches_the_worker(tmp_path):
@@ -361,7 +362,7 @@ def test_escalation_shows_question_options_and_reason(tmp_path):
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
     item = inbox.items_of(engine, TASK, entries(tmp_path))[0]
     assert item.question.text == QUESTION["question"] and [o.id for o in item.question.options] == ["cache", "plain"]
-    assert item.output == ANALYSIS["reason"] and item.step == "worker"
+    assert item.output == ESCALATION_OUTPUT and item.step == "worker"
 
 
 def test_money_subject_reaches_owner(tmp_path):

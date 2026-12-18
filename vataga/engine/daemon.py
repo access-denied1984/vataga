@@ -96,6 +96,7 @@ RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartFor
 NOT_UPDATED = "daemon: cannot update"
 LEGACY_EVERY = 5            # seconds between the sweeps of the runs started without isolation
 STEPS_AT_MOST = 1000        # one tick never loops longer than this (a step that always leads to another)
+SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a task woken by its own event steps before them
 
 
 class AlreadyRunning(Exception):
@@ -481,7 +482,7 @@ class Daemon:
             self.drop_notifier()
         self.inbox_changed = True
         self.log("settings changed: every task is woken")
-        self.wake_all("settings changed")
+        self.wake_all(SWEEPS[0])
 
     def engine(self, repository):
         if repository not in self.cache:
@@ -565,7 +566,10 @@ class Daemon:
 
     def wake(self, reference, why):
         if reference in self.known and not self.known[reference].ended:
-            self.woken.setdefault(reference, why)
+            if self.woken.get(reference) in SWEEPS and why not in SWEEPS:
+                self.woken[reference] = why     # its own event: it no longer waits behind the sweep
+            else:
+                self.woken.setdefault(reference, why)
 
     def wake_all(self, why):
         for reference in list(self.known):
@@ -917,7 +921,21 @@ class Daemon:
         if tree is None or not name.isdigit() or works_on.member_text(engine, int(name)) != known.ref.text():
             return False
         node = tree.nodes.get(int(name))
-        return node is not None and node.state == "open" and not node.epic and not node.outside and not queue_tree.free(tree, node.number)
+        return node is not None and node.state == "open" and not node.epic and not node.outside and not queue_tree.free(tree, node.number) \
+            and not self.may_stack(engine, tree, node)
+
+    def may_stack(self, engine, tree, node):
+        """Whether `node` may start on a PR of one of its open blockers (`stack_on_blockers`): a blocker that has begun can have opened one,
+        which the tree does not show (a blocker stays open there until it closes), so the task's facts are read and `stacking` decides."""
+        if not engine.loaded.repository_value(engine.repository, "stack_on_blockers"):
+            return False
+        for number in node.blockers or ():
+            blocker = tree.nodes.get(number)
+            reference = works_on.member_text(engine, number) if blocker is not None and blocker.state == "open" else None
+            known = self.known.get(reference) if reference is not None else None
+            if known is not None and self.journal(engine, known.ref).read():
+                return True
+        return False
 
     # the queue tree
 
@@ -1457,12 +1475,16 @@ class Daemon:
         return [{"name": name, **{key: self.repository_queue(name, key) for key in ("mode", "schedule", "parallel")},
                  "in_use": self.slots_in_use(name)} for name in self.served()]
 
-    def sort_key(self, reference, begun, place):
-        """Begun references first; then those the owner named in `queue.order`; then by `queue.workflow_order`, each as discovered."""
+    def sort_key(self, reference, begun, place, asking=False):
+        """References woken by their own event before those only a sweep (`SWEEPS`) woke; then those not asking the owner (`asking`: an
+        open question in the journal) before those asking; then begun references; then those the owner named in `queue.order`; then by
+        `queue.workflow_order`, each as discovered. A sweep or a restart wakes every task, which with a small `parallel` would otherwise
+        step every task waiting for the owner before a task whose agent has just finished."""
         order = self.value("queue.workflow_order")
         workflow = self.known[reference].ref.workflow
         named = reference in self.owner_order()
-        return (not begun, not named, 0 if named else order.index(workflow) if workflow in order else len(order), place[reference])
+        swept = self.woken.get(reference) in SWEEPS
+        return (swept, asking, not begun, not named, 0 if named else order.index(workflow) if workflow in order else len(order), place[reference])
 
     def passed_over(self, known):
         """Whether a reference that has not begun is a card `queue.take` does not pick now: the next pick follows the settings as they are,
@@ -1503,7 +1525,7 @@ class Daemon:
                 entries[reference] = self.journal(engine, known.ref).read()
         place = rank(self.owner_order(), sorted(self.known, key=self.sequence.get))
         started = 0
-        for reference in sorted(entries, key=lambda r: self.sort_key(r, bool(entries[r]), place)):
+        for reference in sorted(entries, key=lambda r: self.sort_key(r, bool(entries[r]), place, inbox.open_ask(entries[r]) is not None)):
             known = self.known[reference]
             if known.ended or gave_up(entries[reference]):
                 del self.woken[reference]
@@ -1757,7 +1779,7 @@ class Daemon:
             self.inbox_changed = True
         if now >= self.next_safety:
             self.next_safety = now + self.value("daemon.safety_interval")
-            self.wake_all("safety pass")
+            self.wake_all(SWEEPS[1])
         self.read_wakes()
         self.read_hooks()
         if now >= self.next_recheck:
