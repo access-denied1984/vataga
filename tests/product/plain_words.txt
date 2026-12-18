@@ -173,6 +173,12 @@ outside
 started
 stays
 z
+asks
+big
+finishes
+mechanism
+too
+whole
 # a task does not change the rules (design: rules-guard)
 any
 change
