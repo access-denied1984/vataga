@@ -545,6 +545,24 @@ def test_a_worker_split_files_no_task_and_goes_to_the_owner(tmp_path, confirm):
     assert inbox.open_ask(base.journal(tmp_path).read()) is not None
 
 
+@pytest.mark.parametrize("workflow", ["task", "task local"])
+def test_a_worker_split_goes_to_the_configured_answering_role(tmp_path, workflow):
+    config = '[repositories.demo.questions]\nanswered_by = "orchestrator"\n'
+    loaded = prompt.load(tmp_path, config)
+    world = base.World(tmp_path)
+    agent = base.Agent(world, {"worker": [WORKER_SPLIT], "orchestrator": [("escalate", {})]})
+    engine = run.Engine(loaded, base.REPOSITORY, Filing(world), base.Host(world), base.Git(world), agent,
+                        state=tmp_path / "state", choose=base.PICK)
+    from vataga.engine import settings
+    from vataga.engine.scheme_flow import SchemeFlow
+    engine.workflow = SchemeFlow(loaded.scheme(base.REPOSITORY, workflow), settings.SettingsLive(loaded, base.REPOSITORY), False)
+    engine.git.main_checkout, engine.git.checkout_busy = lambda: str(tmp_path), lambda target, folder: False
+    drive_until(engine, lambda o: isinstance(o.decision, (Ask, Wait, End)))
+    assert [m["role"] for m in agent.started] == ["worker", "orchestrator"]
+    assert getattr(world, "split_calls", []) == []
+    assert inbox.open_ask(base.journal(tmp_path).read()) is not None
+
+
 def test_split_task_takes_the_splitters_parts_not_an_older_worker_split(tmp_path):
     entries = [{"step": "worker", "result": "split", "source": "role", "data": {"tasks": ["old one", "old two"]}},
                {"step": "splitter", "result": "split", "source": "role", "data": {"tasks": PARTS}}]

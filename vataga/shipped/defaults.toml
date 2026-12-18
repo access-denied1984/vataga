@@ -727,7 +727,7 @@ order = 1
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker')"
+when = "result != 'done' && role_answers('worker')"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
@@ -1609,7 +1609,7 @@ role = "{setting:questions.answered_by}"
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker')"
+when = "result != 'done' && role_answers('worker')"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
