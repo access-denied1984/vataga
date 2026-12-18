@@ -80,17 +80,19 @@ def config(rules, package):
 
 
 def check(root, contexts, workdir):
-    """Run the check on the package folders under `root` (its first folder is the root package); (passed, output)."""
+    """Check product code folders and import contracts under `root`; return (passed, output)."""
     modules, legacy = read_contexts(Path(contexts).read_text("utf-8"))
     package = (modules or legacy)[0].split(".")[0]
-    package_dir = Path(root) / package
     listed = set(modules + legacy)
     unlisted = []
     def scan(parent, prefix):
         for folder in sorted(parent.iterdir()):
             if not folder.is_dir() or folder.name.startswith(".") or folder.name == "__pycache__":
                 continue
-            name = f"{prefix}.{folder.name}"
+            # These top-level trees contain test, development, or separately distributed code.
+            if not prefix and folder.name in {"tests", "scripts", "tools", "plugins"}:
+                continue
+            name = f"{prefix}.{folder.name}" if prefix else folder.name
             if name in listed:
                 continue
             if any(item.startswith(name + ".") for item in listed):
@@ -98,8 +100,7 @@ def check(root, contexts, workdir):
             elif any("__pycache__" not in path.parts for path in folder.rglob("*.py")):
                 unlisted.append(folder.relative_to(root).as_posix())
 
-    if package_dir.is_dir():
-        scan(package_dir, package)
+    scan(Path(root), "")
     if unlisted:
         return False, "Unlisted code folders: " + ", ".join(unlisted)
     rules = contracts(root, modules, legacy)

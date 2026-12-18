@@ -128,3 +128,14 @@ def test_unlisted_sibling_of_nested_module_is_reported(tmp_path):
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert not passed
     assert 'app/group/extra' in output
+
+
+def test_unlisted_top_level_code_folder_is_reported(tmp_path):
+    extra = tmp_path / 'extra'
+    extra.mkdir()
+    (extra / 'code.py').touch()
+    contexts = tmp_path / 'contexts.md'
+    contexts.write_text('| plan | core | `app/plan` | |\n', 'utf-8')
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert 'extra' in output
