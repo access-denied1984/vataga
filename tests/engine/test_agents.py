@@ -198,14 +198,20 @@ def test_model_mapping_kept(env):
     assert sent_model() == "x-1"                           # the table is a setting
 
 
+def put_result(folder, text):
+    """The result file of a command-path role: in the engine state (processes.result_file), never in the worktree."""
+    file = processes.result_file(folder)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text)
+
+
 def test_codex_run_started_before_switch_read_by_process_agent(env):
     """A codex home of the command path (no `adapter` mark, `out.jsonl`, a result file in the folder) is read by the reader that started it."""
     tmp_path, folder = env
     loaded = load(tmp_path, "")
     home = processes.STATE / "old"
     home.mkdir(parents=True)
-    (folder / ".vataga").mkdir()
-    (folder / ".vataga" / "result.json").write_text('{"verdict": "done", "data": {"n": 2}}')
+    put_result(folder, '{"verdict": "done", "data": {"n": 2}}')
     (home / "agent.json").write_text(json.dumps({"pid": None, "started": None, "folder": str(folder), "role": "worker", "model": "codex:terra"}))
     (home / "out.jsonl").write_text((FIXTURES / "codex_stream.jsonl").read_text())
     (home / "exit").write_text("0")
@@ -230,8 +236,7 @@ def test_run_started_before_switch_read_by_process_agent(env):
     loaded = load(tmp_path, "")
     home = processes.STATE / "old"
     home.mkdir(parents=True)
-    (folder / ".vataga").mkdir()
-    (folder / ".vataga" / "result.json").write_text('{"verdict": "done", "data": {"n": 2}}')
+    put_result(folder, '{"verdict": "done", "data": {"n": 2}}')
     (home / "agent.json").write_text(json.dumps({"pid": None, "started": None, "folder": str(folder), "role": "worker", "model": "claude:sonnet"}))
     (home / "out.jsonl").write_text((FIXTURES / "claude_stream.jsonl").read_text())
     (home / "exit").write_text("0")
@@ -835,7 +840,7 @@ def test_no_engine_file_in_worktree(runner):
         return subprocess.run(["git", "-C", str(runner.folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True).stdout
     before = status()
     role = runner()
-    start(role, "r", "mkdir -p .vataga && echo '{\"verdict\": \"done\", \"data\": {}}' > .vataga/result.json; touch $TMPDIR/x", runner.folder)
+    start(role, "r", "echo '{\"verdict\": \"done\", \"data\": {}}' > $TMPDIR/result.json; touch $TMPDIR/x", runner.folder)
     output_of(role, "r")
     role.result("r")
     assert status() == before, "role run"
@@ -874,8 +879,7 @@ def stored_home(state, handle, folder, model, mark=None):
                                                  **({"adapter": mark} if mark else {})}))
     (home / "out.jsonl").write_text((FIXTURES / "claude_stream.jsonl").read_text())
     (home / "exit").write_text("0")
-    (folder / ".vataga").mkdir(exist_ok=True)
-    (folder / ".vataga" / "result.json").write_text('{"verdict": "done", "data": {}}')
+    put_result(folder, '{"verdict": "done", "data": {}}')
     return home
 
 
@@ -906,7 +910,7 @@ def test_hermes_run_started_before_switch_read_by_process_agent(env):
     tmp_path, folder = env
     home = stored_home(processes.STATE, "old", folder, "hermes:m")
     (home / "out.jsonl").write_text((FIXTURES / "hermes_stream.jsonl").read_text())
-    (folder / ".vataga" / "result.json").write_text('{"verdict": "done", "data": {"n": 2}}')
+    put_result(folder, '{"verdict": "done", "data": {"n": 2}}')
     agent = agents.connect(load(tmp_path, '[providers.hermes]\nagent = "hermes"\n'))
     assert type(agent.of("old")) is processes.ProcessAgent and agent.of("old").adapter == "hermes" and agent.poll("old") == "finished"
     assert agent.result("old")["data"] == {"n": 2} and agent.result("old")["session"] == OLD_HERMES_SESSION

@@ -34,8 +34,7 @@ def read(path):
 
 found = {"hidden": read(sys.argv[1]), "outside": read(sys.argv[2]), "token": os.environ.get("GH_TOKEN"),
          "given": os.environ.get("LIVE_VALUE"), "own": os.environ.get("OWN_TOKEN"), "prompt": sys.argv[3]}
-os.makedirs(".vataga", exist_ok=True)
-with open(".vataga/result.json", "w") as file:
+with open(os.path.join(os.environ["TMPDIR"], "result.json"), "w") as file:
     json.dump({"verdict": "done", "data": found}, file)
 print("given is", os.environ.get("LIVE_VALUE"))
 """

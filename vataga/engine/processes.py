@@ -347,14 +347,14 @@ def read_verdict(path):
     try:
         raw = json.loads(Path(path).read_text())
     except FileNotFoundError:
-        return FAILED, {"reason": f"the role left no {RESULT_FILE}"}
+        return FAILED, {"reason": "the role left no result file"}
     except (OSError, ValueError) as error:
-        return FAILED, {"reason": f"{RESULT_FILE} is not valid JSON: {error}"}
+        return FAILED, {"reason": f"the result file is not valid JSON: {error}"}
     if not isinstance(raw, dict) or not isinstance(raw.get("verdict"), str) or not raw["verdict"]:
-        return FAILED, {"reason": f"{RESULT_FILE} has no verdict"}
+        return FAILED, {"reason": "the result file has no verdict"}
     data = raw.get("data", {})
     if not isinstance(data, dict):
-        return FAILED, {"reason": f"{RESULT_FILE}: data is not an object"}
+        return FAILED, {"reason": "the result file: data is not an object"}
     return raw["verdict"], data
 
 
@@ -394,6 +394,12 @@ def tmp_in_state(folder):
     return tmp
 
 
+def result_file(folder) -> Path:
+    """Where a command-path role writes its result for runs in `folder` (ledger C0): in the temporary folder, outside the worktree."""
+    from . import adapter_agent, journal       # they import this module
+    return adapter_agent.tmp_of(journal.state_root(), str(Path(folder).resolve())) / "result.json"
+
+
 class ProcessAgent:
     def __init__(self, command, session_of, usage_of=lambda lines: None, state=None, models=None, env=None, write_args="", read_args="",
                  writes_code=lambda role: False, context=lambda provider: {}, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE,
@@ -421,6 +427,7 @@ class ProcessAgent:
     def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False):
         provider, _, name = model.partition(":")
         folder = str(Path(folder).resolve())
+        prompt = prompt.replace(RESULT_FILE, str(result_file(folder)))
         words = {"provider": provider, "model": self.models.get(name, name), "folder": folder, "prompt": prompt,
                  "role": role, "effort": effort, **self.context(provider)}
         args = self.write_args if self.writes_code(role) else self.read_args
@@ -430,7 +437,7 @@ class ProcessAgent:
             raise AgentError("tools not supported")
         argv = command_words(self.command, words, args)
         added = {**self.run_env, **{key: value.format(**words) for key, value in self.env.items()}}
-        (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
+        result_file(folder).unlink(missing_ok=True)    # an old file is no answer to this run
         home.mkdir(parents=True)               # FileExistsError: the handle is used
         if env:
             write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
@@ -557,10 +564,10 @@ class ProcessAgent:
 
     def scrubbed_paths(self, home, info):
         """The files of a run that may hold a live-check value."""
-        return (home / "out.jsonl", home / "err.txt", home / "result.json", Path(info["folder"]) / RESULT_FILE)
+        return (home / "out.jsonl", home / "err.txt", home / "result.json", result_file(info["folder"]))
 
     def scrub(self, handle, hidden=None):
-        """Once no process of the run is left: every file that may hold a live-check value (`out.jsonl`, `err.txt`, `result.json`, the worktree's
+        """Once no process of the run is left: every file that may hold a live-check value (`out.jsonl`, `err.txt`, `result.json`, the
         result file) is rewritten with the `hidden` values masked, or deleted when they cannot be verified against `hidden.json` (`hidden`
         None, or no value for a name it lists, or a file that cannot be redacted); then `scrubbed` is written. True when `scrubbed` exists."""
         home = self.state / handle
@@ -603,7 +610,7 @@ class ProcessAgent:
         info = json.loads((home / "agent.json").read_text())
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
-        verdict, data = read_verdict(Path(info["folder"]) / RESULT_FILE)
+        verdict, data = read_verdict(result_file(info["folder"]))
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         if code != "0":
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()
