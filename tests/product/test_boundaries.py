@@ -139,3 +139,14 @@ def test_unlisted_top_level_code_folder_is_reported(tmp_path):
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert not passed
     assert 'extra' in output
+
+
+def test_real_contexts_reject_unlisted_folder_beneath_root_initializer(tmp_path):
+    tree = tmp_path / 'tree'
+    extra = tree / 'vataga' / 'extra'
+    extra.mkdir(parents=True)
+    (tree / 'vataga' / '__init__.py').touch()
+    (extra / 'code.py').touch()
+    passed, output = boundaries.check(tree, ROOT / 'product' / 'contexts.md', tmp_path)
+    assert not passed
+    assert 'vataga/extra' in output
