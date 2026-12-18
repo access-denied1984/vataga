@@ -48,7 +48,7 @@ Decision 3 (a split part may name open tasks it depends on) and its contract "Sp
   - `Facts.pr` is the number of the branch's PR, open or not: `pr_for_branch` gives the open one, else a merged one, else the
     latest closed one (`vataga/engine/adapters/github.py:453-465`).
   - The GitHub adapter raises for an event the repository does not map (`github.py:369-371`; Forgejo and the bridge too).
-  - The engine's machine already maps `statuses.review = "in-review"` for `CtrlN-Projects/rzd-pak`, the repository of #1069;
+  - The engine's machine already maps `statuses.review = "in-review"` for the repository of #1069;
     nothing sets it today.
 
 ## Decision
