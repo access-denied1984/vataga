@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import epics, run, settings, works_on
+from vataga.engine import adapter_agent, epics, run, settings, works_on
+from vataga.engine.journal import state_root
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
@@ -533,7 +534,7 @@ def test_setup_runs_in_the_epic_worktree_before_the_base_is_merged(tmp_path, mon
     done = [(e["step"], e["result"]) for e in h.entries() if "step" in e]
     assert done == [*([] if branch_exists else [("epic branch", "ok")]), ("setup", "ok"), ("merge base", "ok")]
     folder = Path(h.git.worktree_of(EPIC_BRANCH))
-    assert (folder / ".vataga" / "setup").exists()
+    assert adapter_agent.setup_marker_of(state_root(), folder).exists()
     assert (folder.parent / "setup-runs.txt").read_text().split() == ["x"]
 
 
