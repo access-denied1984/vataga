@@ -157,14 +157,24 @@ INPUTS = {"question": Input("question", question, Cost(0, "per_decision")),
           "epic_labels": Input("epic_labels", epic_labels, Cost(2, "per_decision"))}                  # epic_of, epic
 
 
-def blocks(ctx, role):
-    """The blocks of `roles.<role>.inputs` in list order, each `## <name>` and its text."""
+def texts(ctx, role):
+    """`[(name, text)]` of `roles.<role>.inputs` in list order; an input about something the reference is not (text None) is left out."""
     found = []
     for name in ctx.loaded.value(f"roles.{role}.inputs", []):
         try:
             text = INPUTS[name].text(ctx)
         except InputUnavailable as error:
             raise InputUnavailable(f"input {name}: {error}") from None
-        if text is not None:        # None: the block is about something the reference is not
-            found.append(f"## {name}\n{text}\n")
-    return "".join(found)
+        if text is not None:
+            found.append((name, text))
+    return found
+
+
+def render(found):
+    """The blocks of `texts`, each `## <name>` and its text."""
+    return "".join(f"## {name}\n{text}\n" for name, text in found)
+
+
+def blocks(ctx, role):
+    """The blocks of `roles.<role>.inputs` in list order, each `## <name>` and its text."""
+    return render(texts(ctx, role))

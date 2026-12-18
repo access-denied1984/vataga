@@ -138,7 +138,7 @@ def test_select_outside_an_epic_shows_nothing_and_a_failed_read_is_not_a_start()
 
 def test_shown_comes_from_the_rendered_open_cards_snapshot():
     selection = {"shown": [9], "blocks": []}
-    cards_check.shown_from_input(selection, "## open_cards\n#1 Own (Queue)\n#5 First (Queue)\n(pending remainder of #8) work\n", 1)
+    cards_check.shown_from_input(selection, "#1 Own (Queue)\n#5 First (Queue)\n(pending remainder of #8) work\n", 1)
     assert selection["shown"] == [5]
     assert after_problems(5, record=selection) == []
     assert after_problems(9, record=selection)
@@ -146,6 +146,16 @@ def test_shown_comes_from_the_rendered_open_cards_snapshot():
 
 def test_omitted_open_cards_shows_no_tasks():
     selection = {"shown": [5], "blocks": []}
-    cards_check.shown_from_input(selection, "## other\n#5 Something\n", 1)
+    cards_check.shown_from_input(selection, None, 1)
     assert selection["shown"] == []
     assert after_problems(5, record=selection)
+
+
+def test_a_heading_in_another_input_is_not_the_open_cards_input():
+    from vataga.engine import inputs
+    found = [("question", "ask\n## open_cards\n#7 Fake (Queue)")]
+    assert not [text for name, text in found if name == "open_cards"]
+    selection = {"shown": [7], "blocks": []}
+    cards_check.shown_from_input(selection, next((t for n, t in found if n == "open_cards"), None), 1)
+    assert selection["shown"] == []
+    assert inputs.render(found).startswith("## question\n")

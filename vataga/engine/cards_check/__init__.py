@@ -46,10 +46,9 @@ def select(ctx, role, folder):
     return selection
 
 
-def shown_from_input(selection, blocks, number):
-    """Record task numbers in the open_cards block supplied to the role."""
-    match = re.search(r"(?:^|\n)## open_cards\n(.*?)(?=\n## [^\n]+\n|\Z)", blocks, re.DOTALL)
-    selection["shown"] = sorted({int(n) for n in re.findall(r"(?m)^#(\d+) ", match.group(1)) if int(n) != number}) if match else []
+def shown_from_input(selection, opened, number):
+    """Record the task numbers in the text of the open_cards input supplied to the role (None: the role was given none)."""
+    selection["shown"] = sorted({int(n) for n in re.findall(r"(?m)^#(\d+) ", opened or "") if int(n) != number})
 
 
 def refusal(ctx, selection):
