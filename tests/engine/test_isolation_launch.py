@@ -118,13 +118,32 @@ def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of,
     from vataga.engine import adapter_agent
     monkeypatch.setenv("FAKE_MCP", "1")
     venv = secrets_of / "python-env"
-    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    # Use the base installation's own interpreter when it is outside SYSTEM (a uv setup, for one), so the virtualenv's
+    # interpreter is the one the boundary has to see; otherwise the runner's interpreter still gives a virtualenv
+    # outside SYSTEM, with the base installation as its symlink target.
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    base = Path(sys.base_prefix)
+    base_interpreter = base / "bin" / f"python{version}"
+    if not base_interpreter.exists() or any(str(base_interpreter).startswith(folder + "/") for folder in SYSTEM):
+        base_interpreter = Path(sys.executable)
+    subprocess.run([str(base_interpreter), "-m", "venv", str(venv)], check=True)
     interpreter = venv / "bin" / "python"
+    assert not any(str(interpreter).startswith(folder + "/") for folder in SYSTEM), \
+        "the test must run an interpreter outside SYSTEM"
     site = next((venv / "lib").glob("python*/site-packages"))
     dependencies = next(path for path in sys.path if path.endswith("site-packages"))
     (site / "test-dependencies.pth").write_text(dependencies + "\n")
+    # A virtualenv's `bin/python` may be a chain of symlinks, and the interpreter it ends at may need its base
+    # installation (a uv layout has an intermediate link and the full installation under it); expose all of them.
+    chain, target = [interpreter], interpreter
+    while target.is_symlink():
+        target = Path(os.readlink(target)) if os.path.isabs(os.readlink(target)) else target.parent / os.readlink(target)
+        chain.append(target)
+    base_prefix = subprocess.run([str(interpreter), "-c", "import sys; print(sys.base_prefix)"], check=True,
+                                capture_output=True, text=True).stdout.strip()
     program = f'[agents.claude]\nprogram = [{json.dumps(str(interpreter))}, {json.dumps(str(FAKE))}]\n'
-    runtime = [str(venv), str(interpreter.resolve()), sys.prefix, sys.base_prefix, str(Path(sys.executable).resolve()), dependencies]
+    runtime = [str(venv), *(str(path) for path in chain), str(interpreter.resolve()), base_prefix,
+               sys.prefix, sys.base_prefix, str(Path(sys.executable).resolve()), dependencies]
     loaded = load(secrets_of, ADAPTER, REPOSITORY + program,
                   expose=[*SYSTEM, *runtime, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
     agent = adapter_agent.AdapterAgent(loaded, "claude", secrets_of / "runs" / "agents")
@@ -132,7 +151,9 @@ def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of,
                      mcp_servers={"vataga_browser": McpServer("srv", ("{secrets_file}",))})
     handle = agent.start(spec, isolate=True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
     finished(agent, handle)
-    seen = json.loads((agent.state / handle / "seen.json").read_text())["secrets_file"]
+    seen_path = agent.state / handle / "seen.json"
+    assert seen_path.is_file(), "the fake adapter did not run inside the boundary"
+    seen = json.loads(seen_path.read_text())["secrets_file"]
     assert "LIVE_VALUE" in seen and "synthetic-live-value" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
 
 
