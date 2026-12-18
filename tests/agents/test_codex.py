@@ -335,13 +335,17 @@ def test_describe_includes_enabled_plugin_skills(tmp_path, monkeypatch):
             {'name': 'available', 'installed': False, 'enabled': False}]}]}}],
         ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'superpowers', 'marketplacePath': '/market'}}],
         ['server', {'id': 4, 'result': {'plugin': {'skills': [
-            {'name': 'test-driven-development', 'enabled': True}, {'name': 'hidden', 'enabled': False}]}}}],
+            {'name': 'test-driven-development', 'enabled': True},
+            {'name': 'systematic-debugging', 'enabled': True}, {'name': 'hidden', 'enabled': False}]}}}],
     ]
     (tmp_path / 'case.jsonl').write_text('\n'.join(json.dumps(e) for e in entries))
     monkeypatch.setenv('FAKE_CASE', str(tmp_path / 'case.jsonl'))
     monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'log'))
     skills = codex.describe({'binary': FAKE})['skills']
-    assert 'superpowers:test-driven-development' in skills
+    assert set(skills) == {
+        'create-statusline', 'imagegen', 'openai-docs', 'review-agent', 'skill-creator', 'skill-installer',
+        'superpowers:test-driven-development', 'superpowers:systematic-debugging',
+    }
     assert 'superpowers:hidden' not in skills
 
 
