@@ -661,11 +661,10 @@ class Daemon:
             notices.append({"step": "daemon", "result": "updated", "head": head, "source": "daemon"})
 
     def steps_ended(self):
-        """Whether no step is in flight and no chat reply is being started: the code may be replaced. A run (an agent or a command
-        that outlives its step) is not waited for: the next daemon finds it by its handle. A step still in flight is waited for at
+        """Whether no step is in flight: the code may be replaced. A run (an agent, a command or a chat turn that outlives its step)
+        is not waited for: the next daemon finds it by its handle. A step still in flight is waited for at
         most `daemon.update_wait` seconds from `moved_to`; then it counts as ended and the exit cuts it off."""
-        replying = any(not future.done() for future in self.chatting.values())       # an agent with no handle in a journal
-        if not (self.busy or replying):
+        if not self.busy:
             return True
         if self.overdue():
             if self.waits_for != "late":
@@ -739,7 +738,7 @@ class Daemon:
         if repository is None or self.moved_to is None or self.unreached or not self.steps_ended():
             return
         engine = self.engine(repository)
-        gate = chat.hold_sends(self.state)          # a reply the API or the hub's relay waits for is in flight
+        gate = chat.hold_sends(self.state)          # a send the API or the hub's relay is starting
         if gate is None and not self.overdue():
             return                                  # past `daemon.update_wait` the send is cut off by the exit, as a step is
         restarting = False
