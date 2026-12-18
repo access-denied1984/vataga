@@ -8,10 +8,11 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import adapter_agent, agents, processes, run, settings
+from vataga.engine import adapter_agent, agents, chat, processes, run, settings
 from vataga.engine.journal import state_root
 from vataga.engine.adapters.legacy_readers import readers_of
 from tests.engine import claude_client, codex_client, hermes_client
@@ -833,7 +834,7 @@ def test_command_check_tmpdir_in_state(runner):
 
 
 def test_no_engine_file_in_worktree(runner):
-    """A role run (with its result), a chat turn, a command check leave the worktree's status as it was."""
+    """A role run (with its result) and a command check leave the worktree's status as it was."""
     subprocess.run(["git", "init", "-q", str(runner.folder)], check=True)
 
     def status():
@@ -844,11 +845,6 @@ def test_no_engine_file_in_worktree(runner):
     output_of(role, "r")
     role.result("r")
     assert status() == before, "role run"
-    chat = runner()
-    chat.start_spec(agents.spec_of(load(chat.state.parent), None, "worker", "p:m", str(runner.folder), "touch $TMPDIR/chat", "medium", kind="chat"),
-                    handle="t")
-    output_of(chat, "t")
-    assert status() == before, "chat turn"
     check = runner("check")
     start(check, "c", "touch $TMPDIR/y", runner.folder)
     output_of(check, "c")
@@ -856,6 +852,25 @@ def test_no_engine_file_in_worktree(runner):
     # the command node is driven through command_node.run in tests/engine/test_command_node.py::test_command_node_leaves_worktree_as_it_was
     assert (adapter_agent.tmp_of(state_root(), str(runner.folder)) / "x").exists()
     assert not (runner.folder / ".vataga").exists()
+
+
+def test_chat_turn_leaves_worktree_as_it_was(env, monkeypatch):
+    tmp_path, folder = env
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+
+    def status():
+        return subprocess.run(["git", "-C", str(folder), "status", "--ignored", "--porcelain"],
+                              check=True, capture_output=True, text=True).stdout
+
+    before = status()
+    loaded = load(tmp_path)
+    engine = SimpleNamespace(agent=agents.connect(loaded), loaded=loaded, repository=None)
+    monkeypatch.setattr(chat, "lack_of", lambda *args: None)
+    reply, error = chat.turn(engine, "claude:sonnet", CLAUDE_SESSION, str(folder), "hello", handle="chat")
+    assert error is None
+    assert isinstance(reply, str)
+    assert claude_client.log(tmp_path)[0]["cwd"] == str(folder.resolve())
+    assert status() == before
 
 
 # the port takes a RunSpec
