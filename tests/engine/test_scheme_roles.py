@@ -238,7 +238,7 @@ def test_a_node_with_a_plain_role_name_works_as_before(tmp_path):
 ASKING = {"question": "Which key?", "options": [{"id": "staging", "label": "The staging key"}]}
 
 
-DECISIONS = ["worker: round limit", "reviewer: round limit", "base conflict: round limit", "split task: round limit", "worker: answers: limit"]
+DECISIONS = ["worker: round limit", "reviewer: round limit", "base conflict: round limit", "worker: answers: limit"]
 ROUTES = "".join(f'''
 [workflows."probe".edges."{ask}: answering"]
 from = "{ask}"
