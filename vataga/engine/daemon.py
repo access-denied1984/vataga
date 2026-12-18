@@ -671,7 +671,7 @@ class Daemon:
 
     def overdue(self):
         """Whether `daemon.update_wait` seconds have passed since `moved_to` was seen."""
-        return self.moved_at is not None and self.clock() - self.moved_at >= self.value("daemon.update_wait")
+        return self.moved_to is not None and self.moved_at is not None and self.clock() - self.moved_at >= self.value("daemon.update_wait")
 
     def leave(self, code):
         """Exit the process with `code` at once: the bridges stop and the log is flushed, but the steps in flight are not waited for."""
@@ -1950,7 +1950,12 @@ class Daemon:
                 self.tick()
             except Exception as error:      # the daemon outlives any one failing pass
                 self.log(f"engine: {error!r}")
-            self.kick.wait(self.value("daemon.watch_interval"))
+            if self.exit_code is not None or stop.is_set():
+                break
+            delay = self.value("daemon.watch_interval")
+            if self.moved_to is not None and self.moved_at is not None and not self.overdue():
+                delay = min(delay, max(0, self.moved_at + self.value("daemon.update_wait") - self.clock()))
+            self.kick.wait(delay)
             self.kick.clear()
         self.fleet.stop()
         self.stop_models()

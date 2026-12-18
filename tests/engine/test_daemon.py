@@ -2455,6 +2455,50 @@ def test_update_deadline_stays_at_first_move_when_head_moves_again(machine, remo
     pool.release()
 
 
+def test_canceled_ref_update_does_not_expire_fleet_update(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    remote.push("release")
+    later(machine, found)
+    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
+    later(machine, found)
+    machine.time += 121
+    assert found.update_to(remote.first) is False
+    pool.release()
+
+
+def test_serve_wakes_at_update_deadline_and_does_not_sleep_after_exit(machine, remote, monkeypatch):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    moved = remote.push("release")
+    found.look_at_code()
+    machine.time += 119
+    waits = []
+
+    class Kick:
+        def wait(self, timeout):
+            waits.append(timeout)
+            machine.time += timeout
+            if len(waits) > 2:
+                raise AssertionError("serve did not exit")
+        def clear(self):
+            pass
+        def set(self):
+            pass
+
+    found.kick = Kick()
+    found.pool.shutdown = lambda wait: None
+    monkeypatch.setattr(api.Server, "start", lambda self: (_ for _ in ()).throw(OSError("port taken")))
+    found.serve(threading.Event())
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    assert waits == [1]
+    pool.release()
+
+
 def test_update_wait_is_a_setting(machine, remote):
     pool = Held()
     machine.tracker.add(1)
