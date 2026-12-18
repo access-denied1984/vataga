@@ -2480,6 +2480,21 @@ def test_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
     pool.release()
 
 
+def test_hub_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    found.tick()
+    moved = remote.push("release")
+    assert found.update_to(moved) is False      # the step is in flight: waited for
+    assert found.exit_code is None
+    machine.time += 130
+    found.update_to(moved)                      # past `daemon.update_wait`: the exit cuts the step off
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    pool.release()
+
+
 def test_update_deadline_stays_at_first_move_when_head_moves_again(machine, remote):
     pool = Held()
     machine.tracker.add(1)

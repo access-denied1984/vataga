@@ -421,6 +421,7 @@ class Daemon:
         self.unreached = False                      # the update could not read the remote: tried again after the next look
         self.update_asked = None                    # the commit the hub asked to update to: no new step starts until it is done
         self.chat_gate = None                       # held from the update until the process exits: no chat message is sent
+        self.asked_at = None                        # when `update_asked` was first set (`clock`): `daemon.update_wait` counts from it too
         self.moved_at = None                        # when `moved_to` was first seen (`clock`): `daemon.update_wait` counts from it
         self.waits_for = ""                         # "late" once the update logged that it stopped waiting
         self.exit_code = None
@@ -674,8 +675,18 @@ class Daemon:
         return False
 
     def overdue(self):
-        """Whether `daemon.update_wait` seconds have passed since `moved_to` was seen."""
-        return self.moved_to is not None and self.moved_at is not None and self.clock() - self.moved_at >= self.value("daemon.update_wait")
+        """Whether `daemon.update_wait` seconds have passed since `moved_to` was seen or the hub asked for an update."""
+        since = self.since()
+        return since is not None and self.clock() - since >= self.value("daemon.update_wait")
+
+    def since(self):
+        """When the update being waited for began: the earlier of `moved_to` seen and `update_asked` set; None with none due."""
+        starts = []
+        if self.moved_to is not None and self.moved_at is not None:
+            starts.append(self.moved_at)
+        if self.update_asked is not None and self.asked_at is not None:
+            starts.append(self.asked_at)
+        return min(starts) if starts else None
 
     def leave(self, code):
         """Exit the process with `code` at once: the bridges stop and the log is flushed, but the steps in flight are not waited for."""
@@ -688,6 +699,8 @@ class Daemon:
         """The hub's `update <commit>`: no new step starts while it is asked; once none runs the checkout is fast-forwarded to `commit`
         and, when HEAD moved, the exit with `RESTART_CODE` is asked. False while a step still runs; True when done (also when the
         checkout was at `commit` already, with no restart). CannotUpdate says why it cannot, and the hold ends."""
+        if self.update_asked is None:
+            self.asked_at = self.clock()
         self.update_asked = commit
         try:
             if self.exit_code == RESTART_CODE:
@@ -695,13 +708,16 @@ class Daemon:
             repository = self.value("daemon.code_repository")
             if not repository or self.started_at is None:
                 raise CannotUpdate("the code is not run from a git checkout of a repository this machine updates from")
-            if not self.steps_ended() or (gate := chat.hold_sends(self.state)) is None:
+            if not self.steps_ended():
                 return False
+            if (gate := chat.hold_sends(self.state)) is None and not self.overdue():
+                return False                        # past `daemon.update_wait` the send is cut off by the exit
             try:
                 self.checkout.timeout = self.value("daemon.code_git_timeout")
                 moved = self.checkout.update_to(self.loaded.repository_value(repository, "remote"), commit)
             except BaseException:
-                gate.close()
+                if gate is not None:
+                    gate.close()
                 raise
             if moved:
                 self.log(f"the code is at {commit[:12]}: exiting with {RESTART_CODE} to start again on it")
@@ -709,7 +725,8 @@ class Daemon:
                 self.exit_code = RESTART_CODE
                 self.kick.set()
                 return False
-            gate.close()
+            if gate is not None:
+                gate.close()
         except CannotUpdate:
             self.update_asked = None
             raise
@@ -1975,8 +1992,8 @@ class Daemon:
             if self.exit_code is not None or stop.is_set():
                 break
             delay = self.value("daemon.watch_interval")
-            if self.moved_to is not None and self.moved_at is not None and not self.overdue():
-                delay = min(delay, max(0, self.moved_at + self.value("daemon.update_wait") - self.clock()))
+            if (since := self.since()) is not None and not self.overdue():
+                delay = min(delay, max(0, since + self.value("daemon.update_wait") - self.clock()))
             self.kick.wait(delay)
             self.kick.clear()
         self.fleet.stop()
