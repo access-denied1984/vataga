@@ -11,11 +11,8 @@ contract and the acceptance; the implementation inside the contract is yours.
 - Never change the card's contract, scope or goal; when one must change, complete the task with
   `metadata={"verdict": "ask_owner"}` and the question, the options and your recommendation in the summary. Never
   block the task: a verdict is the way out.
-- Check the size first: when the card holds several independent mechanisms, so that one PR would be hard to review,
-  write no code and complete the task with `metadata={"verdict": "split"}` and the parts you see in the summary; under the
-  engine the verdict is `split` and the parts go in the result's data (see "The result"). A `split` is a proposal: the
-  splitter decides. When it refuses, you are run again on the card: name its reason in the PR `summary` (why the card
-  stays whole) and implement the card.
+- Implement the whole task as it is given. Its size and its parts are decided before it reaches you: never propose to
+  cut it. When it cannot be done as written, finish with `ask_owner` (see "Asking the owner").
 
 ## Work
 1. List the cases the acceptance implies (usual, boundaries, failures). Write a test for each, run it and see it
@@ -27,11 +24,7 @@ contract and the acceptance; the implementation inside the contract is yours.
    affected tests and request the review again.
 
 ## The result
-Under the engine the verdict is one of `done`, `split`, `ask_owner`.
-- With `split` the data is `{"tasks": [{"title": "...", "body": "...", "needs": [0]}, ...]}`: the parts, each a task of
-  its own. `needs` is optional: the 0-based indices in this list of the parts it waits for; a part without it can run
-  at once. The splitter checks them; they are created as sub-tasks of this one (after the owner's yes, when the
-  settings ask for it).
+Under the engine the verdict is one of `done`, `ask_owner`.
 - The data also holds `summary` (what you changed and why, for the owner) and `replies`:
   `{"<thread id>": "<your reply>"}`, one text for each review thread the prompt lists. A reply to another thread is
   dropped; with no thread listed, give no `replies`.

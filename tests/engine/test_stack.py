@@ -1,4 +1,4 @@
-"""Stacked tasks, epics and splitting a task (vataga/engine: ports.stacking, decide, run, daemon, the GitHub adapter).
+"""Stacked tasks, epics and an unrouted split (vataga/engine: ports.stacking, decide, run, daemon, the GitHub adapter).
 
 Outside is fakes: one world holds several tasks, their branches and PRs; the journals are real ones in a temporary folder.
 """
@@ -120,8 +120,6 @@ def e(step, result, head=None, source="role", **extra):
 EARLY = [e("take task", "ok"), e("branch", "ok"), e("merge base", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1")]
 CHECKED = EARLY + [e("reviewer", "go", "h1"), e("checks", "passed", "h1"), e("open PR", "ok", "h1")]
 SPLIT = e("worker", "split", "h1", data={"tasks": ["a", "b"]})
-CUT = [{"title": "part one", "body": "b1", "result": "one works"}, {"title": "part two", "body": "b2", "result": "two works"}]
-SPLITTER = e("splitter", "split", "h1", data={"tasks": CUT})
 
 
 @pytest.mark.parametrize("found, journal, expected", [
@@ -132,43 +130,26 @@ SPLITTER = e("splitter", "split", "h1", data={"tasks": CUT})
     (facts(pr=7, base="feat/x", wanted="main"), CHECKED + [e("owner yes on merge", "yes", "h1", "owner"), e("merge", "ok", "h1")],
      Step("task status: done")),                                                          # merged: no retarget any more
     (facts(pr=7, base="main", wanted="main"), CHECKED, Wait("owner yes on merge")),
-    (facts(), EARLY[:3] + [SPLIT], Step("splitter")),
-    (facts(), EARLY[:3] + [SPLIT, SPLITTER], Ask("worker: split", {"yes": "", "no": ""})),
-    (facts(), EARLY[:3] + [SPLIT, SPLITTER, {**e("worker", "split", "h1", "owner"), "answer": "yes"}], Step("split task")),
-    (facts(), EARLY[:3] + [SPLIT, SPLITTER, {**e("worker", "split", "h1", "owner"), "answer": "no"}], Step("worker")),
-    (facts(), EARLY[:3] + [SPLIT, SPLITTER, {**e("worker", "split", "h1", "owner"), "answer": "yes"}, e("split task", "ok", "h1", "engine")],
-     End("split into sub-tasks")),
+    (facts(), EARLY[:3] + [SPLIT], Ask("worker", {})),                                      # a `split` no edge routes goes to the owner
 ])
-def test_decide_stacking_and_splitting(found, journal, expected):
+def test_decide_stacking_and_an_unrouted_split(found, journal, expected):
     assert WORKFLOW.decisions(found, journal)[0] == expected
 
 
-# ---- split
+# ---- a split the worker answers anyway
 
-def test_a_split_is_asked_and_on_yes_made_in_the_tracker_and_the_task_ends(tmp_path):
+def test_a_split_the_worker_answers_anyway_files_no_task_and_asks_the_owner(tmp_path):
     from vataga.engine import inbox
-    world, engine = build(tmp_path, {("worker", 1): ("split", {"tasks": ["old"]}), ("splitter", 1): ("split", {"tasks": CUT})})
+    world, engine = build(tmp_path, {("worker", 1): ("split", {"tasks": ["old"]})})
     seen = go(engine, 1, None)
-    assert seen[-1] == "ask worker: split (options: yes, no)" and world.created == []
-    item = inbox.find(engine, REF1)
-    assert item.step == "worker: split" and item.options == ["yes", "no", "retry", "stop"] and "part one" in item.output
-    outcome = inbox.answer(engine, REF1, "yes")
-    assert outcome.decision == Step("split task") and world.created == [(1, "part one"), (1, "part two")]
-    entry = [x for x in Journal(REPOSITORY, 1, tmp_path / "state").read() if x.get("step") == "split task"][0]
-    assert entry["result"] == "ok" and entry["data"] == {"tasks": [100, 101]}
-    assert run.step(engine, Ref(engine.repository, 'task', str(1), '')).decision == End("split into sub-tasks")
+    assert seen[-1].startswith("ask worker") and world.created == []
+    assert inbox.find(engine, REF1).step == "worker"
 
 
-def test_a_split_without_tasks_is_invalid_for_the_splitter_and_creates_nothing(tmp_path):
-    world, engine = build(tmp_path, {("worker", 1): ("split", {}), ("splitter", 1): ("split", {})})
-    seen = go(engine, 1, None)
-    assert seen[-1] == "ask splitter: round limit (options: one more round, stop)" and world.created == []
-
-
-def test_the_worker_is_told_the_shape_of_a_split(tmp_path):
+def test_the_worker_is_not_told_it_may_split(tmp_path):
     world, engine = build(tmp_path)
     go(engine, 1, "worker")
-    assert '"tasks"' in engine.agent.prompt and "sub-tasks" in engine.agent.prompt
+    assert "ask_owner" in engine.agent.prompt and "sub-tasks" not in engine.agent.prompt and '"split"' not in engine.agent.prompt
 
 
 # ---- the daemon: an epic is its tasks in dependency order

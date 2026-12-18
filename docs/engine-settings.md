@@ -66,7 +66,7 @@ ask that approves them (`push` of `task` is not).
 - The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
   e.g. `owner yes on merge`, `worker: split`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
   node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
-- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`).
+- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`; no shipped workflow runs it, so the yes holds only in a repository's own workflow).
 - The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
   the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing. A `yes` to
   `<node>: approval` of the replies, resolving or a review also counts for one head only.
@@ -556,18 +556,14 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
   are made without labels, their titles are in `unlabelled` of the step's result, and one notice says `size labels missing in <repo>: <names>`.
   A part without `size` is made as before.
 
-### The role `splitter` in the scheme `task`
+### The role `splitter`
 
-A worker's `split` is a proposal. The node `splitter` (role `splitter`, shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts
-`split`, `refuse` and the check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) decides it:
-
-- `split` carries `data.tasks`, at least two parts `{title, body, result, needs}` (`needs`: 0-based indices of the parts it waits for, no self, no cycle).
-  With `cards.confirm = "owner"` the owner is asked at `worker: split` and sees one line `- <title> — <result>` per part; with `none` the step `split task` runs
-  at once. Each part's body starts with the line `Result: <result>`. While the split is pending (and until the owner says `no`) the interrupts `setup`,
-  `retarget`, `redo` and the conflict ones start nothing on the task.
-- `refuse` carries `data.reason` and returns to the worker, which names the reason in the PR `summary`.
-- An answer that does not keep to the shape (the check `cards`, `vataga/engine/cards_check`) is `invalid result`: the splitter runs again; over
-  `roles.splitter.rounds` the owner is asked (`splitter: round limit`).
+No shipped workflow cuts a task: a task is cut by whoever files it (ADR 0006), and the worker's verdicts are `done` and `ask_owner`. A worker that
+answers `split` anyway gives a result no edge routes; it goes on by the implicit `else` edge to the answering role (`questions.answered_by`), or to the
+owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
+check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) only turns a remainder into cards, in the workflow `remainder`
+(enabled by default): see below. The action `split task` stays in the engine for a repository's own workflow, which must then add `split` to the
+role's `verdicts`.
 
 ## The workflow `remainder`: leftover work becomes a card
 

@@ -28,6 +28,7 @@ class World:
     queued: list | None = None      # the plain queue; None: the epic 9 alone
     unreadable: str = ""            # the blockers cannot be read: why
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
+    filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
 
 
 class Tracker(Numbered):
@@ -70,6 +71,14 @@ class Tracker(Numbered):
     def close(self, number, reason):
         self.w.states[number] = "closed"
         return True
+
+    def find_marked(self, marker): return [n for n, (title, body) in self.w.filed.items() if marker in body]
+
+    def create_task(self, title, body, labels=()):
+        number = 100 + len(self.w.filed)
+        self.w.filed[number] = (title, body)
+        self.w.states[number], self.w.blockers[number] = "open", []
+        return number
 
     def split(self, number, tasks):
         self.w.created += [(number, t["title"]) for t in tasks]
@@ -128,6 +137,14 @@ class Git:
         subprocess.run(["git", "init", "-q", self.folder(task)], check=True)
         return self.folder(task)
 
+    def checkout_detached(self, start, folder, fetch=True):
+        (self.tmp / folder).mkdir(exist_ok=True)
+        import subprocess
+        subprocess.run(["git", "init", "-q", str(self.tmp / folder)], check=True)
+        return str(self.tmp / folder), "c0"
+
+    def remove(self, branch, folder): pass
+
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
         self.w.ahead = {key: 0 for key in self.w.ahead}
@@ -143,14 +160,19 @@ class Agent:
     def __init__(self, w, verdicts=None):
         self.w, self.done, self.verdicts = w, {}, verdicts or {}
         self.starts = []        # (role, task number, handle), one per start
+        self.prompts = {}       # {handle: the prompt of that start}
 
     def start(self, spec, handle=None):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
-        number = int(folder.rsplit("sp-", 1)[1])
+        name = folder.rsplit("/", 1)[1]
+        number = int(name[3:]) if name.startswith("sp-") else None       # a remainder's folder names no task
         self.starts.append((role, number, handle))
-        verdict, data = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
+        found = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
+        if isinstance(found, list):             # a script: one verdict for each run, the last one for the runs after it
+            found = found.pop(0) if len(found) > 1 else found[0]
+        verdict, data = found
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
-        self.prompt = prompt
+        self.prompt = self.prompts[handle] = prompt
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
     def result(self, handle): return self.done[handle]

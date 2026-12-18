@@ -54,10 +54,10 @@ on_limit = "worker: round limit"
 kind = "ask"
 options = ["one more round", "stop"]
 recommended = "one more round"
-[workflows.own.edges."worker: split"]
+[workflows.own.edges."worker: asks"]
 from = "worker"
 to = "worker"
-when = "result == 'split'"
+when = "result == 'ask_owner'"
 return = true
 [workflows.own.edges."worker: round limit: one more round"]
 from = "worker: round limit"
@@ -118,11 +118,11 @@ def test_a_layer_replaces_a_list_and_keeps_the_other_keys(home):
 
 def test_edge_leaves_merge_one_by_one(home):
     home.repository_layer(OWN)
-    home.machine_layer('[workflows.own.edges."worker: split"]\nto = "done"\n')
+    home.machine_layer('[workflows.own.edges."worker: asks"]\nto = "done"\n')
     loaded = home.load()
-    assert loaded.value('workflows.own.edges.worker: split.to') == "done"
-    assert loaded.layer('workflows.own.edges.worker: split.to') == "machine"
-    assert loaded.layer("workflows.own.edges.worker: split.when") == "repository"
+    assert loaded.value('workflows.own.edges.worker: asks.to') == "done"
+    assert loaded.layer('workflows.own.edges.worker: asks.to') == "machine"
+    assert loaded.layer("workflows.own.edges.worker: asks.when") == "repository"
 
 
 def test_shipped_workflow_task_follows_the_epic(home):
@@ -186,11 +186,11 @@ def test_the_machine_layer_is_checked_the_same_way(home):
 
 def test_on_naming_a_missing_step_is_refused(home):
     home.repository_layer(OWN)
-    file = home.machine_layer('[workflows.own.edges."worker: split"]\nto = "nowhere"\n')
+    file = home.machine_layer('[workflows.own.edges."worker: asks"]\nto = "nowhere"\n')
     with pytest.raises(settings.SettingsError) as error:
         home.load()
     message = str(error.value)
-    assert 'workflows.own.edges.worker: split' in message and "nowhere" in message and str(file) in message
+    assert 'workflows.own.edges.worker: asks' in message and "nowhere" in message and str(file) in message
 
 
 def test_an_ask_option_naming_a_missing_step_is_refused(home):
@@ -386,7 +386,7 @@ def test_stack_on_blockers_is_shipped_on_and_a_repository_may_turn_it_off(home):
 
 def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_disabled(home):
     loaded = home.load()
-    assert loaded.repository_value("o/r", "workflows") == ["task", "pr comments", "pr review", "mention"]
+    assert loaded.repository_value("o/r", "workflows") == ["task", "pr comments", "pr review", "mention", "remainder"]
     assert loaded.workflow_value("o/r", "task local", "prefix") == "" == loaded.workflow_value("o/r", "task", "prefix")
     assert loaded.workflow_value("o/r", "task local", "base_from") == "local"
     assert loaded.workflow_value("o/r", "task local", "fetch") is False
@@ -713,8 +713,8 @@ def test_an_unknown_input_stops_loading_with_the_key(tmp_path):
 def test_the_splitter_role_is_shipped_with_its_check_and_inputs():
     loaded = settings.load(None, Path("/nonexistent/machine.toml"), shipped=shipped.DIR)
     assert loaded.value("roles.splitter.instruction") == "roles/splitter.md"
-    assert loaded.value("roles.splitter.verdicts") == ["split", "remainder", "refuse", "invalid result"]
-    assert loaded.value("roles.splitter.passes") == ["split", "remainder", "refuse"]
+    assert loaded.value("roles.splitter.verdicts") == ["remainder", "refuse", "invalid result"]
+    assert loaded.value("roles.splitter.passes") == ["remainder", "refuse"]
     assert (loaded.value("roles.splitter.check"), loaded.value("roles.splitter.inputs"), loaded.value("roles.splitter.rounds")) == ("cards", ["open_cards"], 3)
     assert loaded.value("roles.splitter.writes_code") is False
 

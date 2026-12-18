@@ -609,7 +609,7 @@ def test_the_shipped_epic_schemes_are_complete_disabled_and_pass_the_settings_ch
             "close task": {"closes"}, "close tasks": {"closes"}, "setup": {"retries"}, "stands down": {"releases"}}
         assert {n.recommended for id, n in scheme.nodes.items() if id.endswith(": round limit")} == {"one more round"}
     assert loaded.scheme("demo", "epic").nodes["open PR gate"].until == "!members_not_ready"
-    assert loaded.repository_value("demo", "workflows") == ["task", "pr comments", "pr review", "mention"]
+    assert loaded.repository_value("demo", "workflows") == ["task", "pr comments", "pr review", "mention", "remainder"]
     assert loaded.workflow_value("demo", "epic local", "checks_from") == "command"
 
 
