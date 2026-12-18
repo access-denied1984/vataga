@@ -82,8 +82,10 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    of no task (a design pull request) gets no part. The part is empty when `rules.paths` is empty or none of its paths
    exists in the worktree. The shipped `reviewer.md` gains one item for what the engine cannot see: a step definition
    that examples already use, loosened so that it accepts more, is a `must`.
-5. **An epic's merge is checked too.** `epic` gets `rules` right after its `merge gate`, `epic local` right after its
-   `checks`. The tags it may turn on are those of the epic and of its members (`Tracker.epic_tasks`). There is no
+5. **An epic's merge is checked too.** `epic` gets `rules` right after its `merge gate` (before `merge`), `epic local`
+   right after its `merge gate` (before `checkout gate`). For an epic the check sits right before the merge, not before
+   the owner's yes: its branch gets new heads from its members after its pull request opens, and only that spot sees
+   the head that is merged. The tags it may turn on are those of the epic and of its members (`Tracker.epic_tasks`). There is no
    worker to send it back to: `changed` asks the owner (`rules: changed`, options `retry`, `stop`).
 6. **The parent of a task is a port method.** `Tracker.parent_of(number) -> int | None`: GitHub the sub-issue parent,
    Forgejo the parent line, a tracker whose epics are not tasks the card its own edge hangs it under. A tracker without the method has no parts:
@@ -142,8 +144,10 @@ limit_of = "worker"
 
 - `task local`: the same node between `checks` and `qa gate` (`defaults.toml:1270-1276`), with
   `args = { merge = "merge locally" }`, and the same edge.
-- `epic`: the node between `merge gate` and `merge` (`args = { merge = "merge" }`); `epic local`: between `checks` and
-  `qa gate` (`args = { merge = "merge locally" }`). In both, `changed` goes to an ask node `rules: changed`
+- `epic`: the node between `merge gate` and `merge` (`args = { merge = "merge" }`); `epic local`: between `merge gate`
+  and `checkout gate` (`args = { merge = "merge locally" }`). Checked on `defaults.toml` at master 794e209a: `merge` of
+  `epic` is reached only from its `merge gate`, `merge locally` of `epic local` only from its `checkout gate`, which only
+  its `merge gate` leads to. In both, `changed` goes to an ask node `rules: changed`
   (`kind = "ask"`, `options = ["retry", "stop"]`), `retry` back to `rules`, `stop` to `stopped`.
 
 ### The action (`vataga/engine/run.py`, `vataga/engine/rules.py`)
