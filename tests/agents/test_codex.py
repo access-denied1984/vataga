@@ -343,3 +343,50 @@ def test_describe_includes_enabled_plugin_skills(tmp_path, monkeypatch):
     skills = codex.describe({'binary': FAKE})['skills']
     assert 'superpowers:test-driven-development' in skills
     assert 'superpowers:hidden' not in skills
+
+
+def _describe_with(tmp_path, monkeypatch, extra):
+    entries = recording('describe')[:-2] + extra
+    (tmp_path / 'case.jsonl').write_text('\n'.join(json.dumps(e) for e in entries))
+    monkeypatch.setenv('FAKE_CASE', str(tmp_path / 'case.jsonl'))
+    monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'log'))
+    return codex.describe({'binary': FAKE})['skills']
+
+
+def _base_skills(tmp_path, monkeypatch):
+    return _describe_with(tmp_path, monkeypatch, [
+        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}], ['server', {'id': 3, 'result': {'marketplaces': []}}]])
+
+
+def test_describe_keeps_skills_when_plugin_list_fails(tmp_path, monkeypatch):
+    base = _base_skills(tmp_path, monkeypatch)
+    assert base
+    skills = _describe_with(tmp_path, monkeypatch, [
+        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
+        ['server', {'id': 3, 'error': {'code': -32601, 'message': 'no such method'}}]])
+    assert skills == base
+
+
+def test_describe_skips_only_the_plugin_whose_read_fails(tmp_path, monkeypatch):
+    base = _base_skills(tmp_path, monkeypatch)
+    skills = _describe_with(tmp_path, monkeypatch, [
+        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
+        ['server', {'id': 3, 'result': {'marketplaces': [{'name': 'market', 'path': '/market', 'plugins': [
+            {'name': 'broken', 'installed': True, 'enabled': True},
+            {'name': 'superpowers', 'installed': True, 'enabled': True}]}]}}],
+        ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'broken', 'marketplacePath': '/market'}}],
+        ['server', {'id': 4, 'error': {'code': -1, 'message': 'boom'}}],
+        ['client', {'id': 5, 'method': 'plugin/read', 'params': {'pluginName': 'superpowers', 'marketplacePath': '/market'}}],
+        ['server', {'id': 5, 'result': {'plugin': {'skills': [{'name': 'systematic-debugging', 'enabled': True}]}}}]])
+    assert set(base) <= set(skills) and 'superpowers:systematic-debugging' in skills
+    assert not any(name.startswith('broken:') for name in skills)
+
+
+def test_describe_reads_a_remote_marketplace_plugin_by_name(tmp_path, monkeypatch):
+    skills = _describe_with(tmp_path, monkeypatch, [
+        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
+        ['server', {'id': 3, 'result': {'marketplaces': [{'name': 'openai-curated-remote', 'plugins': [
+            {'name': 'superpowers', 'installed': True, 'enabled': True}]}]}}],
+        ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'superpowers', 'remoteMarketplaceName': 'openai-curated-remote'}}],
+        ['server', {'id': 4, 'result': {'plugin': {'skills': [{'name': 'verification-before-completion', 'enabled': True}]}}}]])
+    assert 'superpowers:verification-before-completion' in skills

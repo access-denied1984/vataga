@@ -147,8 +147,11 @@ def describe(client: dict) -> dict:
     try:
         info = server.start()
         listed = server.call("skills/list", {})
-        marketplaces = server.call("plugin/list", {}).get("marketplaces", [])
         plugin_names = set()
+        try:
+            marketplaces = server.call("plugin/list", {}).get("marketplaces", [])
+        except AppServerError:
+            marketplaces = []       # an older codex, or a failing listing: the user and system skills still count
         for marketplace in marketplaces:
             for plugin in marketplace.get("plugins", []):
                 if not plugin.get("installed") or not plugin.get("enabled"):
@@ -158,7 +161,10 @@ def describe(client: dict) -> dict:
                     params["marketplacePath"] = marketplace["path"]
                 else:
                     params["remoteMarketplaceName"] = marketplace["name"]
-                detail = server.call("plugin/read", params).get("plugin", {})
+                try:
+                    detail = server.call("plugin/read", params).get("plugin", {})
+                except AppServerError:
+                    continue        # skip only this plugin
                 plugin_names.update(f"{plugin['name']}:{skill['name']}" for skill in detail.get("skills", [])
                                     if skill.get("enabled", True) and skill.get("name"))
     finally:
