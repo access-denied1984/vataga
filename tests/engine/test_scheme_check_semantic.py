@@ -49,8 +49,13 @@ def scheme(t):
     return parse("task", t)
 
 
+def quiet(problems):
+    """Without the warning of a role node that has no failed edge: the schemes of these tests are about something else."""
+    return [p for p in problems if not (p.level == "warning" and "result == 'failed'" in p.message)]
+
+
 def run(t, live=None, host=None):
-    return check(scheme(t), live or FakeLive(), host)
+    return quiet(check(scheme(t), live or FakeLive(), host))
 
 
 def at(problems, path, key, level="error"):
@@ -369,7 +374,7 @@ def fork_scheme(drop=(), nodes=None, edges=()):
 
 
 def runs(s, live=None):
-    return check(s, live or FakeLive())
+    return quiet(check(s, live or FakeLive()))
 
 
 def test_a_sound_fork_has_no_problems():
