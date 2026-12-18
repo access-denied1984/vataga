@@ -76,7 +76,7 @@ class Reader:
     def __init__(self):
         self.examples: dict = {}
         self.frames: dict = {}
-        self.placements: dict = {}       # an example key: the tags of its scenario line and of its `Examples:` line, kept apart
+        self.placements: dict = {}       # an example key: the tags of its Feature, Rule, scenario and `Examples:` lines, kept apart
         self.feature = self.rule = ""
         self.feature_tags: frozenset = frozenset()
         self.rule_tags: frozenset = frozenset()
@@ -114,7 +114,7 @@ class Reader:
             return
         inherited = self.feature_tags | self.rule_tags | frozenset(scenario["tags"])
         base = ("outline" if scenario["outline"] else "scenario", *scenario["body"])
-        scopes = (("scenario", frozenset(scenario["tags"])),)
+        scopes = (("feature", self.feature_tags), ("rule", self.rule_tags), ("scenario", frozenset(scenario["tags"])),)
         if not scenario["blocks"]:
             key = (self.feature, self.rule, scenario["title"], "")
             self.once(self.examples, key, Example(key, scenario["line"], inherited, base))
@@ -131,7 +131,7 @@ def parse(text):
 
 
 def _parse(text):
-    """`(examples, frames, placements)`; `placements` keeps a scenario's and an `Examples:` block's tags apart, so a tag moved from one to the other is a change and not an equal union."""
+    """`(examples, frames, placements)`; `placements` keeps the tags of a Feature, a Rule, a scenario and an `Examples:` block apart, so a tag moved between any of them is a change and not an equal union."""
     reader = Reader()
     tags: list[str] = []
     fence = ""          # the opening of the doc string being read

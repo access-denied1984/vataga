@@ -133,6 +133,19 @@ def test_a_tag_moved_between_a_scenario_and_its_examples_block_is_a_problem():
     assert len(found) == 1 and found[0].endswith(": tags changed"), found
 
 
+def test_a_tag_moved_from_a_feature_or_a_rule_to_a_scenario_is_a_problem():
+    moved_from_feature = changed(
+        "@target\nFeature: A\n\n  Scenario: x\n    Given a\n",
+        "Feature: A\n\n  @target\n  Scenario: x\n    Given a\n",
+    )
+    assert len(moved_from_feature) == 1 and moved_from_feature[0].endswith(": tags changed"), moved_from_feature
+    moved_from_rule = changed(
+        "Feature: A\n\n  @target @task-12\n  Rule: R\n\n    Scenario: x\n      Given a\n",
+        "Feature: A\n\n  @task-12\n  Rule: R\n\n    @target\n    Scenario: x\n      Given a\n",
+    )
+    assert len(moved_from_rule) == 1 and moved_from_rule[0].endswith(": tags changed"), moved_from_rule
+
+
 def test_taking_the_target_out_of_one_line_of_an_outline_while_it_stays_in_the_other_is_allowed():
     old = """Feature: A
 
