@@ -497,7 +497,6 @@ def test_the_conflict_runs_of_a_moved_base_count_up_to_the_conflict_limit(name):
 # ---- the worker does its task whole: a `split` it answers anyway files nothing (ADR 0006)
 
 from vataga.engine import run
-from vataga.engine.journal import Journal
 from tests.engine import test_qa_prompt as prompt
 from tests.engine import test_run as base
 
@@ -529,10 +528,6 @@ def drive_until(engine, stop, limit=40):
         if stop(seen[-1]):
             return seen
     raise AssertionError([base.label(o) for o in seen])
-
-
-def asked(outcome):
-    return isinstance(outcome.decision, Ask)
 
 
 @pytest.mark.parametrize("confirm", ["owner", "none"])

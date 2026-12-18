@@ -572,7 +572,7 @@ A role's answer may carry `remainder` in its `data`: a text for work left over o
 work"). The answer reaches the asker at once whatever happens to the remainder; the engine enters the text once (`vataga/engine/remainders.py`), as the
 journal `remainder-<marker>` (the marker is the sha256 of the task and the text, spacing ignored: a retry enters none), with the epic of the task read when
 it is entered. With no enabled workflow that `works_on = "remainder"` the task's journal holds one note, `a remainder of <role> was not entered: <reason>`,
-and nothing else changes. `[workflows.remainder]` is shipped but not in `repository_defaults.workflows`: list `remainder` to enable it.
+and nothing else changes. `[workflows.remainder]` is shipped and enabled already: it is in `repository_defaults.workflows` (`vataga/shipped/defaults.toml:4814`), so a repository runs it without listing it.
 
 - `splitter` reads the remainder (and `open_cards`, which also lists the remainders still waiting in the same epic) and answers `remainder` with the cards in
   `data.tasks` (no `needs`), or `refuse` with a `reason`.
