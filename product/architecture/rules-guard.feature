@@ -50,6 +50,10 @@ Feature: A task does not change the rules
         | changes the text of a rule tagged "@doc"                        | rule changed                        |
         | changes a step of the background of a feature                   | background changed                  |
         | leaves a feature that does not parse                            | does not parse                      |
+        | moves "product/area/a.feature" to "attic/a.feature"             | product/area/a.feature: removed     |
+        | changes the description of a feature                            | feature changed                     |
+        | adds "@target" to the tags of a rule tagged "@doc"              | rule tags changed                   |
+        | gives two examples of one rule the same title                   | does not parse                      |
 
     @target @task-1145
     Scenario: A task may turn on one Examples block of an outline
@@ -64,6 +68,23 @@ Feature: A task does not change the rules
       And the tracker keeps epics apart from tasks
       And task 13 is a part of task 12 in epic "E1"
       And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 13 until it waits
+      Then task 13 was merged
+
+    @target @task-1145
+    Scenario: A part of a part may turn on the examples of the task at the top
+      Given the repository's rules are "product/" and "docs/adr/"
+      And task 13 is a part of task 12
+      And task 14 is a part of task 13
+      And the head of task 14 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 14 until it waits
+      Then task 14 was merged
+
+    @target @task-1145
+    Scenario: A part in a plugin tracker that has no parents may turn on only its own examples
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository's tracker is a plugin that does not list the method parent_of
+      And the head of task 13 takes "@target" out of the tags "@target @task-13" of an example
       When the engine steps task 13 until it waits
       Then task 13 was merged
 
@@ -118,6 +139,16 @@ Feature: A task does not change the rules
       And the inbox holds the question "rules: changed" of epic 20
 
     @target @task-1145
+    Scenario: The question of an epic that changes the rules is the owner's also when the orchestrator answers
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository's questions are answered by the orchestrator
+      And epic 20 has the tasks 21 and 22
+      And the head of epic 20 changes a step of an example tagged "@task-21"
+      When the engine steps epic 20 until it waits
+      Then the inbox holds the question "rules: changed" of epic 20
+      And the orchestrator was not started for epic 20
+
+    @target @task-1145
     Scenario Outline: An epic whose members turned on their examples is merged
       Given the repository's rules are "product/" and "docs/adr/"
       And epic "<epic>" runs in the workflow "<workflow>" and has the tasks 21 and 22
@@ -158,6 +189,36 @@ Feature: A task does not change the rules
       And the worker of task 12 was started again with a problem that says "product/area/a.feature: added"
 
     @target @task-1145
+    Scenario: A repository names its rules by a glob
+      Given the repository's rules are "spec/**/*.feature"
+      And the head of task 12 changes a step of an example tagged "@task-12" in "spec/area/a.feature"
+      When the engine steps task 12 until it waits
+      Then task 12 was not merged
+
+    @target @task-1145
+    Scenario: A repository with rules whose questions go to the orchestrator needs a kind that stays the owner's
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository's questions are answered by the orchestrator
+      And the repository's questions that always reach the owner are of the kind "money"
+      When the settings of the repository are loaded
+      Then the load stops naming rules.question_kind and questions.always_owner
+
+    @target @task-1145
+    Scenario: A repository without rules loads whatever kinds reach the owner
+      Given the repository has no rules
+      And the repository's questions are answered by the orchestrator
+      And no kind of question always reaches the owner in the repository
+      When the settings of the repository are loaded
+      Then the settings load
+
+    @target @task-1145
+    Scenario: A workflow of the repository that merges past the rules check is warned of
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository's own workflow "fast" merges without a rules node
+      When the settings of the repository are loaded
+      Then the load warns that "fast" merges without the rules check
+
+    @target @task-1145
     Scenario: A repository with no rules is not checked
       Given the repository has no rules
       And the head of task 12 changes a step of an example tagged "@task-12"
@@ -195,9 +256,10 @@ Feature: A task does not change the rules
     @target @task-1146
     Scenario: The worker is told the kind of a question about a wrong rule
       Given the repository's rules are "product/" and "docs/adr/"
-      And the repository marks a question about a wrong rule with the kind "product"
+      And the repository marks a question about a wrong rule with the kind "rules"
+      And the repository's questions of the kind "rules" always reach the owner
       When the prompt of the role "worker" for task 12 is made
-      Then it names the kind "product"
+      Then it names the kind "rules"
 
     @target @task-1146
     Scenario: A part's worker is told the examples of its parent
@@ -251,6 +313,13 @@ Feature: A task does not change the rules
       Then it does not name "@task-12"
 
     @target @task-1146
-    Scenario: The reviewer is told that a loosened step is a must
-      When the shipped instructions of the role "reviewer" are read
-      Then they say that a step definition loosened for the examples that use it is a must
+    Scenario: The reviewer of a repository with rules is told that a loosened step is a must
+      Given the repository's rules are "product/" and "docs/adr/"
+      When the prompt of the role "reviewer" for task 12 is made
+      Then it says that a step definition loosened for the examples that use it is a must
+
+    @target @task-1146
+    Scenario: The reviewer of a repository without rules is told nothing about steps
+      Given the repository has no rules
+      When the prompt of the role "reviewer" for task 12 is made
+      Then it does not say that a step definition loosened for the examples that use it is a must
