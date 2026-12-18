@@ -77,3 +77,19 @@ def test_domain_import_of_legacy_root_is_reported(tmp_path):
     assert not passed
     assert "the domain layer of plan does not import legacy code" in output
     assert "vataga.plan.domain.goal -> vataga" in output
+
+
+def test_layer_initializer_import_of_legacy_root_is_reported(tmp_path):
+    for layer in ("domain", "application"):
+        tree = tmp_path / layer / "tree"
+        source = tree / "vataga" / "plan" / layer
+        source.mkdir(parents=True)
+        for package in (tree / "vataga", tree / "vataga" / "plan"):
+            (package / "__init__.py").touch()
+        (source / "__init__.py").write_text("import vataga\n", "utf-8")
+        work = tmp_path / layer / "work"
+        work.mkdir()
+        passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+        assert not passed, output
+        assert f"the {layer} layer of plan does not import legacy code" in output
+        assert f"vataga.plan.{layer} -> vataga" in output

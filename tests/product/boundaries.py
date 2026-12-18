@@ -57,6 +57,7 @@ def contracts(root, modules, legacy):
                 if target in layers:
                     rules.append((f"the {layer} layer of {short} does not import its {target} layer", own, [layers[target]]))
             if layer in NO_LEGACY and ancestors:
+                rules.append((f"the {layer} layer of {short} does not import legacy code", own, ancestors, False))
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own + ".**", ancestors, False))
             if layer in NO_LEGACY and legacy:
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own, legacy))
