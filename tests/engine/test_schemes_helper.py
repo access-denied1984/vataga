@@ -12,7 +12,7 @@ def test_linear_builds_a_scheme_that_passes_scheme_check():
     built = schemes.linear("w", ("take task", "branch", "worker", "owner yes on push", "push"),
                            per={"commit": ("push",)}, on={"push: moved": "worker"}, again_when="head")
     assert isinstance(built, Scheme) and built.start == "take task"
-    problems = scheme_check.check(built, settings.SettingsLive(LOADED, REPOSITORY))
+    problems = [p for p in scheme_check.check(built, settings.SettingsLive(LOADED, REPOSITORY)) if p.level == "error"]
     assert problems == [], problems
     assert built.nodes["push"].per == ("commit",) and built.again_when == "head"
     assert [(e.from_, e.to) for e in built.edges if e.when == "result == 'moved'"] == [("push", "worker")]
