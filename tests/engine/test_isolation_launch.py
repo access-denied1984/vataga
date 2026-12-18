@@ -101,15 +101,23 @@ def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of,
     from vataga.agents.protocol import McpServer
     from vataga.engine import adapter_agent
     monkeypatch.setenv("FAKE_MCP", "1")
-    program = f'[agents.claude]\nprogram = ["{{python}}", {json.dumps(str(FAKE))}]\n'
-    loaded = load(secrets_of, ADAPTER, REPOSITORY + program, expose=[*SYSTEM, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
+    venv = secrets_of / "python-env"
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    interpreter = venv / "bin" / "python"
+    site = next((venv / "lib").glob("python*/site-packages"))
+    dependencies = next(path for path in sys.path if path.endswith("site-packages"))
+    (site / "test-dependencies.pth").write_text(dependencies + "\n")
+    program = f'[agents.claude]\nprogram = [{json.dumps(str(interpreter))}, {json.dumps(str(FAKE))}]\n'
+    runtime = [str(venv), str(interpreter.resolve()), sys.prefix, sys.base_prefix, str(Path(sys.executable).resolve()), dependencies]
+    loaded = load(secrets_of, ADAPTER, REPOSITORY + program,
+                  expose=[*SYSTEM, *runtime, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
     agent = adapter_agent.AdapterAgent(loaded, "claude", secrets_of / "runs" / "agents")
     spec = base_spec(folder=str(secrets_of / "work"), prompt="mcp", hooks=(), endpoint=None, tools=("browser",),
                      mcp_servers={"vataga_browser": McpServer("srv", ("{secrets_file}",))})
     handle = agent.start(spec, isolate=True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
     finished(agent, handle)
     seen = json.loads((agent.state / handle / "seen.json").read_text())["secrets_file"]
-    assert "LIVE_VALUE" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
+    assert "LIVE_VALUE" in seen and "synthetic-live-value" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
 
 
 @needs_boundary
