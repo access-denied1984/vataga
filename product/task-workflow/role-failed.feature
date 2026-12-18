@@ -100,7 +100,7 @@ Feature: A role that failed
       Given the checks of task 1 fail every time
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 3 times
-      And the journal of task 1 holds the question "worker: round limit"
+      And the inbox holds the question "worker: round limit" of task 1
 
   Rule: The scheme check accepts the result failed of a role
 
