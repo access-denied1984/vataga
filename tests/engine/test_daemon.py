@@ -2649,51 +2649,51 @@ def test_the_git_timeout_is_a_setting(machine, remote):
     assert found.checkout.timeout == 7
 
 
-def test_update_waits_for_a_chat_reply_in_flight(machine, remote):
+def test_update_proceeds_with_a_chat_reply_in_flight(machine, remote):
     remote.clone()
     moved = remote.push("release")
     found = on_ref(machine, remote)
-    reply = found.chatting[f"{REPOSITORY}#1"] = Future()
-    found.tick()
-    later(machine, found)
-    assert found.exit_code is None and remote.head() == remote.first
-    reply.set_result(None)
+    found.chatting[f"{REPOSITORY}#1"] = Future()         # a flush that is still running: a turn the next daemon reads
     found.tick()
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
 
 
 def test_turning_the_restart_off_releases_a_due_update(machine, remote):
     remote.clone()
-    remote.push("release")
     machine.tracker.add(1)
-    found = on_ref(machine, remote)
-    found.chatting[f"{REPOSITORY}#9"] = Future()         # something to wait for: the update stays due
-    found.tick()
-    assert machine.calls == []
-    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]").replace("parallel = 1", "parallel = 2"))     # the chat holds one slot
+    machine.tracker.add(2)
+    pool = Held()
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()                                         # the step of one task is in flight: the update waits for it
+    remote.push("release")
+    later(machine, found)
+    assert not found.exit_code and len(pool.waiting) == 1
+    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]").replace("parallel = 1", "parallel = 2"))
     later(machine, found)
     later(machine, found)
-    assert machine.calls == [1] and found.exit_code is None and remote.head() == remote.first
+    assert len(pool.waiting) == 2 and found.exit_code is None and remote.head() == remote.first      # the other task is dispatched
+    pool.release()
 
 
 def test_a_remote_lost_during_the_update_is_tried_again_at_the_next_poll(machine, remote, tmp_path):
     remote.clone()
-    moved = remote.push("release")
     machine.tracker.add(1)
-    found = on_ref(machine, remote)
+    pool = Held()
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()                                                 # the step in flight keeps the update due
+    moved = remote.push("release")
     lines = []
     found.log = lines.append
-    reply = found.chatting[f"{REPOSITORY}#9"] = Future()         # the update stays due
-    found.tick()
+    later(machine, found)
     away = remote.bare.rename(tmp_path / "away.git")
-    reply.set_result(None)
+    pool.release()
     found.tick()
     found.tick()
-    assert not notices(machine) and machine.calls == [] and found.exit_code is None
+    assert not notices(machine) and machine.calls == [1] and found.exit_code is None
     assert len([line for line in lines if "the update failed, trying again" in line]) == 1     # not at every tick
     away.rename(remote.bare)
     later(machine, found)
-    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == []
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == [1]
 
 
 def test_a_failed_fetch_is_one_notice_and_dispatch_goes_on(machine, remote):
@@ -2847,6 +2847,7 @@ def slow_chat(machine, found, monkeypatch):
     replying, reply = threading.Event(), threading.Event()
 
     def turn(*args, **options):
+        args[7]()                                   # the run is started: the send gate is let go
         replying.set()
         reply.wait(30)
         return "hello", None
@@ -2861,32 +2862,12 @@ def slow_chat(machine, found, monkeypatch):
     return thread, reply
 
 
-def test_update_waits_for_a_chat_reply_the_daemon_did_not_start(machine, remote, monkeypatch):
+def test_update_proceeds_while_a_chat_turn_the_daemon_did_not_start_runs(machine, remote, monkeypatch):
     remote.clone()
     moved = remote.push("release")
     found = on_ref(machine, remote)
     thread, reply = slow_chat(machine, found, monkeypatch)
     try:
-        found.tick()
-        later(machine, found)
-        assert found.exit_code is None and remote.head() == remote.first
-    finally:
-        reply.set()
-        thread.join(10)
-    found.tick()
-    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
-
-
-def test_update_exits_after_update_wait_with_a_chat_send_in_flight(machine, remote, monkeypatch):
-    remote.clone()
-    moved = remote.push("release")
-    found = on_ref(machine, remote)
-    thread, reply = slow_chat(machine, found, monkeypatch)
-    try:
-        found.tick()
-        later(machine, found)
-        assert found.exit_code is None and remote.head() == remote.first
-        machine.time += 130
         found.tick()
         assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
     finally:
@@ -2927,11 +2908,13 @@ def test_a_failed_checkout_leaves_head(remote, annotated):
 @pytest.mark.parametrize("ending", ["dropped", "failed"])
 def test_chat_messages_held_at_start_are_sent_when_the_update_ends_without_a_restart(machine, remote, monkeypatch, ending):
     remote.clone()
+    machine.tracker.add(1)
+    pool = Held()
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()                                         # a step in flight: the update is due at start and stays due
     remote.push("release")
     if ending == "failed":
         (remote.runtime / "vataga" / "__init__.py").write_text("dirty")
-    found = on_ref(machine, remote)
-    waited = found.chatting[f"{REPOSITORY}#9"] = Future()        # the update is due at start and stays due
     flushed, seen, stop, tick = [], [], threading.Event(), found.tick
     found.flush_chats = lambda: flushed.append(True)
 
@@ -2941,7 +2924,7 @@ def test_chat_messages_held_at_start_are_sent_when_the_update_ends_without_a_res
         if len(seen) == 1 and ending == "dropped":
             machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
         elif len(seen) == 1:
-            waited.set_result(None)
+            pool.release()
         machine.time += 61
         if len(seen) == 4:
             stop.set()
