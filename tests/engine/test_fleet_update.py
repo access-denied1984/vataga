@@ -106,10 +106,10 @@ def test_checks_are_not_read_when_the_setting_is_off(machine, monkeypatch):
         found.daemon.fleet.stop()
 
 
-def test_cli_posts_update(monkeypatch, capsys):
+def test_cli_posts_update(monkeypatch, capsys, tmp_path):
     calls = []
     monkeypatch.setattr(api, "ask_local", lambda loaded, path, body=None, method=None: calls.append((path, body, method)) or {"command": "abc"})
-    assert cli.main(["machine", "update", "beta"]) == 0
+    assert cli.main(["--config", str(tmp_path / "machine.toml"), "machine", "update", "beta"]) == 0
     assert calls == [("/api/machines/beta/update", {}, None)]
 
 
