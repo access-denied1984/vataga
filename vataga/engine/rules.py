@@ -76,6 +76,7 @@ class Reader:
     def __init__(self):
         self.examples: dict = {}
         self.frames: dict = {}
+        self.placements: dict = {}       # an example key: the tags of its scenario line and of its `Examples:` line, kept apart
         self.feature = self.rule = ""
         self.feature_tags: frozenset = frozenset()
         self.rule_tags: frozenset = frozenset()
@@ -113,16 +114,24 @@ class Reader:
             return
         inherited = self.feature_tags | self.rule_tags | frozenset(scenario["tags"])
         base = ("outline" if scenario["outline"] else "scenario", *scenario["body"])
+        scopes = (("scenario", frozenset(scenario["tags"])),)
         if not scenario["blocks"]:
             key = (self.feature, self.rule, scenario["title"], "")
             self.once(self.examples, key, Example(key, scenario["line"], inherited, base))
+            self.placements[key] = scopes
         for index, block in enumerate(scenario["blocks"]):
             key = (self.feature, self.rule, scenario["title"], str(index))
             self.once(self.examples, key, Example(key, block["line"], inherited | frozenset(block["tags"]), base + (f"Examples: {block['title']}", *block["body"])))
+            self.placements[key] = scopes + (("examples", frozenset(block["tags"])),)
 
 
 def parse(text):
     """`(examples, frames)` of a `.feature` text by key; `Unparsed` for a file the reader refuses or two items of one key."""
+    return _parse(text)[:2]
+
+
+def _parse(text):
+    """`(examples, frames, placements)`; `placements` keeps a scenario's and an `Examples:` block's tags apart, so a tag moved from one to the other is a change and not an equal union."""
     reader = Reader()
     tags: list[str] = []
     fence = ""          # the opening of the doc string being read
@@ -171,7 +180,7 @@ def parse(text):
     reader.close()
     if tags:
         raise Unparsed("tags at the end of the file name nothing")
-    return reader.examples, {key: Frame(key, item["line"], item["tags"], tuple(item["body"])) for key, item in reader.frames.items()}
+    return reader.examples, {key: Frame(key, item["line"], item["tags"], tuple(item["body"])) for key, item in reader.frames.items()}, reader.placements
 
 
 def title_of(key):
@@ -199,15 +208,15 @@ def problems(own, target_tag, before, after):
 
 def feature_problems(path, old, new, own, target_tag):
     try:
-        after = parse(new)
+        after_examples, after_frames, after_placements = _parse(new)
     except Unparsed as error:
         return [f"{path}: does not parse: {error}"]
     try:
-        before = parse(old)
+        before_examples, before_frames, before_placements = _parse(old)
     except Unparsed:
         return [f"{path}: changed"]         # the fork's file is compared as text
     found = []
-    old_frames, new_frames = before[1], after[1]
+    old_frames, new_frames = before_frames, after_frames
     for key, frame in new_frames.items():
         was = old_frames.get(key)
         if was is None:
@@ -218,7 +227,7 @@ def feature_problems(path, old, new, own, target_tag):
         if (was.tags ^ frame.tags) - ({target_tag} - frame.tags):      # `target_tag` taken out is judged in the examples it turns on
             found.append(f"{path}:{frame.line}: {key[0]} tags changed")
     found += [f"{path}: {key[0]} removed: {title_of(key)}" for key in old_frames if key not in new_frames]
-    old_examples, new_examples = before[0], after[0]
+    old_examples, new_examples = before_examples, after_examples
     for key, example in new_examples.items():
         was = old_examples.get(key)
         if was is None:
@@ -227,9 +236,12 @@ def feature_problems(path, old, new, own, target_tag):
         if was.body != example.body:
             found.append(f"{path}:{example.line}: example changed")
         added, taken = example.tags - was.tags, was.tags - example.tags
+        gained = [new - old for (_, old), (_, new) in zip(before_placements[key], after_placements[key])]
+        lost = [old - new for (_, old), (_, new) in zip(before_placements[key], after_placements[key])]
+        moved = bool(set().union(*gained) & set().union(*lost))     # a tag in one line after and another before moved between them
         if target_tag in added:
             found.append(f"{path}:{example.line}: turns off an example")
-        if (added - {target_tag}) or (taken - {target_tag}):
+        if (added - {target_tag}) or (taken - {target_tag}) or moved:
             found.append(f"{path}:{example.line}: tags changed")
         if target_tag in taken and not own & was.tags:
             found.append(f"{path}:{example.line}: turns on an example of another task")
