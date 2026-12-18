@@ -323,3 +323,23 @@ def test_codex_usage_of():
 def test_codex_reasoning_is_recorded_and_not_added_to_output():
     line = '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":7,"reasoning_output_tokens":5}}'
     assert readers_of("codex")[1]([line]) == {"input": 6, "output": 7, "cache_read": 4, "cache_write": 0, "reasoning": 5}
+
+
+def test_describe_includes_enabled_plugin_skills(tmp_path, monkeypatch):
+    entries = recording('describe')[:-2]
+    entries += [
+        ['client', {'id': 3, 'method': 'plugin/list', 'params': {}}],
+        ['server', {'id': 3, 'result': {'marketplaces': [{'name': 'market', 'path': '/market', 'plugins': [
+            {'name': 'superpowers', 'installed': True, 'enabled': True},
+            {'name': 'disabled', 'installed': True, 'enabled': False},
+            {'name': 'available', 'installed': False, 'enabled': False}]}]}}],
+        ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'superpowers', 'marketplacePath': '/market'}}],
+        ['server', {'id': 4, 'result': {'plugin': {'skills': [
+            {'name': 'test-driven-development', 'enabled': True}, {'name': 'hidden', 'enabled': False}]}}}],
+    ]
+    (tmp_path / 'case.jsonl').write_text('\n'.join(json.dumps(e) for e in entries))
+    monkeypatch.setenv('FAKE_CASE', str(tmp_path / 'case.jsonl'))
+    monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'log'))
+    skills = codex.describe({'binary': FAKE})['skills']
+    assert 'superpowers:test-driven-development' in skills
+    assert 'superpowers:hidden' not in skills

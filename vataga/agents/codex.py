@@ -147,9 +147,24 @@ def describe(client: dict) -> dict:
     try:
         info = server.start()
         listed = server.call("skills/list", {})
+        marketplaces = server.call("plugin/list", {}).get("marketplaces", [])
+        plugin_names = set()
+        for marketplace in marketplaces:
+            for plugin in marketplace.get("plugins", []):
+                if not plugin.get("installed") or not plugin.get("enabled"):
+                    continue
+                params = {"pluginName": plugin["name"]}
+                if marketplace.get("path"):
+                    params["marketplacePath"] = marketplace["path"]
+                else:
+                    params["remoteMarketplaceName"] = marketplace["name"]
+                detail = server.call("plugin/read", params).get("plugin", {})
+                plugin_names.update(f"{plugin['name']}:{skill['name']}" for skill in detail.get("skills", [])
+                                    if skill.get("enabled", True) and skill.get("name"))
     finally:
         server.close()
     names = sorted({skill["name"] for entry in listed.get("data", []) for skill in entry.get("skills", []) if skill.get("enabled", True) and skill.get("name")})
+    names = sorted(set(names) | plugin_names)
     agent = str(info.get("userAgent") or "")
     version = agent.split("/", 1)[1].split(" ", 1)[0] if "/" in agent else agent
     return {"protocol": protocol.PROTOCOL, "capabilities": dict(CAPABILITIES), "skills": names, "plugin": None, "hook_timeout": None,
