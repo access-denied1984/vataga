@@ -64,7 +64,7 @@ owner's `yes` or on a standing yes. A role's result never authorizes them. `push
 ask that approves them (`push` of `task` is not).
 
 - The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
-  e.g. `owner yes on merge`, `worker: split`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
+  e.g. `owner yes on merge`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
   node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
 - Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`; no shipped workflow runs it, so the yes holds only in a repository's own workflow).
 - The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,

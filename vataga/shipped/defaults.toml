@@ -4218,6 +4218,7 @@ to = "reviewer"
 when = "fired('conflict') > 0 || visits('fixer') > 0"
 order = 1
 
+
 # New comments after such an excursion are the fixer's first visit, which no excursion made.
 [workflows."pr comments".interrupts."conflict: threads"]
 phase = "after"
