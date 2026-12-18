@@ -173,3 +173,10 @@ outside
 started
 stays
 z
+asks
+big
+finishes
+mechanism
+too
+whole
+worker

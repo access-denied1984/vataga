@@ -1,6 +1,8 @@
 # 5. A branch is named once; a task stacks on the blocker that holds the others
 
 Status: accepted when the owner merges the pull request that adds this file.
+Decision 3 (a split part may name open tasks it depends on) and its contract "Split part" are withdrawn by
+`0006-a-task-is-cut-by-whoever-files-it.md`.
 
 ## Context
 
@@ -84,7 +86,7 @@ Status: accepted when the owner merges the pull request that adds this file.
      The rule chooses a base only for a task whose round has not begun or whose stacked blocker's PR is no longer open.
    - With `stack_on_blockers = false` nothing changes: no task stacks, and a blocker with an open PR does not make it wait.
      With `wait_for_blockers = false` and blockers that do not hold each other, the task starts on the target.
-3. **A split part may name open tasks it depends on** (`after`), but only those the splitter was shown (`open_cards`: the
+3. *(Withdrawn by ADR 0006: no shipped workflow cuts a task.)* **A split part may name open tasks it depends on** (`after`), but only those the splitter was shown (`open_cards`: the
    open tasks of the split task's epic; outside an epic there are none).
    - The engine writes a `blocked by` edge for each.
    - The check of the parts refuses: a number it was not shown; the split task itself; and a task that waits for the split
@@ -205,6 +207,9 @@ class CodeHost(Protocol):
   test of `not entries` changes.
 
 ### Split part (`data.tasks[i]` of the splitter)
+
+*(Withdrawn by ADR 0006 with decision 3: no shipped workflow cuts a task; `after`, `shown`, `blocks` and these problems
+are not built.)*
 
 ```json
 {"title": str, "body": str, "result": str, "size"?: str, "needs"?: [int], "after"?: [int]}
