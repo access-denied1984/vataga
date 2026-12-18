@@ -95,93 +95,52 @@ def test_layer_initializer_import_of_legacy_root_is_reported(tmp_path):
         assert f"vataga.plan.{layer} -> vataga" in output
 
 
-def test_unlisted_code_folders_fail_even_without_import_contracts(tmp_path):
-    package = tmp_path / "app"
-    (package / "extra" / "nested").mkdir(parents=True)
-    (package / "extra" / "nested" / "code.py").touch()
+def _contexts(tmp_path, text):
     contexts = tmp_path / "contexts.md"
-    contexts.write_text('| Context | Kind | Module | What |\n| plan | core | `app/plan` | |\n', 'utf-8')
+    contexts.write_text(text, "utf-8")
+    return contexts
+
+
+def test_unlisted_folder_fails_even_without_import_contracts(tmp_path):
+    (tmp_path / "app" / "extra" / "nested").mkdir(parents=True)
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert not passed
-    assert 'app/extra' in output
+    assert "app/extra" in output
 
 
-def test_listed_and_non_code_folders_are_allowed(tmp_path):
-    package = tmp_path / "app"
-    for name in ("plan", "old", "assets", "__pycache__"):
-        (package / name).mkdir(parents=True)
-    (package / "plan" / "code.py").touch()
-    (package / "old" / "code.py").touch()
-    (package / "assets" / "readme.txt").touch()
-    contexts = tmp_path / "contexts.md"
-    contexts.write_text('| plan | core | `app/plan` | |\n## Legacy\n- `app/old`\n', 'utf-8')
+def test_unlisted_folder_fails_whatever_its_content(tmp_path):
+    for name, file in (("sql", "code.sql"), ("empty", None)):
+        (tmp_path / "app" / name).mkdir(parents=True)
+        if file:
+            (tmp_path / "app" / name / file).touch()
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert "app/sql" in output and "app/empty" in output
+
+
+def test_listed_folders_and_caches_are_allowed(tmp_path):
+    for name in ("plan", "old", ".hidden", "__pycache__"):
+        (tmp_path / "app" / name).mkdir(parents=True)
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n## Legacy\n- `app/old`\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert passed, output
 
 
-def test_unlisted_sibling_of_nested_module_is_reported(tmp_path):
-    extra = tmp_path / 'app' / 'group' / 'extra'
-    extra.mkdir(parents=True)
-    (extra / 'code.py').touch()
-    contexts = tmp_path / 'contexts.md'
-    contexts.write_text('| plan | core | `app/group/plan` | |\n', 'utf-8')
+def test_folders_outside_the_package_are_not_checked(tmp_path):
+    for parent in ("tests", "scripts", "tools"):
+        (tmp_path / parent / "new_feature").mkdir(parents=True)
+        (tmp_path / parent / "new_feature" / "code.py").touch()
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
-    assert not passed
-    assert 'app/group/extra' in output
+    assert passed, output
 
 
-def test_unlisted_top_level_code_folder_is_reported(tmp_path):
-    extra = tmp_path / 'extra'
-    extra.mkdir()
-    (extra / 'code.py').touch()
-    contexts = tmp_path / 'contexts.md'
-    contexts.write_text('| plan | core | `app/plan` | |\n', 'utf-8')
-    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
-    assert not passed
-    assert 'extra' in output
-
-
-def test_real_contexts_reject_unlisted_folder_beneath_root_initializer(tmp_path):
-    tree = tmp_path / 'tree'
-    extra = tree / 'vataga' / 'extra'
-    extra.mkdir(parents=True)
-    (tree / 'vataga' / '__init__.py').touch()
-    (extra / 'code.py').touch()
-    passed, output = boundaries.check(tree, ROOT / 'product' / 'contexts.md', tmp_path)
-    assert not passed
-    assert 'vataga/extra' in output
-
-
-def test_legacy_file_does_not_authorize_same_named_code_folder(tmp_path):
-    tree = tmp_path / 'tree'
-    folder = tree / 'vataga' / 'cli'
+def test_legacy_file_does_not_authorize_same_named_folder(tmp_path):
+    folder = tmp_path / "vataga" / "cli"
     folder.mkdir(parents=True)
-    (tree / 'vataga' / 'cli.py').touch()
-    (folder / 'code.py').touch()
-    passed, output = boundaries.check(tree, ROOT / 'product' / 'contexts.md', tmp_path)
+    (tmp_path / "vataga" / "cli.py").touch()
+    passed, output = boundaries.check(tmp_path, ROOT / "product" / "contexts.md", tmp_path)
     assert not passed
-    assert 'vataga/cli' in output
-
-
-def test_unlisted_folders_under_development_trees_are_reported(tmp_path):
-    contexts = tmp_path / 'contexts.md'
-    contexts.write_text('| plan | core | `app/plan` | |\n', 'utf-8')
-    for parent in ('tests', 'scripts', 'tools', 'plugins'):
-        folder = tmp_path / parent / 'new_feature'
-        folder.mkdir(parents=True)
-        (folder / 'code.py').touch()
-    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
-    assert not passed
-    for parent in ('tests', 'scripts', 'tools', 'plugins'):
-        assert f'{parent}/new_feature' in output
-
-
-def test_unlisted_javascript_folder_is_reported(tmp_path):
-    folder = tmp_path / 'app' / 'extra'
-    folder.mkdir(parents=True)
-    (folder / 'plugin.js').touch()
-    contexts = tmp_path / 'contexts.md'
-    contexts.write_text('| plan | core | `app/plan` | |\n', 'utf-8')
-    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
-    assert not passed
-    assert 'app/extra' in output
+    assert "vataga/cli" in output

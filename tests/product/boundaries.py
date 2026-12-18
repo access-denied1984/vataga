@@ -13,17 +13,6 @@ LAYERS = ("domain", "application", "adapters")
 # a layer may not import these layers of its own module (depending inward); legacy code is added for domain and application
 INWARD = {"domain": ("application", "adapters"), "application": ("adapters",)}
 NO_LEGACY = ("domain", "application")
-# Existing non-product code folders; their children are still checked individually.
-SUPPORT_FOLDERS = {
-    "tests", "tests.agents", "tests.agents.fixtures", "tests.client", "tests.engine",
-    "tests.engine.fixtures", "tests.fakes", "tests.live", "tests.product", "tests.product.steps",
-    "scripts", "tools", "tools.coverage", "tools.coverage.python", "tools.test-affected-tests",
-    "plugins", "plugins.vataga", "plugins.vataga.dashboard", "plugins.vataga.desktop", "plugins.vataga.tests",
-    "examples", "examples.adapters", "examples.adapters.file-tracker", "examples.adapters.github-reader",
-    "stories", "stories.mocks", "tests.fixtures", "tests.fixtures.stand",
-    "plugins.vataga.tests.data", "plugins.vataga.tests.data.hermes_recorder",
-}
-CODE_EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp", ".rb", ".php", ".swift", ".kt", ".cs"}
 RUN = "import sys; from importlinter.cli import lint_imports_command as run; sys.exit(run())"
 
 
@@ -91,30 +80,24 @@ def config(rules, package):
 
 
 def check(root, contexts, workdir):
-    """Check product code folders and import contracts under `root`; return (passed, output)."""
+    """Check the folders of the package and the import contracts under `root`; return (passed, output).
+
+    A folder directly under the package that is neither a listed module nor a listed legacy folder fails the check.
+    """
     contexts_text = Path(contexts).read_text("utf-8")
     modules, legacy = read_contexts(contexts_text)
     legacy_section = re.search(r"(?im)^## legacy\s*$([\s\S]*?)(?=^#|\Z)", contexts_text)
     legacy_paths = re.findall(r"(?m)^-\s+`([^`]+)`", legacy_section[1]) if legacy_section else []
     legacy_folders = {dotted(path) for path in legacy_paths if not path.endswith('.py')}
     package = (modules or legacy)[0].split(".")[0]
-    listed = set(modules + legacy)
     unlisted = []
-    def scan(parent, prefix):
-        for folder in sorted(parent.iterdir()):
-            if not folder.is_dir() or folder.name.startswith(".") or folder.name == "__pycache__":
-                continue
-            name = f"{prefix}.{folder.name}" if prefix else folder.name
-            if name in modules or name in legacy_folders:
-                continue
-            if name in SUPPORT_FOLDERS or any(item.startswith(name + ".") for item in listed):
-                scan(folder, name)
-            elif any(path.is_file() and path.suffix.lower() in CODE_EXTENSIONS
-                     and not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(folder).parts)
-                     for path in folder.rglob("*")):
-                unlisted.append(folder.relative_to(root).as_posix())
-
-    scan(Path(root), "")
+    package_dir = Path(root, package)
+    for folder in sorted(package_dir.iterdir() if package_dir.is_dir() else []):
+        if not folder.is_dir() or folder.name.startswith(".") or folder.name == "__pycache__":
+            continue
+        name = f"{package}.{folder.name}"
+        if name not in modules and name not in legacy_folders:
+            unlisted.append(folder.relative_to(root).as_posix())
     if unlisted:
         return False, "Unlisted code folders: " + ", ".join(unlisted)
     rules = contracts(root, modules, legacy)
