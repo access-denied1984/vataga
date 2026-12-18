@@ -95,7 +95,7 @@ Feature: A role that failed
 
   Rule: Checks that keep failing are asked about at the round limit of the `worker`
 
-    @target @task-1114
+    @task-1114
     Scenario: A check that fails every time stops at the rounds of the worker
       Given the checks of task 1 fail every time
       When the engine steps task 1 until it waits
