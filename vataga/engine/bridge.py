@@ -364,10 +364,11 @@ class Process:
                                 "properties": {"protocol": {"type": "integer"}, "methods": {"type": "object"}}}, answer, "hello")
             if problem is None and answer["protocol"] != PROTOCOL:
                 problem = f"hello: the adapter speaks protocol {answer['protocol']}, the engine {PROTOCOL}"
+            from . import trackers          # it imports this module
             wanted = contracts()[1]
             for port in self.ports:
                 listed = answer["methods"].get(port) if problem is None else None
-                missing = [method for method in wanted[port] if method not in (listed or [])]
+                missing = [method for method in wanted[port] if method not in (listed or []) and not (port == "tracker" and method in trackers.OPTIONAL)]
                 if problem is None and missing and port != "host":      # a host says what it can do (`supports`); the settings check holds the rest to it
                     problem = f"hello: the adapter lacks the {port} methods {', '.join(missing)}"
             if problem:
@@ -541,6 +542,11 @@ class TrackerProxy:
 
     def epic_of(self, number):
         return self._call("epic_of", number=number)
+
+    def parent_of(self, number):
+        if "parent_of" not in self.process.methods.get("tracker", ()):      # an optional read the plugin did not list: no parts
+            return None
+        return self._call("parent_of", number=number)
 
     def set_epic_status(self, id, event):
         return self._call("set_epic_status", id=id, event=event, status=self._status(event))

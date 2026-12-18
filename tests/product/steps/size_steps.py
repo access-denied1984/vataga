@@ -105,4 +105,4 @@ def _filed(scene, text, action):
 def _run_again(scene):
     agent = scene.ctx.engine.agent
     starts = [start for start in agent.starts if start[:2] == ("worker", 1)]
-    assert len(starts) == 2 and "Do the first mechanism only." in agent.prompts[starts[-1][2]]
+    assert len(starts) == 2 and "Do the first mechanism only." in agent.prompts_by_handle[starts[-1][2]]

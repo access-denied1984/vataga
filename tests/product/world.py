@@ -1,5 +1,6 @@
 """The shared fake world: one `World` holds several tasks, their branches and PRs; `Tracker`, `Host`, `Git` and `Agent` are the fakes over it."""
 from vataga import shipped
+import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -7,7 +8,8 @@ from pathlib import Path
 from vataga.engine import providers, run, settings
 from vataga.engine.agent import FINISHED, UNKNOWN
 from vataga.engine.decisions import Ask, End, Wait
-from vataga.engine.ports import Pr, Task
+from vataga.engine.ports import Epic, MergePlan, Pr, Task
+from vataga.ports.tracker import TrackerError
 from vataga.engine.refs import Ref
 from tests.engine.numbered import Numbered
 
@@ -30,10 +32,21 @@ class World:
     checks_result: str = "passed"
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
     filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
+    parents: dict = field(default_factory=dict)     # {part: the task it is a part of}
+    epic_ids: dict = field(default_factory=dict)    # {task: the id of its epic} where the tracker keeps epics apart from tasks
+    unreadable_parents: set = field(default_factory=set)    # the tasks whose parent the tracker cannot read now
+    rules_base: dict = field(default_factory=dict)  # the files of the rules at the point a head left its target: {path: text}
+    rules_head: dict | None = None                  # the files at a head ({path: text}); None: those of the fork
+    rules_at: dict = field(default_factory=dict)    # {head: files} for a head of its own
+    pushes: dict = field(default_factory=dict)      # {task number or epic branch: pushes so far}
+    worktrees: dict = field(default_factory=dict)   # {folder: the branch an epic's worktree was made for}
 
 
 class Tracker(Numbered):
-    def epic_of(self, number): return None
+    def epic_of(self, number):
+        if number in self.w.epic_ids:
+            return self.w.epic_ids[number]
+        return str(self.w.parents[number]) if number in self.w.parents else None
 
     def __init__(self, w): self.w = w
 
@@ -50,7 +63,7 @@ class Tracker(Numbered):
     def blockers(self, number):
         if self.w.unreadable:
             raise RuntimeError(self.w.unreadable)
-        return [b for b in self.w.blockers[number] if self.w.states[b] == "open"]
+        return [b for b in self.w.blockers.get(number, []) if self.w.states[b] == "open"]
 
     def blocking(self, number): return []
     def epic_tasks(self, number): return self.w.members.get(number, [])
@@ -84,6 +97,29 @@ class Tracker(Numbered):
     def split(self, number, tasks):
         self.w.created += [(number, t["title"]) for t in tasks]
         return [100 + i for i, _ in enumerate(tasks)]
+
+
+class ParentTracker(Tracker):
+    """A tracker that has the optional read `parent_of`."""
+
+    def parent_of(self, number):
+        if number in self.w.unreadable_parents:
+            raise TrackerError(f"the tracker cannot read #{number}")
+        return self.w.parents.get(number)
+
+
+class ApartTracker(ParentTracker):
+    """A tracker whose epics are no tasks: an epic has an id of its own."""
+
+
+def _epic(self, id):
+    return Epic(str(id), f"epic {id}", "open", "queue", f"https://t/{id}", "body")
+
+
+ApartTracker.epic = _epic
+ApartTracker.set_epic_status = lambda self, id, event: True
+ApartTracker.close_epic = lambda self, id, reason: True
+ApartTracker.epic_tasks = lambda self, id: self.w.members.get(str(id), [])          # set after the class: `Numbered` would wrap it in `int(id)`
 
 
 class Host:
@@ -147,33 +183,83 @@ class Git:
     def remove(self, branch, folder): pass
 
     def merge_base(self, folder, base=None, *_):
-        self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
+        self.w.merged_bases.append((str(folder).rsplit("/", 1)[-1], base))
         self.w.ahead = {key: 0 for key in self.w.ahead}
         return "merged"
 
     def push(self, folder, expected_remote_head):
-        number = int(folder.rsplit("sp-", 1)[1])
-        self.w.remote[f"feat/sp-{number}/x"] = f"head-{number}"
+        if not str(folder).rsplit("/", 1)[-1].startswith("sp-"):            # an epic's worktree: the branch it was made for
+            branch = self.w.worktrees[str(folder)]
+            self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
+            self.w.remote[branch] = f"head-{branch}-{self.w.pushes[branch]}"
+            return True
+        number = int(str(folder).rsplit("/sp-", 1)[1])
+        self.w.pushes[number] = self.w.pushes.get(number, 0) + 1
+        self.w.remote[f"feat/sp-{number}/x"] = f"head-{number}" if self.w.pushes[number] == 1 else f"head-{number}-{self.w.pushes[number]}"
         return True
+
+    # the files of the rules: `rev` is the fork, a target (`origin/main`) or a head
+    def files(self, rev):
+        if rev == "fork" or not rev.startswith("head-"):
+            return self.w.rules_base
+        return self.w.rules_at.get(rev, self.w.rules_head if self.w.rules_head is not None else self.w.rules_base)
+
+    # what an epic's own steps need: its branch, its worktree, the lock of the integration
+    def integration_lock(self, wait):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def ensure_branch(self, name, start, remote):
+        self.w.remote.setdefault(name, f"head-{name}")
+
+    def worktree(self, branch, folder, start, fetch=True):
+        folder = Path(folder) if Path(folder).is_absolute() else self.tmp / folder      # never in the directory the tests run from
+        self.w.worktrees[str(folder)] = branch
+        folder.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", str(folder)], check=True)
+        return str(folder)
+
+    def remove(self, branch, folder): pass
+
+    # a local merge: into the main checkout
+    def main_checkout(self): return str(self.tmp / "checkout")
+    def checkout_busy(self, target, checkout): return False
+    def prepare_merge(self, target, head, message, up_to_date, checkout): return MergePlan("old-target", "new-target", "ready")
+    def apply_merge(self, target, old, new, checkout): return "applied"
+
+    def worktree_of(self, branch): return next((folder for folder, made in self.w.worktrees.items() if made == branch), None)
+    def contains(self, ancestor, head, fetch=False): return True
+    def sync_branch(self, folder, branch, fetch): return "current"
+
+    def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)
+    def fetch(self, *refs): pass
+    def fork_point(self, base, head): return "fork"
+    def text_at(self, rev, path): return self.files(rev).get(path)
+
+    def changed_paths(self, base, head, renames=True):
+        before, after = self.files(base), self.files(head)
+        return sorted(path for path in {*before, *after} if before.get(path) != after.get(path))
 
 
 class Agent:
     def __init__(self, w, verdicts=None):
         self.w, self.done, self.verdicts = w, {}, verdicts or {}
         self.starts = []        # (role, task number, handle), one per start
-        self.prompts = {}       # {handle: the prompt of that start}
+        self.prompts = []       # (role, task number, prompt), one per start
+        self.prompts_by_handle = {}    # {handle: the prompt of that start}
 
     def start(self, spec, handle=None):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
-        name = folder.rsplit("/", 1)[1]
-        number = int(name[3:]) if name.startswith("sp-") else None       # a remainder's folder names no task
+        number = int(folder.rsplit("/sp-", 1)[1]) if folder.rsplit("/", 1)[-1].startswith("sp-") else None
         self.starts.append((role, number, handle))
+        self.prompts.append((role, number, spec.prompt))
+        self.prompts_by_handle[handle] = prompt
         found = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
         if isinstance(found, list):             # a script: one verdict for each run, the last one for the runs after it
             found = found.pop(0) if len(found) > 1 else found[0]
         verdict, data = found
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
-        self.prompt = self.prompts[handle] = prompt
+        self.prompt = self.prompts_by_handle[handle] = prompt
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
     def result(self, handle): return self.done[handle]
@@ -193,9 +279,10 @@ def no_skills_machine():
 LOADED = settings.load(None, machine_file=no_skills_machine(), shipped=shipped.DIR)
 
 
-def build(tmp_path, verdicts=None, loaded=LOADED):
+def build(tmp_path, verdicts=None, loaded=LOADED, parents=True, apart=False):
+    """`parents`: the tracker has the optional read `parent_of`; `apart`: its epics are no tasks."""
     world = World()
-    engine = run.Engine(loaded, REPOSITORY, Tracker(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
+    engine = run.Engine(loaded, REPOSITORY, (ApartTracker if apart else ParentTracker if parents else Tracker)(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
                         state=tmp_path / "state", choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
     return world, engine
 

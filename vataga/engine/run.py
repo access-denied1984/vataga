@@ -52,6 +52,9 @@ from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, g
 from . import pr_body as pr_body_text
 from .agent import FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
+from . import rules as rules_module
+from . import trackers as trackers_module
+from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
@@ -858,7 +861,7 @@ def merged_locally(ctx, target, merged, head):
 def git_merge_locally(ctx, step):
     """C5: under the integration lock, the checked head becomes a merge commit on the target (a compare-and-swap of the ref) and the main
     checkout's files follow. The journal gets `{started, old, new, checkout}` between the plan and the swap, so a kill is settled by `git_recover`."""
-    target, head = ctx.facts.wanted or ctx.facts.target, ctx.facts.head
+    target, head = merge_target(ctx, "merge locally"), ctx.facts.head
     if not target or not head:
         return Aborted("there is no target or no checked head to merge")
     wait = ctx.loaded.value("daemon.lock_wait")
@@ -1152,14 +1155,67 @@ def host_merge(ctx, step):
         return stopped if stopped is not None else host_merge_now(ctx, step)
 
 
+def merge_target(ctx, action):
+    """The branch the action `action` merges into: `merge` the PR's base, `merge locally` the branch wanted, else the target."""
+    return ctx.facts.base if action == "merge" else ctx.facts.wanted or ctx.facts.target
+
+
 def host_merge_now(ctx, step):
-    with merge_lock(ctx.engine, ctx.facts.base):        # one merge into a target at a time: the next reads the target the last one left
+    with merge_lock(ctx.engine, merge_target(ctx, "merge")):        # one merge into a target at a time: the next reads the target the last one left
         return merge_one(ctx, step)
+
+
+def run_rules(ctx, step):
+    """ADR 0007: the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
+    a part of; for an epic, of its members). `ok`, or `changed` with the problems. A parent the tracker cannot read holds the step."""
+    paths = repository_value(ctx, "rules.paths")
+    head = ctx.facts.head
+    if not paths or not head:
+        return Done("ok", head=head)
+    base_from, fetch = ctx.source()
+    branch = merge_target(ctx, ctx.args["merge"])
+    target = targets.ref_of(repository_value(ctx, "remote"), branch, base_from)
+    if fetch:
+        ctx.git.fetch(branch, head)
+    try:
+        numbers = numbers_of_rules(ctx)
+    except Unreadable as why:
+        return Pending(str(why))
+    fork = ctx.git.fork_point(target, head)
+    changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
+    found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
+                                  {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    return Done("changed", {"problems": found}, head=head) if found else Done("ok", head=head)
+
+
+class Unreadable(Exception):
+    """A read of the tracker that the `rules` step needs failed: the step waits."""
+
+
+def parents_of(ctx, number):
+    try:
+        return trackers_module.parents(ctx.tracker, number)
+    except TrackerError as error:
+        raise Unreadable(f"the parent of #{number} is not readable: {error}") from error
+
+
+def numbers_of_rules(ctx):
+    """The numbers whose tags the head may turn on: a task's own and its parents'; an epic's own (when its id is a number), those of its members, and their parents'."""
+    if ctx.works is not WORKS_ON["epic"]:
+        return [int(ctx.ref.id), *parents_of(ctx, int(ctx.ref.id))]
+    try:
+        members = [int(n) for n in ctx.tracker.epic_tasks(ctx.ref.id)]
+    except TrackerError as error:
+        raise Unreadable(f"the tasks of epic {ctx.ref.id} are not readable: {error}") from error
+    found = [int(ctx.ref.id)] if str(ctx.ref.id).isdigit() else []
+    for number in members:
+        found += [number, *parents_of(ctx, number)]
+    return found
 
 
 def merge_one(ctx, step):
     pull = ctx.host.pr_for_branch(ctx.branch)           # read before the merge: its URL goes into the journal
-    target, head = ctx.facts.base, ctx.facts.head
+    target, head = merge_target(ctx, "merge"), ctx.facts.head
     fetch = ctx.source()[1]
     if repository_value(ctx, "merge_via") == "push":
         return host_push_merge(ctx, step, pull, target, head, fetch)
@@ -2204,6 +2260,7 @@ ACTIONS = {      # the actions a node's `do` names
                             approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
+    "rules": action("git", run_rules, "ok", "changed"),
     "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
@@ -2482,6 +2539,9 @@ def only_waited(entries, start):
     return {key: value for key, value in last.items() if key != "at"} == start
 
 
+WAITING_STARTS = ("stands up", "rules")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
+
+
 def run_step(ctx, step):
     kind = executor(ctx, step)
     if kind is None:
@@ -2508,7 +2568,7 @@ def run_step(ctx, step):
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
         entry = stand_actions.mask_record(hide, entry)
-        if not (ctx.do == "stands up" and only_waited(ctx.journal.read(), entry)):
+        if not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
             ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:

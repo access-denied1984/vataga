@@ -422,12 +422,28 @@ role = "reviewer"
 per = ["head"]
 tags = ["pr_review"]
 on_limit = "reviewer: round limit"
-next = "checks gate"
+next = "rules"
 
 # Entered by the routes to the orchestrator alone (a role's question, a decision ask) (`questions.answered_by = "orchestrator"`).
 [workflows."task".nodes.orchestrator]
 kind = "role"
 role = "{setting:questions.answered_by}"
+
+# The engine's check of the rules a task may not change (`rules.paths`): every head the review passed is compared with the branch its merge goes into.
+[workflows."task".nodes.rules]
+kind = "action"
+do = "rules"
+args = { merge = "merge" }
+passes = ["ok"]
+per = ["head"]
+next = "checks gate"
+
+[workflows."task".edges."rules: changed"]
+from = "rules"
+to = "worker"
+when = "result == 'changed'"
+order = 1
+limit_of = "worker"
 
 [workflows."task".nodes."checks gate"]
 kind = "wait"
@@ -810,7 +826,7 @@ order = 1
 
 [workflows."task".edges."reviewer: round limit: accept"]
 from = "reviewer: round limit"
-to = "checks gate"
+to = "rules"
 when = "result == 'accept'"
 order = 2
 
@@ -1134,7 +1150,23 @@ role = "reviewer"
 per = ["head"]
 tags = ["pr_review"]
 on_limit = "reviewer: round limit"
+next = "rules"
+
+# The engine's check of the rules a task may not change (`rules.paths`): every head the review passed is compared with the branch its merge goes into.
+[workflows."task local".nodes.rules]
+kind = "action"
+do = "rules"
+args = { merge = "merge locally" }
+passes = ["ok"]
+per = ["head"]
 next = "checks"
+
+[workflows."task local".edges."rules: changed"]
+from = "rules"
+to = "worker"
+when = "result == 'changed'"
+order = 1
+limit_of = "worker"
 
 [workflows."task local".nodes.checks]
 kind = "action"
@@ -1457,7 +1489,7 @@ order = 1
 
 [workflows."task local".edges."reviewer: round limit: accept"]
 from = "reviewer: round limit"
-to = "checks"
+to = "rules"
 when = "result == 'accept'"
 order = 2
 
@@ -1838,7 +1870,46 @@ next = "merge gate"
 [workflows.epic.nodes."merge gate"]
 kind = "wait"
 until = "!members_not_ready"
+next = "rules"
+
+# The engine's check of the rules right before the epic's merge: a change of them asks the owner (no worker to send it back to).
+[workflows."epic".nodes.rules]
+kind = "action"
+do = "rules"
+args = { merge = "merge" }
+passes = ["ok"]
+per = ["head"]
+max_visits = 3                                   # `retry` loops back here: the scheme check wants a limit on the cycle
+on_limit = "rules: changed"
 next = "merge"
+
+[workflows."epic".nodes."rules: changed"]
+kind = "ask"
+options = ["retry", "stop"]
+per = ["head"]
+
+[workflows."epic".edges."rules: changed"]
+from = "rules"
+to = "rules: changed"
+when = "result == 'changed'"
+order = 1
+
+[workflows."epic".edges."rules: changed: owner"]
+from = "rules: changed"
+to = "@owner"
+
+[workflows."epic".edges."rules: changed: retry"]
+from = "rules: changed"
+to = "rules"
+when = "result == 'retry'"
+order = 1
+return = true
+
+[workflows."epic".edges."rules: changed: stop"]
+from = "rules: changed"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
 
 [workflows.epic.nodes.merge]
 kind = "action"
@@ -2617,7 +2688,46 @@ next = "merge gate"
 [workflows."epic local".nodes."merge gate"]
 kind = "wait"
 until = "!members_not_ready"
+next = "rules"
+
+# The engine's check of the rules right before the epic's merge: a change of them asks the owner (no worker to send it back to).
+[workflows."epic local".nodes.rules]
+kind = "action"
+do = "rules"
+args = { merge = "merge locally" }
+passes = ["ok"]
+per = ["head"]
+max_visits = 3                                   # `retry` loops back here: the scheme check wants a limit on the cycle
+on_limit = "rules: changed"
 next = "checkout gate"
+
+[workflows."epic local".nodes."rules: changed"]
+kind = "ask"
+options = ["retry", "stop"]
+per = ["head"]
+
+[workflows."epic local".edges."rules: changed"]
+from = "rules"
+to = "rules: changed"
+when = "result == 'changed'"
+order = 1
+
+[workflows."epic local".edges."rules: changed: owner"]
+from = "rules: changed"
+to = "@owner"
+
+[workflows."epic local".edges."rules: changed: retry"]
+from = "rules: changed"
+to = "rules"
+when = "result == 'retry'"
+order = 1
+return = true
+
+[workflows."epic local".edges."rules: changed: stop"]
+from = "rules: changed"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
 
 [workflows."epic local".nodes."checkout gate"]
 kind = "wait"
@@ -4745,6 +4855,12 @@ pr_comments_on = "engine"          # engine: the open PRs of branches that a tas
 setup = ""                         # a shell command run in the new worktree before any role (e.g. `ln -s ../../.venv .venv`); "" = no step `setup`
 checks_from = "codehost"           # codehost: the code host's checks | command: the repository's `check` command run in the task's worktree | both
 
+[repository_defaults.rules]
+paths = []                         # the folders (ending in `/`), files and globs of the rules a task may not change; [] = no rules: no check, no `{rules}` part
+task_tag = "@task-{number}"        # the tag that names a task's examples
+target_tag = "@target"             # the tag that keeps an example that is not built yet out of the run
+question_kind = "product"          # the kind a role marks a question about a wrong rule with; one of questions.always_owner
+
 [repository_defaults.questions]
 answered_by = "owner"              # owner: every question of a task is the owner's | the name of a role (say `orchestrator`, see [roles.orchestrator]): that role answers first
 always_owner = ["money", "keys", "infrastructure", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
@@ -4752,6 +4868,7 @@ always_owner = ["money", "keys", "infrastructure", "product"]   # the kinds a ro
 # The authority of an ask node: `approval` (the owner's alone) or `decision`. An ask a gated action names is an approval without a line here.
 [repository_defaults.questions.authorities]
 "owner yes on cards" = "approval"          # the yes on the cards a splitter proposed (`cards.confirm = "owner"`)
+"rules: changed" = "approval"              # an epic whose head changes the rules: the owner's alone
 
 [repository_defaults.languages]
 code = "en"                # the language the code the worker writes is in: its comments and docstrings; "" = the clause is dropped
