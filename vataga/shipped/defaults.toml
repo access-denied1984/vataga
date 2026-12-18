@@ -259,7 +259,7 @@ install = "claude plugin install superpowers@claude-plugins-official"
 install = "hermes plugins install obra/superpowers"
 
 [skills.superpowers.codex]
-install = "codex plugin add superpowers"
+install = "codex plugin add superpowers@openai-curated-remote"
 
 [roles.worker]
 instruction = "roles/worker.md"  # a file of the settings repository, else the shipped one of that name
