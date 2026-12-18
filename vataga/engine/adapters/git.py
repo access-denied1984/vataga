@@ -400,7 +400,7 @@ class GitAdapter:
         return self._ancestor(ancestor, head)
 
     def changed_paths(self, base, head, renames=True):
-        return run_git(self.repo, "diff", "--name-only", *(() if renames else ("--no-renames",)), f"{base}...{head}").splitlines()
+        return run_git(self.repo, "diff", "--name-only", "-z", *(() if renames else ("--no-renames",)), f"{base}...{head}").split("\0")[:-1]
 
     def text_at(self, rev, path):
         found = subprocess.run(["git", "-C", str(self.repo), "show", f"{rev}:{path}"], capture_output=True, text=True, encoding="utf-8", errors="replace")

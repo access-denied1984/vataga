@@ -112,7 +112,7 @@ class Reader:
         if scenario is None:
             return
         inherited = self.feature_tags | self.rule_tags | frozenset(scenario["tags"])
-        base = tuple(scenario["body"])
+        base = ("outline" if scenario["outline"] else "scenario", *scenario["body"])
         if not scenario["blocks"]:
             key = (self.feature, self.rule, scenario["title"], "")
             self.once(self.examples, key, Example(key, scenario["line"], inherited, base))
@@ -129,7 +129,7 @@ def parse(text):
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if fence:
-            reader.item["body"].append(line)
+            reader.item["body"].append(raw)
             fence = "" if line.startswith(fence) else fence
             continue
         if not line or line.startswith("#"):
@@ -156,9 +156,9 @@ def parse(text):
             reader.frame((BACKGROUND, reader.feature, reader.rule), number, ())
         elif word := keyword_of(line, (*EXAMPLE_KEYWORDS, *OUTLINE_KEYWORDS)):
             reader.close()
-            reader.scenario = reader.item = {"title": line[len(word):].strip(), "line": number, "tags": list(tags), "body": [], "blocks": [], "starts": False}
+            reader.scenario = reader.item = {"title": line[len(word):].strip(), "line": number, "tags": list(tags), "body": [], "blocks": [], "starts": False, "outline": word in OUTLINE_KEYWORDS}
         elif word := keyword_of(line, BLOCK_KEYWORDS):
-            if reader.scenario is None:
+            if reader.scenario is None or not reader.scenario["outline"]:
                 raise Unparsed(f"line {number}: Examples outside an outline")
             reader.item = {"title": line[len(word):].strip(), "line": number, "tags": list(tags), "body": [], "rows": False}
             reader.scenario["blocks"].append(reader.item)

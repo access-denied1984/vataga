@@ -147,3 +147,12 @@ def test_a_feature_that_does_not_parse_at_the_head_is_named_with_why_and_one_tha
     assert len(found) == 1 and found[0].startswith("product/a.feature: does not parse: line 4")
     broken = "Feature: A\n  Scenario: x\n    Given a\n    junk\n"
     assert changed(broken, broken) == [] and changed(broken, FEATURE) == ["product/a.feature: changed"]
+
+
+def test_changing_an_outline_to_a_scenario_is_blocked():
+    assert changed(FEATURE, FEATURE.replace('Scenario Outline: Many', 'Scenario: Many'))
+
+
+def test_changing_doc_string_indentation_is_blocked():
+    old = 'Feature: A\n  Scenario: x\n    Given a\n      """\n      value\n      """\n'
+    assert changed(old, old.replace('      value', '        value'))

@@ -35,3 +35,11 @@ def test_the_fork_point_is_the_merge_base_of_a_branch_and_the_target_that_moved_
     run(repo, "checkout", "master")
     commit(repo, "m.txt", "m\n")
     assert git.fork_point("master", head) == fork == git.fork_point(head, "master")
+
+
+def test_changed_paths_preserves_unicode_tabs_and_newlines(world):  # noqa: F811
+    repo, origin, git = world
+    base = run(repo, 'rev-parse', 'HEAD')
+    for path in ['café.feature', 'tab\t.feature', 'line\n.feature']:
+        commit(repo, path, 'content\n')
+    assert set(git.changed_paths(base, 'HEAD', renames=False)) == {'café.feature', 'tab\t.feature', 'line\n.feature'}
