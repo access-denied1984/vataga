@@ -145,3 +145,10 @@ def test_guard_excluding_failed_warns():
     t = table()
     t['edges']['worker: failed']['when'] = "result != 'failed'"
     assert any(p.level == 'warning' and p.path.endswith('.worker') for p in run(t, Live(rounds={'worker': 3})))
+
+
+def test_malformed_result_lists_report_errors_without_crashing():
+    for role in ('worker', 'orchestrator'):
+        t = table()
+        t['edges'][f'{role}: failed']['when'] = "result in [['failed']]"
+        assert any(p.path.endswith(f'{role}: failed') for p in errors(run(t, Live('orchestrator', {'worker': 3, 'orchestrator': 5}))))

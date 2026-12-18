@@ -337,7 +337,7 @@ def _covers(expr, option):
         if isinstance(e, cel.Cmp) and isinstance(e.left, cel.Name) and e.left.parts == ("result",):
             if e.op == "==" and isinstance(e.right, cel.Lit) and e.right.value == option:
                 return True
-            if e.op == "in" and isinstance(e.right, cel.ListLit) and any(i.value == option for i in e.right.items):
+            if e.op == "in" and isinstance(e.right, cel.ListLit) and any(isinstance(i, cel.Lit) and i.value == option for i in e.right.items):
                 return True
     return False
 
@@ -359,7 +359,7 @@ def _possible_failed(expr):
                 return FAILED
             if isinstance(part, cel.Lit):
                 return part.value
-            if isinstance(part, cel.ListLit):
+            if isinstance(part, cel.ListLit) and all(isinstance(item, cel.Lit) for item in part.items):
                 return [item.value for item in part.items]
             raise ValueError
         try:
@@ -508,7 +508,7 @@ def _named_results(scheme, node):
                 if sub.op == "==" and isinstance(sub.right, cel.Lit) and isinstance(sub.right.value, str):
                     found.add(sub.right.value)
                 elif sub.op == "in" and isinstance(sub.right, cel.ListLit):
-                    found |= {i.value for i in sub.right.items if isinstance(i.value, str)}
+                    found |= {i.value for i in sub.right.items if isinstance(i, cel.Lit) and isinstance(i.value, str)}
     return sorted(found)
 
 
