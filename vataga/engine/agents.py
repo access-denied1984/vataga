@@ -42,8 +42,8 @@ def finish_text(loaded, model, verdicts=("done",)) -> str:
     if has_program(loaded, adapter_name(loaded, (model or "").partition(":")[0] or None)):
         return ("When you have finished, end with your result as one JSON object "
                 f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing after it.')
-    return (f"When you have finished, write the file {RESULT_FILE} in the folder (create .vataga/) with exactly\n"
-            f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing else in it. Never commit that file.')
+    return (f"When you have finished, write the file {RESULT_FILE} with exactly\n"
+            f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing else in it.')
 
 
 def client_of(loaded, model) -> dict[str, str]:

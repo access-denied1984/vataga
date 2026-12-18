@@ -437,7 +437,7 @@ read with the machine's login (`gh auth token` in the repository's `path`).
 `ln -s ../../.venv .venv`. The step stands after `branch` in `task` and `task local`, after `epic branch` in `epic` and
 `epic local`; with no command it is skipped. It runs like the `check` command: a process of its own whose handle is
 journalled before it starts, found again after a daemon restart and never started twice. On exit 0 the engine writes
-`<worktree>/.vataga/setup` with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
+`<state_root>/setup/<sha256(realpath(worktree))[:16]>` (outside the worktree, removed with it) with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
 command makes that entry stale, and `setup` runs again before the next role (also before the worker a base conflict
 routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0, a lost process
 or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) record `failed` with the last
