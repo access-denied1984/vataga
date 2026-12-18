@@ -169,6 +169,8 @@ def _answers(scene):
     while store.term(scene.alpha / "state") != (4, "beta"):
         assert time.monotonic() < deadline, "alpha did not receive beta's term before the deadline"
         time.sleep(0.05)
+    scene.hub_beta.notice.join(max(0, deadline - time.monotonic()))
+    assert not scene.hub_beta.notice.is_alive(), "beta did not finish the term notice before the deadline"
     back = scene.back
     scene.redirect = back.call(scene.alpha_url, "poll", back.TOKEN["gamma"], {"machine": "gamma", "term": [3, "alpha"]})
     scene.exit_code = stop_former(scene)
