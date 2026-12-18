@@ -67,16 +67,6 @@ def test_the_folder_of_a_fresh_round_has_its_number_after_the_template(world, tm
     assert git.folder(161, 2) == str(tmp_path / "work" / "sp-161-r2") and git.folder(161, 3).endswith("sp-161-r3")
 
 
-def test_a_branch_exists_when_the_remote_has_it(world):
-    repo, origin, git = world
-    assert git.exists("master") and not git.exists(BRANCH)
-    folder = prepare(git)
-    commit(folder, "mine.txt")
-    assert not git.exists(BRANCH)               # a local branch is not on the remote
-    git.push(folder, None)
-    assert git.exists(BRANCH) and not git.exists("feat/sp-161")
-
-
 def test_base_moved_twice_is_merged_twice_without_agent(world):
     repo, origin, git = world
     folder = prepare(git)

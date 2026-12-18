@@ -134,7 +134,6 @@ class Git:
     def __init__(self, w, tmp): self.w, self.tmp = w, tmp
 
     def folder(self, number, n=1): return str(self.tmp / f"sp-{number}") + (f"-r{n}" if n > 1 else "")
-    def exists(self, branch): return branch in self.w.remote
     def conflict(self, branch): return False
     def remove(self, branch, folder): self.w.removed.append((branch, folder))
     def outgoing(self, folder, expected_remote_head): return []
