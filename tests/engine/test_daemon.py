@@ -2263,6 +2263,20 @@ def test_reload_logs_the_old_key_it_reads_as_the_new_one(machine):
     assert any("repository_defaults.workflows is read as repository_defaults.enabled_workflows" in text for text in logs)
 
 
+def test_a_startup_load_logs_the_old_key_it_reads_as_the_new_one(machine):
+    machine.set('[repository_defaults]\nworkflows = ["task"]\n')
+    machine.tracker.add(1)
+    logs = []
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step,
+                          pool=Inline(), clock=lambda: machine.time, now=lambda: machine.clock_now,
+                          log=logs.append)
+    assert found.loaded.value("repository_defaults.enabled_workflows") == ["task"]
+    found.tick()                       # the first tick does not reload: the signature was recorded at the start
+    assert machine.calls == [1]        # the old key still drives the daemon
+    reads = [text for text in logs if "is read as repository_defaults.enabled_workflows" in text]
+    assert len(reads) == 1             # logged once at the start, not again by the tick
+
+
 def drain(machine, found):
     found.moved_to = "c2"
 

@@ -383,6 +383,7 @@ class Daemon:
         self.funnel_run = funnel_run
         self.stats = stats or github.STATS     # the GitHub requests of this process (see adapters/github.py)
         self.loaded = load(None, self.machine_file)
+        self.report_renames(self.loaded.renamed)        # the first load too: the old key is logged once, before the first tick
         self.fleet = fleet or fleet_.connect(self.loaded, state, machine_file)
         self.fleet_waits = {}
         bridge.LOG = log
@@ -456,6 +457,11 @@ class Daemon:
                   *sorted((root / ".fleet-repositories").rglob("*.toml"))]      # its repositories named like a former hub's archive
         return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
 
+    def report_renames(self, renamed):
+        """Log every old key a load read as the new one, once per load: the one at the start and each reload."""
+        for file, old in renamed:
+            self.log(f"engine: {file}: {old} is read as repository_defaults.enabled_workflows; rename it")
+
     def reload(self, force=False):
         """Read the settings again when a file changed (`force`: whatever the files' times say, as after the API's own edit)."""
         found = self.signature()
@@ -470,8 +476,7 @@ class Daemon:
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
             return
-        for file, old in renamed:
-            self.log(f"engine: {file}: repository_defaults.workflows is read as repository_defaults.enabled_workflows; rename it")
+        self.report_renames(renamed)
         telegram = lambda found: {key: value for key, value in found.values.items() if key.startswith("telegram.")}
         changed = telegram(loaded) != telegram(self.loaded)
         self.loaded, self.cache = loaded, {}
