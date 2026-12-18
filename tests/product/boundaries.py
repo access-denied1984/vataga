@@ -83,7 +83,9 @@ def check(root, contexts, workdir):
     """Check product code folders and import contracts under `root`; return (passed, output)."""
     contexts_text = Path(contexts).read_text("utf-8")
     modules, legacy = read_contexts(contexts_text)
-    initializers = {dotted(path) for path in re.findall(r"`([^`]+/__init__\.py)`", contexts_text)}
+    legacy_section = re.search(r"(?im)^## legacy\s*$([\s\S]*?)(?=^#|\Z)", contexts_text)
+    legacy_paths = re.findall(r"(?m)^-\s+`([^`]+)`", legacy_section[1]) if legacy_section else []
+    legacy_folders = {dotted(path) for path in legacy_paths if not path.endswith('.py')}
     package = (modules or legacy)[0].split(".")[0]
     listed = set(modules + legacy)
     unlisted = []
@@ -95,7 +97,7 @@ def check(root, contexts, workdir):
             if not prefix and folder.name in {"tests", "scripts", "tools", "plugins"}:
                 continue
             name = f"{prefix}.{folder.name}" if prefix else folder.name
-            if name in listed and (name not in initializers or name in modules):
+            if name in modules or name in legacy_folders:
                 continue
             if any(item.startswith(name + ".") for item in listed):
                 scan(folder, name)

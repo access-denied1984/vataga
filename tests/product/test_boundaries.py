@@ -150,3 +150,14 @@ def test_real_contexts_reject_unlisted_folder_beneath_root_initializer(tmp_path)
     passed, output = boundaries.check(tree, ROOT / 'product' / 'contexts.md', tmp_path)
     assert not passed
     assert 'vataga/extra' in output
+
+
+def test_legacy_file_does_not_authorize_same_named_code_folder(tmp_path):
+    tree = tmp_path / 'tree'
+    folder = tree / 'vataga' / 'cli'
+    folder.mkdir(parents=True)
+    (tree / 'vataga' / 'cli.py').touch()
+    (folder / 'code.py').touch()
+    passed, output = boundaries.check(tree, ROOT / 'product' / 'contexts.md', tmp_path)
+    assert not passed
+    assert 'vataga/cli' in output
