@@ -132,3 +132,16 @@ def test_failed_guard_with_another_possible_condition_does_not_warn():
     t = table()
     t['edges']['worker: failed']['when'] = "result == 'failed' && result != 'done'"
     assert not any(p.level == 'warning' and p.path.endswith('.worker') for p in run(t, Live(rounds={'worker': 3})))
+
+
+def test_equivalent_failed_guards_do_not_warn():
+    for guard in ("'failed' == result", "result != 'done'"):
+        t = table()
+        t['edges']['worker: failed']['when'] = guard
+        assert not any(p.level == 'warning' and p.path.endswith('.worker') for p in run(t, Live(rounds={'worker': 3})))
+
+
+def test_guard_excluding_failed_warns():
+    t = table()
+    t['edges']['worker: failed']['when'] = "result != 'failed'"
+    assert any(p.level == 'warning' and p.path.endswith('.worker') for p in run(t, Live(rounds={'worker': 3})))

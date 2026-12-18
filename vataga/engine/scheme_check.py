@@ -519,7 +519,7 @@ def _check_failed_edge(scheme, live, node, path, err):
     if answers_questions(node) and role_of(node, live) == NO_ROLE:
         return
     guards = [_parsed(e.when) for e in scheme.edges if e.from_ == node.id and e.when]
-    if not any(g is not None and _covers(g, FAILED) and True in _possible_failed(g) for g in guards):
+    if not any(g is not None and True in _possible_failed(g) for g in guards):
         err(path, "edges", f"the role node {node.id} has no edge on result == {FAILED!r}: a run that leaves no result follows only the default edge, if there is one", "warning")
 
 
