@@ -408,6 +408,13 @@ tags = ["pr_summary"]
 on_limit = "worker: round limit"
 next = "push"
 
+[workflows."task".edges."worker: failed"]
+from = "worker"
+to = "worker"
+when = "result == 'failed'"
+order = 1
+return = true
+
 [workflows."task".nodes.push]
 kind = "action"
 do = "push"
@@ -424,16 +431,58 @@ tags = ["pr_review"]
 on_limit = "reviewer: round limit"
 next = "checks gate"
 
+[workflows."task".edges."reviewer: failed"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."reviewer: changed"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'changed'"
+order = 1
+return = true
+
 # A worker's `split` is a proposal: the splitter decides. `split` goes to `split task` (after the owner's yes when `cards.confirm` is `owner`), `refuse` back to the worker.
 [workflows."task".nodes.splitter]
 kind = "role"
 role = "splitter"
 on_limit = "splitter: round limit"
 
+[workflows."task".edges."splitter: failed"]
+from = "splitter"
+to = "splitter"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."splitter: changed"]
+from = "splitter"
+to = "splitter"
+when = "result == 'changed'"
+order = 1
+return = true
+
 # Entered by the routes to the orchestrator alone (a role's question, a decision ask) (`questions.answered_by = "orchestrator"`).
 [workflows."task".nodes.orchestrator]
 kind = "role"
 role = "{setting:questions.answered_by}"
+
+[workflows."task".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
 
 [workflows."task".nodes."checks gate"]
 kind = "wait"
@@ -468,6 +517,20 @@ max_visits = 3
 on_limit = "qa: round limit"
 next = "stands down"
 
+[workflows."task".edges."qa: failed"]
+from = "qa"
+to = "qa"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."qa: changed"]
+from = "qa"
+to = "qa"
+when = "result == 'changed'"
+order = 1
+return = true
+
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."task".nodes."qa again"]
 kind = "role"
@@ -475,6 +538,21 @@ role = "qa"
 per = ["head"]
 max_visits = 1
 next = "stands down"
+on_limit = "qa: round limit"
+
+[workflows."task".edges."qa again: failed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."qa again: changed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'changed'"
+order = 1
+return = true
 
 # The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
 # with no surface answers `none` and takes nothing.
@@ -1260,6 +1338,13 @@ tags = ["pr_summary"]
 on_limit = "worker: round limit"
 next = "reviewer"
 
+[workflows."task local".edges."worker: failed"]
+from = "worker"
+to = "worker"
+when = "result == 'failed'"
+order = 1
+return = true
+
 [workflows."task local".nodes.reviewer]
 kind = "role"
 role = "reviewer"
@@ -1267,6 +1352,20 @@ per = ["head"]
 tags = ["pr_review"]
 on_limit = "reviewer: round limit"
 next = "checks"
+
+[workflows."task local".edges."reviewer: failed"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task local".edges."reviewer: changed"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'changed'"
+order = 1
+return = true
 
 [workflows."task local".nodes.checks]
 kind = "action"
@@ -1289,6 +1388,20 @@ max_visits = 3
 on_limit = "qa: round limit"
 next = "stands down"
 
+[workflows."task local".edges."qa: failed"]
+from = "qa"
+to = "qa"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task local".edges."qa: changed"]
+from = "qa"
+to = "qa"
+when = "result == 'changed'"
+order = 1
+return = true
+
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."task local".nodes."qa again"]
 kind = "role"
@@ -1296,6 +1409,21 @@ role = "qa"
 per = ["head"]
 max_visits = 1
 next = "stands down"
+on_limit = "qa: round limit"
+
+[workflows."task local".edges."qa again: failed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task local".edges."qa again: changed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'changed'"
+order = 1
+return = true
 
 # The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
 # with no surface answers `none` and takes nothing.
@@ -1782,6 +1910,20 @@ to = "@owner"
 kind = "role"
 role = "{setting:questions.answered_by}"
 
+[workflows."task local".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task local".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
+
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
@@ -2108,6 +2250,20 @@ max_visits = 3
 on_limit = "qa: round limit"
 next = "stands down"
 
+[workflows."epic".edges."qa: failed"]
+from = "qa"
+to = "qa"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic".edges."qa: changed"]
+from = "qa"
+to = "qa"
+when = "result == 'changed'"
+order = 1
+return = true
+
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows.epic.nodes."qa again"]
 kind = "role"
@@ -2115,6 +2271,21 @@ role = "qa"
 per = ["head"]
 max_visits = 1
 next = "stands down"
+on_limit = "qa: round limit"
+
+[workflows."epic".edges."qa again: failed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic".edges."qa again: changed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'changed'"
+order = 1
+return = true
 
 # The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
 # with no surface answers `none` and takes nothing.
@@ -2602,6 +2773,20 @@ order = 2
 kind = "role"
 role = "{setting:questions.answered_by}"
 
+[workflows."epic".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
+
 [workflows.epic.edges."orchestrator: owner"]
 from = "orchestrator"
 to = "@owner"
@@ -2886,6 +3071,20 @@ max_visits = 3
 on_limit = "qa: round limit"
 next = "stands down"
 
+[workflows."epic local".edges."qa: failed"]
+from = "qa"
+to = "qa"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic local".edges."qa: changed"]
+from = "qa"
+to = "qa"
+when = "result == 'changed'"
+order = 1
+return = true
+
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."epic local".nodes."qa again"]
 kind = "role"
@@ -2893,6 +3092,21 @@ role = "qa"
 per = ["head"]
 max_visits = 1
 next = "stands down"
+on_limit = "qa: round limit"
+
+[workflows."epic local".edges."qa again: failed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic local".edges."qa again: changed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'changed'"
+order = 1
+return = true
 
 # The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
 # with no surface answers `none` and takes nothing.
@@ -3358,6 +3572,20 @@ order = 2
 kind = "role"
 role = "{setting:questions.answered_by}"
 
+[workflows."epic local".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic local".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
+
 [workflows."epic local".edges."orchestrator: owner"]
 from = "orchestrator"
 to = "@owner"
@@ -3517,6 +3745,20 @@ max_visits = 3
 on_limit = "qa: round limit"
 next = "stands down"
 
+[workflows."epic close".edges."qa: failed"]
+from = "qa"
+to = "qa"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic close".edges."qa: changed"]
+from = "qa"
+to = "qa"
+when = "result == 'changed'"
+order = 1
+return = true
+
 # The same role once more when its report was invalid; its results route as those of `qa`.
 [workflows."epic close".nodes."qa again"]
 kind = "role"
@@ -3524,6 +3766,21 @@ role = "qa"
 per = ["members"]
 max_visits = 1
 next = "stands down"
+on_limit = "qa: round limit"
+
+[workflows."epic close".edges."qa again: failed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic close".edges."qa again: changed"]
+from = "qa again"
+to = "qa again"
+when = "result == 'changed'"
+order = 1
+return = true
 
 # The stands of the live check: the walk (`qa`, `qa again`) is entered through `stands up` and left through `stands down`. A repository
 # with no surface answers `none` and takes nothing.
@@ -3907,6 +4164,20 @@ to = "@owner"
 kind = "role"
 role = "{setting:questions.answered_by}"
 
+[workflows."epic close".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."epic close".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
+
 [workflows."epic close".edges."orchestrator: owner"]
 from = "orchestrator"
 to = "@owner"
@@ -3990,6 +4261,20 @@ role = "pr reviewer"
 per = ["head"]
 on_limit = "pr reviewer: round limit"
 next = "owner yes on review"
+
+[workflows."pr review".edges."pr reviewer: failed"]
+from = "pr reviewer"
+to = "pr reviewer"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."pr review".edges."pr reviewer: changed"]
+from = "pr reviewer"
+to = "pr reviewer"
+when = "result == 'changed'"
+order = 1
+return = true
 
 [workflows."pr review".nodes."owner yes on review"]
 kind = "ask"
@@ -4110,6 +4395,13 @@ per = ["threads"]
 on_limit = "fixer: round limit"
 next = "reviewer"
 
+[workflows."pr comments".edges."fixer: failed"]
+from = "fixer"
+to = "fixer"
+when = "result == 'failed'"
+order = 1
+return = true
+
 [workflows."pr comments".nodes.reviewer]
 kind = "role"
 role = "reviewer"
@@ -4117,6 +4409,20 @@ per = ["commit", "threads"]
 on_limit = "reviewer: round limit"
 tags = ["pr_review"]
 next = "checks gate"
+
+[workflows."pr comments".edges."reviewer: failed"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."pr comments".edges."reviewer: changed"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'changed'"
+order = 1
+return = true
 
 [workflows."pr comments".nodes."checks gate"]
 kind = "wait"
@@ -4296,6 +4602,20 @@ order = 1
 kind = "role"
 role = "{setting:questions.answered_by}"
 
+[workflows."pr comments".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."pr comments".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
+
 [workflows."pr comments".edges."fixer: ask orchestrator"]
 from = "fixer"
 to = "orchestrator"
@@ -4463,10 +4783,40 @@ on_end = "cleanup"
 [workflows.finding.nodes.orchestrator]
 kind = "role"
 role = "orchestrator"
+on_limit = "orchestrator: round limit"
+
+[workflows."finding".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."finding".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
 
 [workflows.finding.nodes.triage]
 kind = "role"
 role = "triage"
+on_limit = "triage: round limit"
+
+[workflows."finding".edges."triage: failed"]
+from = "triage"
+to = "triage"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."finding".edges."triage: changed"]
+from = "triage"
+to = "triage"
+when = "result == 'changed'"
+order = 1
+return = true
 
 # `findings.outcomes`: an outcome not allowed is refused (nothing is made); one that needs the owner's yes waits for it.
 [workflows.finding.nodes."outcome gate"]
@@ -4596,6 +4946,50 @@ order = 2
 
 [workflows.finding.edges."triage: owner"]
 from = "triage"
+to = "@owner"
+
+# Over its rounds the role is not run again unasked: the owner chooses (a finding has no answering role to ask first).
+[workflows.finding.nodes."orchestrator: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+recommended = "one more round"
+
+[workflows.finding.edges."orchestrator: round limit: one more round"]
+from = "orchestrator: round limit"
+to = "orchestrator"
+when = "result == 'one more round'"
+order = 1
+
+[workflows.finding.edges."orchestrator: round limit: stop"]
+from = "orchestrator: round limit"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."orchestrator: round limit: owner"]
+from = "orchestrator: round limit"
+to = "@owner"
+
+# Over its rounds the role is not run again unasked: the owner chooses (a finding has no answering role to ask first).
+[workflows.finding.nodes."triage: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+recommended = "one more round"
+
+[workflows.finding.edges."triage: round limit: one more round"]
+from = "triage: round limit"
+to = "triage"
+when = "result == 'one more round'"
+order = 1
+
+[workflows.finding.edges."triage: round limit: stop"]
+from = "triage: round limit"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."triage: round limit: owner"]
+from = "triage: round limit"
 to = "@owner"
 
 [workflows.finding.edges."outcome gate: refused"]
@@ -4757,6 +5151,20 @@ kind = "role"
 role = "splitter"
 on_limit = "splitter: round limit"
 
+[workflows."remainder".edges."splitter: failed"]
+from = "splitter"
+to = "splitter"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."remainder".edges."splitter: changed"]
+from = "splitter"
+to = "splitter"
+when = "result == 'changed'"
+order = 1
+return = true
+
 [workflows.remainder.nodes."splitter: round limit"]
 kind = "ask"
 options = ["one more round", "stop"]
@@ -4846,6 +5254,20 @@ to = "@owner"
 [workflows.remainder.nodes.orchestrator]
 kind = "role"
 role = "{setting:questions.answered_by}"
+
+[workflows."remainder".edges."orchestrator: failed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."remainder".edges."orchestrator: changed"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'changed'"
+order = 1
+return = true
 
 [workflows.remainder.edges."orchestrator: owner"]
 from = "orchestrator"

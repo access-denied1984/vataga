@@ -146,8 +146,10 @@ def check_graph(scheme, live):
         err(f"{top}.nodes.{id}", "id", f"{id} reaches no end")
 
     def limited(node):
-        if answers_questions(node) and not _unresolved(node, live) and role_of(node, live) == NO_ROLE:
-            return True      # the owner answers: the node is a wait for the owner, no role runs it again
+        if answers_questions(node):
+            # the owner answers: the node is a wait for the owner, no role runs it again; else a role at its rounds gives the question it was
+            # given to the owner (`interpret`: a spent limit of an answering node has no `on_limit`)
+            return _unresolved(node, live) or role_of(node, live) == NO_ROLE or live.rounds(role_of(node, live)) is not None
         has_limit = node.max_visits is not None or (node.role and (_unresolved(node, live) or live.rounds(role_of(node, live)) is not None))
         return bool(has_limit and node.on_limit and node.on_limit in nodes and nodes[node.on_limit].kind == "ask")
 
@@ -170,6 +172,7 @@ def check_graph(scheme, live):
 
 COMMAND_RESULTS = ("ok", "failed", "timeout")
 ENGINE_ROLE_RESULTS = (FAILED,)      # the results the engine gives a role run beside its verdicts
+CHANGED = "changed"                  # the engine's result for a run of a role that writes no code and left the worktree changed (a moved head, new paths)
 COMMAND_WORDS = ("folder", "branch", "head", "ref")      # the `{word}`s of a command's `run`, beside `{file:PATH}` and `{env:NAME}`
 
 
@@ -202,13 +205,19 @@ def _do(node):
     return node.do or node.id
 
 
+def engine_results(live, role):
+    """The results the engine may give a run of `role` beside its verdicts: `failed`, and `changed` for a role that writes no code."""
+    return ENGINE_ROLE_RESULTS if live.writes_code(role) else ENGINE_ROLE_RESULTS + (CHANGED,)
+
+
 def _domain(scheme, live, node):
     """The results an edge guard may name for the node it leaves, empty when the node has no closed domain."""
     if node is None:
         return ()
     if node.kind == "role":
-        verdicts = tuple(live.verdicts(role_of(node, live)) or ())
-        return verdicts + ENGINE_ROLE_RESULTS if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
+        role = role_of(node, live)
+        verdicts = tuple(live.verdicts(role) or ())
+        return verdicts + engine_results(live, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
     if node.kind == "action":
         found = _actions().get(_do(node))
         return tuple(sorted(found.results)) if found else ()
@@ -539,7 +548,7 @@ def _check_role(scheme, live, node, path, err):
     if not verdicts:
         err(path, "role", f"the setting {key} names {role!r}, a role with no verdicts")
         return
-    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in ENGINE_ROLE_RESULTS]
+    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role)]
     if missing:
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 
