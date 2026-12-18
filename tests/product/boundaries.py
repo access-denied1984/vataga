@@ -18,9 +18,12 @@ SUPPORT_FOLDERS = {
     "tests", "tests.agents", "tests.agents.fixtures", "tests.client", "tests.engine",
     "tests.engine.fixtures", "tests.fakes", "tests.live", "tests.product", "tests.product.steps",
     "scripts", "tools", "tools.coverage", "tools.coverage.python", "tools.test-affected-tests",
-    "plugins", "plugins.vataga", "plugins.vataga.dashboard", "plugins.vataga.tests",
+    "plugins", "plugins.vataga", "plugins.vataga.dashboard", "plugins.vataga.desktop", "plugins.vataga.tests",
+    "examples", "examples.adapters", "examples.adapters.file-tracker", "examples.adapters.github-reader",
+    "stories", "stories.mocks", "tests.fixtures", "tests.fixtures.stand",
     "plugins.vataga.tests.data", "plugins.vataga.tests.data.hermes_recorder",
 }
+CODE_EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp", ".rb", ".php", ".swift", ".kt", ".cs"}
 RUN = "import sys; from importlinter.cli import lint_imports_command as run; sys.exit(run())"
 
 
@@ -106,7 +109,9 @@ def check(root, contexts, workdir):
                 continue
             if name in SUPPORT_FOLDERS or any(item.startswith(name + ".") for item in listed):
                 scan(folder, name)
-            elif any("__pycache__" not in path.parts for path in folder.rglob("*.py")):
+            elif any(path.is_file() and path.suffix.lower() in CODE_EXTENSIONS
+                     and not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(folder).parts)
+                     for path in folder.rglob("*")):
                 unlisted.append(folder.relative_to(root).as_posix())
 
     scan(Path(root), "")

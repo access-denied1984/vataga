@@ -174,3 +174,14 @@ def test_unlisted_folders_under_development_trees_are_reported(tmp_path):
     assert not passed
     for parent in ('tests', 'scripts', 'tools', 'plugins'):
         assert f'{parent}/new_feature' in output
+
+
+def test_unlisted_javascript_folder_is_reported(tmp_path):
+    folder = tmp_path / 'app' / 'extra'
+    folder.mkdir(parents=True)
+    (folder / 'plugin.js').touch()
+    contexts = tmp_path / 'contexts.md'
+    contexts.write_text('| plan | core | `app/plan` | |\n', 'utf-8')
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert 'app/extra' in output
