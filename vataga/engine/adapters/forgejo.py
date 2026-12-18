@@ -249,6 +249,9 @@ class ForgejoTracker:
         parent = self._parent(self._issue(number))
         return None if parent is None else str(parent)
 
+    def parent_of(self, number):
+        return self._parent(self._issue(number))
+
     def set_epic_status(self, id, event):
         return self.set_status(int(id), event)
 

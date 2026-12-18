@@ -638,6 +638,39 @@ The epic of a finding is the epic of the task it was seen in (`origin`); a findi
 epic` or `standalone after epic` for it is an owner item. A closed finding that came as a tracker issue gets a comment with the reason and the tasks and is closed
 (`close finding`); for any other source the journal holds them. A refactoring epic (by its labels) takes no behaviour fix: the instruction of the orchestrator says so.
 
+## `rules`: a task does not change the rules
+
+`repositories.<r>.rules` (also a table of `repository_defaults`) says which files are the repository's rules: the examples of its
+designs (`.feature` files), their glossary, the ADRs. They change only through a design pull request the owner merges
+(`docs/adr/0007-a-task-does-not-change-the-rules.md`).
+
+- `paths` (shipped `[]`): the folders (an entry ending in `/`), files and globs of the rules (a glob is matched with `fnmatchcase`,
+  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing is checked and the roles are told
+  nothing of them. A path that is listed is guarded also while it does not exist: a task does not create the rules either.
+- `task_tag` (shipped `"@task-{number}"`): the tag that names a task's examples; `{number}` is the task's number (the engine's
+  reference, never the branch name).
+- `target_tag` (shipped `"@target"`): the tag that keeps an example that is not built yet out of the run.
+- `question_kind` (shipped `"product"`): the kind a role marks a question about a wrong rule with. For a repository with
+  `paths` set and `questions.answered_by` other than `owner`, the load stops when it is not in `questions.always_owner`
+  (the question would not reach the owner).
+
+The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
+their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its
+merge goes into (`merge`: the base; `merge locally`: the wanted branch or the target) and compares them with
+`git diff <branch>...<head>` (renames off: a moved file is its old path removed and its new path added). In the files of the rules a
+head may only take `target_tag` out of the tags of an example that carries a tag of its task or of the task it is a part of
+(`parent_of` of the tracker, walked up). Every other change is a problem: a new or removed example, a changed step, title, description
+or table row, a changed `Background` or description of a `Feature` or `Rule`, a tag added or taken out, `target_tag` added, `target_tag`
+taken out of an example of another task, a `.feature` that does not parse or holds two examples with one key, and any change of a
+file of the rules that is no `.feature` (compared whole). Each problem names its path and line.
+
+- `ok`: the node passes. `changed` in `task` and `task local`: the task goes back to its worker with the problems (the edge
+  `rules: changed`, counted as a round of the worker); in `epic` and `epic local` the owner is asked (`rules: changed`, options
+  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent holds the step (`Pending`).
+- For an epic the tags it may turn on are its own (when its id is a number), those of every member of `epic_tasks`, and their parents.
+- The scheme check warns, for a repository with `paths` set, of every workflow in which a `merge` or `merge locally` node is
+  reachable without passing a `rules` node that has `per = ["head"]` and the same merge in `args.merge`.
+
 ## `questions`: who answers the questions of a task
 
 `repositories.<r>.questions` (also a table of `repository_defaults`) says who answers a question raised inside the work of a
@@ -651,7 +684,7 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 - `always_owner` (shipped `["money", "keys", "infrastructure", "product"]`): the kinds a role marks on its question (`data.kind`)
   that go to the owner whatever `answered_by` says. For a decision ask the kind is that of the latest result on the path, the one that led to it (at a round limit,
   the one that used the last round).
-- `authorities` (shipped `"owner yes on cards" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
+- `authorities` (shipped `"owner yes on cards" = "approval"` and `"rules: changed" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
   name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
   `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask
   is a decision. `engine settings show <repository>` lists each ask with its authority and who is asked first.

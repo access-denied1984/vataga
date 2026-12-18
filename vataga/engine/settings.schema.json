@@ -2646,6 +2646,35 @@
             }
           }
         },
+        "rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+            },
+            "task_tag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The tag that names a task's examples; `{number}` is the task's number."
+            },
+            "target_tag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The tag that keeps an example that is not built yet out of the run."
+            },
+            "question_kind": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
+            }
+          }
+        },
         "findings": {
           "type": "object",
           "additionalProperties": false,
@@ -3242,6 +3271,35 @@
                   ],
                   "description": "The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision."
                 }
+              }
+            }
+          },
+          "rules": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+              },
+              "task_tag": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tag that names a task's examples; `{number}` is the task's number."
+              },
+              "target_tag": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tag that keeps an example that is not built yet out of the run."
+              },
+              "question_kind": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
               }
             }
           },
