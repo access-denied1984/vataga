@@ -134,3 +134,18 @@ def test_select_outside_an_epic_shows_nothing_and_a_failed_read_is_not_a_start()
     assert cards_check.select(role_ctx(Tracker({1: [7]}, {}, epic=None)), "splitter", "f") == {"shown": [], "blocks": [7]}
     with pytest.raises(InputUnavailable):
         cards_check.select(role_ctx(Tracker({}, {}, fail=True)), "splitter", "f")
+
+
+def test_shown_comes_from_the_rendered_open_cards_snapshot():
+    selection = {"shown": [9], "blocks": []}
+    cards_check.shown_from_input(selection, "## open_cards\n#1 Own (Queue)\n#5 First (Queue)\n(pending remainder of #8) work\n", 1)
+    assert selection["shown"] == [5]
+    assert after_problems(5, record=selection) == []
+    assert after_problems(9, record=selection)
+
+
+def test_omitted_open_cards_shows_no_tasks():
+    selection = {"shown": [5], "blocks": []}
+    cards_check.shown_from_input(selection, "## other\n#5 Something\n", 1)
+    assert selection["shown"] == []
+    assert after_problems(5, record=selection)

@@ -3,6 +3,8 @@
 There is nothing to choose before the role starts: `select` reads what `problems` checks the answer against (the size keys, the open tasks of the
 split task's epic the role was shown, and the open tasks that wait for the split task); the start journals it as the `check`.
 """
+import re
+
 from ..inputs import InputUnavailable
 from ..ports import TrackerError
 NAME = "cards"
@@ -42,6 +44,12 @@ def select(ctx, role, folder):
         except TrackerError as error:
             raise InputUnavailable(str(error)) from None
     return selection
+
+
+def shown_from_input(selection, blocks, number):
+    """Record task numbers in the open_cards block supplied to the role."""
+    match = re.search(r"(?:^|\n)## open_cards\n(.*?)(?=\n## [^\n]+\n|\Z)", blocks, re.DOTALL)
+    selection["shown"] = sorted({int(n) for n in re.findall(r"(?m)^#(\d+) ", match.group(1)) if int(n) != number}) if match else []
 
 
 def refusal(ctx, selection):
