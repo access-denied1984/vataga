@@ -179,7 +179,17 @@ finishes
 mechanism
 too
 whole
+# a task does not change the rules (design: rules-guard)
+any
+change
+may
+need
+plain
+reviewer
+turn
 worker
+fixer
+setting
 # findings are looked into and the workflows a repository runs (design: findings)
 also
 change
