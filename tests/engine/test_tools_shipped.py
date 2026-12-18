@@ -32,3 +32,14 @@ def test_check_does_not_download(tmp_path, adapter):
 def test_roles_without_browser_get_no_server(tmp_path):
     loaded = shipped_only(tmp_path)
     assert tools.needed(loaded, "worker", [], "owner/app") == []
+
+
+@pytest.mark.parametrize("adapter", ["claude", "codex", "hermes"])
+def test_shipped_install_uses_pinned_mcp_browser(tmp_path, adapter):
+    assert tools.install(shipped_only(tmp_path), adapter, "browser") == "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"
+
+
+def test_browser_check_rejects_missing_browser(tmp_path, monkeypatch):
+    # The MCP package can be present even when its browser is absent.
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "empty"))
+    assert not tools.ready(shipped_only(tmp_path), "claude", "browser", 0, tmp_path / "state")
