@@ -203,3 +203,27 @@ out
 still
 them
 wrong
+# a task answers only for its own failures (design: own-failures)
+again
+answers
+before
+commit
+fails
+hears
+its
+names
+no
+once
+only
+own
+passes
+pattern
+red
+run
+same
+sends
+skipped
+sorted
+when
+count
+host
