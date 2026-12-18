@@ -253,6 +253,31 @@ def test_unlisted_folder_inside_a_module_is_reported(tmp_path):
     assert "app/plan/extra" in output
 
 
+@pytest.mark.parametrize("layer", ("domain", "application", "adapters"))
+def test_unlisted_folder_inside_a_layer_is_reported(tmp_path, layer):
+    _plan_module(tmp_path)
+    _touch(tmp_path / "app" / "plan" / layer / "extra" / "code.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert f"app/plan/{layer}/extra" in output, output
+    modules, legacy = boundaries.read_contexts(contexts.read_text("utf-8"))
+    assert boundaries.scan_folders(
+        tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
+    ) == [f"app/plan/{layer}/extra"]
+
+
+def test_non_code_folder_inside_a_layer_is_allowed(tmp_path):
+    _plan_module(tmp_path)
+    (tmp_path / "app" / "plan" / "application" / "assets").mkdir(parents=True)
+    (tmp_path / "app" / "plan" / "application" / "assets" / "logo.png").touch()
+    (tmp_path / "app" / "plan" / "adapters" / "notes").mkdir(parents=True)
+    (tmp_path / "app" / "plan" / "adapters" / "notes" / "readme.md").touch()
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
+
+
 def test_unlisted_folder_inside_a_listed_module_under_a_legacy_folder_is_reported(tmp_path):
     # app/engine is legacy, but app/engine/plan is a listed module; its own folders are still checked
     _touch(tmp_path / "app" / "engine" / "__init__.py")

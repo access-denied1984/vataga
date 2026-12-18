@@ -45,7 +45,7 @@ Feature: The boundary check
 
   Rule: Every folder of code is a listed module or legacy
 
-    @task-1110
+    @task-1105
     Example: A folder that the contexts do not list fails the check
       Given the contexts list the module "plan"
       And a folder "extra" of code is not in the contexts

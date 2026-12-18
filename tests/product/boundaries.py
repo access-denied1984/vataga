@@ -160,13 +160,14 @@ def scan_folders(root, package, modules, legacy_folders):
 
     A folder that holds a listed module is a container: it is walked on only when it is a namespace,
     without `__init__.py` and without source code of its own; a regular package or one with its own
-    code is unlisted. A module's three layers and what they hold are its own code; any other folder
-    of code in it is unlisted. Everything under a listed legacy folder is legacy, but a listed module
-    inside it is still checked.
+    code is unlisted. A module's three layer folders are its own code; a folder inside one of them
+    is its own code only when it is a listed module, a listed legacy folder or a namespace container
+    of one, otherwise it is unlisted. Everything under a listed legacy folder is legacy, but a listed
+    module inside it is still checked.
 
     `mode` is the folder the walk is in: the package root ("root"), a module root ("module"), one of
-    a module's three layers ("layer") or a listed legacy folder ("legacy"). Only the root and a module
-    root report a plain folder of code; a layer and the legacy subtree allow the code around them.
+    a module's three layers ("layer") or a listed legacy folder ("legacy"). Only the root, a module
+    root and a layer report a plain folder of code; the legacy subtree allows the code around it.
     """
     unlisted = []
 
@@ -191,8 +192,15 @@ def scan_folders(root, package, modules, legacy_folders):
                     report(child)
                 else:
                     walk(child, name, mode)
-            elif mode in ("layer", "legacy"):
-                # A layer and a listed legacy folder allow the code around them.
+            elif mode == "layer":
+                # A layer's folders are not modules: a folder of code inside it is unlisted unless
+                # it is a listed module, a listed legacy folder or a namespace container of one.
+                if _has_code(child):
+                    report(child)
+                else:
+                    walk(child, name, mode)
+            elif mode == "legacy":
+                # A listed legacy folder allows the code around it.
                 walk(child, name, mode)
             elif _has_code(child):
                 report(child)
@@ -204,10 +212,11 @@ def scan_folders(root, package, modules, legacy_folders):
 def check(root, contexts, workdir):
     """Check the folders of the package and the import contracts under `root`; return (passed, output).
 
-    A folder of code that is neither a listed module nor a listed legacy folder fails the check, at any depth
-    under the package; a folder that holds a listed module is a container and is walked on only when it is a
-    namespace (no `__init__.py` and no source code of its own). Everything under a listed legacy folder is
-    legacy, but a listed module inside it is still checked.
+    A folder of code that is neither a listed module, a listed legacy folder, nor one of the three layers
+    of a listed module fails the check, at any depth under the package; a folder that holds a listed
+    module is a container and is walked on only when it is a namespace (no `__init__.py` and no source
+    code of its own). Everything under a listed legacy folder is legacy, but a listed module inside it
+    is still checked.
     """
     contexts_text = Path(contexts).read_text("utf-8")
     modules, legacy = read_contexts(contexts_text)
