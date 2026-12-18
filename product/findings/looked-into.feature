@@ -19,7 +19,7 @@ Feature: A finding is looked into
 
   Rule: The agents of a finding take a slot like the agents of a task
 
-    @target @task-1162
+    @task-1162
     Scenario: A finding waits for a free slot
       Given the repository runs the workflows "task" and "finding"
       And the queue runs at most 1 agent at once
@@ -28,7 +28,7 @@ Feature: A finding is looked into
       When the daemon takes a step
       Then no agent was started for the finding
 
-    @target @task-1162
+    @task-1162
     Scenario: A finding that waits for the owner holds no slot
       Given the repository runs the workflows "task" and "finding"
       And the queue runs at most 1 agent at once
