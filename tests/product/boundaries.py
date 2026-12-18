@@ -86,13 +86,20 @@ def check(root, contexts, workdir):
     package_dir = Path(root) / package
     listed = set(modules + legacy)
     unlisted = []
-    if package_dir.is_dir():
-        for folder in sorted(package_dir.iterdir()):
-            name = f"{package}.{folder.name}"
-            if (folder.is_dir() and not folder.name.startswith(".") and folder.name != "__pycache__"
-                    and not any(item == name or item.startswith(name + ".") for item in listed)
-                    and any("__pycache__" not in path.parts for path in folder.rglob("*.py"))):
+    def scan(parent, prefix):
+        for folder in sorted(parent.iterdir()):
+            if not folder.is_dir() or folder.name.startswith(".") or folder.name == "__pycache__":
+                continue
+            name = f"{prefix}.{folder.name}"
+            if name in listed:
+                continue
+            if any(item.startswith(name + ".") for item in listed):
+                scan(folder, name)
+            elif any("__pycache__" not in path.parts for path in folder.rglob("*.py")):
                 unlisted.append(folder.relative_to(root).as_posix())
+
+    if package_dir.is_dir():
+        scan(package_dir, package)
     if unlisted:
         return False, "Unlisted code folders: " + ", ".join(unlisted)
     rules = contracts(root, modules, legacy)

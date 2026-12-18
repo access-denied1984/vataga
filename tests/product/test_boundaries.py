@@ -117,3 +117,14 @@ def test_listed_and_non_code_folders_are_allowed(tmp_path):
     contexts.write_text('| plan | core | `app/plan` | |\n## Legacy\n- `app/old`\n', 'utf-8')
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert passed, output
+
+
+def test_unlisted_sibling_of_nested_module_is_reported(tmp_path):
+    extra = tmp_path / 'app' / 'group' / 'extra'
+    extra.mkdir(parents=True)
+    (extra / 'code.py').touch()
+    contexts = tmp_path / 'contexts.md'
+    contexts.write_text('| plan | core | `app/group/plan` | |\n', 'utf-8')
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert 'app/group/extra' in output
