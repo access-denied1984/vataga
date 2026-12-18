@@ -2438,6 +2438,23 @@ def test_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
     pool.release()
 
 
+def test_update_deadline_stays_at_first_move_when_head_moves_again(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    remote.push("release")
+    later(machine, found)
+    machine.time += 100
+    moved = remote.push("release")
+    found.tick()
+    assert found.exit_code is None and remote.head() == remote.first
+    machine.time += 20
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    pool.release()
+
+
 def test_update_wait_is_a_setting(machine, remote):
     pool = Held()
     machine.tracker.add(1)

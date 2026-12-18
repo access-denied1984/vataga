@@ -632,8 +632,9 @@ class Daemon:
             self.moved_to = None
         elif head != self.moved_to:
             self.log(f"the code of {repository} moved to {head[:12]}: no new step starts; restarting when the running steps end")
+            if self.moved_to is None:
+                self.moved_at = self.clock()
             self.moved_to = head
-            self.moved_at = self.clock()
             self.waits_for = ""
 
     def not_updated(self, engine, ref, head, error):
