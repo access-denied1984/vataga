@@ -9,31 +9,38 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   `product/glossary.md`, `product/contexts.md`, `product/README.md` and the ADRs of `docs/adr/`
   (`docs/adr/0001-a-design-is-a-pull-request.md`). A task's contract is its examples; it is done when they run without
   `@target` and pass (ADR 0001, decision 5). The owner merges a design pull request; nothing else may change the rules.
-- **Tasks under way change rules** (branch heads of 18 December):
-  - `feat/sp-1109/...` (a part of #1105) at f1a54328 removes four lines `@target @task-1105`, task tag included,
-    retags `product/architecture/boundaries.feature:48` to `@target @task-1110`, and adds a section to `product/README.md`;
-  - `feat/sp-1138/...` (a part of #1114) at 4ed06bba adds a new example, a copy of the `@task-1114` one, at
-    `product/task-workflow/role-failed.feature:105-110` instead of turning that one on; it also widens the shared step
-    `_holds` of `tests/product/steps/inbox_steps.py` to accept a journal entry, which weakens every example that uses it;
+- **Tasks change rules** (17-18 December, as history):
+  - `feat/sp-1138/...` (a part of #1114) rewrote a step of the `@task-1114` example (`role-failed.feature:103`,
+    "the inbox holds" became "the journal holds"), then at 4ed06bba added a copy of that example instead of turning it
+    on; after review it was merged by #1169 (17b0dee3), which turns the original example on and changes the shared step
+    `_holds` of `tests/product/steps/inbox_steps.py` to match an engine question in the inbox by its step;
+  - `feat/sp-1109/...` (a part of #1105), head ccffaf4c, retags lines of `product/architecture/boundaries.feature`
+    (`@target @task-1105` taken out with its task tag, one example moved to `@task-1110`) and adds a section to
+    `product/README.md`;
   - `feat/sp-1135/...` (a part of #1114) turns `@target @task-1114` into `@task-1114`: the examples of the task it was
-    split from;
-  - `feat/sp-1142/...` turns its own examples on.
+    split from.
 - **Nothing in the engine looks at it.** The task workflow runs `checks` before `open PR` (`vataga/shipped/defaults.toml:444-450`)
   and its `merge gate` waits on no check of the code host (`:623-626`); `vataga` merges task pull requests without the
   owner (`merge_without_owner`). A test in `.github/workflows/pr.yml` would run after the engine decides: PR #1081 was
-  merged at 09:03:57 on 18 December while its `tests` run (09:03:49-09:14:04) was still going, and that run failed.
+  merged at 09:03:57 on 17 December while its `tests` run (09:03:49-09:14:04) was still going, and that run failed.
   Other repositories do not run vataga's CI, may have no `product/` folder, and may keep their tasks in another tracker.
-- **Every way to a merge passes the checks.** In `task` and `task local` the reviewer has `per = ["head"]`, so any new
-  head (a worker's, a fixer's push through `pr comments`, `merge base`) goes through the review and `checks` again before
-  `open PR`, `qa`, the owner's yes and the merge; no edge, interrupt or `on_limit` leads past them. `epic` merges its
-  branch into the target with no `checks` node (`defaults.toml:1985-2020`); `epic local` has one (`:2770-2805`).
+- **Every way to a merge passes the review.** In `task` and `task local` the reviewer has `per = ["head"]`, so any new
+  head (a worker's, a fixer's push through `pr comments`, `merge base`) goes through the review again. After it, the
+  only ways on are the reviewer's `next` and the edge `reviewer: round limit: accept`, both into `checks gate` (`task`)
+  or `checks` (`task local`). After `checks` there is more than one way: in `task` the edge `checks: has PR` leads to
+  `qa gate` when the pull request is open (`defaults.toml:796-800`), past `open PR`.
 - **A part's parent is not always its epic.** On GitHub a split part is a sub-issue, and `Tracker.epic_of` gives its
   parent (`vataga/engine/adapters/github.py:287-294`). In a tracker whose epics are not tasks (the adapter of
   another repository) a part hangs under its parent card by an edge of its own while `epic_of` gives an epic's id; Forgejo names the
   parent by a body line (`forgejo.parent_of`, `vataga/engine/adapters/forgejo.py:80`).
 - **A fixer works on a pull request, not a task.** Its reference is `pr-<number>` (`works_on = "pr"`), and its facts have
-  no task (`vataga/engine/ports.py:138`); `works_on.task_branches` (`vataga/engine/works_on.py:389-403`) gives the
-  branches of the repository's task references.
+  no task (`vataga/engine/ports.py:138`); `works_on.task_branches` (`vataga/engine/works_on.py:387-401`) gives the
+  branch names of the repository's task references, without their numbers, and passes over a task it cannot read.
+- **A decision ask needs an authority.** An ask that no action names must have a route to the answering role or a
+  line in `questions.authorities` (`scheme_check.py:370-380`); shipped: `"owner yes on cards" = "approval"`.
+- **Plugin trackers.** A `process:` tracker answers the methods of `trackers.METHODS`; `trackers.OPTIONAL`
+  (`trackers.py:18`) lists the reads a tracker may add, and `bridge.TrackerProxy` (`bridge.py:490-575`) forwards a
+  closed list of methods.
 - **Questions go to the answering role first.** With `questions.answered_by = "orchestrator"` (the owner's machine) a
   worker's question and `worker: round limit` reach the orchestrator before the owner, unless the question's `kind` is
   one of `questions.always_owner` (shipped: `money`, `keys`, `infrastructure`, `product`; `defaults.toml:4917-4918`).
@@ -48,10 +55,12 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 
 ## Decision
 
-1. **The engine checks every head of a task before it is offered for a merge.** A new action `rules` runs right after
-   `checks`, once per head, in `task` and `task local` (every new head goes through the review and `checks` again, so
-   nothing reaches their merge past it). It compares the head with the point where the branch left the branch its merge
-   goes into (decision 7), as the pull request shows it.
+1. **The engine checks every head of a task before its checks, its pull request and any merge.** A new action `rules`
+   runs right after the review, once per head, in `task` and `task local`: the reviewer's `next` and the edge
+   `reviewer: round limit: accept` lead to `rules`, and `rules` leads to `checks gate` (`task`) or `checks`
+   (`task local`). Every new head goes through the review, so nothing reaches `open PR`, `qa gate`, the owner's yes or
+   a merge past it, also by `checks: has PR`. It compares the head with the point where it left the branch its merge
+   goes into (decision 7): `git diff <target>...<head>`.
    - `ok`: the head changes no rule, or only turns on examples it may turn on (decision 2).
    - `changed`: the task goes back to its worker with the problems, by the edge `rules: changed`, counted as a round of
      the worker (`limit_of = "worker"`). No question to the owner, no `qa` and no merge happen for that head.
@@ -60,41 +69,51 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    of the tags of an example that carries a tag of the task or of the task it is a part of (`Tracker.parent_of`,
    decision 6). The tags of an example are those of its `Feature`, `Rule`, scenario and, for an outline, of each
    `Examples` block (each block counts as an example). Every other change is a problem:
-   - a new or a removed example; a changed step, title, description or table row;
+   - a new or a removed example; a changed step, title, description or table row; a changed description of a
+     `Feature` or `Rule`, a changed `Background`, a changed `Rule` without examples (a `@doc` rule);
+   - a `.feature` that does not parse, or two examples with the same key;
    - a tag taken out or added other than taking `@target` out; adding `@target` turns an example off;
    - `@target` taken out of an example of another task;
    - a file of the rules added, removed or changed that is no `.feature` (the glossary, the README, an ADR).
-3. **The rules are a setting.** `rules.paths` lists the folders and files of the rules, `rules.task_tag` the tag that
-   names a task (`{number}`), `rules.target_tag` the tag that keeps an example out of the run. Shipped:
-   `["product/", "docs/adr/"]`, `"@task-{number}"`, `"@target"`. A path of `rules.paths` that does not exist at the
-   fork point guards nothing for that head; `rules.paths = []` turns the check and the `{rules}` part off. A repository
-   sets its own in `repositories.<r>.rules`. The task's number is the engine's reference, never the branch name.
+3. **The rules are a setting, off unless a repository uses them** (the owner: designs, ADRs and examples are a way of
+   working a repository chooses, not one every user must take). `rules.paths` lists the folders and files of the rules,
+   `rules.task_tag` the tag that names a task (`{number}`), `rules.target_tag` the tag that keeps an example out of the
+   run, `rules.question_kind` the kind a role marks a question about a wrong rule with. Shipped: `[]`,
+   `"@task-{number}"`, `"@target"`, `"product"`. With `rules.paths = []` there is no check and no `{rules}` part. A path
+   a repository lists is guarded also while it does not exist: a task does not create the rules either. A repository
+   sets its own in `repositories.<r>.rules`; vataga's own are set on the owner's machine (`["product/", "docs/adr/"]`)
+   at the release of #1145. The load refuses a `question_kind` that is not in `questions.always_owner`. The task's
+   number is the engine's reference, never the branch name.
 4. **The roles are told, from the same setting.** A part `{rules}` of `run.PROMPT` names the paths and every tag the
    task may turn on (its own and its parent's):
    - for the worker and the fixer: make those examples pass and take `@target` out of their tags; change nothing else
-     there; when one is wrong, ask with `kind = "product"`, which reaches the owner whatever `questions.answered_by`
-     says;
-   - for the reviewer: any other change there is a `must`, verdict `no_go`;
-   - for the role that answers a question of the worker (`questions.answered_by`): a change of the rules is never an
-     answer; such a question is the owner's.
+     there; when one is wrong, ask with the kind `rules.question_kind`, which reaches the owner whatever
+     `questions.answered_by` says;
+   - for the reviewer, also the one `pr comments` runs: any other change there is a `must`, verdict `no_go`;
+   - for the answering role, when it answers a question of a task (`ctx.answers` is set and the reference works on a
+     task): a change of the rules is never an answer; such a question is the owner's.
 
-   For a fixer the task is the one whose branch is the pull request's head (`works_on.task_branches`); a pull request
-   of no task (a design pull request) gets no part. The part is empty when `rules.paths` is empty or none of its paths
-   exists in the worktree. The shipped `reviewer.md` gains one item for what the engine cannot see: a step definition
+   For a fixer the task is `works_on.task_of_branch(engine, branch)` of the pull request's head; a pull request of no
+   task (a design pull request) gets no part. A tracker error while the part is made gives `Pending`: the role is not
+   started on that poll. The part is empty when `rules.paths` is empty. The shipped `reviewer.md` gains one item for what the engine cannot see: a step definition
    that examples already use, loosened so that it accepts more, is a `must`.
 5. **An epic's merge is checked too.** `epic` gets `rules` right after its `merge gate` (before `merge`), `epic local`
    right after its `merge gate` (before `checkout gate`). For an epic the check sits right before the merge, not before
    the owner's yes: its branch gets new heads from its members after its pull request opens, and only that spot sees
-   the head that is merged. The tags it may turn on are those of the epic and of its members (`Tracker.epic_tasks`). There is no
-   worker to send it back to: `changed` asks the owner (`rules: changed`, options `retry`, `stop`).
+   the head that is merged. The tags it may turn on: the epic's own when its id is a number, every member of
+   `Tracker.epic_tasks(id)` whatever the id is, and each member's `parent_of`. There is no worker to send it back to:
+   `changed` asks the owner (`rules: changed`, options `retry`, `stop`), an ask that `questions.authorities` names
+   `approval`, so it stays the owner's; `retry` runs the check again after a fix by hand.
 6. **The parent of a task is a port method.** `Tracker.parent_of(number) -> int | None`: GitHub the sub-issue parent,
-   Forgejo the parent line, a tracker whose epics are not tasks the card its own edge hangs it under. A tracker without the method has no parts:
-   only the task's own tag counts. A failed read gives `Pending`: the step runs again on the next poll, never a false
-   `changed`.
+   Forgejo the parent line, a tracker whose epics are not tasks the card its own edge hangs it under. It is an optional
+   read (`trackers.OPTIONAL`), forwarded by `bridge.TrackerProxy`; a tracker without it, or a plugin that answers that
+   it does not know it, has no parts: only the task's own tag counts. A failed read gives `Pending`: the step runs again
+   on the next poll, never a false `changed`; the journal notes the wait as every `Pending` does.
 7. **The branch compared against is the merge's.** `run.merge_target(ctx, action)` gives the branch the action `action`
    merges into (`merge`: `ctx.facts.base`; `merge locally`: `ctx.facts.wanted or ctx.facts.target`); those two actions
    and `rules` call it, and the node `rules` names its merge (`args = { merge = "merge" }` or `"merge locally"`).
-   `rules` fetches the head and that branch first, as `merge` does.
+   `rules` fetches the head and that branch first, as `merge` does. The lock `host_merge_now` takes
+   (`run.py:1156`) is on the same branch.
 8. **The line between a design and a task** is decision 8 of ADR 0001, and **what the owner is asked during a design**
    is its decision 9 (the owner's answers to this design).
 9. **The interim rules on the owner's machine end with the release of #1146**: the rules item of the worker's and of
@@ -115,16 +134,24 @@ Status: accepted when the owner merges the pull request that adds this file. It 
                                   "`target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."),
 "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
 "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
+"question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
 ```
 
 ```toml
 [repository_defaults.rules]
-paths = ["product/", "docs/adr/"]
+paths = []                                       # no rules: a repository that uses designs lists its own
 task_tag = "@task-{number}"
 target_tag = "@target"
+question_kind = "product"
 
-[workflows."task".nodes.checks]
-next = "rules"                                   # was "open PR"
+[repository_defaults.questions.authorities]
+"rules: changed" = "approval"                    # beside "owner yes on cards"
+
+[workflows."task".nodes.reviewer]
+next = "rules"                                   # was "checks gate"
+
+[workflows."task".edges."reviewer: round limit: accept"]
+to = "rules"                                     # was "checks gate"
 
 [workflows."task".nodes.rules]
 kind = "action"
@@ -132,7 +159,7 @@ do = "rules"
 args = { merge = "merge" }
 passes = ["ok"]
 per = ["head"]
-next = "open PR"
+next = "checks gate"
 
 [workflows."task".edges."rules: changed"]
 from = "rules"
@@ -142,13 +169,15 @@ order = 1
 limit_of = "worker"
 ```
 
-- `task local`: the same node between `checks` and `qa gate` (`defaults.toml:1270-1276`), with
-  `args = { merge = "merge locally" }`, and the same edge.
+- `task local`: the same node, edge and changes, with `next = "checks"` (its reviewer's `next` and its
+  `reviewer: round limit: accept` lead to `checks`; checked on `defaults.toml` at 133bd0ab: nothing else leads to
+  `checks gate` in `task` or to `checks` in `task local`) and `args = { merge = "merge locally" }`.
 - `epic`: the node between `merge gate` and `merge` (`args = { merge = "merge" }`); `epic local`: between `merge gate`
   and `checkout gate` (`args = { merge = "merge locally" }`). Checked on `defaults.toml` at master 794e209a: `merge` of
   `epic` is reached only from its `merge gate`, `merge locally` of `epic local` only from its `checkout gate`, which only
   its `merge gate` leads to. In both, `changed` goes to an ask node `rules: changed`
-  (`kind = "ask"`, `options = ["retry", "stop"]`), `retry` back to `rules`, `stop` to `stopped`.
+  (`kind = "ask"`, `options = ["retry", "stop"]`) by an edge to `@owner` (it is an `approval` of
+  `questions.authorities`, so no route to the answering role), `retry` back to `rules`, `stop` to `stopped`.
 
 ### The action (`vataga/engine/run.py`, `vataga/engine/rules.py`)
 
@@ -166,8 +195,8 @@ def run_rules(ctx, step) -> Done | Pending: ...
     # fork = ctx.git.fork_point(target, head)
     # guarded = [p for p in paths if ctx.git.exists_at(fork, p)]
     # changed = [p for p in ctx.git.changed_paths(target, head) if rules.under(p, guarded)]
-    # numbers: a task's number and ctx.tracker.parent_of(number) when the tracker has it; an epic's id when it is a
-    #          number and every member of ctx.tracker.epic_tasks(id)
+    # numbers: a task: its number and trackers.parent_of(ctx.tracker, number);
+    #          an epic: its id when it is a number, every n of ctx.tracker.epic_tasks(id), and trackers.parent_of of each
     #          TrackerError → Pending(f"the parent of #{number} is not readable: {error}")
     # found = rules.problems(rules.own_tags(task_tag, numbers), target_tag,
     #                        {p: ctx.git.text_at(fork, p) for p in changed}, {p: ctx.git.text_at(head, p) for p in changed})
@@ -183,13 +212,24 @@ class Example:
     tags: frozenset[str]     # its tags with those of its Feature, Rule, scenario and Examples block
     body: tuple[str, ...]    # its steps, description and table rows, stripped
 
+@dataclass(frozen=True)
+class Frame:                 # what is no example but is a rule all the same
+    key: tuple[str, ...]     # ("feature", title) | ("rule", Feature title, Rule title) | ("background", Feature title, Rule title or "")
+    line: int
+    body: tuple[str, ...]    # its description (and a text-only Rule's text) or the Background's steps, stripped
+
+class Unparsed(Exception): ...                                # a .feature the parser refuses, or two items with one key
+
 def under(path: str, paths: list[str]) -> bool: ...          # `path` is one of `paths` or under a folder of them
 def own_tags(task_tag: str, numbers: list[int]) -> set[str]: ...
-def examples(text: str) -> dict[tuple[str, ...], Example]: ...
+def parse(text: str) -> tuple[dict[tuple[str, ...], Example], dict[tuple[str, ...], Frame]]: ...   # Unparsed on either
 def problems(own: set[str], target_tag: str, before: dict[str, str | None], after: dict[str, str | None]) -> list[str]: ...
     # per path, in path order:
     #   "<path>: added" | "<path>: removed"                       a file only at the head | only at the fork
     #   "<path>: changed"                                          a changed file that is no .feature
+    #   "<path>: does not parse: <why>"                           Unparsed at the head (at the fork: the file is compared as text)
+    # per frame of a .feature, matched by key:
+    #   "<path>:<line>: <kind> changed" | "<path>:<line>: <kind> added" | "<path>: <kind> removed: <title>"
     # per example of a .feature, matched by key:
     #   "<path>:<line>: example added" | "<path>: example removed: <scenario title>"
     #   "<path>:<line>: example changed"                           its body differs
@@ -198,6 +238,11 @@ def problems(own: set[str], target_tag: str, before: dict[str, str | None], afte
     #   "<path>:<line>: turns on an example of another task"       target_tag taken out, no tag of `own` among its tags
     # <line> is the line at the head
 ```
+
+`trackers.OPTIONAL` gains `"parent_of"`; `bridge.TrackerProxy.parent_of(number)` forwards it and gives `None` when the
+plugin answers that it does not know the method; `trackers.parent_of(tracker, number)` gives `None` for a tracker
+without it; `docs/engine-trackers.md:68` names it among the optional reads. The GitHub and Forgejo adapters get it in
+#1145; the adapter kept in another repository, in a task of that adapter's repository (its #11).
 
 ```python
 # ports.py
@@ -214,18 +259,24 @@ class Tracker(Protocol):
 
 ```python
 def rules_part(ctx, role: str) -> str: ...
-    # roles: worker, fixer, reviewer, and the role of questions.answered_by when it answers a question of this task
-    # "" when rules.paths is [] or none of it exists in the worktree, or the reference is a PR whose head is no branch
-    # of works_on.task_branches(engine)
+    # worker, fixer, reviewer: the texts below; the answering role: when ctx.answers is set and the reference works on a
+    # task (or is a PR of one); any other role, or the finding workflow's and an epic's orchestrator: ""
+    # "" when rules.paths is [], or the reference is a PR with task_of_branch(...) None
+    # TrackerError (parent_of, task_of_branch) → the step is Pending
+
+# works_on.py
+def task_of_branch(engine, branch: str) -> int | None: ...
+    # the number of the task reference whose branch is `branch` (its journal names it); None for none;
+    # TrackerError on a failed read, never a silent None
 ```
 
 The texts, `<paths>` and `<tags>` filled in (`<tags>`: every tag of `own`, joined with " or "):
 
 - worker, fixer: "The rules of this repository are <paths>. The examples tagged <tags> are the acceptance of this
   task: make them pass and take <target_tag> out of their tags. Change nothing else there. When an example is wrong,
-  ask, with `\"kind\": \"product\"` in the data of your question. The engine sends back a head that changes anything
+  ask, with `\"kind\": \"<question_kind>\"` in the data of your question. The engine sends back a head that changes anything
   else there."
-- reviewer: "The rules of this repository are <paths>. A change there other than taking <target_tag> out of the tags of
+- reviewer (also the reviewer of `pr comments`): "The rules of this repository are <paths>. A change there other than taking <target_tag> out of the tags of
   the examples tagged <tags> is a `must`, and the verdict is `no_go`."
 - the answering role: "The rules of this repository are <paths>. Changing them is never an answer: a question that
   needs it is the owner's (escalate)."
@@ -246,15 +297,17 @@ The texts, `<paths>` and `<tags>` filled in (`<tags>`: every tag of `own`, joine
 ### Texts
 
 - `docs/engine-settings.md`: a section on `rules` (decisions 1 to 7).
+- `docs/engine-trackers.md:68`: `parent_of` among the optional reads.
 - `product/glossary.md`: **example**, **acceptance**, **rules**.
 
 ## Consequences
 
 - A task whose examples are wrong cannot fix them: its worker asks the owner, and the fix is a design pull request.
-- As they stand: `sp-1109` gets `tags changed`, `example removed` and `product/README.md: changed`; `sp-1138` gets
-  `example added`; `sp-1135` and `sp-1142` pass. Until #1145 is released, the interim items of the owner's machine say
-  the same to the reviewer.
-- The loosened shared step of `sp-1138` is outside the rules' paths: only the review sees it (decision 4).
-- A repository without `product/` or `docs/adr/` gets no check and no `{rules}` part, with the shipped settings.
+- With the shipped settings nothing is checked: a repository that works by designs lists its rules. vataga's are set on
+  the owner's machine at the release of #1145; until then, and until #1146, the interim items of the owner's machine
+  tell the worker and the reviewer.
+- As they stand: `sp-1109` (ccffaf4c) gets `tags changed` and `product/README.md: changed`; `sp-1135` passes.
+- The shared step `_holds` that #1169 changed still reads the inbox; it matches an engine question by its step. A step
+  is no rule: only the review sees such a change (decision 4).
 - A design pull request is no task of the engine: no check and no part; the owner's merge keeps the rules.
 - `.github/workflows/pr.yml` is not changed.

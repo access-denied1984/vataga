@@ -1,8 +1,8 @@
 Feature: A task does not change the rules
-  The rules are the paths of the setting rules.paths: by default the examples, the glossary, the contexts and the
-  README of product/, and the ADRs of docs/adr/. They change only through a design pull request the owner merges.
-  Before it merges the branch of a task the engine checks that its head changes them only by taking the tag target
-  out of the tags of the examples of the task.
+  A repository that works by designs lists its rules in the setting rules.paths, for vataga the examples, the glossary,
+  the contexts and the README of product/, and the ADRs of docs/adr/; by default a repository has none. They change only
+  through a design pull request the owner merges. Before the checks of a head of a task the engine checks that it
+  changes them only by taking the tag target out of the tags of the examples of the task.
 
   Rule: A task may only turn on its own examples
 
@@ -47,6 +47,9 @@ Feature: A task does not change the rules
         | changes "product/glossary.md"                                   | product/glossary.md: changed        |
         | changes "product/README.md"                                     | product/README.md: changed          |
         | adds "docs/adr/0099-a-new-decision.md"                          | docs/adr/0099-a-new-decision.md: added |
+        | changes the text of a rule tagged "@doc"                        | rule changed                        |
+        | changes a step of the background of a feature                   | background changed                  |
+        | leaves a feature that does not parse                            | does not parse                      |
 
     @target @task-1145
     Scenario: A task may turn on one Examples block of an outline
@@ -99,6 +102,7 @@ Feature: A task does not change the rules
     @target @task-1145
     Scenario: A head pushed after the review is checked before the merge
       Given the repository's rules are "product/" and "docs/adr/"
+      And task 12 has an open pull request
       And the reviewer of task 12 answered "go"
       And a new head of task 12 changes a step of an example tagged "@task-12"
       When the engine steps task 12 until it waits
@@ -114,6 +118,20 @@ Feature: A task does not change the rules
       And the inbox holds the question "rules: changed" of epic 20
 
     @target @task-1145
+    Scenario Outline: An epic whose members turned on their examples is merged
+      Given the repository's rules are "product/" and "docs/adr/"
+      And epic "<epic>" runs in the workflow "<workflow>" and has the tasks 21 and 22
+      And the head of epic "<epic>" takes "@target" out of the tags "@target @task-21" and "@target @task-22" of two examples
+      When the engine steps epic "<epic>" until it waits
+      Then epic "<epic>" was merged
+
+      Examples:
+        | epic                      | workflow   |
+        | 20                        | epic       |
+        | 20                        | epic local |
+        | e1abcdefghijklmnopqrstuv  | epic       |
+
+    @target @task-1145
     Scenario: A task merged locally is checked too
       Given the repository's rules are "product/" and "docs/adr/"
       And task 12 runs in the workflow "task local"
@@ -124,20 +142,20 @@ Feature: A task does not change the rules
   Rule: The rules are a setting
 
     @target @task-1145
-    Scenario: A repository without the folders of the rules is not checked
-      Given the repository's rules are "product/" and "docs/adr/"
-      And the repository has no folder "product/" and no folder "docs/adr/"
-      And the head of task 12 changes "README.md"
+    Scenario: With the shipped settings a repository has no rules
+      Given the repository keeps the shipped rules
+      And the head of task 12 changes a step of an example tagged "@task-12"
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
     @target @task-1145
-    Scenario: A repository that adds the folder of its rules in a task is not checked for it
+    Scenario: A task does not create the folder of the rules its repository lists
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository has no folder "product/"
       And the head of task 12 adds "product/area/a.feature"
       When the engine steps task 12 until it waits
-      Then task 12 was merged
+      Then task 12 was not merged
+      And the worker of task 12 was started again with a problem that says "product/area/a.feature: added"
 
     @target @task-1145
     Scenario: A repository with no rules is not checked
@@ -173,6 +191,13 @@ Feature: A task does not change the rules
         | role     |
         | worker   |
         | reviewer |
+
+    @target @task-1146
+    Scenario: The worker is told the kind of a question about a wrong rule
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository marks a question about a wrong rule with the kind "product"
+      When the prompt of the role "worker" for task 12 is made
+      Then it names the kind "product"
 
     @target @task-1146
     Scenario: A part's worker is told the examples of its parent
@@ -213,11 +238,11 @@ Feature: A task does not change the rules
       And the orchestrator was not started for task 12
 
     @target @task-1146
-    Scenario: A role of a repository whose rules are not there is told nothing about them
+    Scenario: A role of a repository whose rules are not there yet is told them
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository has no folder "product/" and no folder "docs/adr/"
       When the prompt of the role "worker" for task 12 is made
-      Then it does not name "@task-12"
+      Then it names "product/" and "@task-12"
 
     @target @task-1146
     Scenario: A role of a repository with no rules is told nothing about them
