@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import inbox, run, settings, works_on
+from vataga.engine import adapter_agent, inbox, run, settings, works_on
+from vataga.engine.journal import state_root
 from vataga.engine.adapters import git as git_module
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
@@ -730,7 +731,7 @@ def runs(tmp_path):
 
 
 def marker(engine):
-    return Path(engine.git.folder(7)) / ".vataga" / "setup"
+    return adapter_agent.setup_marker_of(state_root(), engine.git.folder(7))
 
 
 def named(seen):

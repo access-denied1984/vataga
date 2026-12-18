@@ -255,6 +255,17 @@ def test_remove_deletes_task_tmp(world, tmp_path, monkeypatch):
     git.remove(BRANCH, git.folder(161))                                      # repeatable
 
 
+def test_setup_marker_removed_with_worktree(world, tmp_path, monkeypatch):
+    from vataga.engine import adapter_agent, journal
+    repo, origin, git = world
+    folder = git.prepare(TASK)
+    mine = adapter_agent.setup_marker_of(journal.state_root(), str(folder))
+    mine.parent.mkdir(parents=True)
+    mine.write_text("digest")
+    git.cleanup(TASK)
+    assert not mine.exists()
+
+
 def test_facts_carry_base_ahead_and_conflict(world):
     repo, origin, git = world
 
