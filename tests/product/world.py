@@ -205,8 +205,9 @@ def no_skills_machine():
 LOADED = settings.load(None, machine_file=no_skills_machine(), shipped=shipped.DIR)
 
 
-def build(tmp_path, verdicts=None, loaded=LOADED, titles=None):
-    world = World()
+def build(tmp_path, verdicts=None, loaded=LOADED, titles=None, world=None):
+    """An engine over a world: a fresh one, or `world` shared with the engines of other machines (each has its own folder and state)."""
+    world = world if world is not None else World()
     world.titles.update(titles or {})
     engine = run.Engine(loaded, REPOSITORY, Tracker(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
                         state=tmp_path / "state", choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))

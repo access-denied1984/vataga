@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application, daemon, inbox
+from vataga import shipped
+from vataga.engine import application, daemon, inbox, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 from tests.product.world import REPOSITORY, build
@@ -14,13 +15,17 @@ REFERENCE = f"{REPOSITORY}#1"
 BRANCH = "feat/sp-1/task-1"      # the title of task 1 in the fake world is "task 1"
 
 
-def serve(folder, verdicts=None, titles=None, loaded=None):
+def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None, hub=False):
     """The context of a daemon over a fake world in `folder` (`log`: the lines it logged), read once. `titles`: {number: the tracker's title}; `loaded`: the settings the engine
-    reads, when they are not the shipped ones."""
-    folder.mkdir(exist_ok=True)
-    world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles)
+    reads, when they are not the shipped ones. `world`: the world of other machines too (each machine has its own `folder` and so its own state); `name`: the machine's
+    name; `hub`: the machine is the hub of its fleet."""
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "machine.toml").write_text("")
-    (folder / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n')
+    machine = (f'[machine]\nname = "{name}"\n' if name else "") + ("[hub]\nport = 5\n" if hub else "")
+    (folder / "engine.toml").write_text(f'{machine}[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n')
+    if loaded is None and name:
+        loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
+    world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles, world=world)
     log = []
     found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=log.append)
     found.poll()

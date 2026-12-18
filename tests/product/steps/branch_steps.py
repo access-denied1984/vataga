@@ -1,23 +1,28 @@
 """Steps of the branch-name feature, over the application layer (C3) and the fake world (C4); `scene` comes from conftest.
 
-The machines of the fleet are one world: this machine is the one that reads (`beta` for a runner, the hub for the hub); `alpha`, where a blocker
-works, is a replica journal under this machine's state, or nothing at all (a runner holds no journal of a task another machine works on).
+The machines of the fleet are over one world (one tracker, one code host, one git): each has a folder and a state of its own. `alpha` works task 1 through
+the real workflow; the hub holds alpha's journal only as the poll of the fleet carries it (`replica.pending` of alpha, `routes.poll` of the hub, the
+acknowledgement back); `beta`, a runner, holds no journal of task 1 at all.
 """
+import json
 import tempfile
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
 from vataga.engine import api, application, epics, run, settings
+from vataga.engine.fleet import replica, routes, store
 from vataga.engine.journal import Journal
-from vataga.engine.ports import Pr
 from vataga.engine.refs import Ref
 from tests.product.steps.workflow_steps import REFERENCE, journal, serve, step_until_it_waits
 from tests.product.world import REPOSITORY
 
 OLD_TITLE = "Fix the list"
+REFERENCE_OF_1 = f"{REPOSITORY}#1"
 EPIC_SETTINGS = f'''
 [repositories.{REPOSITORY}]
 epic_branch = true
@@ -26,9 +31,9 @@ id_pattern = "[A-Za-z0-9][A-Za-z0-9_-]*"
 '''
 
 
-def branch_step(scene, number):
-    """`data` of the step `branch` of task `number`, the last time it ended `ok`."""
-    found = [e for e in journal(scene.ctx, number).read() if e.get("step") == "branch" and e.get("result") == "ok"]
+def branch_step(scene, number, ctx=None):
+    """`data` of the step `branch` of task `number` in the journal of `ctx` (the scene's machine by default), the last time it ended `ok`."""
+    found = [e for e in journal(ctx or scene.ctx, number).read() if e.get("step") == "branch" and e.get("result") == "ok"]
     assert found, f"the step branch of task {number} has not ended ok"
     return found[-1]["data"]
 
@@ -42,13 +47,39 @@ def opened(world, number):
     return [pr for pr in world.prs.values() if pr.state == "open" and pr.branch.startswith(f"feat/sp-{number}")]
 
 
+def work_until_pull_request(ctx, number=1):
+    """Step task `number` on the machine of `ctx` until it waits, with its PR open (for the owner's yes on merge)."""
+    for _ in range(40):
+        if not application.step_task(ctx, f"{REPOSITORY}#{number}")["entries"]:
+            break
+    assert len(opened(ctx.world, number)) == 1
+
+
 def start_with_pull_request(scene, number=1, titles=None):
     """A context in which task `number` has gone through to its open PR (and waits for the owner's yes on merge)."""
     scene.ctx = serve(scene.tmp, titles=titles)
-    for _ in range(40):
-        if not application.step_task(scene.ctx, f"{REPOSITORY}#{number}")["entries"]:
-            break
-    assert len(opened(scene.ctx.world, number)) == 1
+    work_until_pull_request(scene.ctx, number)
+
+
+def replicate(source, hub, machine, reference):
+    """Carry the journals of `source` to the hub as the fleet does: `machine` holds the lease of `reference`, and its pending batches go through the hub's poll
+    until the hub has acknowledged them all (the runner keeps the offsets the acknowledgements give)."""
+    state, held = source.folder / "state", hub.folder / "state"
+    store.save_machine(held, store.Machine(machine, "synthetic", store.now_text(), None))
+    store.grant(held, reference, machine, (1, hub.loaded.value("machine.name")))
+    server = SimpleNamespace(state=held, loaded=hub.loaded, clock=time.time, daemon=SimpleNamespace(log=lambda line: None), hub_port=5)
+    headers = {":machine": machine, ":machine_sha256": "synthetic"}
+    for _ in range(20):
+        batch = replica.pending(state, store.read(store.folder(state), "offsets.json", {}), hub.loaded.value("hub.replica_batch"))
+        if not batch:
+            return
+        status, answer = routes.poll(server, {}, headers, json.dumps({"machine": machine, "journal": batch}).encode())
+        assert status == 200
+        with store.locked(state) as folder:
+            offsets = store.read(folder, "offsets.json", {})
+            offsets.update(answer["acks"]["journal"])
+            store.write(folder, "offsets.json", offsets)
+    pytest.fail("the hub did not acknowledge the journals of alpha in 20 polls")
 
 
 def started_on(scene, number):
@@ -129,29 +160,34 @@ def _blocked(scene):
 
 @given("task 1 works on the machine alpha with an open pull request")
 def _on_alpha(scene):
-    """Task 1 works on alpha, on the branch its title gives, and its PR is open. Only alpha has its journal until a hub reads alpha's replica."""
-    world = scene.ctx.world
-    scene.name = "feat/sp-1/fix-the-list"
-    world.remote[scene.name] = "head-1"
-    world.prs[scene.name] = Pr(10, "open", "head-1", "main", scene.name, "https://pr")
-    scene.alpha = {"step": "branch", "result": "ok", "data": {"target": "main", "name": scene.name, "base": "main"}, "source": "engine"}
+    """Task 1 works through the real workflow on alpha, on its own state, until its PR is open: its journal is alpha's alone."""
+    scene.alpha = serve(scene.tmp / "alpha", titles={1: OLD_TITLE}, world=scene.ctx.world, name="alpha")
+    work_until_pull_request(scene.alpha, 1)
+    scene.name = branch_step(scene, 1, scene.alpha)["name"]
+    assert scene.name == "feat/sp-1/fix-the-list" and not journal(scene.ctx, 1).read()
 
 
 @given("task 2 is held by the machine beta")
 def _held_by_beta(scene):
-    scene.ctx.world.queued = [2]            # this machine reads task 2 and has no journal of task 1
+    """Beta is a runner with a state of its own: no journal of task 1, nor a replica of one."""
+    scene.ctx = serve(scene.tmp / "beta", world=scene.ctx.world, name="beta")
+    scene.ctx.world.queued = [2]
 
 
 @when("beta reads task 2")
 def _beta_reads(scene):
-    """A runner holds no journal of a task another machine works on."""
     scene.ctx.daemon.poll()
+    assert not journal(scene.ctx, 1).read() and not (scene.ctx.folder / "state" / "fleet" / "replica").exists()
 
 
 @when("the hub reads task 2")
 def _hub_reads(scene):
-    """The hub holds the replica of every runner's journals."""
-    Journal(REPOSITORY, "1", scene.ctx.folder / "state" / "fleet" / "replica" / "alpha").append(scene.alpha)
+    """The hub holds alpha's journal of task 1 as the poll carried it, and reads task 1's branch from that replica (task 1 is leased to alpha)."""
+    scene.ctx = serve(scene.tmp / "hub", world=scene.ctx.world, name="hub", hub=True)
+    replicate(scene.alpha, scene.ctx, "alpha", REFERENCE_OF_1)
+    assert branch_step(scene, 1, scene.alpha) == [e for e in Journal(REPOSITORY, "1", replica.root_of(scene.ctx.folder / "state", "alpha")).read()
+                                                  if e.get("step") == "branch" and e.get("result") == "ok"][-1]["data"]
+    scene.ctx.world.queued = [2]
     scene.ctx.daemon.poll()
 
 
