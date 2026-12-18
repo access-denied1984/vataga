@@ -89,6 +89,22 @@ Feature: A task does not change the rules
       Then task 13 was merged
 
     @target @task-1145
+    Scenario: A part in a plugin tracker that has no parents may not turn on the examples of another task
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository's tracker is a plugin that does not list the method parent_of
+      And task 13 is a part of task 12
+      And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 13 until it waits
+      Then task 13 was not merged
+
+    @target @task-1145
+    Scenario: A task turns on a whole rule tagged with it
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the head of task 12 takes "@target" out of the tags "@target @task-12" of a rule
+      When the engine steps task 12 until it waits
+      Then task 12 was merged
+
+    @target @task-1145
     Scenario: A part whose parent cannot be read waits
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -149,18 +165,36 @@ Feature: A task does not change the rules
       And the orchestrator was not started for epic 20
 
     @target @task-1145
+    Scenario Outline: The owner answers the question of an epic that changes the rules
+      Given the repository's rules are "product/" and "docs/adr/"
+      And epic 20 has the tasks 21 and 22
+      And the head of epic 20 changes a step of an example tagged "@task-21"
+      And the inbox holds the question "rules: changed" of epic 20
+      And <before>
+      When the owner answers "<answer>" to the question of epic 20
+      And the engine steps epic 20 until it waits
+      Then epic 20 <result>
+
+      Examples:
+        | before                                                         | answer | result                                                  |
+        | the head of epic 20 is fixed by hand                           | retry  | was merged                                              |
+        | nothing has changed                                            | retry  | was not merged and holds the question "rules: changed"  |
+        | nothing has changed                                            | stop   | was stopped                                             |
+
+    @target @task-1145
     Scenario Outline: An epic whose members turned on their examples is merged
       Given the repository's rules are "product/" and "docs/adr/"
+      And the tracker <epics>
       And epic "<epic>" runs in the workflow "<workflow>" and has the tasks 21 and 22
       And the head of epic "<epic>" takes "@target" out of the tags "@target @task-21" and "@target @task-22" of two examples
       When the engine steps epic "<epic>" until it waits
       Then epic "<epic>" was merged
 
       Examples:
-        | epic                      | workflow   |
-        | 20                        | epic       |
-        | 20                        | epic local |
-        | e1abcdefghijklmnopqrstuv  | epic       |
+        | epic                      | workflow   | epics                            |
+        | 20                        | epic       | names an epic by a task number   |
+        | 20                        | epic local | names an epic by a task number   |
+        | e1abcdefghijklmnopqrstuv  | epic       | keeps epics apart from tasks     |
 
     @target @task-1145
     Scenario: A task merged locally is checked too
@@ -293,8 +327,10 @@ Feature: A task does not change the rules
     @target @task-1146
     Scenario: A worker's question about a wrong example reaches the owner
       Given the repository's rules are "product/" and "docs/adr/"
+      And the repository marks a question about a wrong rule with the kind "rules"
+      And the repository's questions of the kind "rules" always reach the owner
       And the repository's questions are answered by the orchestrator
-      And the worker of task 12 asks with the kind "product" whether an example is wrong
+      And the worker of task 12 asks, with the kind it was told, whether an example is wrong
       When the engine steps task 12 until it waits
       Then the inbox holds the question of the worker of task 12
       And the orchestrator was not started for task 12

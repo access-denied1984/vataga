@@ -34,7 +34,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   another repository) a part hangs under its parent card by an edge of its own while `epic_of` gives an epic's id; Forgejo names the
   parent by a body line (`forgejo.parent_of`, `vataga/engine/adapters/forgejo.py:80`).
 - **A fixer works on a pull request, not a task.** Its reference is `pr-<number>` (`works_on = "pr"`), and its facts have
-  no task (`vataga/engine/ports.py:138`); `works_on.task_branches` (`vataga/engine/works_on.py:387-401`) gives the
+  no task (`vataga/engine/ports.py:138`); `works_on.task_branches` (`vataga/engine/works_on.py:389-402`) gives the
   branch names of the repository's task references, without their numbers, and passes over a task it cannot read.
 - **A decision ask needs an authority.** An ask that no action names must have a route to the answering role or a
   line in `questions.authorities` (`scheme_check.py:370-380`); shipped: `"owner yes on cards" = "approval"`.
@@ -70,7 +70,8 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 2. **What a task may change.** In the files of the rules a task's head may only turn an example on: take `@target` out
    of the tags of an example that carries a tag of the task or of the task it is a part of (`Tracker.parent_of`,
    decision 6). The tags of an example are those of its `Feature`, `Rule`, scenario and, for an outline, of each
-   `Examples` block (each block counts as an example). Every other change is a problem:
+   `Examples` block (each block counts as an example). Taking `@target` out of a `Rule` or `Feature` is allowed when
+   every example under it carries a tag the task may turn on. Every other change is a problem:
    - a new or a removed example; a changed step, title, description or table row; a changed description of a
      `Feature` or `Rule`, a changed `Background`, a changed `Rule` without examples (a `@doc` rule);
    - a `.feature` that does not parse, or two examples with the same key;
@@ -131,9 +132,11 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    is its decision 9 (the owner's answers to this design).
 9. **The interim rules on the owner's machine end** when #1146 is released and no open round of `task` or
    `task local` still pins a scheme without the node `rules` (a round keeps the scheme it began with: `pin`,
-   `run.py:2342-2343`): the rules item of the worker's and of the reviewer's own instructions goes, and
+   `vataga/engine/pin.py:1-3`, `:22-28`): the rules item of the worker's and of the reviewer's own instructions goes, and
    `roles.reviewer.instruction` is removed when nothing else is left in its file. Until then they are what holds the
-   rules for such rounds.
+   rules for such rounds. Who checks it: the architect, at the release of #1145, lists on #1145 the open references of
+   `task` and `task local` (their journals have no `ended` entry); the items go when each of them has an `ended`
+   entry, which `vataga engine` shows per reference.
 10. **Order.** #1145 waits for nothing. #1146 waits for #1145 (the settings and the steps of the examples are built
     once). The `parent_of` of a tracker adapter kept in another repository is a task of that repository that waits for #1145.
 11. **No new context.** The action is a step of the legacy `vataga/engine/run.py` beside `checks`; its pure part is
@@ -192,6 +195,8 @@ do = "rules"
 args = { merge = "merge" }
 passes = ["ok"]
 per = ["head"]
+max_visits = 3                                   # `retry` loops back here: the scheme check wants a limit on the cycle
+on_limit = "rules: changed"                      # as `stands up` with `stands up: failed` (defaults.toml:481-489)
 next = "merge"
 
 [workflows.epic.nodes."rules: changed"]
@@ -227,7 +232,7 @@ order = 2
   `reviewer: round limit: accept` lead to `checks`; checked on `defaults.toml` at 133bd0ab: nothing else leads to
   `checks gate` in `task` or to `checks` in `task local`) and `args = { merge = "merge locally" }`.
 - `epic local`: the same nodes and edges, with the `merge gate`'s `next = "rules"`, `rules.next = "checkout gate"` and
-  `args = { merge = "merge locally" }`. Checked on `defaults.toml` at master 794e209a: `merge` of
+  `args = { merge = "merge locally" }`. Checked on `defaults.toml` at master 133bd0ab: `merge` of
   `epic` is reached only from its `merge gate`, `merge locally` of `epic local` only from its `checkout gate`, which only
   its `merge gate` leads to. In both, `changed` goes to an ask node `rules: changed`
   (`kind = "ask"`, `options = ["retry", "stop"]`) by an edge to `@owner` (it is an `approval` of
@@ -286,7 +291,9 @@ def problems(own: set[str], target_tag: str, before: dict[str, str | None], afte
     #   "<path>: does not parse: <why>"                           Unparsed at the head (at the fork: the file is compared as text)
     # per frame of a .feature, matched by key:
     #   "<path>:<line>: <kind> changed" | "<path>:<line>: <kind> added" | "<path>: <kind> removed: <title>"
-    #   "<path>:<line>: <kind> tags changed"                      a tag of a Feature or Rule added or taken out
+    #   "<path>:<line>: <kind> tags changed"                      a tag of a Feature or Rule added or taken out, except
+    #                                                              target_tag taken out when every example under it
+    #                                                              carries a tag of `own` (turning on a whole rule)
     # per example of a .feature, matched by key:
     #   "<path>:<line>: example added" | "<path>: example removed: <scenario title>"
     #   "<path>:<line>: example changed"                           its body differs
@@ -297,8 +304,8 @@ def problems(own: set[str], target_tag: str, before: dict[str, str | None], afte
 ```
 
 `trackers.OPTIONAL` gains `"parent_of"`. `docs/adapters/schema/methods.json` gains `tracker.parent_of`
-(`{"number": int}` → `{"parent": int | null}`); `bridge` `hello` requires the tracker methods of `trackers.METHODS` only,
-not those of `trackers.OPTIONAL` (`bridge.py:369-372`); `bridge.TrackerProxy.parent_of(number)` gives `None` without a
+(`{"number": int}` → `{"parent": int | null}`); `bridge` `hello` requires every tracker method of `methods.json`
+except those of `trackers.OPTIONAL` (`bridge.py:370` requires them all today); `bridge.TrackerProxy.parent_of(number)` gives `None` without a
 call when the plugin did not list it at `hello`. `trackers.parents(tracker, number) -> list[int]` walks `parent_of`
 (`None` for a tracker without it). `docs/adapters/protocol.md` (`hello`) and `docs/engine-trackers.md:68` say so. The GitHub and Forgejo adapters get it in
 #1145; the adapter kept in another repository, in a task of that adapter's repository (its #11).
@@ -344,11 +351,24 @@ The texts, `<paths>` and `<tags>` filled in (`<tags>`: every tag of `own`, joine
 
 `vataga/shipped/roles/reviewer.md` is not changed: a repository without rules hears nothing of examples or steps.
 
+### Tests of the Git port
+
+`tests/engine/` holds a test on a real repository: after `git mv`, `changed_paths(base, head, renames=False)` gives the
+old and the new path and the default gives only the new one; `text_at` gives `None` for a missing path; `fork_point`
+gives the merge base. The product examples run on the fake Git of `tests/product/world.py`, which cannot show these.
+
 ### Scheme check
 
 `scheme_check` warns, for a repository with `rules.paths` set, of every workflow in which a `merge` or `merge locally`
-node is reachable from its start without passing a node whose `do` is `rules`:
-`<workflow>: <node> merges without the rules check`.
+node is reachable without passing a guarding `rules` node:
+
+```python
+Problem("warning", f"workflows.{w}.nodes.{node}", "do", f"{node} merges without the rules check")
+```
+
+- roots: the workflow's `start` and the `to` and `after_abort` of each of its interrupts; the walk follows edges, `next`
+  and `on_limit`;
+- a guarding `rules` node has `per = ["head"]` and `args.merge` equal to the `do` of the merge node it guards.
 
 ### ADR 0001
 
