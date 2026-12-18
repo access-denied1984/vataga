@@ -38,7 +38,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   branch names of the repository's task references, without their numbers, and passes over a task it cannot read.
 - **A decision ask needs an authority.** An ask that no action names must have a route to the answering role or a
   line in `questions.authorities` (`scheme_check.py:370-380`); shipped: `"owner yes on cards" = "approval"`.
-- **Plugin trackers.** A `process:` tracker answers the methods of `trackers.METHODS`; `trackers.OPTIONAL`
+- **Plugin trackers.** A `process:` tracker must list at `hello` every tracker method of `docs/adapters/schema/methods.json` (`bridge.py:367-372`, 19 today, 14 of them in `trackers.METHODS`); `trackers.OPTIONAL`
   (`trackers.py:19`) lists the reads a tracker may add, and `bridge.TrackerProxy` (`bridge.py:490-575`) forwards a
   closed list of methods.
 - **Questions go to the answering role first.** With `questions.answered_by = "orchestrator"` (the owner's machine) a
@@ -70,8 +70,9 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 2. **What a task may change.** In the files of the rules a task's head may only turn an example on: take `@target` out
    of the tags of an example that carries a tag of the task or of the task it is a part of (`Tracker.parent_of`,
    decision 6). The tags of an example are those of its `Feature`, `Rule`, scenario and, for an outline, of each
-   `Examples` block (each block counts as an example). Taking `@target` out of a `Rule` or `Feature` is allowed when
-   every example under it carries a tag the task may turn on. Every other change is a problem:
+   `Examples` block (each block counts as an example). Taking `@target` out of a `Rule` or `Feature` is no problem of
+   its own: the examples it turns on are judged as examples, so one of another task under it is still a problem.
+   Every other change is a problem:
    - a new or a removed example; a changed step, title, description or table row; a changed description of a
      `Feature` or `Rule`, a changed `Background`, a changed `Rule` without examples (a `@doc` rule);
    - a `.feature` that does not parse, or two examples with the same key;
@@ -114,7 +115,9 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    the head that is merged. The tags it may turn on: the epic's own when its id is a number, every member of
    `Tracker.epic_tasks(id)` whatever the id is, and each member's `parent_of`. There is no worker to send it back to:
    `changed` asks the owner (`rules: changed`, options `retry`, `stop`), an ask that `questions.authorities` names
-   `approval`, so it stays the owner's; `retry` runs the check again after a fix by hand.
+   `approval`, so it stays the owner's. `retry` runs the check again on the same head; a head fixed by hand is a new
+   head and goes again through the epic's checks, QA and `owner yes on merge` before `rules`. `max_visits = 3` only
+   satisfies the scheme check: its `on_limit` leads to the same ask.
 6. **The parent of a task is a port method.** `Tracker.parent_of(number) -> int | None`: GitHub the sub-issue parent,
    Forgejo the parent line, a tracker whose epics are not tasks the card its own edge hangs it under. It is an optional
    read (`trackers.OPTIONAL`). A plugin tracker lists it at `hello` when it has it; `hello` does not require the
@@ -134,9 +137,10 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    `task local` still pins a scheme without the node `rules` (a round keeps the scheme it began with: `pin`,
    `vataga/engine/pin.py:1-3`, `:22-28`): the rules item of the worker's and of the reviewer's own instructions goes, and
    `roles.reviewer.instruction` is removed when nothing else is left in its file. Until then they are what holds the
-   rules for such rounds. Who checks it: the architect, at the release of #1145, lists on #1145 the open references of
-   `task` and `task local` (their journals have no `ended` entry); the items go when each of them has an `ended`
-   entry, which `vataga engine` shows per reference.
+   rules for such rounds. Who checks it: the architect, at the release of #1145, reads the journals and lists on #1145 the
+   references of `task`, `task local`, `epic` and `epic local` whose last pin has no `ended` entry or restart after
+   it (`rounds.last_ended`, `vataga/engine/rounds.py:13-15`); the items go when each of them has one. An epic round
+   pinned before the release merges without `rules` too: it is listed the same way.
 10. **Order.** #1145 waits for nothing. #1146 waits for #1145 (the settings and the steps of the examples are built
     once). The `parent_of` of a tracker adapter kept in another repository is a task of that repository that waits for #1145.
 11. **No new context.** The action is a step of the legacy `vataga/engine/run.py` beside `checks`; its pure part is
@@ -292,8 +296,8 @@ def problems(own: set[str], target_tag: str, before: dict[str, str | None], afte
     # per frame of a .feature, matched by key:
     #   "<path>:<line>: <kind> changed" | "<path>:<line>: <kind> added" | "<path>: <kind> removed: <title>"
     #   "<path>:<line>: <kind> tags changed"                      a tag of a Feature or Rule added or taken out, except
-    #                                                              target_tag taken out when every example under it
-    #                                                              carries a tag of `own` (turning on a whole rule)
+    #                                                              target_tag taken out (the examples it turns on
+    #                                                              are judged below)
     # per example of a .feature, matched by key:
     #   "<path>:<line>: example added" | "<path>: example removed: <scenario title>"
     #   "<path>:<line>: example changed"                           its body differs
@@ -363,7 +367,7 @@ gives the merge base. The product examples run on the fake Git of `tests/product
 node is reachable without passing a guarding `rules` node:
 
 ```python
-Problem("warning", f"workflows.{w}.nodes.{node}", "do", f"{node} merges without the rules check")
+Problem("warning", f"workflows.{w}.nodes.{node}", "do", f"{w}: {node} merges without the rules check")
 ```
 
 - roots: the workflow's `start` and the `to` and `after_abort` of each of its interrupts; the walk follows edges, `next`

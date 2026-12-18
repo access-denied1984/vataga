@@ -105,6 +105,15 @@ Feature: A task does not change the rules
       Then task 12 was merged
 
     @target @task-1145
+    Scenario: A task that turns on a whole rule does not turn on the example of another task in it
+      Given the repository's rules are "product/" and "docs/adr/"
+      And a rule tagged "@target" holds an example tagged "@task-12" and an example tagged "@task-7"
+      And the head of task 12 takes "@target" out of the tags of the rule
+      When the engine steps task 12 until it waits
+      Then task 12 was not merged
+      And the worker of task 12 was started again with a problem that names the example of "@task-7"
+
+    @target @task-1145
     Scenario: A part whose parent cannot be read waits
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
