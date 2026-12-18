@@ -115,3 +115,44 @@ time.sleep(30)
             os.kill(pid, 9)
         except ProcessLookupError:
             pass
+
+@pytest.mark.parametrize('respond', [True, False])
+def test_browser_check_cleans_up_detached_browser(tmp_path, monkeypatch, respond):
+    import os
+    import time
+    fake_npx(tmp_path, monkeypatch, False)
+    pidfile = tmp_path / 'browser_pid'
+    script = tmp_path / 'bin' / 'npx'
+    script.write_text(f'''#!/usr/bin/env python3
+import json, os, signal, subprocess, sys, time
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True)
+open({str(pidfile)!r}, 'w').write(str(child.pid))
+def cleanup(*args):
+    child.terminate()
+    child.wait()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, cleanup)
+for line in sys.stdin:
+    if json.loads(line).get('id') == 2:
+        if {respond!r}:
+            print('{{"id": 2, "result": {{}}}}', flush=True)
+        time.sleep(30)
+''')
+    loaded = shipped_only(tmp_path)
+    loaded.values['tools.check_timeout'] = (1, None)
+    try:
+        assert tools.ready(loaded, 'claude', 'browser', 0, tmp_path / 'state') is respond
+        pid = int(pidfile.read_text())
+        for _ in range(100):
+            stat = Path(f'/proc/{pid}/stat')
+            if not stat.exists() or stat.read_text().split()[2] == 'Z':
+                break
+            time.sleep(.02)
+        else:
+            pytest.fail('detached browser survived readiness check')
+    finally:
+        if pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text()), 9)
+            except ProcessLookupError:
+                pass
