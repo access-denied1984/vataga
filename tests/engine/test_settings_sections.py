@@ -207,6 +207,7 @@ def test_settings_first_screen_under_budget(tmp_path):
     assert (tmp_path / "engine.toml").stat().st_size >= 3300
     budget = server.loaded.value("web.first_screen_ms")
     assert budget == 500
+    # The budget is CPU time of this process, so a busy machine (-n 6) does not fail it.
     started = time.process_time()
     assert get(server, {"section": "look"})[0] == 200 and get(server, path="/api/look")[0] == 200
     assert (time.process_time() - started) * 1000 < budget

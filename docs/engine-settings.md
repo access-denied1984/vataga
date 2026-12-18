@@ -298,7 +298,7 @@ the `runtime: start` entries in the range: `starts`, `failed`, `start_seconds` (
 
 ## `web.first_screen_ms`
 
-The time budget in milliseconds of the reads the first screen of the Settings tab makes (`?section=look` and
+The CPU-time budget in milliseconds (the process's CPU time, not wall clock) of the reads the first screen of the Settings tab makes (`?section=look` and
 `GET /api/look`). Shipped `500`; a test holds the engine to it.
 
 ## `web.budget_kb.<page>`
