@@ -837,8 +837,8 @@ def test_no_engine_file_in_worktree(runner):
     """A role run (with its result) and a command check leave the worktree's status as it was."""
     subprocess.run(["git", "init", "-q", str(runner.folder)], check=True)
 
-    def status():
-        return subprocess.run(["git", "-C", str(runner.folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True).stdout
+    from tests.engine.worktree_snapshot import snapshot
+    status = lambda: snapshot(runner.folder)
     before = status()
     role = runner()
     start(role, "r", "echo '{\"verdict\": \"done\", \"data\": {}}' > $TMPDIR/result.json; touch $TMPDIR/x", runner.folder)
@@ -858,9 +858,8 @@ def test_chat_turn_leaves_worktree_as_it_was(env, monkeypatch):
     tmp_path, folder = env
     subprocess.run(["git", "init", "-q", str(folder)], check=True)
 
-    def status():
-        return subprocess.run(["git", "-C", str(folder), "status", "--ignored", "--porcelain"],
-                              check=True, capture_output=True, text=True).stdout
+    from tests.engine.worktree_snapshot import snapshot
+    status = lambda: snapshot(folder)
 
     before = status()
     loaded = load(tmp_path)

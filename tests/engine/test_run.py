@@ -1484,7 +1484,8 @@ def test_no_engine_file_in_worktree_after_setup(tmp_path):
     folder = tmp_path / "sp-7"
     drive(engine, 3)
     subprocess.run(["git", "init", "-q", str(folder)], check=True)
-    status = lambda: subprocess.run(["git", "-C", str(folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True).stdout
+    from tests.engine.worktree_snapshot import snapshot
+    status = lambda: snapshot(folder)
     before = status()
     until_setup_done(engine)
     assert status() == before

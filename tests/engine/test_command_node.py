@@ -319,11 +319,9 @@ def test_command_node_leaves_worktree_as_it_was(tmp_path):
     folder.mkdir(exist_ok=True)
     subprocess.run(["git", "init", "-q", str(folder)], check=True)
 
-    def status():
-        return subprocess.run(["git", "-C", str(folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True).stdout
-    before, exclude = status(), (folder / ".git" / "info" / "exclude").read_text() if (folder / ".git" / "info" / "exclude").exists() else ""
+    from tests.engine.worktree_snapshot import snapshot
+    before = snapshot(folder)
     entry = finish(engine)
     assert entry["result"] == "ok"
-    assert status() == before
+    assert snapshot(folder) == before
     assert not (folder / ".vataga").exists()
-    assert ((folder / ".git" / "info" / "exclude").read_text() if (folder / ".git" / "info" / "exclude").exists() else "") == exclude
