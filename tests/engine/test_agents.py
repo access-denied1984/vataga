@@ -623,14 +623,25 @@ def test_signal_never_hits_reused_pid(runner, monkeypatch):
     monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("a signal by pid number"))
     monkeypatch.setattr(os, "killpg", lambda *a: pytest.fail("a signal to a group"))
     token = info_of(agent, "r")["run_token"]
-    found = processes.owned(token)               # discovered
     process = agent.children[handle]
-    real(found.fds[0], signal.SIGKILL)           # it exits between discovery and the signal
-    process.wait()
-    for fd in found.fds:
+    # The scan can find children before the wrapper, or miss it during exec.
+    def find_wrapper():
+        found = processes.owned(token)
+        for fd in found.fds:
+            info = Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+            if f"Pid:\t{process.pid}" in info:
+                return found, fd
+        found.close()
+        return None
+
+    found, fd = until(find_wrapper)
+    try:
+        real(fd, signal.SIGKILL)                  # it exits between discovery and the signal
+        process.wait()
         with pytest.raises(ProcessLookupError):
-            signal.pidfd_send_signal(fd, signal.SIGTERM)       # the pidfd names that very process: no other one can get it
-    found.close()
+            signal.pidfd_send_signal(fd, signal.SIGTERM)       # the pidfd still names that very process
+    finally:
+        found.close()
     assert agent.stop(handle) in ("gone", "signalled") and all(sig in (signal.SIGTERM, signal.SIGKILL) for sig in sent)
 
 
