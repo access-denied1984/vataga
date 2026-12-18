@@ -11,9 +11,6 @@ Scenario names are unique within a file, its rules included; a repeated name fai
 - `@live`: needs a real outside system; deselected from the normal run.
 - `@doc`: documents a rule and is not executable; deselected.
 
-`@target` and `@task-<n>` stand on one line, so turning an example on is a one-line change
-(`docs/adr/0007-a-task-does-not-change-the-rules.md`).
-
 A `Rule:` without examples is accepted.
 
 ## Designs

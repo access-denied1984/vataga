@@ -188,6 +188,8 @@ plain
 reviewer
 turn
 worker
+fixer
+setting
 # findings are looked into and the workflows a repository runs (design: findings)
 also
 change

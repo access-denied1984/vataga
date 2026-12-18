@@ -34,10 +34,11 @@ each read a task's text their own way. The repository already runs every `produc
    translated copy is kept.
 8. **A design or a task is decided by what changes.** A change of behaviour or of a decision (new or changed examples,
    glossary words, an ADR) is a design pull request. A fix of code that breaks a rule already written is a task, filed
-   at once with Seen / Expected / Where; it changes no rule (`docs/adr/0007-a-task-does-not-change-the-rules.md`).
+   at once with Seen / Expected / Where by whoever finds it (the architect, or a role through a finding); it changes no rule (`docs/adr/0007-a-task-does-not-change-the-rules.md`).
 9. **During a design, the owner is asked only questions of product meaning and the merge of the design pull
    request.** Writing a design, its critic rounds, pushing, opening the pull request and filing its tasks need no
-   separate yes. Outside a design the engine still asks him about money, keys, infrastructure and the merge of tasks.
+   separate yes. Outside a design the engine still asks him about money, keys, infrastructure and, unless `merge_without_owner`, the
+   merge of tasks.
 
 ## Consequences
 
