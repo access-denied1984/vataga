@@ -89,8 +89,9 @@ def at_open_pr(tmp_path, world, agent, engine):
 
 def test_a_pr_body_with_a_forbidden_word_is_refused_and_the_owner_asked(tmp_path):
     world, agent, engine = public(tmp_path)
-    engine.tracker.inner.task = lambda number: Task(number, "calc: add Quuxbert power", "open", world.status,
-                                                                 "https://t/7", "the body")
+    engine.tracker.inner.task = lambda number: Task(number, "calc: add Quuxbert power é", "open", world.status,
+                                                                 "https://t/7", "the body")      # the non-ASCII letter names the branch by its fallback: the word is not in it
+    world.branch = "feat/sp-7"
     runs.drive(engine, 14)
     outcome = runs.engine_step(engine)
     assert outcome.decision == Step("open PR") and outcome.result is None and "forbidden" in outcome.note
@@ -117,6 +118,7 @@ def test_a_pr_body_without_one_is_written(tmp_path):
 def test_a_repository_not_public_is_not_checked(tmp_path):
     world, agent, engine = runs.build(tmp_path, runs.SCRIPT)
     engine.tracker.task = lambda number: Task(number, "calc: Quuxbert", "open", world.status, "https://t/7", "")
+    world.branch = "feat/sp-7/calc-quuxbert"                            # the branch is named by the title, once
     runs.drive(engine, 15)
     assert world.created == 1
 
