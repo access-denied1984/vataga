@@ -210,6 +210,7 @@ def test_container_with_its_own_code_folder_is_reported(tmp_path):
     ("pxd", "file.pxd"),
     ("components", "file.vue"),
     ("svelte", "file.svelte"),
+    ("modula-2", "file.mod"),
     ("new-language", "file.zig"),
 ))
 def test_unlisted_folder_with_other_source_languages_fails(tmp_path, folder, file):
@@ -250,6 +251,58 @@ def test_unlisted_folder_inside_a_module_is_reported(tmp_path):
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert not passed
     assert "app/plan/extra" in output
+
+
+def test_unlisted_folder_inside_a_listed_module_under_a_legacy_folder_is_reported(tmp_path):
+    # app/engine is legacy, but app/engine/plan is a listed module; its own folders are still checked
+    _touch(tmp_path / "app" / "engine" / "__init__.py")
+    _touch(tmp_path / "app" / "engine" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "engine" / "plan" / "extra" / "code.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/engine/plan` | |\n## Legacy\n- `app/engine`\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/engine/plan/extra" in output, output
+    modules, legacy = boundaries.read_contexts(contexts.read_text("utf-8"))
+    assert boundaries.scan_folders(
+        tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
+    ) == ["app/engine/plan/extra"]
+
+
+def test_regular_container_inside_a_layer_with_a_listed_module_is_reported(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "domain" / "sub" / "__init__.py")   # a regular package
+    _touch(tmp_path / "app" / "plan" / "domain" / "sub" / "other.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n| other | core | `app/plan/domain/sub/other` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/plan/domain/sub" in output, output
+    modules, legacy = boundaries.read_contexts(contexts.read_text("utf-8"))
+    assert boundaries.scan_folders(
+        tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
+    ) == ["app/plan/domain/sub"]
+
+
+def test_scan_folders_allows_a_namespace_container_inside_a_layer(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "domain" / "sub" / "other" / "__init__.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n| other | core | `app/plan/domain/sub/other` | |\n")
+    modules, legacy = boundaries.read_contexts(contexts.read_text("utf-8"))
+    assert boundaries.scan_folders(
+        tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
+    ) == []
+
+
+def test_container_with_a_listed_module_file_and_its_own_code_is_reported(tmp_path):
+    _touch(tmp_path / "app" / "group" / "plan.py")          # a listed module file
+    _touch(tmp_path / "app" / "group" / "utils.py")          # the container's own code
+    contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/group" in output, output
 
 
 def test_hidden_folder_with_code_fails(tmp_path):
