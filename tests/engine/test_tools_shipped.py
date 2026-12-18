@@ -70,3 +70,48 @@ def test_browser_check_fails_when_browser_missing(tmp_path, monkeypatch):
     # The server starts, but the tool call answers that the browser is not installed.
     fake_npx(tmp_path, monkeypatch, True)
     assert not tools.ready(shipped_only(tmp_path), "claude", "browser", 0, tmp_path / "state")
+
+
+def test_browser_check_reads_coalesced_responses(tmp_path, monkeypatch):
+    fake_npx(tmp_path, monkeypatch, False)
+    script = tmp_path / 'bin' / 'npx'
+    script.write_text('''#!/usr/bin/env python3
+import sys, time
+for line in sys.stdin:
+    if '"id": 2' in line:
+        print('{"id": 1, "result": {}}\\n{"id": 2, "result": {}}', flush=True)
+        time.sleep(10)
+''')
+    loaded = shipped_only(tmp_path)
+    loaded.values['tools.check_timeout'] = (1, None)
+    assert tools.ready(loaded, 'claude', 'browser', 0, tmp_path / 'state')
+
+
+def test_browser_check_timeout_kills_server(tmp_path, monkeypatch):
+    import os
+    import time
+    fake_npx(tmp_path, monkeypatch, False)
+    pidfile = tmp_path / 'pid'
+    script = tmp_path / 'bin' / 'npx'
+    script.write_text(f'''#!/usr/bin/env python3
+import os, time
+open({str(pidfile)!r}, 'w').write(str(os.getpid()))
+time.sleep(30)
+''')
+    loaded = shipped_only(tmp_path)
+    loaded.values['tools.check_timeout'] = (1, None)
+    assert not tools.ready(loaded, 'claude', 'browser', 0, tmp_path / 'state')
+    pid = int(pidfile.read_text())
+    try:
+        for _ in range(50):
+            stat = Path(f'/proc/{pid}/stat')
+            if not stat.exists() or stat.read_text().split()[2] == 'Z':
+                break
+            time.sleep(.02)
+        else:
+            pytest.fail('browser server survived readiness timeout')
+    finally:
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass

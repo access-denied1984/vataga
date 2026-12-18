@@ -11,23 +11,29 @@ DEADLINE = 45  # seconds; below the shipped `tools.check_timeout`, so this proce
 
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     proc = subprocess.Popen(["npx", "--no-install", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated"],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         def send(message):
-            proc.stdin.write(json.dumps(message) + "\n")
+            proc.stdin.write((json.dumps(message) + "\n").encode())
             proc.stdin.flush()
 
         send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "vataga", "version": "1"}}})
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "browser_navigate", "arguments": {"url": "about:blank"}}})
         end = time.monotonic() + DEADLINE
+        buffer = b""
         while (left := end - time.monotonic()) > 0:
-            if not select.select([proc.stdout], [], [], left)[0]:
-                break
-            line = proc.stdout.readline()
-            if not line:
-                break
+            if b"\n" not in buffer:
+                if not select.select([proc.stdout], [], [], left)[0]:
+                    break
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                buffer += chunk
+                continue
+            line, buffer = buffer.split(b"\n", 1)
             try:
                 response = json.loads(line)
             except ValueError:
