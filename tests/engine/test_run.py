@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from tests.engine.numbered import Numbered
-from vataga.engine import agents, providers, run, settings, test_runs
+from vataga.engine import adapter_agent, agents, providers, run, settings, test_runs
+from vataga.engine.journal import state_root
 from vataga.engine.adapters.git import status_outside
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import Ask, End, Step, Wait
@@ -1187,8 +1188,16 @@ def test_setup_marker(tmp_path):
     assert until_setup_done(engine).result == "ok"
     entry = setup_entries(tmp_path)[-1]
     assert entry["result"] == "ok" and "setup" not in entry.get("per", {})        # the marker file holds the value, the scheme's node has no `per`
-    assert (tmp_path / "sp-7" / ".vataga" / "setup").read_text() == sha("echo prepared")
+    assert adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").read_text() == sha("echo prepared")
     assert label(engine_step(engine)) == ("merge base", "ok")
+
+
+def test_setup_marker_in_state(tmp_path):
+    world, agent, engine = setup_engine(tmp_path, "echo prepared")
+    drive(engine, 3)
+    until_setup_done(engine)
+    marker = adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7")
+    assert marker.read_text() == sha("echo prepared") and not (tmp_path / "sp-7" / ".vataga").exists()
 
 
 def test_setup_replay_through_decide(tmp_path):
@@ -1196,7 +1205,7 @@ def test_setup_replay_through_decide(tmp_path):
     drive(engine, 3)
     until_setup_done(engine)
     assert label(engine_step(engine)) == ("merge base", "ok")
-    (tmp_path / "sp-7" / ".vataga" / "setup").unlink()                  # the worktree was recreated
+    adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").unlink()                  # the worktree was recreated
     assert label(engine_step(engine)) == ("setup", "started")
     assert until_setup_done(engine).result == "ok"
     (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nsetup = "echo other"\n')
@@ -1211,7 +1220,7 @@ def test_answer_not_stale_on_setup_only(tmp_path):
     until_setup_done(engine)
     asked = {"asked": "worker", "options": {}, "head": None, "commit": world.local, "per": {"setup": sha("echo prepared")}, "source": "role"}
     journal(tmp_path).append(asked)
-    (tmp_path / "sp-7" / ".vataga" / "setup").unlink()                   # setup is stale now, nothing else changed
+    adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").unlink()                   # setup is stale now, nothing else changed
     ref = TASK
     assert inbox.stale_fact(engine, ref, asked, journal(tmp_path).read()) is None
     world.local = "c-other"
@@ -1222,7 +1231,7 @@ def test_setup_before_conflict_route(tmp_path):
     world, agent, engine = setup_engine(tmp_path, "echo prepared", script={"worker": [("done", {})] * 3, "reviewer": [("go", {})] * 3})
     drive(engine, 3)
     until_setup_done(engine)
-    (tmp_path / "sp-7" / ".vataga" / "setup").unlink()
+    adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").unlink()
     world.conflict = True                                                   # a base conflict is active and the marker is missing
     assert label(engine_step(engine)) == ("setup", "started")
     assert until_setup_done(engine).result == "ok"
@@ -1238,7 +1247,7 @@ def test_setup_in_linked_worktree(tmp_path):
     world, agent, engine = setup_engine(tmp_path, "echo prepared")
     drive(engine, 3)
     assert until_setup_done(engine).result == "ok"
-    assert (tmp_path / "sp-7" / ".vataga" / "setup").exists()
+    assert adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").exists()
     assert subprocess.run(["git", "-C", str(tmp_path / "sp-7"), "status", "--porcelain"], capture_output=True, text=True, check=True).stdout.strip() == ""
 
 
@@ -1301,7 +1310,7 @@ def test_setup_failure_tail(tmp_path):
     assert until_setup_done(engine).result == "failed"
     tail = setup_entries(tmp_path)[-1]["data"]["tail"].splitlines()
     assert tail == [str(n) for n in range(81, 101)]                         # `daemon.output_tail_lines` = 20
-    assert not (tmp_path / "sp-7" / ".vataga" / "setup").exists()
+    assert not adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").exists()
     (tmp_path / "again").mkdir()
     world, agent, engine = setup_engine(tmp_path / "again", "seq 1 100; exit 3", extra="")
     (tmp_path / "again" / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[daemon]\noutput_tail_lines = 5\n[repositories.{REPOSITORY}]\nsetup = "seq 1 100; exit 3"\n')
@@ -1466,3 +1475,17 @@ def test_role_run_passes_run_spec(tmp_path):
     assert spec.prompt.endswith(agents.finish_text(loaded, spec.model, spec.verdicts))
     reviewer = next(s for s in agent.started if s["role"] != "worker")["spec"]
     assert reviewer.permission == "read"
+
+
+def test_no_engine_file_in_worktree_after_setup(tmp_path):
+    """The setup step leaves `git status --ignored` of the worktree as it was."""
+    import subprocess
+    world, agent, engine = setup_engine(tmp_path, "echo prepared")
+    folder = tmp_path / "sp-7"
+    drive(engine, 3)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    from tests.engine.worktree_snapshot import snapshot
+    status = lambda: snapshot(folder)
+    before = status()
+    until_setup_done(engine)
+    assert status() == before
