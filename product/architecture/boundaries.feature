@@ -4,14 +4,14 @@ Feature: The boundary check
 
   Rule: A module uses another module only through its use cases
 
-    @target @task-1105
+    @task-1105
     Example: A module that imports the domain of another module fails the check
       Given the contexts list the modules "plan" and "other"
       And "other" imports the domain of "plan"
       When the boundary check runs
       Then it fails, naming "other" and the domain of "plan"
 
-    @target @task-1105
+    @task-1105
     Example: A module that calls a use case of another module passes the check
       Given the contexts list the modules "plan" and "other"
       And "other" imports the application layer of "plan"
@@ -20,7 +20,7 @@ Feature: The boundary check
 
   Rule: Layers depend inward
 
-    @target @task-1105
+    @task-1105
     Scenario Outline: An import against the direction of the layers fails the check
       Given the contexts list the module "plan"
       And the <from> layer of "plan" imports <to>
@@ -36,7 +36,7 @@ Feature: The boundary check
 
   Rule: Legacy code is not checked
 
-    @target @task-1105
+    @task-1105
     Example: Legacy code that imports anything passes the check
       Given the contexts list the module "plan" and the legacy module "engine"
       And "engine" imports the domain of "plan"
