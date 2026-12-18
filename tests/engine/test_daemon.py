@@ -1780,6 +1780,7 @@ def test_a_waiting_task_starts_on_the_pr_its_begun_blocker_opened(machine):
     tracker, found, engine = tree_world(machine)
     found.tick()                                            # member 11 begins; 12 waits for it in the tree
     assert 11 in machine.calls and 12 not in machine.calls
+    machine.journal(11).append({"step": "branch", "result": "ok", "data": {"name": "feat/sp-11/x"}, "source": "engine"})
     machine.host.pr_for_branch = lambda branch: Pr(7, "open", "h11", "main", branch) if branch == "feat/sp-11/x" else None
     machine.time += 301                                     # past `daemon.quiet_poll_interval`: the facts are read again
     found.tick()
