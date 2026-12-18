@@ -18,14 +18,15 @@ Who may talk when:
   sent again after a crash or a restart: the run is waited for and its outcome read. One without a handle is sent. The session is read at flush time: the one at the message's
   journal `entry`, else the last. A message that finds no session
   while no role runs is `failed` with `no agent session`.
-- Each send holds `<state>/chat/.sending` shared, whoever makes it. The daemon takes it alone to update its code and exit
-  (`hold_sends`): with a send in flight it waits, and while it holds it a message stays queued.
+- Each send holds `<state>/chat/.sending` shared, whoever makes it, while it records the turn's handle and starts its agent, not
+  while the turn runs. The daemon takes it alone to update its code and exit (`hold_sends`): with a start in progress it waits, and
+  while it holds it a message stays queued. A turn in flight goes on while the daemon is replaced; the next daemon reads its reply.
 """
 import fcntl
 import os
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -189,11 +190,12 @@ def lack_of(engine, model, permission):
     return lacks(model) if lacks else None
 
 
-def turn(engine, model, session, folder, text, isolate=False, handle=None):
+def turn(engine, model, session, folder, text, isolate=False, handle=None, started=None):
     """`(reply, error)` of one message sent as a turn of the adapter's own run that resumes `session`: a `RunSpec` of kind `chat` with the
     permission `chat.permission` and the repository's hooks, started under `handle` (a turn whose run is already known under it is
     not started again, only waited for), polled every `chat.poll_interval` seconds until it has finished. The reply is the last `message`
-    event of the run; a client that cannot run the turn, a run that was stopped or failed is the error."""
+    event of the run; a client that cannot run the turn, a run that was stopped or failed is the error. `started` is called once the run is
+    known under `handle` (started, or found already running), before the wait: the caller lets go of what only the start needs."""
     agent, loaded = engine.agent, engine.loaded
     handle = handle or uuid.uuid4().hex
     permission = loaded.value("chat.permission", "read")
@@ -212,6 +214,8 @@ def turn(engine, model, session, folder, text, isolate=False, handle=None):
             agent.start(spec, handle=handle, **({"env": secrets} if secrets else {}), **({"isolate": True} if isolate else {}))
         except (AgentError, OSError) as error:
             return None, str(error)
+    if started:
+        started()
     while (found := agent.poll(handle)) == RUNNING:
         time.sleep(loaded.value("chat.poll_interval", 1))
     if found != FINISHED:
@@ -252,8 +256,8 @@ def flush(engine, ref):
             if not todo or running(engine, ref):
                 return settled
             message = todo[0]
-            with sending(engine.state) as may:
-                if not may:
+            with ExitStack() as hold:       # the send gate is held while the turn is recorded and started, not while it runs
+                if not hold.enter_context(sending(engine.state)):
                     return settled
                 handle = message["handle"] or uuid.uuid4().hex
                 if not message["handle"]:
@@ -270,7 +274,7 @@ def flush(engine, ref):
                     if reason:
                         answer, error = None, f"isolation required for {engine.repository}: {reason}"
                     else:
-                        answer, error = turn(engine, model, session, folder, message["text"], isolate, handle)
+                        answer, error = turn(engine, model, session, folder, message["text"], isolate, handle, hold.close)
                     record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
                            {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))
