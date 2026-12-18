@@ -43,8 +43,8 @@ approval_answer = "deny"                 # what the adapter answers when Hermes 
 [agents.hermes.tools.browser]
 # the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
 server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
-check = "npx --no-install @playwright/mcp@0.0.87 --version"     # answers from the npx cache: it never downloads
-install = "npx --yes @playwright/mcp@0.0.87 --version && npx --yes playwright install chromium"     # fills the npx cache, then fetches the browser
+check = "{python} -P -m vataga.engine.browser_check"     # starts the cached server and browser
+install = "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"     # installs the browser used by the pinned server
 
 [agents.claude]
 program = ["{python}", "-P", "-m", "vataga.agents.claude"]     # the adapter program (vataga/agents/claude.py)
@@ -59,8 +59,8 @@ read_mode = "acceptEdits"                # the same for a role that does not
 [agents.claude.tools.browser]
 # the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
 server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
-check = "npx --no-install @playwright/mcp@0.0.87 --version"     # answers from the npx cache: it never downloads
-install = "npx --yes @playwright/mcp@0.0.87 --version && npx --yes playwright install chromium"     # fills the npx cache, then fetches the browser
+check = "{python} -P -m vataga.engine.browser_check"     # starts the cached server and browser
+install = "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"     # installs the browser used by the pinned server
 
 [agents.codex]
 program = ["{python}", "-P", "-m", "vataga.agents.codex"]     # the adapter program (vataga/agents/codex.py): it runs `codex app-server`
@@ -75,8 +75,8 @@ approval_policy = "untrusted"            # the server asks before each command, 
 [agents.codex.tools.browser]
 # the isolated Playwright MCP server: a fresh profile per run, headless, no image answers, the live-check values masked from the secrets file
 server = ["npx", "--yes", "@playwright/mcp@0.0.87", "--browser", "chromium", "--headless", "--isolated", "--output-dir", "{run_dir}/browser", "--secrets", "{secrets_file}", "--image-responses", "omit"]
-check = "npx --no-install @playwright/mcp@0.0.87 --version"     # answers from the npx cache: it never downloads
-install = "npx --yes @playwright/mcp@0.0.87 --version && npx --yes playwright install chromium"     # fills the npx cache, then fetches the browser
+check = "{python} -P -m vataga.engine.browser_check"     # starts the cached server and browser
+install = "npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing"     # installs the browser used by the pinned server
 
 [agents.codex.models]
 terra = "gpt-6.1-terra"                  # the codex CLI refuses `terra` (HTTP 400: not supported with a ChatGPT account)
@@ -792,6 +792,7 @@ from = "checks"
 to = "worker"
 when = "result == 'failed'"
 order = 1
+limit_of = "worker"
 
 [workflows."task".edges."checks: has PR"]
 from = "checks"
@@ -1565,12 +1566,14 @@ from = "checks"
 to = "worker"
 when = "result == 'failed'"
 order = 1
+limit_of = "worker"
 
 [workflows."task local".edges."checks: changed"]
 from = "checks"
 to = "worker"
 when = "result == 'changed'"
 order = 1
+limit_of = "worker"
 
 [workflows."task local".edges."owner yes on merge: no"]
 from = "owner yes on merge"
@@ -4243,12 +4246,14 @@ from = "checks"
 to = "fixer"
 when = "result == 'failed'"
 order = 1
+limit_of = "fixer"
 
 [workflows."pr comments".edges."checks: changed"]
 from = "checks"
 to = "fixer"
 when = "result == 'changed'"
 order = 1
+limit_of = "fixer"
 
 [workflows."pr comments".edges."push: moved"]
 from = "push"

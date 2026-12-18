@@ -30,6 +30,7 @@ class World:
     ahead: dict = field(default_factory=dict)
     queued: list | None = None      # the plain queue; None: the epic 9 alone
     unreadable: str = ""            # the blockers cannot be read: why
+    checks_result: str = "passed"
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)
@@ -103,7 +104,7 @@ class Host:
     def branch_head(self, branch): return self.w.remote.get(branch)
     def default_branch(self): return "main"
     def me(self): return "me"
-    def checks(self, head): return "passed"
+    def checks(self, head): return self.w.checks_result
     def me(self): return "me"
     def threads(self, pr): return []
     def open_prs(self): return []
