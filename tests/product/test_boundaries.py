@@ -161,3 +161,16 @@ def test_legacy_file_does_not_authorize_same_named_code_folder(tmp_path):
     passed, output = boundaries.check(tree, ROOT / 'product' / 'contexts.md', tmp_path)
     assert not passed
     assert 'vataga/cli' in output
+
+
+def test_unlisted_folders_under_development_trees_are_reported(tmp_path):
+    contexts = tmp_path / 'contexts.md'
+    contexts.write_text('| plan | core | `app/plan` | |\n', 'utf-8')
+    for parent in ('tests', 'scripts', 'tools', 'plugins'):
+        folder = tmp_path / parent / 'new_feature'
+        folder.mkdir(parents=True)
+        (folder / 'code.py').touch()
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    for parent in ('tests', 'scripts', 'tools', 'plugins'):
+        assert f'{parent}/new_feature' in output
