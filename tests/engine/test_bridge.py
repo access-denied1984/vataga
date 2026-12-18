@@ -161,6 +161,23 @@ def test_an_adapter_that_never_answers_hello_is_killed_after_the_timeout(setup):
     assert time.time() - started < 4 and caught.value.kind == "transient"
 
 
+def test_stop_all_does_not_wait_for_a_call_in_flight_and_ends_the_process(setup):
+    setup.adapter["timeout"] = 30
+    setup.wrapper(before='if (request.method.startsWith("tracker.")) return true;')
+    process = bridge.process_for(setup.load(), "file", "demo")
+    proc = process.proc
+    caller = threading.Thread(target=lambda: pytest.raises(Exception, process.call, "tracker", "queue", {}), daemon=True)
+    caller.start()
+    time.sleep(0.5)
+    assert process.lock.locked()
+    started = time.time()
+    bridge.stop_all()
+    assert time.time() - started < 1
+    assert proc.wait(timeout=5) is not None
+    caller.join(5)
+    assert not caller.is_alive()
+
+
 def test_a_failed_hello_keeps_the_restart_wait_for_the_next_start(setup):
     setup.adapter["restart_wait"] = 6
     setup.wrapper(before='if (request.method === "hello") { process.exit(1); }')
