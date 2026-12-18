@@ -211,7 +211,7 @@ class Harness:
 
     def work(self, number):
         """The worker's commit in the task's worktree."""
-        folder = self.git.folder(Task(number, f"task {number}", "open", None))
+        folder = self.git.folder(number)
         commit(folder, f"t{number}.txt", f"task {number}\n")
         return folder
 
@@ -261,7 +261,7 @@ def test_a_blocked_member_waits_while_the_blockers_pr_is_open_and_starts_from_th
     assert remote.git.branch_head("feat/sp-12/task-12", "local") is None
     assert remote.until(11, ("merge", "ok"))[-1] == ("merge", "ok")
     assert remote.step(12) == ("branch", "ok")
-    folder = remote.git.folder(Task(12, "task 12", "open", None))
+    folder = remote.git.folder(12)
     assert (Path(folder) / "t11.txt").exists()
 
 
@@ -273,7 +273,7 @@ def test_a_member_starts_from_the_remote_epic_head_and_the_local_epic_branch_and
     remote.until(11, ("merge", "ok"))
     assert sh(stale, "rev-parse", "HEAD") == before == sh(remote.repo, "rev-parse", EPIC_BRANCH)
     assert remote.step(12) == ("branch", "ok")
-    folder = remote.git.folder(Task(12, "task 12", "open", None))
+    folder = remote.git.folder(12)
     assert (Path(folder) / "t11.txt").exists()
     assert sh(stale, "rev-parse", "HEAD") == before and not (Path(stale) / "t11.txt").exists()
 
@@ -497,7 +497,7 @@ def test_with_stack_in_epic_a_member_starts_on_its_blockers_open_pr(stacked):
     h = stacked()
     h.deliver(11, ("open PR", "ok"))
     assert h.step(12)[0] != "blocked"
-    assert (Path(h.git.folder(Task(12, "task 12", "open", None))) / "t11.txt").exists()
+    assert (Path(h.git.folder(12)) / "t11.txt").exists()
 
 
 def test_with_stack_in_epic_two_undelivered_blockers_wait(stacked):
@@ -513,7 +513,7 @@ def test_with_stack_in_epic_a_delivered_member_blocker_is_not_counted(stacked):
     h.deliver(11, ("open PR", "ok"))
     h.w.states[13] = "closed"
     assert h.step(12)[0] != "blocked"
-    assert (Path(h.git.folder(Task(12, "task 12", "open", None))) / "t11.txt").exists()
+    assert (Path(h.git.folder(12)) / "t11.txt").exists()
 
 
 def test_with_stack_in_epic_a_blocker_without_a_pr_is_waited_for(stacked):

@@ -852,7 +852,7 @@ def real_git(root):
     git_run(repo, "checkout", "-b", "master")
     git_commit(repo, "a.txt")
     git_run(repo, "push", "origin", "master")
-    return GitAdapter(repo, "master", root / "work", "origin", "feat/sp-{number}/{slug}", "sp-{number}")
+    return GitAdapter(repo, "master", root / "work", "origin", "sp-{number}")
 
 
 def git_run(cwd, *args):

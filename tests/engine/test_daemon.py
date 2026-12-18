@@ -157,7 +157,7 @@ class FakeHost:
 class FakeGit:
     ahead = 0
 
-    def branch(self, task): return f"feat/sp-{task.number}/x"
+    def folder(self, number, n=1): return f"/work/sp-{number}"
     def base_ahead(self, branch, base=None, *_): return self.ahead
     def commit(self, branch): return None
     def conflict(self, branch): return False
@@ -820,7 +820,7 @@ def test_an_idle_daemon_makes_no_outside_call_and_reads_no_unchanged_journal_bet
     monkeypatch.setattr(Journal, "read", lambda self: (reads.append(self.path), original(self))[1])
     Counting(calls, "tracker", machine.tracker, ["task", "queue_candidates", "blockers", "epic_tasks"])
     Counting(calls, "host", machine.host, ["pr_for_branch", "branch_head", "checks", "default_branch"])
-    Counting(calls, "git", machine.git, ["branch", "base_ahead", "conflict"])
+    Counting(calls, "git", machine.git, ["folder", "base_ahead", "conflict"])
     machine.time += 1                               # the next poll is some seconds away: only watch passes follow
     found.next_poll = machine.time + 100
     for _ in range(20):

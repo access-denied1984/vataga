@@ -155,11 +155,10 @@ def test_branch_head_reads_a_ref_without_a_worktree(world):
 def test_a_local_workflow_prepares_its_worktree_from_the_local_ref_without_fetch(world, monkeypatch):
     repo, origin, git = world
     commit(repo, "only-local.txt")                           # not pushed
-    task = base.Task(5, "t", "open", "ready")
     calls = []
     real = subprocess.run
     monkeypatch.setattr(subprocess, "run", lambda args, *a, **k: (calls.append(list(args)), real(args, *a, **k))[1])
-    folder = git.prepare(task, "master", "local", False)
+    folder = git.prepare("feat/sp-5/t", git.folder(5), "master", "local", False)
     assert (Path(folder) / "only-local.txt").exists()
     assert not [c for c in calls if "fetch" in c]
 
@@ -178,9 +177,9 @@ class Git(base.Git):
     def branch_head(self, branch, where):
         return None         # a local workflow reads the head from git: the branch does not exist yet
 
-    def prepare(self, task, base=None, base_from="remote", fetch=True):
+    def prepare(self, branch, folder, base=None, base_from="remote", fetch=True):
         self.prepared.append((base, {"base_from": base_from, "fetch": fetch}))
-        return super().prepare(task, base)
+        return super().prepare(branch, folder, base)
 
 
 class Host(base.Host):

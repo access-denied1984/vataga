@@ -56,7 +56,7 @@ def build(tmp_path, monkeypatch, world, repository="", daemon="", standing="merg
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     (tmp_path / "engine.toml").write_text(TEXT.format(repository=repository, daemon=daemon, standing=standing))
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
-    folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "local", False))
+    folder = Path(git.prepare("feat/sp-7/calc-add-power", git.folder(7), "master", "local", False))
     commit(folder, "feature.txt", "feature\n")
     engine = run.Engine(loaded, base.REPOSITORY, base.Tracker(base.World(tmp_path)), Host(git), git, base.Agent(base.World(tmp_path), {}),
                         state=tmp_path / "state", choose=base.PICK, workflow=workflow())
@@ -381,7 +381,7 @@ def build_push(tmp_path, monkeypatch, world, repository="merge_via = \"push\"\n"
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\nmerge_without_owner = true\n{repository}')
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
-    folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "remote", False))
+    folder = Path(git.prepare("feat/sp-7/calc-add-power", git.folder(7), "master", "remote", False))
     commit(folder, "feature.txt", "feature\n")
     sh(folder, "push", "origin", BRANCH)
     host = PushHost(origin)
@@ -730,7 +730,7 @@ def runs(tmp_path):
 
 
 def marker(engine):
-    return Path(engine.git.folder(run.read(engine, refs_of(engine, "7")).task)) / ".vataga" / "setup"
+    return Path(engine.git.folder(7)) / ".vataga" / "setup"
 
 
 def named(seen):

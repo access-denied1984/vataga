@@ -1,20 +1,23 @@
 """The shared fake world: one `World` holds several tasks, their branches and PRs; `Tracker`, `Host`, `Git` and `Agent` are the fakes over it."""
 from vataga import shipped
+import re
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from vataga.engine import providers, run, settings
 from vataga.engine.agent import FINISHED, UNKNOWN
 from vataga.engine.decisions import Ask, End, Wait
-from vataga.engine.ports import Pr, Task
+from vataga.engine.ports import Epic, Pr, Task
 from vataga.engine.refs import Ref
 from tests.engine.numbered import Numbered
 
 
 @dataclass
 class World:
-    """Tasks 1 and 2 of one epic 9; 2 is blocked by 1. `prs` {branch: Pr}, `prepared` the bases worktrees started from."""
+    """Tasks 1 and 2 of one epic 9; 2 is blocked by 1. `prs` {branch: Pr}, `prepared` the bases worktrees started from, `worktrees` {folder: the
+    branch it is on}: the fake git keeps branches by name, as the real one does."""
     states: dict = field(default_factory=lambda: {1: "open", 2: "open", 9: "open"})
     blockers: dict = field(default_factory=lambda: {1: [], 2: [1], 9: []})
     members: dict = field(default_factory=lambda: {9: [1, 2]})
@@ -28,6 +31,9 @@ class World:
     queued: list | None = None      # the plain queue; None: the epic 9 alone
     unreadable: str = ""            # the blockers cannot be read: why
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
+    titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
+    worktrees: dict = field(default_factory=dict)
+    removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
 
 
 class Tracker(Numbered):
@@ -36,7 +42,7 @@ class Tracker(Numbered):
     def __init__(self, w): self.w = w
 
     def task(self, number):
-        return Task(number, f"task {number}", self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", "body")
+        return Task(number, self.w.titles.get(number, f"task {number}"), self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", "body")
 
     def queue_candidates(self):
         parts = [self.task(n) for n in self.w.states if n >= 100
@@ -51,7 +57,12 @@ class Tracker(Numbered):
         return [b for b in self.w.blockers[number] if self.w.states[b] == "open"]
 
     def blocking(self, number): return []
-    def epic_tasks(self, number): return self.w.members.get(number, [])
+    def epic(self, id):
+        """An epic by id: a number's title is its task's, an id of letters and digits has the title the world gives it."""
+        key = int(id) if str(id).isdigit() else id
+        found = self.task(key) if isinstance(key, int) else Task(0, self.w.titles.get(key, f"epic {id}"), "open", "queue", f"https://t/{id}", "body")
+        return Epic(str(id), found.title, found.state, found.status, found.url, found.body)
+
     def mentions(self, me, since): return []
     statuses = {"queue": "queue"}
 
@@ -74,6 +85,14 @@ class Tracker(Numbered):
     def split(self, number, tasks):
         self.w.created += [(number, t["title"]) for t in tasks]
         return [100 + i for i, _ in enumerate(tasks)]
+
+
+def _epic_tasks(self, id):
+    """The members of an epic by its id, which may be letters and digits (`id_pattern`): not wrapped to a number as the `Numbered` fakes' are."""
+    return self.w.members.get(int(id) if str(id).isdigit() else id, [])
+
+
+Tracker.epic_tasks = _epic_tasks
 
 
 class Host:
@@ -110,23 +129,35 @@ class Host:
 
 
 class Git:
+    """A git that keeps its worktrees by branch name: a folder holds the branch it was prepared for, and a push publishes that branch."""
+
     def __init__(self, w, tmp): self.w, self.tmp = w, tmp
 
-    def branch(self, task): return f"feat/sp-{task.number}/x"
-    def folder(self, task): return str(self.tmp / f"sp-{task.number}")
+    def folder(self, number, n=1): return str(self.tmp / f"sp-{number}") + (f"-r{n}" if n > 1 else "")
+    def exists(self, branch): return branch in self.w.remote
     def conflict(self, branch): return False
-    def cleanup(self, task): pass
+    def remove(self, branch, folder): self.w.removed.append((branch, folder))
     def outgoing(self, folder, expected_remote_head): return []
     def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
     def commit(self, branch): return f"local-{branch}"
     def status_outside(self, folder, keep): return []
 
-    def prepare(self, task, base=None, *_):
-        self.w.prepared.append((task.number, base))
-        (self.tmp / f"sp-{task.number}").mkdir(exist_ok=True)
+    @contextmanager
+    def integration_lock(self, wait): yield
+
+    def ensure_branch(self, name, start, publish):
+        """The branch `name` on the remote when it is missing; True when it was made."""
+        made = name not in self.w.remote
+        self.w.remote.setdefault(name, f"head-{name}")
+        return made
+
+    def prepare(self, branch, folder, base=None, *_):
+        self.w.prepared.append((number_of(folder), base))
+        self.w.worktrees[folder] = branch
+        Path(folder).mkdir(exist_ok=True)
         import subprocess
-        subprocess.run(["git", "init", "-q", self.folder(task)], check=True)
-        return self.folder(task)
+        subprocess.run(["git", "init", "-q", folder], check=True)
+        return folder
 
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
@@ -134,9 +165,13 @@ class Git:
         return "merged"
 
     def push(self, folder, expected_remote_head):
-        number = int(folder.rsplit("sp-", 1)[1])
-        self.w.remote[f"feat/sp-{number}/x"] = f"head-{number}"
+        self.w.remote[self.w.worktrees[folder]] = f"head-{number_of(folder)}"
         return True
+
+
+def number_of(folder):
+    """The task number of a worktree folder `.../sp-<number>[-r<n>]`."""
+    return int(re.search(r"sp-(\d+)(?:-r\d+)?$", str(folder)).group(1))
 
 
 class Agent:
@@ -146,7 +181,7 @@ class Agent:
 
     def start(self, spec, handle=None):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
-        number = int(folder.rsplit("sp-", 1)[1])
+        number = number_of(folder)
         self.starts.append((role, number, handle))
         verdict, data = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
@@ -170,8 +205,9 @@ def no_skills_machine():
 LOADED = settings.load(None, machine_file=no_skills_machine(), shipped=shipped.DIR)
 
 
-def build(tmp_path, verdicts=None, loaded=LOADED):
+def build(tmp_path, verdicts=None, loaded=LOADED, titles=None):
     world = World()
+    world.titles.update(titles or {})
     engine = run.Engine(loaded, REPOSITORY, Tracker(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
                         state=tmp_path / "state", choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
     return world, engine

@@ -11,18 +11,20 @@ from vataga.engine.ports import Pr
 from tests.product.world import REPOSITORY, build
 
 REFERENCE = f"{REPOSITORY}#1"
-BRANCH = "feat/sp-1/x"
+BRANCH = "feat/sp-1/task-1"      # the title of task 1 in the fake world is "task 1"
 
 
-def serve(folder, verdicts=None):
-    """The context of a daemon over a fake world in `folder`, read once."""
+def serve(folder, verdicts=None, titles=None, loaded=None):
+    """The context of a daemon over a fake world in `folder` (`log`: the lines it logged), read once. `titles`: {number: the tracker's title}; `loaded`: the settings the engine
+    reads, when they are not the shipped ones."""
     folder.mkdir(exist_ok=True)
-    world, engine = build(folder, verdicts)
+    world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles)
     (folder / "machine.toml").write_text("")
     (folder / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n')
-    found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=lambda text: None)
+    log = []
+    found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=log.append)
     found.poll()
-    return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder)
+    return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder, log=log)
 
 
 def journal(ctx, number=1):

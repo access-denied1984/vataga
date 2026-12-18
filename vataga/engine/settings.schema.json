@@ -2330,6 +2330,11 @@
           "type": "string",
           "minLength": 1
         },
+        "branch_fallback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."
+        },
         "folder": {
           "type": "string",
           "minLength": 1
@@ -2376,6 +2381,11 @@
           "type": "string",
           "minLength": 1,
           "description": "The name of an epic's branch: {number} and {slug} (of the title) of the epic."
+        },
+        "epic_branch_fallback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."
         },
         "epic_folder": {
           "type": "string",
@@ -2966,6 +2976,11 @@
             "minLength": 1,
             "description": "The name of an epic's branch: {number} and {slug} (of the title) of the epic."
           },
+          "epic_branch_fallback": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."
+          },
           "epic_folder": {
             "type": "string",
             "minLength": 1,
@@ -3421,6 +3436,11 @@
           "branch": {
             "type": "string",
             "minLength": 1
+          },
+          "branch_fallback": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."
           },
           "folder": {
             "type": "string",

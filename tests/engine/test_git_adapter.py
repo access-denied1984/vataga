@@ -12,6 +12,17 @@ from vataga.engine.adapters import git as git_adapter
 from vataga.engine.adapters.git import GitAdapter
 
 TASK = ports.Task(number=161, title="Engine git adapter", state="open", status="ready")
+BRANCH, BLOCKER = "feat/sp-161/engine-git-adapter", "feat/sp-160/blocker"     # the names the step `branch` journals (`branches.name_of`)
+
+
+def title_name(loaded):
+    """The name the settings' `branch` template gives task 161: the adapter holds no template of it, the engine makes the name."""
+    from vataga.engine import branches
+    return branches.name_of(161, TASK.title, loaded.repository_value("demo", "branch"), loaded.repository_value("demo", "branch_fallback"))
+
+
+def prepare(git, branch=BRANCH, number=161, base=None):
+    return git.prepare(branch, git.folder(number), base)
 
 
 def run(cwd, *args):
@@ -33,7 +44,7 @@ def world(tmp_path):
     run(repo, "checkout", "-b", "master")
     commit(repo, "a.txt", "one\n")
     run(repo, "push", "origin", "master")
-    git = GitAdapter(repo, "master", tmp_path / "work", "origin", "feat/sp-{number}/{slug}", "sp-{number}")
+    git = GitAdapter(repo, "master", tmp_path / "work", "origin", "sp-{number}")
     return repo, origin, git
 
 
@@ -44,17 +55,33 @@ def move_base(repo, name, text="y\n"):
 
 def test_prepare_makes_worktree_on_task_branch_and_is_repeatable(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     assert Path(folder).is_dir()
-    assert run(folder, "branch", "--show-current") == git.branch(TASK) == "feat/sp-161/engine-git-adapter"
-    assert git.prepare(TASK) == folder
+    assert run(folder, "branch", "--show-current") == BRANCH
+    assert prepare(git) == folder
+
+
+def test_the_folder_of_a_fresh_round_has_its_number_after_the_template(world, tmp_path):
+    repo, origin, git = world
+    assert git.folder(161) == git.folder(161, 1) == str(tmp_path / "work" / "sp-161")
+    assert git.folder(161, 2) == str(tmp_path / "work" / "sp-161-r2") and git.folder(161, 3).endswith("sp-161-r3")
+
+
+def test_a_branch_exists_when_the_remote_has_it(world):
+    repo, origin, git = world
+    assert git.exists("master") and not git.exists(BRANCH)
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    assert not git.exists(BRANCH)               # a local branch is not on the remote
+    git.push(folder, None)
+    assert git.exists(BRANCH) and not git.exists("feat/sp-161")
 
 
 def test_base_moved_twice_is_merged_twice_without_agent(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
-    branch = git.branch(TASK)
+    branch = BRANCH
     assert git.base_ahead(branch) == 0
     move_base(repo, "b1.txt")
     assert git.base_ahead(branch) == 1
@@ -69,53 +96,53 @@ def test_base_moved_twice_is_merged_twice_without_agent(world):
 
 def test_base_ahead_of_a_branch_that_does_not_exist_yet_is_zero(world):
     repo, origin, git = world
-    assert git.base_ahead(git.branch(TASK)) == 0
+    assert git.base_ahead(BRANCH) == 0
 
 
 def test_conflicting_change_is_conflict_and_stays_for_the_agent(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "a.txt", "mine\n")
     move_base(repo, "a.txt", "theirs\n")
     assert git.merge_base(folder) == "conflict"
-    assert git.conflict(git.branch(TASK)) is True
+    assert git.conflict(BRANCH) is True
     assert git.merge_base(folder) == "conflict"        # still unresolved
     (Path(folder) / "a.txt").write_text("resolved\n")
     run(folder, "add", "a.txt")
     run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--no-edit")
-    assert git.conflict(git.branch(TASK)) is False
+    assert git.conflict(BRANCH) is False
     assert git.merge_base(folder) == "merged"
 
 
 def test_push_with_expected_remote_head(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
     assert git.push(folder, None) is True              # new remote branch
     first = run(folder, "rev-parse", "HEAD")
-    assert run(origin, "rev-parse", git.branch(TASK)) == first
+    assert run(origin, "rev-parse", BRANCH) == first
     commit(folder, "more.txt")
     assert git.push(folder, first) is True
-    assert run(origin, "rev-parse", git.branch(TASK)) == run(folder, "rev-parse", "HEAD")
+    assert run(origin, "rev-parse", BRANCH) == run(folder, "rev-parse", "HEAD")
 
 
 def test_push_refused_when_remote_head_changed(world, tmp_path):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
     git.push(folder, None)
     first = run(folder, "rev-parse", "HEAD")
     other = tmp_path / "other"
-    subprocess.run(["git", "clone", "-b", git.branch(TASK), str(origin), str(other)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-b", BRANCH, str(origin), str(other)], check=True, capture_output=True)
     commit(other, "theirs.txt")
-    run(other, "push", "origin", git.branch(TASK))
-    moved = run(origin, "rev-parse", git.branch(TASK))
+    run(other, "push", "origin", BRANCH)
+    moved = run(origin, "rev-parse", BRANCH)
     commit(folder, "more.txt")
     with pytest.raises(ports.RemoteMoved):
         git.push(folder, first)
     with pytest.raises(ports.RemoteMoved):
         git.push(folder, None)
-    assert run(origin, "rev-parse", git.branch(TASK)) == moved
+    assert run(origin, "rev-parse", BRANCH) == moved
 
 
 # stderr of `git push` recorded from GitHub (the sandbox repository, git 2.47.3)
@@ -128,8 +155,8 @@ def pushes(git, folder):
     git.push(folder, None)
     commit(folder, "more.txt")
     head = run(folder, "rev-parse", "HEAD")
-    return [lambda: git.push(folder, first), lambda: git.push_branch(git.branch(TASK), head, first),
-            lambda: git.push_merge(git.branch(TASK), first, head)]
+    return [lambda: git.push(folder, first), lambda: git.push_branch(BRANCH, head, first),
+            lambda: git.push_merge(BRANCH, first, head)]
 
 
 def push_fails_with(monkeypatch, stderr):
@@ -145,7 +172,7 @@ def push_fails_with(monkeypatch, stderr):
 @pytest.mark.parametrize("name", ["fetch_first", "non_fast_forward", "stale_info"])
 def test_a_recorded_rejection_is_a_push_that_wrote_nothing(world, monkeypatch, name):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
     calls = pushes(git, folder)
     push_fails_with(monkeypatch, (RECORDED / f"{name}.txt").read_text())
@@ -159,7 +186,7 @@ def test_a_recorded_rejection_is_a_push_that_wrote_nothing(world, monkeypatch, n
                                   "protected branch", "GH006", "hook declined"])
 def test_each_rejection_line_is_a_push_that_wrote_nothing(world, monkeypatch, line):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
     calls = pushes(git, folder)
     push_fails_with(monkeypatch, f"error: {line}\n")
@@ -171,19 +198,19 @@ def test_each_rejection_line_is_a_push_that_wrote_nothing(world, monkeypatch, li
 
 def test_a_hook_that_declines_refuses_the_lease_push(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
     hook = origin / "hooks" / "pre-receive"
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
     with pytest.raises(ports.PushRefused) as caught:
-        git.push_branch(git.branch(TASK), run(folder, "rev-parse", "HEAD"), None)
+        git.push_branch(BRANCH, run(folder, "rev-parse", "HEAD"), None)
     assert caught.value.write == "none"
 
 
 def test_a_lost_connection_during_the_push_leaves_the_write_unknown(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
     calls = pushes(git, folder)
     with socket.socket() as closed:          # bound, never listening: the connection is refused
@@ -197,14 +224,14 @@ def test_a_lost_connection_during_the_push_leaves_the_write_unknown(world):
 
 def test_the_checks_before_a_push_raise_without_pushing(world, monkeypatch):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
     git.push(folder, None)
     first = run(folder, "rev-parse", "HEAD")
     commit(folder, "more.txt")
     head = run(folder, "rev-parse", "HEAD")
     push_fails_with(monkeypatch, "")          # a push here would raise PushUnknown
-    name = git.branch(TASK)
+    name = BRANCH
     for call in (lambda: git.push(folder, None), lambda: git.push_branch(name, head, None),
                  lambda: git.push_branch(name, run(repo, "rev-parse", "master"), first)):     # not a descendant
         with pytest.raises(ports.RemoteMoved) as caught:
@@ -214,28 +241,28 @@ def test_the_checks_before_a_push_raise_without_pushing(world, monkeypatch):
 
 def test_cleanup_removes_worktree_and_branch(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
-    git.cleanup(TASK)
+    git.remove(BRANCH, git.folder(161))
     assert not Path(folder).exists()
-    assert git.branch(TASK) not in run(repo, "branch", "--list")
-    git.cleanup(TASK)                                   # repeatable
+    assert BRANCH not in run(repo, "branch", "--list")
+    git.remove(BRANCH, git.folder(161))                                   # repeatable
 
 
 def test_remove_deletes_task_tmp(world, tmp_path, monkeypatch):
     from vataga.engine import adapter_agent, journal
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     repo, origin, git = world
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     other = tmp_path / "elsewhere"
     other.mkdir()
     mine, theirs = (adapter_agent.tmp_of(journal.state_root(), str(path)) for path in (folder, other))
     for tmp in (mine, theirs):
         tmp.mkdir(parents=True)
         (tmp / "scratch").write_text("x")
-    git.cleanup(TASK)
+    git.remove(BRANCH, git.folder(161))
     assert not mine.exists() and theirs.exists()          # only this task's temporary folder goes with it
-    git.cleanup(TASK)                                      # repeatable
+    git.remove(BRANCH, git.folder(161))                                      # repeatable
 
 
 def test_facts_carry_base_ahead_and_conflict(world):
@@ -250,13 +277,13 @@ def test_facts_carry_base_ahead_and_conflict(world):
         def checks(self, head): return "none"
         def default_branch(self): return "master"
 
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "a.txt", "mine\n")
     move_base(repo, "a.txt", "theirs\n")
-    facts = ports.read_facts(Tracker(), Host(), 161, git.branch(TASK), git=git)
+    facts = ports.read_facts(Tracker(), Host(), 161, BRANCH, git=git)
     assert (facts.base_ahead, facts.conflict) == (1, False)
     git.merge_base(folder)
-    facts = ports.read_facts(Tracker(), Host(), 161, git.branch(TASK), git=git)
+    facts = ports.read_facts(Tracker(), Host(), 161, BRANCH, git=git)
     assert facts.conflict is True
     assert ports.read_facts(Tracker(), Host(), 161, None, git=git).base_ahead == 0
 
@@ -279,9 +306,9 @@ def test_connect_reads_path_base_root_templates_and_remote_from_settings(world, 
                   f'[repositories.demo]\npath = "{repo}"\nworktrees = "{tmp_path / "trees"}"\n')
     git = git_module.connect(loaded, "demo")
     assert git.repo == repo and git.base == "master" and git.remote == "origin"
-    assert git.branch(TASK) == "work/161-engine-git-adapter"
-    assert git.folder(TASK) == tmp_path / "trees" / "t161"
-    assert Path(git.prepare(TASK)) == tmp_path / "trees" / "t161"
+    assert title_name(loaded) == "work/161-engine-git-adapter"
+    assert git.folder(161) == str(tmp_path / "trees" / "t161")
+    assert Path(prepare(git)) == tmp_path / "trees" / "t161"
 
 
 def test_connect_defaults_are_the_shipped_values_and_a_base_is_not_asked_of_the_code_host(world, tmp_path, monkeypatch):
@@ -294,8 +321,8 @@ def test_connect_defaults_are_the_shipped_values_and_a_base_is_not_asked_of_the_
 
     git = git_module.connect(loaded, "demo", Host())
     assert git.base is None and git.remote == "origin"
-    assert git.branch(TASK) == "feat/sp-161/engine-git-adapter"
-    assert git.folder(TASK) == repo.parent / "repo-worktrees" / "sp-161"
+    assert title_name(loaded) == "feat/sp-161/engine-git-adapter"
+    assert git.folder(161) == str(repo.parent / "repo-worktrees" / "sp-161")
 
 
 def test_connect_without_a_base_has_none_and_asks_no_host(world, tmp_path, monkeypatch):
@@ -332,8 +359,8 @@ def test_the_shipped_settings_alone_give_the_shipped_rules(world, tmp_path, monk
                                           'tracker = "github:o/n"\n')
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
     git = git_module.connect(loaded, "demo")
-    assert git.branch(TASK) == "feat/sp-161/engine-git-adapter"
-    assert git.folder(TASK).name == "sp-161" and git.remote == "origin"
+    assert title_name(loaded) == "feat/sp-161/engine-git-adapter"
+    assert Path(git.folder(161)).name == "sp-161" and git.remote == "origin"
     tracker, host = github_module.connect(loaded, "demo")
     assert tracker.prefix == "status/" and host.merge_method == "merge"
     assert loaded.layer("repository_defaults.remote") == "shipped"
@@ -348,17 +375,17 @@ def test_no_constant_of_the_shipped_rules_is_left_in_the_adapters():
 def test_a_stacked_task_starts_from_its_blockers_branch_and_counts_and_merges_that_base(world):
     repo, origin, git = world
     blocker = ports.Task(number=160, title="Blocker", state="open", status="ready")
-    folder = git.prepare(blocker)
+    folder = prepare(git, BLOCKER, 160)
     commit(folder, "first.txt")
-    run(folder, "push", "origin", f"HEAD:refs/heads/{git.branch(blocker)}")
-    mine = git.prepare(TASK, git.branch(blocker))
+    run(folder, "push", "origin", f"HEAD:refs/heads/{BLOCKER}")
+    mine = prepare(git, BRANCH, 161, BLOCKER)
     assert (Path(mine) / "first.txt").exists()                      # branched from the blocker's branch, not master
     commit(mine, "second.txt")
-    assert git.base_ahead(git.branch(TASK), git.branch(blocker)) == 0
+    assert git.base_ahead(BRANCH, BLOCKER) == 0
     commit(folder, "more.txt")
-    run(folder, "push", "origin", f"HEAD:refs/heads/{git.branch(blocker)}")
-    assert git.base_ahead(git.branch(TASK), git.branch(blocker)) == 1
-    assert git.merge_base(mine, git.branch(blocker)) == "merged" and (Path(mine) / "more.txt").exists()
+    run(folder, "push", "origin", f"HEAD:refs/heads/{BLOCKER}")
+    assert git.base_ahead(BRANCH, BLOCKER) == 1
+    assert git.merge_base(mine, BLOCKER) == "merged" and (Path(mine) / "more.txt").exists()
 
 
 def test_worktree_makes_one_folder_per_branch_and_reuses_it(world, tmp_path):
@@ -443,8 +470,8 @@ def test_changed_lines_of_a_pure_insertion_are_its_lines_in_the_head_only(world)
 
 def test_commits_ahead_of_the_remote_branch(world):
     repo, origin, git = world
-    folder = git.prepare(TASK)
-    branch = git.branch(TASK)
+    folder = prepare(git)
+    branch = BRANCH
     commit(folder, "pushed.txt")
     git.push(folder, None)
     assert git.commits_ahead(branch) == 0
@@ -456,18 +483,18 @@ def test_commits_ahead_of_the_remote_branch(world):
 def test_commits_ahead_without_a_remote_branch_counts_since_the_base(world):
     repo, origin, git = world
     move_base(repo, "base.txt")
-    folder = git.prepare(TASK)
+    folder = prepare(git)
     commit(folder, "mine.txt")
-    assert git.commits_ahead(git.branch(TASK)) == 1
-    assert git.commits_ahead(git.branch(TASK), "master") == 1
+    assert git.commits_ahead(BRANCH) == 1
+    assert git.commits_ahead(BRANCH, "master") == 1
 
 
 def test_commits_ahead_without_a_remote_branch_counts_from_a_local_base(world):
     repo, origin, git = world
     commit(repo, "local-only.txt")           # the local master is one past the remote one
-    folder = git.worktree(git.branch(TASK), str(git.folder(TASK)), "master", fetch=False)
+    folder = git.worktree(BRANCH, git.folder(161), "master", fetch=False)
     commit(folder, "mine.txt")
-    assert git.commits_ahead(git.branch(TASK), "master", "local") == 1
+    assert git.commits_ahead(BRANCH, "master", "local") == 1
 
 
 def test_commits_ahead_leaves_out_what_another_remote_branch_holds(world):
@@ -475,9 +502,9 @@ def test_commits_ahead_leaves_out_what_another_remote_branch_holds(world):
     blocker = git.worktree("blocker", "blocker", "origin/master")
     commit(blocker, "theirs.txt")
     git.push(blocker, None)
-    folder = git.worktree(git.branch(TASK), str(git.folder(TASK)), "blocker")
+    folder = git.worktree(BRANCH, git.folder(161), "blocker")
     commit(folder, "mine.txt")
-    assert git.commits_ahead(git.branch(TASK), "master") == 1
+    assert git.commits_ahead(BRANCH, "master") == 1
 
 
 def test_commits_ahead_without_a_worktree_is_none(world):
