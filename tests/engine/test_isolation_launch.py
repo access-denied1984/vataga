@@ -117,15 +117,79 @@ def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of,
     from vataga.agents.protocol import McpServer
     from vataga.engine import adapter_agent
     monkeypatch.setenv("FAKE_MCP", "1")
-    program = f'[agents.claude]\nprogram = ["{{python}}", {json.dumps(str(FAKE))}]\n'
-    loaded = load(secrets_of, ADAPTER, REPOSITORY + program, expose=[*SYSTEM, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
+
+    def outside(path):
+        return not any(str(path).startswith(folder + "/") for folder in SYSTEM)
+
+    def chain_of(interpreter):
+        """The interpreter and every symlink it resolves through, plus the base installation it runs from."""
+        chain, target = [interpreter], interpreter
+        while target.is_symlink():
+            target = Path(os.readlink(target)) if os.path.isabs(os.readlink(target)) else target.parent / os.readlink(target)
+            chain.append(target)
+        base_prefix = subprocess.run([str(interpreter), "-c", "import sys; print(sys.base_prefix)"], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+        return chain, base_prefix
+
+    # The old test ran the adapter with `{python}`, which the engine substitutes with its own interpreter (the
+    # project's virtualenv here). Keep that substitution when the engine interpreter is an outside-SYSTEM path; a
+    # system engine has no outside interpreter, so make a virtualenv outside SYSTEM and run it directly instead.
+    interpreter = Path(sys.executable)
+    if outside(interpreter):
+        program = f'[agents.claude]\nprogram = ["{{python}}", {json.dumps(str(FAKE))}]\n'
+        chain, base_prefix = chain_of(interpreter)
+        runtime = [*(str(path) for path in chain), *isolation.program_paths()]
+        dependencies = None
+    else:
+        venv = secrets_of / "python-env"
+        if any(str(venv).startswith(folder + "/") for folder in SYSTEM):
+            pytest.skip("the temporary folder is inside SYSTEM")
+        # Use the base installation's own interpreter when it is outside SYSTEM (a uv setup, for one), so the
+        # virtualenv's interpreter is the one the boundary has to see; otherwise the runner's interpreter still
+        # gives a virtualenv outside SYSTEM, with the base installation as its symlink target.
+        version = f"{sys.version_info.major}.{sys.version_info.minor}"
+        base = Path(sys.base_prefix)
+        base_interpreter = base / "bin" / f"python{version}"
+        if not base_interpreter.exists() or not outside(base_interpreter):
+            base_interpreter = Path(sys.executable)
+        # `--without-pip`: the test only needs the interpreter and a .pth, not pip; a clean environment keeps the
+        # inherited PYTHONHOME/VIRTUAL_ENV out of the virtualenv it creates.
+        subprocess.run([str(base_interpreter), "-m", "venv", "--without-pip", str(venv)], check=True,
+                       env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(secrets_of), "TMPDIR": str(secrets_of)})
+        interpreter = venv / "bin" / "python"
+        # The adapter runs this outside-SYSTEM path. It may be a symlink chain to a system interpreter (a virtualenv
+        # over a system base); the boundary exposes the chain and the base installation below, so the path itself is
+        # what the old exposure list omitted.
+        site = next((venv / "lib").glob("python*/site-packages"))
+        dependencies = next((path for path in sys.path if (Path(path) / "jsonschema").is_dir()), None)
+        assert dependencies, "jsonschema is not on sys.path"
+        (site / "test-dependencies.pth").write_text(dependencies + "\n")
+        chain, base_prefix = chain_of(interpreter)
+        # The adapter program uses the virtualenv interpreter directly: the test's subject is that interpreter and its
+        # runtime paths. The `{python}` substitution of `program_of` (the engine interpreter) is covered by the
+        # AdapterAgent tests, which start the fake adapter with the substitution.
+        program = f'[agents.claude]\nprogram = [{json.dumps(str(interpreter))}, {json.dumps(str(FAKE))}]\n'
+        runtime = [str(venv), *(str(path) for path in chain), base_prefix, *isolation.program_paths(), dependencies]
+    # The adapter runs an outside-SYSTEM interpreter path; its symlink chain and base installation are exposed
+    # below, so a virtualenv over a system base (whose binary sits in SYSTEM) is covered too.
+    assert outside(interpreter), "the test must run an interpreter path outside SYSTEM"
+    loaded = load(secrets_of, ADAPTER, REPOSITORY + program,
+                  expose=[*SYSTEM, *runtime, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
     agent = adapter_agent.AdapterAgent(loaded, "claude", secrets_of / "runs" / "agents")
     spec = base_spec(folder=str(secrets_of / "work"), prompt="mcp", hooks=(), endpoint=None, tools=("browser",),
+                     tool_env={"OUTSIDE": str(secrets_of / "outside")},
                      mcp_servers={"vataga_browser": McpServer("srv", ("{secrets_file}",))})
     handle = agent.start(spec, isolate=True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
     finished(agent, handle)
-    seen = json.loads((agent.state / handle / "seen.json").read_text())["secrets_file"]
-    assert "LIVE_VALUE" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
+    done = agent.result(handle)
+    assert done["verdict"] == "done", done
+    seen_path = agent.state / handle / "seen.json"
+    assert seen_path.is_file(), "the fake adapter did not run inside the boundary"
+    seen_data = json.loads(seen_path.read_text())
+    seen = seen_data["secrets_file"]
+    # The fake adapter saw the world's absent `outside` file only if it ran outside the boundary.
+    assert seen_data["outside"] is False
+    assert "LIVE_VALUE" in seen and "synthetic-live-value" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
 
 
 @needs_boundary
