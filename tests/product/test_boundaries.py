@@ -120,8 +120,19 @@ def test_unlisted_folder_fails_whatever_its_content(tmp_path):
     assert "app/sql" in output and "app/empty" in output
 
 
+def test_hidden_folder_with_code_fails(tmp_path):
+    (tmp_path / "app" / "plan").mkdir(parents=True)
+    (tmp_path / "app" / "old").mkdir(parents=True)
+    (tmp_path / "app" / ".hidden" / "nested").mkdir(parents=True)
+    (tmp_path / "app" / ".hidden" / "nested" / "code.py").touch()
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n## Legacy\n- `app/old`\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert "app/.hidden" in output, output
+
+
 def test_listed_folders_and_caches_are_allowed(tmp_path):
-    for name in ("plan", "old", ".hidden", "__pycache__"):
+    for name in ("plan", "old", "__pycache__"):
         (tmp_path / "app" / name).mkdir(parents=True)
     contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n## Legacy\n- `app/old`\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
