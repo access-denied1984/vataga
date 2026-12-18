@@ -4757,7 +4757,7 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
-size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the `size` a splitter gives a part and the tracker label the part is made with; a label the repository lacks is not created (the part is made without it, with a notice)
+size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: a card `size` and the tracker label it is made with; a label the repository lacks is not created (the card is made without it, with a notice)
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`

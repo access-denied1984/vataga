@@ -14,7 +14,7 @@ Git state; you read the task it came from, the code and the Git history of the w
 ## The result
 - `remainder`: `data.tasks` lists one or more cards, each `{"title": "...", "body": "...", "result": "..."}`. `title` and
   `body` make the card (the body holds what to do and how it is accepted, enough for a worker who has not seen this
-  remainder); `result` is one sentence: what is true when the card is done, and the owner reads it beside the title;
+  remainder); `result` is one sentence: what is true when the card is done, and the owner reads it beside the title.
   No `needs`: a remainder's cards run apart.
 - `refuse`: `data.reason` says in a few lines why nothing is filed: the remainder is covered already, or it is not work.
 
