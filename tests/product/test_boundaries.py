@@ -101,23 +101,74 @@ def _contexts(tmp_path, text):
     return contexts
 
 
+def _touch(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+
+
 def test_unlisted_folder_fails_even_without_import_contracts(tmp_path):
     (tmp_path / "app" / "extra" / "nested").mkdir(parents=True)
+    (tmp_path / "app" / "extra" / "nested" / "code.py").touch()
     contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert not passed
     assert "app/extra" in output
 
 
-def test_unlisted_folder_fails_whatever_its_content(tmp_path):
-    for name, file in (("sql", "code.sql"), ("empty", None)):
+def test_unlisted_folder_with_code_fails(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "__init__.py")
+    for name, file in (("sql", "code.sql"), ("deep", "nested/code.py")):
+        (tmp_path / "app" / name / file).parent.mkdir(parents=True)
+        (tmp_path / "app" / name / file).touch()
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert "app/sql" in output and "app/deep" in output
+
+
+def test_unlisted_non_code_folders_are_allowed(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "__init__.py")
+    for name, file in (("empty", None), ("data", "readme.md"), ("assets", "logo.png")):
         (tmp_path / "app" / name).mkdir(parents=True)
         if file:
             (tmp_path / "app" / name / file).touch()
     contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
+
+
+def test_nested_module_under_a_container_is_allowed(tmp_path):
+    for layer in ("domain", "application", "adapters"):
+        _touch(tmp_path / "app" / "group" / "plan" / layer / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "__init__.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
+
+
+def test_unlisted_sibling_of_nested_module_is_reported(tmp_path):
+    _touch(tmp_path / "app" / "group" / "plan" / "domain" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "extra" / "code.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/group/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert not passed
-    assert "app/sql" in output and "app/empty" in output
+    assert "app/group/extra" in output
+
+
+def test_unlisted_folder_inside_a_module_is_reported(tmp_path):
+    _touch(tmp_path / "app" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "domain" / "__init__.py")
+    _touch(tmp_path / "app" / "plan" / "extra" / "nested" / "code.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert "app/plan/extra" in output
 
 
 def test_hidden_folder_with_code_fails(tmp_path):
@@ -148,9 +199,17 @@ def test_folders_outside_the_package_are_not_checked(tmp_path):
     assert passed, output
 
 
+def test_contexts_without_module_or_legacy_fail_cleanly(tmp_path):
+    contexts = _contexts(tmp_path, "")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert "no module and no legacy folder" in output
+
+
 def test_legacy_file_does_not_authorize_same_named_folder(tmp_path):
     folder = tmp_path / "vataga" / "cli"
     folder.mkdir(parents=True)
+    (folder / "code.py").touch()
     (tmp_path / "vataga" / "cli.py").touch()
     passed, output = boundaries.check(tmp_path, ROOT / "product" / "contexts.md", tmp_path)
     assert not passed

@@ -100,4 +100,5 @@ def _unlisted_folder(scene, name):
 @then(parsers.parse('it fails, naming "{name}"'))
 def _fails_naming_folder(scene, name):
     assert not scene.passed
-    assert name in scene.output, scene.output
+    assert "Unlisted code folders" in scene.output, scene.output
+    assert f"{ROOT}/{name}" in scene.output, scene.output
