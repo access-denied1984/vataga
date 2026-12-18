@@ -58,7 +58,7 @@ class CommandCheck:
         write_json(home / "run.json", info)
         script, environment = argv_command_for(self.launch_wait, env), {**env, "RUN_DIR": str(home)}
         if isolate:        # what the outer shell would take out of the environment is not there: the boundary sets it
-            argv, environment = isolation.launch(self.loaded, ["/usr/bin/nice", "-n", "0", "--", *argv], environment, [folder, home], daemon={})
+            argv, environment = isolation.launch(self.loaded, ["/usr/bin/nice", "-n", "0", "--", *argv], environment, [folder, home, processes.tmp_in_state(folder)], daemon={})
             script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:
             process = subprocess.Popen(["sh", "-c", script, "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,

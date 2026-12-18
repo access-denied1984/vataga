@@ -10,8 +10,6 @@ CLI's name of it), `{effort}` `{folder}` `{prompt}` `{role}` `{provider}` and th
 `{config_dir}`) are replaced in each argument, so a prompt needs no quoting; `{permission_mode}` is the role's `write_args`
 or `read_args` as one word, and the argument `{sandbox_args}` is replaced by those arguments, one word each.
 """
-import contextlib
-import fcntl
 import hashlib
 import json
 import logging
@@ -416,22 +414,6 @@ class ProcessAgent:
         self.launch_wait, self.launch_grace, self.clock, self.stop_grace = launch_wait, launch_grace, clock, stop_grace
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
-    @contextlib.contextmanager
-    def folder_lock(self, folder):
-        """Ownership of a worktree's result file: start (which clears it), a fresh result read, stop and scrub (which remove it)
-        of runs in the same `folder` take turns, so a run never removes the file a newer run is about to write. The lock file lives
-        in the state root, never in the worktree or among the handles. Not reentrant: nothing under it takes it again."""
-        from . import journal       # it imports this module
-        locks = journal.state_root() / "locks"
-        locks.mkdir(parents=True, exist_ok=True)
-        key = hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:16]
-        with (locks / key).open("a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(held, fcntl.LOCK_UN)
-
     def start_spec(self, spec, handle=None, env=None, isolate=False):
         """The port's `start(spec, ...)` on the command line (ledger C0, deleted by P15): the spec as the arguments of `start`."""
         return self.start(spec.role, spec.model, spec.folder, spec.prompt, spec.effort, handle, env, spec.tools, isolate)
@@ -448,14 +430,13 @@ class ProcessAgent:
             raise AgentError("tools not supported")
         argv = command_words(self.command, words, args)
         added = {**self.run_env, **{key: value.format(**words) for key, value in self.env.items()}}
-        with self.folder_lock(folder):         # the old run's cleanup sees this run's agent.json or has finished before it
-            (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
-            home.mkdir(parents=True)               # FileExistsError: the handle is used
-            if env:
-                write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
-            info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model,
-                    **new_launch(self.launch_wait, self.launch_grace, self.clock)}
-            write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
+        (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
+        home.mkdir(parents=True)               # FileExistsError: the handle is used
+        if env:
+            write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
+        info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model,
+                **new_launch(self.launch_wait, self.launch_grace, self.clock)}
+        write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
         if env:
             info["capture"] = True        # recorded with the pid
             process = self.start_captured(home, folder, argv, {**{k: v for k, v in added.items() if v}, "TMPDIR": str(tmp_in_state(folder))},
@@ -596,12 +577,7 @@ class ProcessAgent:
         values = [text for text in (hidden or []) if text]
         verified = bool(values) and hidden_covered(home, values)
         for path in self.scrubbed_paths(home, info):
-            if path == Path(info["folder"]) / RESULT_FILE:
-                with self.folder_lock(info["folder"]):
-                    if self.no_newer_run(info, handle):       # a newer run's file is that run's to scrub
-                        scrub_file(path, values if verified else None)
-            else:
-                scrub_file(path, values if verified else None)
+            scrub_file(path, values if verified else None)
         (home / SECRETS_FILE).unlink(missing_ok=True)
         (home / self.SCRUBBED).touch()
         return True
@@ -612,86 +588,32 @@ class ProcessAgent:
             info = json.loads((self.state / handle / "agent.json").read_text())
         except (OSError, ValueError):
             return "gone"
-        status = stop_run(info, force, self.clock())
-        if status == "gone" and info.get("folder"):
-            with self.folder_lock(info["folder"]):
-                if self.no_newer_run(info, handle):
-                    self.remove_result(info)  # a newer run of the folder may own its result file: left for that run's cleanup
-        return status
-
-    def no_newer_run(self, info, handle):
-        """Whether the result file in the run's folder is this run's and may be removed: no other run of the same folder was made
-        after this one. False when a newer run may own the file, or the state cannot be read well enough to tell (no folder or
-        the state folder unreadable). A run without a creation time is an old one, started before run
-        tokens, so it cannot be newer than this run."""
-        folder, created = info.get("folder"), info.get("created")
-        if not folder:
-            return False
-        created = created or 0
-        try:
-            siblings = [p for p in Path(self.state).iterdir() if p.name != handle]
-        except OSError:
-            return False
-        for sibling in siblings:
-            try:
-                other = json.loads((sibling / "agent.json").read_text())
-            except (OSError, ValueError):
-                continue                      # a directory without a readable agent.json is no handle: it owns no folder
-            if other.get("folder") == folder and (other.get("created") or 0) > created:
-                return False
-        return True
+        return stop_run(info, force, self.clock())
 
     def result(self, handle, hidden=()) -> AgentResult:
         """The result; `data` and `session` have every form of every `hidden` value masked before `result.json` is written (and
-        again when it is read). Remove the role's worktree result after storing it, including when resuming after a crash."""
+        again when it is read)."""
         hidden = [text for text in hidden if text]
         home = self.state / handle
         stored = home / "result.json"
         if stored.exists():
-            try:
-                info = json.loads((home / "agent.json").read_text())
-            except (OSError, ValueError):
-                info = {}
-            if info.get("folder"):
-                with self.folder_lock(info["folder"]):
-                    if self.no_newer_run(info, handle):
-                        self.remove_result(info)
             return self.hide(json.loads(stored.read_text()), hidden)
         if self.poll(handle) != FINISHED:
             raise RuntimeError(f"agent {handle} is still running")
         info = json.loads((home / "agent.json").read_text())
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
-        with self.folder_lock(info["folder"]):
-            if self.no_newer_run(info, handle):
-                verdict, data = read_verdict(Path(info["folder"]) / RESULT_FILE)
-                owned = True
-            else:
-                verdict, data, owned = FAILED, {"reason": "result unavailable: a newer run may own the result file"}, False
-            code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
-            if code != "0":
-                tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()
-                reason = (LOST_CAPTURE if info.get("capture") else "agent was killed or lost") if code is None else f"agent exited with code {code}"
-                verdict, data = FAILED, {"reason": reason + (f": {tail}" if tail else "")}
-            done = self.hide({"verdict": verdict, "data": data, "session": session, "usage": usage}, hidden)
-            with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as handle_out:
-                json.dump(done, handle_out)
-                handle_out.flush()
-                os.fsync(handle_out.fileno())
-            os.replace(handle_out.name, stored)       # durable first: a crash before this leaves the file to read again
-            if owned:
-                self.remove_result(info)
+        verdict, data = read_verdict(Path(info["folder"]) / RESULT_FILE)
+        code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
+        if code != "0":
+            tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()
+            reason = (LOST_CAPTURE if info.get("capture") else "agent was killed or lost") if code is None else f"agent exited with code {code}"
+            verdict, data = FAILED, {"reason": reason + (f": {tail}" if tail else "")}
+        done = self.hide({"verdict": verdict, "data": data, "session": session, "usage": usage}, hidden)
+        with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as handle_out:
+            json.dump(done, handle_out)
+        os.replace(handle_out.name, stored)
         return done
-
-    @staticmethod
-    def remove_result(info):
-        """The run's result file out of its worktree; the `.vataga` folder goes with it only when the role left nothing else in it."""
-        result_path = Path(info["folder"]) / RESULT_FILE
-        result_path.unlink(missing_ok=True)
-        try:
-            result_path.parent.rmdir()
-        except OSError:
-            pass  # Preserve any files belonging to the user.
 
 
 def agent_options(loaded, name, repository=None):

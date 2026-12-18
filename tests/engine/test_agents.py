@@ -821,12 +821,6 @@ def test_configured_tmpdir_cannot_override_state(runner):
     assert output_of(found, "h") == str(adapter_agent.tmp_of(state_root(), str(runner.folder)))
 
 
-def test_live_values_cannot_override_tmpdir(runner):
-    found = runner()
-    found.start("worker", "p:m", str(runner.folder), "echo $TMPDIR", handle="h", env={"TMPDIR": "/var/custom"})
-    assert output_of(found, "h") == str(adapter_agent.tmp_of(state_root(), str(runner.folder)))
-
-
 def test_command_check_tmpdir_in_state(runner):
     found = runner("check", env={"TMPDIR": "/var/custom"})
     start(found, "h", "echo $TMPDIR", runner.folder)
@@ -917,89 +911,3 @@ def test_hermes_run_started_before_switch_read_by_process_agent(env):
     assert type(agent.of("old")) is processes.ProcessAgent and agent.of("old").adapter == "hermes" and agent.poll("old") == "finished"
     assert agent.result("old")["data"] == {"n": 2} and agent.result("old")["session"] == OLD_HERMES_SESSION
 
-
-def test_command_role_result_leaves_worktree_clean(runner):
-    subprocess.run(["git", "init", "-q", str(runner.folder)], check=True)
-    agent = runner()
-    start(agent, "role", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "role")
-    assert agent.result("role")["verdict"] == "done"
-    status = subprocess.run(["git", "-C", str(runner.folder), "status", "--ignored", "--porcelain"], capture_output=True, text=True, check=True)
-    assert status.stdout == ""
-
-
-def test_stored_result_cleans_up_after_interruption(env):
-    tmp_path, folder = env
-    home = stored_home(processes.STATE, "interrupted", folder, "claude:sonnet")
-    (home / "result.json").write_text('{"verdict":"done","data":{},"session":null,"usage":null}')
-    (folder / ".vataga" / "user.txt").write_text("keep")
-    agent = processes.ProcessAgent("", lambda lines: None, state=processes.STATE)
-    assert agent.result("interrupted")["verdict"] == "done"
-    assert not (folder / ".vataga" / "result.json").exists()
-    assert (folder / ".vataga" / "user.txt").read_text() == "keep"
-
-
-def test_stopped_command_removes_result_after_process_gone(runner):
-    agent = runner()
-    start(agent, "role", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{}}' > .vataga/result.json; sleep 30", runner.folder)
-    until(lambda: (runner.folder / ".vataga" / "result.json").exists())
-    until(lambda: agent.stop("role") == "gone")
-    assert not (runner.folder / ".vataga" / "result.json").exists()
-
-
-def test_result_again_does_not_remove_a_newer_run_result(runner):
-    agent = runner()
-    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "a")
-    assert agent.result("a")["data"] == {"run": "a"}                     # the fresh read stores it and removes the worktree file
-    assert not (runner.folder / ".vataga" / "result.json").exists()
-    start(agent, "b", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"b\"}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "b")                                                # the newer run writes its own result file and finishes
-    assert agent.result("a")["data"] == {"run": "a"}                     # the stored result is returned again
-    assert json.loads((runner.folder / ".vataga" / "result.json").read_text())["data"] == {"run": "b"}   # the newer run's file is untouched
-
-
-def test_stop_of_an_older_run_keeps_a_newer_run_result(runner):
-    agent = runner()
-    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "a")
-    start(agent, "b", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"b\"}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "b")                                                # B's start removed A's file; B wrote its own and finished
-    until(lambda: agent.stop("a") == "gone")
-    assert json.loads((runner.folder / ".vataga" / "result.json").read_text())["data"] == {"run": "b"}   # B's file is untouched
-
-
-def test_fresh_result_of_older_run_preserves_newer_result(runner):
-    agent = runner()
-    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "a")
-    start(agent, "b", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"b\"}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "b")
-    assert agent.result("a")["verdict"] == "failed"
-    assert agent.result("b")["data"] == {"run": "b"}
-
-
-def test_result_file_stays_until_the_stored_result_is_durable(runner, monkeypatch):
-    agent = runner()
-    start(agent, "a", "mkdir -p .vataga; echo '{\"verdict\":\"done\",\"data\":{\"run\":\"a\"}}' > .vataga/result.json", runner.folder)
-    output_of(agent, "a")
-    real = processes.os.replace
-    monkeypatch.setattr(processes.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("crash")))
-    with pytest.raises(OSError):
-        agent.result("a")                                                # the engine dies before the result is stored
-    assert (runner.folder / ".vataga" / "result.json").exists()          # so the file is still there to read
-    monkeypatch.setattr(processes.os, "replace", real)
-    assert agent.result("a")["data"] == {"run": "a"}                     # the restarted engine reads it
-    assert not (runner.folder / ".vataga" / "result.json").exists()
-
-
-def test_start_waits_for_the_folder_cleanup_of_an_older_run(runner):
-    import threading
-    agent = runner()
-    started = threading.Event()
-    with agent.folder_lock(runner.folder):                               # an older run's result read or stop is in progress
-        thread = threading.Thread(target=lambda: (start(agent, "b", "true", runner.folder), started.set()))
-        thread.start()
-        assert not started.wait(0.5)                                     # the newer start does not clear or claim the file yet
-    thread.join(5)
-    assert started.is_set()

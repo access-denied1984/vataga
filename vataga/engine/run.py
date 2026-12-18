@@ -1998,7 +1998,7 @@ def untouched_start(ctx, role, folder):
     outside `.vataga/`, which the role is not blamed for."""
     if ctx.loaded.value(f"roles.{role}.writes_code") or not Path(folder).is_dir():
         return {}
-    return {"local": ctx.git.commit(ctx.branch), "dirty": ctx.git.status_outside(folder, MARKER_DIR)}
+    return {"local": ctx.git.commit(ctx.branch), "dirty": ctx.git.status_outside(folder, STATUS_EXCLUSION)}
 
 
 def untouched(ctx, info):
@@ -2006,7 +2006,7 @@ def untouched(ctx, info):
     `.vataga/` that the role did not find; `{}` when it left the worktree as it got it (the folder gone: nothing to check)."""
     folder = info["folder"]
     now = ctx.git.commit(ctx.branch)
-    paths = [p for p in ctx.git.status_outside(folder, MARKER_DIR) if p not in info.get("dirty", [])] if Path(folder).is_dir() else []
+    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in info.get("dirty", [])] if Path(folder).is_dir() else []
     return {"head": now, "paths": paths} if now != info["local"] or paths else {}
 
 
@@ -2070,7 +2070,7 @@ def role_recover(ctx, step, started):
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
 
 
-SETUP, MARKER_DIR = "setup", ".vataga"      # setup step name and worktree status exclusion
+SETUP, STATUS_EXCLUSION = "setup", ".vataga"      # setup step name and worktree status exclusion
 
 
 def setup_run(ctx, step):
