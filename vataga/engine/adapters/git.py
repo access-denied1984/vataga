@@ -455,6 +455,7 @@ class GitAdapter:
         found = (self._worktrees().get(branch) if branch else None) or str(self._folder_of(folder))
         from .. import adapter_agent, journal      # the agents import this module's neighbours
         shutil.rmtree(adapter_agent.tmp_of(journal.state_root(), found), ignore_errors=True)    # the task's adapter runs' TMPDIR
+        adapter_agent.setup_marker_of(journal.state_root(), found).unlink(missing_ok=True)    # and its setup marker
         if Path(found).exists() or (branch and branch in self._worktrees()):
             run_git(self.repo, "worktree", "remove", "--force", found)
         run_git(self.repo, "worktree", "prune")

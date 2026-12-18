@@ -347,14 +347,14 @@ def read_verdict(path):
     try:
         raw = json.loads(Path(path).read_text())
     except FileNotFoundError:
-        return FAILED, {"reason": f"the role left no {RESULT_FILE}"}
+        return FAILED, {"reason": "the role left no result file"}
     except (OSError, ValueError) as error:
-        return FAILED, {"reason": f"{RESULT_FILE} is not valid JSON: {error}"}
+        return FAILED, {"reason": f"the result file is not valid JSON: {error}"}
     if not isinstance(raw, dict) or not isinstance(raw.get("verdict"), str) or not raw["verdict"]:
-        return FAILED, {"reason": f"{RESULT_FILE} has no verdict"}
+        return FAILED, {"reason": "the result file has no verdict"}
     data = raw.get("data", {})
     if not isinstance(data, dict):
-        return FAILED, {"reason": f"{RESULT_FILE}: data is not an object"}
+        return FAILED, {"reason": "the result file: data is not an object"}
     return raw["verdict"], data
 
 
@@ -386,11 +386,25 @@ def write_secrets(path, env):
         out.write("".join(f"{name}={value}\n" for name, value in env.items()))
 
 
-def task_tmpdir(folder):
-    """`{"TMPDIR": <folder>/.vataga/tmp}`, the folder made: a task's temporary files live in its worktree and go with it."""
-    tmp = Path(folder).resolve() / ".vataga" / "tmp"
+def tmp_in_state(folder):
+    """The temporary folder of the runs in `folder` (`adapter_agent.tmp_of`), made: kept out of the worktree, removed with it."""
+    from . import adapter_agent, journal       # they import this module
+    tmp = adapter_agent.tmp_of(journal.state_root(), folder)
     tmp.mkdir(parents=True, exist_ok=True)
-    return {"TMPDIR": str(tmp)}
+    return tmp
+
+
+def result_file(folder) -> Path:
+    """Where a command-path role writes its result for runs in `folder` (ledger C0): in the temporary folder, outside the worktree."""
+    from . import adapter_agent, journal       # they import this module
+    return adapter_agent.tmp_of(journal.state_root(), str(Path(folder).resolve())) / "result.json"
+
+
+def run_result_file(info):
+    """Select the result location recorded by the process that started the run."""
+    if info.get("result_in_state"):
+        return result_file(info["folder"])
+    return Path(info["folder"]) / ".vataga" / "result.json"
 
 
 class ProcessAgent:
@@ -420,6 +434,7 @@ class ProcessAgent:
     def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=(), isolate=False):
         provider, _, name = model.partition(":")
         folder = str(Path(folder).resolve())
+        prompt = prompt.replace(RESULT_FILE, str(result_file(folder)))
         words = {"provider": provider, "model": self.models.get(name, name), "folder": folder, "prompt": prompt,
                  "role": role, "effort": effort, **self.context(provider)}
         args = self.write_args if self.writes_code(role) else self.read_args
@@ -429,19 +444,19 @@ class ProcessAgent:
             raise AgentError("tools not supported")
         argv = command_words(self.command, words, args)
         added = {**self.run_env, **{key: value.format(**words) for key, value in self.env.items()}}
-        (Path(folder) / RESULT_FILE).unlink(missing_ok=True)    # an old file is no answer to this run
+        result_file(folder).unlink(missing_ok=True)    # an old file is no answer to this run
         home.mkdir(parents=True)               # FileExistsError: the handle is used
         if env:
             write_hidden(home, env)            # what the role was given, as hashes: its result is checked against them
-        info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model,
+        info = {"pid": None, "started": None, "folder": folder, "role": role, "model": model, "result_in_state": True,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "agent.json", info)     # before the process: a start cut off here is a lost agent, not a second one
         if env:
             info["capture"] = True        # recorded with the pid
-            process = self.start_captured(home, folder, argv, {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}},
+            process = self.start_captured(home, folder, argv, {**{k: v for k, v in added.items() if v}, "TMPDIR": str(tmp_in_state(folder))},
                                           self.given(env, isolate), info, isolate)
         else:
-            own = {**task_tmpdir(folder), **{k: v for k, v in added.items() if v}, **(env or {}), "AGENT_DIR": str(home),
+            own = {**{k: v for k, v in added.items() if v}, **(env or {}), "TMPDIR": str(tmp_in_state(folder)), "AGENT_DIR": str(home),
                    TOKEN_ENV: info["run_token"]}
             command, environment = self.inside(argv, own, folder, home) if isolate else (argv, {**test_runs.inherited(os.environ), **own})
             with (home / "out.jsonl").open("wb") as out, (home / "err.txt").open("wb") as err:
@@ -461,7 +476,7 @@ class ProcessAgent:
     def inside(self, argv, own, folder, home):
         """`(argv, env)` of the run inside the boundary: it writes its worktree and its own folder."""
         from . import isolation            # it imports this module
-        return isolation.launch(self.loaded, argv, own, [folder, home], daemon=test_runs.inherited(os.environ),
+        return isolation.launch(self.loaded, argv, own, [folder, home, tmp_in_state(folder)], daemon=test_runs.inherited(os.environ),
                                 readable=isolation.program_paths())    # the capture runs on the engine's interpreter
 
     def start_captured(self, home, folder, argv, added, values, info, isolate=False):
@@ -556,10 +571,10 @@ class ProcessAgent:
 
     def scrubbed_paths(self, home, info):
         """The files of a run that may hold a live-check value."""
-        return (home / "out.jsonl", home / "err.txt", home / "result.json", Path(info["folder"]) / RESULT_FILE)
+        return (home / "out.jsonl", home / "err.txt", home / "result.json", run_result_file(info))
 
     def scrub(self, handle, hidden=None):
-        """Once no process of the run is left: every file that may hold a live-check value (`out.jsonl`, `err.txt`, `result.json`, the worktree's
+        """Once no process of the run is left: every file that may hold a live-check value (`out.jsonl`, `err.txt`, `result.json`, the
         result file) is rewritten with the `hidden` values masked, or deleted when they cannot be verified against `hidden.json` (`hidden`
         None, or no value for a name it lists, or a file that cannot be redacted); then `scrubbed` is written. True when `scrubbed` exists."""
         home = self.state / handle
@@ -602,7 +617,7 @@ class ProcessAgent:
         info = json.loads((home / "agent.json").read_text())
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
-        verdict, data = read_verdict(Path(info["folder"]) / RESULT_FILE)
+        verdict, data = read_verdict(run_result_file(info))
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         if code != "0":
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()
