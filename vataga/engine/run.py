@@ -323,7 +323,7 @@ def split_with_sizes(ctx, tasks):
 
 
 def run_split(ctx, node):
-    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
+    """The parts enter the queue in order: a blocker for each of a part's `needs` and `after`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
     again at the next step: what is already as wanted is skipped), and the split task stays open until every write stands."""
     tasks = split_tasks(ctx.entries)
     if not tasks:
@@ -347,7 +347,7 @@ def run_split(ctx, node):
             failed.append({"task": what, "reason": str(error)})
 
     for number, blocker in edges:
-        attempt(f"#{number} blocked by #{blocker}", lambda: ctx.tracker.add_blocker(number, blocker), lambda: True)  # add_blocker reads back all edges, including closed blockers
+        attempt(f"#{number} blocked by #{blocker}", lambda: ctx.tracker.add_blocker(number, blocker), lambda: blocker in ctx.tracker.blockers(number) or ctx.tracker.task(blocker).state == "closed")  # closed blockers are omitted from blockers()
     for part in parts:
         attempt(f"#{part} status", lambda part=part: ctx.tracker.set_status(part, PART_QUEUED),
                 lambda part=part: ctx.tracker.task(part).status == ctx.tracker.statuses[PART_QUEUED])

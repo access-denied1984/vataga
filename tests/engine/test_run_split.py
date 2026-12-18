@@ -114,6 +114,19 @@ def test_split_accepts_a_named_blocker_that_has_closed(existing):
     assert 9 in tracker.closed
 
 
+def test_split_keeps_parent_open_if_open_blocker_is_not_read_back():
+    class LostEdgeTracker(Tracker):
+        def add_blocker(self, number, blocker):
+            return True
+
+    tracker = LostEdgeTracker()
+    parts = tasks(None)
+    parts[0]["after"] = [5]
+    result = run.run_split(ctx_for(tracker, parts), "split task")
+    assert result.result == "partial"
+    assert 9 not in tracker.closed
+
+
 def test_split_moves_dependents_to_parts():
     tracker = Tracker(blocking=[40, 41])
     run.run_split(ctx_for(tracker, tasks(None, [0])), "split task")
