@@ -10,7 +10,7 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
-from vataga.engine import application, epics, run, settings
+from vataga.engine import api, application, epics, run, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 from vataga.engine.refs import Ref
@@ -203,7 +203,11 @@ def _empty(scene):
 
 @then("task 2 shows as waiting: blocked by task 1")
 def _waiting(scene):
-    assert "demo#2: wait blocked by #1" in scene.ctx.log
+    d = scene.ctx.daemon
+    rows = api.listed_rows(scene.ctx)
+    row = next(row for row in rows if row.reference == "demo#2")
+    assert row.state == "waiting"
+    assert row.step == "blocked by #1"
 
 
 # ---- the epic branch
