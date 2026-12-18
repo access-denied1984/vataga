@@ -635,5 +635,35 @@ def check_semantic(scheme, live, host_supports=None):
     return problems
 
 
+MERGES = ("merge", "merge locally")      # the actions that deliver a head into its target
+
+
+def check_rules(scheme, live):
+    """For a repository with `rules.paths`: a warning for every `merge` or `merge locally` node reachable without passing a `rules` node that
+    guards it (`per = ["head"]` and `args.merge` the `do` of the merge node). The walk starts at `start` and at the `to` and `after_abort` of each
+    interrupt and follows the edges and `on_limit`."""
+    if not live.setting("rules.paths"):
+        return []
+    nodes, top = scheme.nodes, f"workflows.{scheme.name}"
+    out = _successors(scheme)
+    roots = [scheme.start] + [i.to for i in scheme.interrupts] + [i.after_abort for i in scheme.interrupts]
+    found = []
+    for id in sorted(nodes):
+        merge = nodes[id]
+        if merge.kind != "action" or _do(merge) not in MERGES:
+            continue
+        guards = {i for i, n in nodes.items() if n.kind == "action" and _do(n) == "rules" and "head" in n.per and n.args.get("merge") == _do(merge)}
+        seen, stack = set(), [r for r in roots if r in nodes]
+        while stack:
+            at = stack.pop()
+            if at in seen or at in guards:
+                continue
+            seen.add(at)
+            stack.extend(t for t in [*out[at], nodes[at].on_limit] if t in nodes)
+        if id in seen:
+            found.append(Problem("warning", f"{top}.nodes.{id}", "do", f"{scheme.name}: {id} merges without the rules check"))
+    return found
+
+
 def check(scheme, live, host_supports=None):
-    return check_graph(scheme, live) + check_semantic(scheme, live, host_supports)
+    return check_graph(scheme, live) + check_semantic(scheme, live, host_supports) + check_rules(scheme, live)
