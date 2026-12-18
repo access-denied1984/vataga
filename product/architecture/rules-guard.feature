@@ -39,13 +39,47 @@ Feature: A task does not change the rules
       Examples:
         | change                                                          | problem                             |
         | takes "@target" out of the tags "@target @task-7" of an example | turns on an example of another task |
-        | takes the line "@target @task-12" off an example                | lines added or removed              |
-        | changes a step of an example tagged "@task-12"                  | changed                             |
-        | adds an example tagged "@target @task-12"                       | lines added or removed              |
-        | removes an example tagged "@target @task-12"                    | lines added or removed              |
+        | takes the line "@target @task-12" off an example                | tags changed                        |
+        | adds "@target" to the tags "@task-7" of an example              | turns off an example                |
+        | changes a step of an example tagged "@task-12"                  | example changed                     |
+        | adds an example tagged "@target @task-12"                       | example added                       |
+        | removes an example tagged "@target @task-12"                    | example removed                     |
         | changes "product/glossary.md"                                   | product/glossary.md: changed        |
         | changes "product/README.md"                                     | product/README.md: changed          |
         | adds "docs/adr/0099-a-new-decision.md"                          | docs/adr/0099-a-new-decision.md: added |
+
+    @target @task-1145
+    Scenario: A task may turn on one Examples block of an outline
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the head of task 12 takes "@target" out of the tags "@target @task-12" of an Examples block of an outline
+      When the engine steps task 12 until it waits
+      Then task 12 was merged
+
+    @target @task-1145
+    Scenario: A part of a split task in a tracker whose epics are not tasks may turn on the examples of its parent
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the tracker keeps epics apart from tasks
+      And task 13 is a part of task 12 in epic "E1"
+      And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 13 until it waits
+      Then task 13 was merged
+
+    @target @task-1145
+    Scenario: A part whose parent cannot be read waits
+      Given the repository's rules are "product/" and "docs/adr/"
+      And task 13 is a part of task 12
+      And the tracker cannot read the parent of task 13 now
+      And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 13 until it waits
+      Then task 13 was not merged
+      And the worker of task 13 was not started again
+
+    @target @task-1145
+    Scenario: A change of the rules is not offered to the owner
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the head of task 12 changes a step of an example tagged "@task-12"
+      When the engine steps task 12 until it waits
+      Then the inbox holds no question "owner yes on merge" of task 12
 
     @target @task-1145
     Scenario: A change of the rules is not merged in a repository that merges without the owner
@@ -71,6 +105,15 @@ Feature: A task does not change the rules
       Then task 12 was not merged
 
     @target @task-1145
+    Scenario: An epic that changes the rules asks the owner
+      Given the repository's rules are "product/" and "docs/adr/"
+      And epic 20 has the tasks 21 and 22
+      And the head of epic 20 changes a step of an example tagged "@task-21"
+      When the engine steps epic 20 until it waits
+      Then epic 20 was not merged
+      And the inbox holds the question "rules: changed" of epic 20
+
+    @target @task-1145
     Scenario: A task merged locally is checked too
       Given the repository's rules are "product/" and "docs/adr/"
       And task 12 runs in the workflow "task local"
@@ -85,6 +128,14 @@ Feature: A task does not change the rules
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository has no folder "product/" and no folder "docs/adr/"
       And the head of task 12 changes "README.md"
+      When the engine steps task 12 until it waits
+      Then task 12 was merged
+
+    @target @task-1145
+    Scenario: A repository that adds the folder of its rules in a task is not checked for it
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository has no folder "product/"
+      And the head of task 12 adds "product/area/a.feature"
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
@@ -113,7 +164,7 @@ Feature: A task does not change the rules
   Rule: The worker, the fixer and the reviewer are told the rules
 
     @target @task-1146
-    Scenario Outline: A role of a repository with rules is told them
+    Scenario Outline: A role of a task in a repository with rules is told them
       Given the repository's rules are "product/" and "docs/adr/"
       When the prompt of the role "<role>" for task 12 is made
       Then it names "product/" and "docs/adr/" and "@task-12"
@@ -121,8 +172,52 @@ Feature: A task does not change the rules
       Examples:
         | role     |
         | worker   |
-        | fixer    |
         | reviewer |
+
+    @target @task-1146
+    Scenario: A part's worker is told the examples of its parent
+      Given the repository's rules are "product/" and "docs/adr/"
+      And task 13 is a part of task 12
+      When the prompt of the role "worker" for task 13 is made
+      Then it names "@task-13" and "@task-12"
+
+    @target @task-1146
+    Scenario: The fixer of a task's pull request is told the rules of that task
+      Given the repository's rules are "product/" and "docs/adr/"
+      And pull request 40 is the pull request of task 12
+      When the prompt of the role "fixer" for pull request 40 is made
+      Then it names "product/" and "@task-12"
+
+    @target @task-1146
+    Scenario: The fixer of a pull request of no task is told nothing about the rules
+      Given the repository's rules are "product/" and "docs/adr/"
+      And pull request 41 is the pull request of no task
+      When the prompt of the role "fixer" for pull request 41 is made
+      Then it does not name "product/"
+
+    @target @task-1146
+    Scenario: The answering role is told that a change of the rules is no answer
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository's questions are answered by the orchestrator
+      And the worker of task 12 asks a question
+      When the prompt of the orchestrator for that question is made
+      Then it says that a change of the rules is never an answer
+
+    @target @task-1146
+    Scenario: A worker's question about a wrong example reaches the owner
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository's questions are answered by the orchestrator
+      And the worker of task 12 asks with the kind "product" whether an example is wrong
+      When the engine steps task 12 until it waits
+      Then the inbox holds the question of the worker of task 12
+      And the orchestrator was not started for task 12
+
+    @target @task-1146
+    Scenario: A role of a repository whose rules are not there is told nothing about them
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the repository has no folder "product/" and no folder "docs/adr/"
+      When the prompt of the role "worker" for task 12 is made
+      Then it does not name "@task-12"
 
     @target @task-1146
     Scenario: A role of a repository with no rules is told nothing about them
