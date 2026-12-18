@@ -2,19 +2,23 @@
 from pytest_bdd import given, then, when
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from vataga.engine import findings
-from vataga.engine.decisions import Wait
-from vataga.engine.run import Outcome
+from tests.engine import test_run as base
+from tests.engine.test_finding_workflow import Git, Tracker
+from vataga.engine import findings, inbox, run
+from vataga.engine.journal import Journal
 
 
 @given('the repository runs the workflows "task" and "finding"')
 def workflows(scene):
     scene.tmp.mkdir()
     scene.machine = Machine(scene.tmp, '[repository_defaults]\nworkflows = ["task", "finding"]\n[queue]\nparallel = 1\n')
+    world = base.World(scene.tmp)
+    agent = base.Agent(world, {"orchestrator": [("escalate", {"question": "What next?", "options": [{"id": "a", "label": "A"}]})]})
     def step(engine, ref):
         scene.machine.refs.append(ref.text())
         if ref.workflow == "finding":
-            return Outcome(Wait("owner"))
+            finding_engine = run.Engine(engine.loaded, REPOSITORY, Tracker(), base.Host(world), Git(world), agent, state=scene.machine.state, choose=base.PICK)
+            return run.step(finding_engine, ref)
         scene.machine.calls.append(int(ref.id))
         return scene.machine.script(engine, int(ref.id))
     scene.machine.step = step
@@ -43,8 +47,12 @@ def entered(scene):
 @given('a finding at "a.py:1" waits for the owner')
 def waiting(scene):
     entered(scene)
-    scene.daemon.tick()
+    for _ in range(30):
+        scene.daemon.tick()
+        if inbox.open_ask(Journal(REPOSITORY, scene.ref.name(), scene.machine.state).read()):
+            break
     assert scene.ref.text() in scene.machine.refs
+    assert inbox.open_ask(Journal(REPOSITORY, scene.ref.name(), scene.machine.state).read())
     assert scene.daemon.held_slots() == 0
 
 
@@ -67,3 +75,4 @@ def no_finding(scene):
 @then('an agent was started for task 2')
 def task_started(scene):
     assert 2 in scene.machine.calls and scene.daemon.held_slots() == 1
+    assert inbox.open_ask(Journal(REPOSITORY, scene.ref.name(), scene.machine.state).read())
