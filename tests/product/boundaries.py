@@ -83,6 +83,18 @@ def check(root, contexts, workdir):
     """Run the check on the package folders under `root` (its first folder is the root package); (passed, output)."""
     modules, legacy = read_contexts(Path(contexts).read_text("utf-8"))
     package = (modules or legacy)[0].split(".")[0]
+    package_dir = Path(root) / package
+    listed = set(modules + legacy)
+    unlisted = []
+    if package_dir.is_dir():
+        for folder in sorted(package_dir.iterdir()):
+            name = f"{package}.{folder.name}"
+            if (folder.is_dir() and not folder.name.startswith(".") and folder.name != "__pycache__"
+                    and not any(item == name or item.startswith(name + ".") for item in listed)
+                    and any("__pycache__" not in path.parts for path in folder.rglob("*.py"))):
+                unlisted.append(folder.relative_to(root).as_posix())
+    if unlisted:
+        return False, "Unlisted code folders: " + ", ".join(unlisted)
     rules = contracts(root, modules, legacy)
     if not rules:
         return True, "no contract to check"

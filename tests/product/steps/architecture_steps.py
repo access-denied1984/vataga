@@ -90,3 +90,14 @@ def _fails_naming_domain(scene, name, other):
 def _fails_naming_layer(scene, layer, name):
     assert not scene.passed
     assert f"{ROOT}.{name}.{layer}" in scene.output, scene.output
+
+
+@given(parsers.parse('a folder "{name}" of code is not in the contexts'))
+def _unlisted_folder(scene, name):
+    touch(scene.tmp / ROOT / name / "code.py")
+
+
+@then(parsers.parse('it fails, naming "{name}"'))
+def _fails_naming_folder(scene, name):
+    assert not scene.passed
+    assert name in scene.output, scene.output

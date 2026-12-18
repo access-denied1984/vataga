@@ -93,3 +93,27 @@ def test_layer_initializer_import_of_legacy_root_is_reported(tmp_path):
         assert not passed, output
         assert f"the {layer} layer of plan does not import legacy code" in output
         assert f"vataga.plan.{layer} -> vataga" in output
+
+
+def test_unlisted_code_folders_fail_even_without_import_contracts(tmp_path):
+    package = tmp_path / "app"
+    (package / "extra" / "nested").mkdir(parents=True)
+    (package / "extra" / "nested" / "code.py").touch()
+    contexts = tmp_path / "contexts.md"
+    contexts.write_text('| Context | Kind | Module | What |\n| plan | core | `app/plan` | |\n', 'utf-8')
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert 'app/extra' in output
+
+
+def test_listed_and_non_code_folders_are_allowed(tmp_path):
+    package = tmp_path / "app"
+    for name in ("plan", "old", "assets", "__pycache__"):
+        (package / name).mkdir(parents=True)
+    (package / "plan" / "code.py").touch()
+    (package / "old" / "code.py").touch()
+    (package / "assets" / "readme.txt").touch()
+    contexts = tmp_path / "contexts.md"
+    contexts.write_text('| plan | core | `app/plan` | |\n## Legacy\n- `app/old`\n', 'utf-8')
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
