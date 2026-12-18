@@ -399,8 +399,15 @@ class GitAdapter:
             run_git(self.repo, "fetch", self.remote)
         return self._ancestor(ancestor, head)
 
-    def changed_paths(self, base, head):
-        return run_git(self.repo, "diff", "--name-only", f"{base}...{head}").splitlines()
+    def changed_paths(self, base, head, renames=True):
+        return run_git(self.repo, "diff", "--name-only", "-z", *(() if renames else ("--no-renames",)), f"{base}...{head}").split("\0")[:-1]
+
+    def text_at(self, rev, path):
+        found = subprocess.run(["git", "-C", str(self.repo), "show", f"{rev}:{path}"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return found.stdout if found.returncode == 0 else None
+
+    def fork_point(self, base, head):
+        return run_git(self.repo, "merge-base", base, head).strip()
 
     def changed_lines(self, base, head, path):
         found = []
