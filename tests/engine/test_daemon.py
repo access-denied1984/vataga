@@ -2253,6 +2253,16 @@ def pause(machine, found):
     found.reload()          # as the next tick does before it harvests the step
 
 
+def test_reload_logs_the_old_key_it_reads_as_the_new_one(machine):
+    machine.set('[repository_defaults]\nworkflows = ["task"]\n')
+    logs = []
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step,
+                          pool=Inline(), clock=lambda: machine.time, now=lambda: machine.clock_now,
+                          log=logs.append)
+    found.reload(force=True)
+    assert any("repository_defaults.workflows is read as repository_defaults.enabled_workflows" in text for text in logs)
+
+
 def drain(machine, found):
     found.moved_to = "c2"
 

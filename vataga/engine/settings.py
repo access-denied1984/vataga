@@ -1330,27 +1330,11 @@ class Settings:
         own = f"repositories.{repository}.enabled_workflows" if repository else None
         return own if own is not None and own in self.values else "repository_defaults.enabled_workflows"
 
-    def repository_workflow_names(self):
-        """The names of the `workflows` tables of every repository in the layers this settings holds: a name the defaults list may name for one of them."""
-        found = set()
-        for path in self.values:
-            parts = self.segments[path]
-            if parts[:3] == ("repositories",) and parts[3:4] == ("workflows",):
-                found.add(parts[3])
-        return found
-
     def check_enabled(self, repository):
-        """The workflows a repository runs are the list of its own key, else the defaults: a name in it that is no workflow of the settings or of the
-        repository's own `workflows` tables stops the load, naming the key. A name the defaults list that only some repositories define is kept
-        and, as today, dropped by `refs.enabled` for the repositories that do not define it. Then, among the enabled ones, at most one works on
-        epics, at most one finds its references in each source, and its task and epic workflows read their base from the same place (`base_from`)."""
+        """Among a repository's enabled workflows at most one works on epics, at most one finds its references in each source, and its task and epic workflows read
+        their base from the same place (`base_from`)."""
         from . import refs
         key = self.enabled_list_key(repository)
-        if key in self.values:
-            defined = refs.workflow_names(self, repository) if key.startswith("repositories.") else set(self.names("workflows")) | self.repository_workflow_names()
-            for name in self.values[key][0]:
-                if name not in defined:
-                    self.fail(key, f"names {name!r}, which is no workflow")
         sources, bases = {}, {}
         on_epics = [w for w in refs.enabled(self, repository) if self.workflow_value(repository, w, "works_on") == "epic"]
         if len(on_epics) > 1:

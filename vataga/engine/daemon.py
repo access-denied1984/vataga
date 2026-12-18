@@ -8,7 +8,7 @@ runs: the second one is refused, and `engine answer` finds out whether to signal
 named by an answer: the signal). The queue's order, mode and numbers are settings (`queue.*`, `daemon.*`).
 
 Changes that wake a task, each naming one task:
-- the poll (every `daemon.poll_interval`): for each workflow of the repository (`workflows`) the references its source finds
+- the poll (every `daemon.poll_interval`): for each workflow of the repository (`enabled_workflows`) the references its source finds
   (`starts_from`; with `starts_from_now` only what is newer than the starting point kept in journal 0). A reference not yet known,
   or an ended one found again with a new version, is woken; a known one whose version changed is read at once; a task whose facts (its
   status, state, head, PR, checks) differ from the last read; a task whose facts did not differ at its last read is read

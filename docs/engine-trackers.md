@@ -130,7 +130,7 @@ A workflow is a table `[workflows.<name>]` in the settings (shipped values: `vat
 `settings.schema.json`). The engine knows no workflow or step by name: the steps, their order and what happens after each result
 are settings. A repository changes one key with `[repositories.<r>.workflows.<name>]`; a list or table value (`steps`,
 `per.head`, `on."<key>"`) replaces the whole value, an empty list is a value. The workflows a repository runs are
-`workflows` in `[repository_defaults]` or `[repositories.<r>]`.
+`enabled_workflows` in `[repository_defaults]` or `[repositories.<r>]`.
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
@@ -157,10 +157,10 @@ the task goes back to `merge base` and is checked again. Enable it in place of `
 
 ```toml
 [repository_defaults]
-workflows = ["task local", "pr comments", "pr review", "mention"]
+enabled_workflows = ["task local", "pr comments", "pr review", "mention"]
 ```
 
-(The list of enabled workflows is the `workflows` of `[repository_defaults]`; under `[repositories."owner/name"]` the name `workflows`
+(The list of enabled workflows is the `enabled_workflows` of `[repository_defaults]`; under `[repositories."owner/name"]` the name `workflows`
 holds the tables that change one workflow, as below.)
 
 Both share the empty prefix: a journal begun by one is continued by the other. A journal of a workflow that is no longer enabled
@@ -247,7 +247,7 @@ epic. The epic is delivered whole through the workflow `epic` (a PR) or `epic lo
 
 ```toml
 [repository_defaults]
-workflows = ["task", "epic", "pr comments", "pr review", "mention"]
+enabled_workflows = ["task", "epic", "pr comments", "pr review", "mention"]
 
 [repositories."owner/name"]
 epic_branch = true
@@ -304,7 +304,7 @@ removed only when the last reference that keeps it ends its round.
 
 | Setting | Shipped | Meaning |
 |---|---|---|
-| `workflows` | all four | the workflows run for a repository |
+| `enabled_workflows` | all four | the workflows run for a repository |
 | `pr_comments_on` | `engine` | `engine`: PRs of branches the engine works on; `mine`: every open PR by me |
 | `reply_template` | `{text}\n\n(commit {commit})` | the reply in a thread |
 | `merge_waits_for_threads` | true | the task's merge waits for threads that need work |
@@ -375,6 +375,6 @@ rounds, skills, prompt file).
 ### Replace a workflow
 
 Copy its table into your settings under a new name or the same name, change `steps`, `passes`, `on` and `per` together
-(each step listed in `per` or `on` must be in `steps`), and add the name to `workflows`. Each workflow needs a unique
+(each step listed in `per` or `on` must be in `steps`), and add the name to `enabled_workflows`. Each workflow needs a unique
 `prefix` and `id_pattern`. The settings loader refuses an invalid workflow with a message naming the key.
 A file that still has `per_head` is refused with a message naming `per.head`.

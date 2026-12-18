@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import time
 import urllib.request
 
 import pytest
@@ -9,7 +10,7 @@ from pytest_bdd import given, parsers, then, when
 
 from tests.engine.test_daemon import FakeAgent, FakeGit, FakeHost, FakeTracker
 from vataga import shipped
-from vataga.engine import api, daemon, refs, run, settings
+from vataga.engine import api, daemon, queue_tree, refs, run, settings, works_on
 
 OLD = "repository_defaults.workflows"
 NEW = "repository_defaults.enabled_workflows"
@@ -65,6 +66,10 @@ class Tracker(FakeTracker):
     def mentions(self, me, since):
         return [type("Mention", (), {"id": "issue-9", "where": "issue", "number": 9, "author": "someone",
                                     "body": "hi", "url": "https://t/9", "updated": "2026-12-01T00:00:00Z"})()]
+
+    def queue(self):
+        from vataga.engine.ports import QueueEntry
+        return [QueueEntry("task", task=task) for task in self.queue_candidates()]
 
 
 class SingleQuoted(parsers.StepParser):
@@ -172,8 +177,12 @@ def _load_stops(scene, first, second):
 
 @when(parsers.cfparse('the daemon polls repository "{repository}"'))
 def _poll(scene, repository):
-    engine = run.Engine(load(scene, repository), repository, Tracker(), FakeHost(), FakeGit(), FakeAgent(), state=scene.machine.state)
-    scene.found = daemon.find(engine, create=False)
+    tracker = Tracker()
+    tracker.add(1)      # a task the poll must find: without one, "no mentions" could pass on an empty find
+    entries = tracker.queue()
+    queue = works_on.QueueRead(queue_tree.build(entries, {}, None, time.time()), entries)
+    engine = run.Engine(load(scene, repository), repository, tracker, FakeHost(), FakeGit(), FakeAgent(), state=scene.machine.state)
+    scene.found = daemon.find(engine, create=False, queue=queue)
 
 
 @then(parsers.cfparse('repository "{repository}" runs the workflows "{first}" and "{second}"'))
@@ -193,7 +202,9 @@ def _runs_shipped(scene, repository):
 
 @then(parsers.cfparse('it does not read the mentions of repository "{repository}"'))
 def _no_mentions(scene, repository):
-    assert all(ref.workflow != "mention" for ref, _ in scene.found), [ref.text() for ref, _ in scene.found]
+    found = [ref.text() for ref, _ in scene.found]
+    assert any(ref.workflow == "task" for ref, _ in scene.found), found
+    assert all(ref.workflow != "mention" for ref, _ in scene.found), found
 
 
 @then(parsers.cfparse('the load says once that repository_defaults.workflows is read as repository_defaults.enabled_workflows'))

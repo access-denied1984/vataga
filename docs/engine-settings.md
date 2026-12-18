@@ -575,7 +575,7 @@ A role's answer may carry `remainder` in its `data`: a text for work left over o
 work"). The answer reaches the asker at once whatever happens to the remainder; the engine enters the text once (`vataga/engine/remainders.py`), as the
 journal `remainder-<marker>` (the marker is the sha256 of the task and the text, spacing ignored: a retry enters none), with the epic of the task read when
 it is entered. With no enabled workflow that `works_on = "remainder"` the task's journal holds one note, `a remainder of <role> was not entered: <reason>`,
-and nothing else changes. `[workflows.remainder]` is shipped but not in `repository_defaults.workflows`: list `remainder` to enable it.
+and nothing else changes. `[workflows.remainder]` is shipped but not in `repository_defaults.enabled_workflows`: list `remainder` to enable it.
 
 - `splitter` reads the remainder (and `open_cards`, which also lists the remainders still waiting in the same epic) and answers `remainder` with the cards in
   `data.tasks` (no `needs`), or `refuse` with a `reason`.
@@ -619,7 +619,7 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   finding). One that is not in `allowed` stops the load.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
-The shipped workflow `finding` (not enabled: list it in `workflows`; one workflow takes the findings of one source, so a copy with
+The shipped workflow `finding` (not enabled: list it in `enabled_workflows`; one workflow takes the findings of one source, so a copy with
 `starts_from = "file"` or `"tracker label"` takes those) runs a finding through the role `orchestrator`, which answers `investigate` (with `outcome`
 and `reason`), `drop` (with `reason`: a duplicate of an open task or a known limit, or no defect) or `escalate`. `investigate` runs the role `triage`:
 `confirmed` files the tasks of its `tasks` by `add tasks` as the outcome says and closes the finding with a link, `disproved` closes it with its reason,
@@ -748,7 +748,7 @@ In a repository with no surface the journal reads `stands up: none`, `qa`, `stan
 ### The workflow `epic close`
 
 For an epic whose tasks merge one by one into the target (no epic branch). It is not enabled: list `epic close` in the repository's
-`workflows` (instead of `epic` / `epic local`; one epic workflow per repository). It waits at `members gate` until the epic has a task and
+`enabled_workflows` (instead of `epic` / `epic local`; one epic workflow per repository). It waits at `members gate` until the epic has a task and
 none is open (`members_open == 0 && members != ''`). `qa gate` then sends an epic whose text has a `## QA` section (condition
 `'QA' in sections`, an edge setting) to `checkout target`, then `qa`; any other epic goes straight to `epic status: done` and `close task`.
 
