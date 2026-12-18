@@ -71,7 +71,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, pin, queue_tree, refs, run, settings, stand_actions, stands,
+from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                model_use, runtimes, store, take, watch, webhooks)
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
