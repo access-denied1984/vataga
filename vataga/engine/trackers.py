@@ -16,7 +16,7 @@ TRACKERS = {"github": lambda settings, repository: github.connect(settings, repo
             "forgejo": forgejo.connect_tracker}      # the trackers the engine ships, by the name before the colon of `tracker`
 HOSTS = {"github": github.connect_host, "forgejo": forgejo.connect_host}      # the code hosts the engine ships, by the value of `code_host` (`process:<name>` is the bridge's)
 METHODS = ("task", "queue", "set_status", "blockers", "add_blocker", "blocking", "close", "closing_reference", "epic", "epic_tasks", "epic_of", "set_epic_status", "close_epic", "split")      # the `ports.Tracker` port
-OPTIONAL = ("find_comment", "events_after")      # reads a tracker may add: without them its open comment and issue writes are not rechecked
+OPTIONAL = ("find_comment", "events_after", "parent_of")      # reads a tracker may add: without the first two its open comment and issue writes are not rechecked; without `parent_of` it has no parts
 
 
 class TrackerPluginError(TrackerError):
@@ -57,6 +57,21 @@ def connect_tracker(settings, repository):
     if not all(callable(getattr(tracker, method, None)) for method in METHODS):
         raise TrackerPluginError(f"engine: the tracker plugin {name!r} returned no tracker: it needs {', '.join(METHODS)}")
     return tracker
+
+
+def parents(tracker, number):
+    """The tasks `number` is a part of, nearest first: `parent_of` walked up until it gives None or a number seen before
+    (`[]` for a tracker without `parent_of`; TrackerError on a failed read)."""
+    read = getattr(tracker, "parent_of", None)
+    found, seen = [], {number}
+    while read is not None:
+        parent = read(number)
+        if parent is None or parent in seen:
+            break
+        found.append(parent)
+        seen.add(parent)
+        number = parent
+    return found
 
 
 def host_name(settings, repository):
@@ -125,6 +140,10 @@ class ReadOnly:
 
     def epic_of(self, number):
         return self.tracker.epic_of(number)
+
+    def parent_of(self, number):
+        read = getattr(self.tracker, "parent_of", None)
+        return None if read is None else read(number)
 
     def open_labelled(self, label):
         return self.tracker.open_labelled(label)

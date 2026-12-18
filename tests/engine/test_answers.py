@@ -34,7 +34,7 @@ REF = f"{REPOSITORY}#{NUMBER}"
 
 def at_merge_question(tmp_path):
     world, agent, engine = build(tmp_path, fakes.SCRIPT)
-    drive(engine, 15)
+    drive(engine, 16)
     engine_step(engine)
     asked = inbox.open_ask(journal(tmp_path).read())
     assert asked["asked"] == "owner yes on merge"
