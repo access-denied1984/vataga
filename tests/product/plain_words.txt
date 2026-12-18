@@ -188,3 +188,16 @@ plain
 reviewer
 turn
 worker
+# findings are looked into and the workflows a repository runs (design: findings)
+also
+change
+into
+list
+load
+looked
+looks
+nothing
+out
+still
+them
+wrong
