@@ -138,8 +138,7 @@ def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of,
     if outside(interpreter):
         program = f'[agents.claude]\nprogram = ["{{python}}", {json.dumps(str(FAKE))}]\n'
         chain, base_prefix = chain_of(interpreter)
-        runtime = [str(interpreter), *(str(path) for path in chain), str(interpreter.resolve()), base_prefix,
-                   *isolation.program_paths()]
+        runtime = [*(str(path) for path in chain), *isolation.program_paths()]
         dependencies = None
     else:
         venv = secrets_of / "python-env"
@@ -170,8 +169,7 @@ def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of,
         # runtime paths. The `{python}` substitution of `program_of` (the engine interpreter) is covered by the
         # AdapterAgent tests, which start the fake adapter with the substitution.
         program = f'[agents.claude]\nprogram = [{json.dumps(str(interpreter))}, {json.dumps(str(FAKE))}]\n'
-        runtime = [str(venv), *(str(path) for path in chain), str(interpreter.resolve()), base_prefix,
-                   *isolation.program_paths(), dependencies]
+        runtime = [str(venv), *(str(path) for path in chain), base_prefix, *isolation.program_paths(), dependencies]
     # The adapter runs an outside-SYSTEM interpreter path; its symlink chain and base installation are exposed
     # below, so a virtualenv over a system base (whose binary sits in SYSTEM) is covered too.
     assert outside(interpreter), "the test must run an interpreter path outside SYSTEM"
