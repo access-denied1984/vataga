@@ -895,6 +895,19 @@ def test_poll_reports_commits_ahead_of_leased_tasks_with_a_worktree(world, hub, 
     assert reported(daemon, hub) == {}
 
 
+def test_a_restart_that_did_not_keep_the_branch_counts_nothing(world, hub, tmp_path):
+    git = world.machine.git = real_git(tmp_path / "git")
+    daemon = world.daemon()
+    lease(world, daemon, 1)
+    folder = git.worktree("one", "one", "origin/master")
+    git.push(folder, None)
+    git_commit(folder, "b.txt")
+    git_commit(folder, "c.txt")
+    on_branch(daemon, 1, "one", target="master")
+    Journal(REPOSITORY, 1, daemon.fleet.state).append({"restart": True, "source": "owner"})
+    assert reported(daemon, hub) == {}          # the old round's branch is not the new round's to count
+
+
 def test_a_local_epic_counts_from_its_target_and_a_member_from_the_epic_branch(world, hub, tmp_path, monkeypatch):
     git = world.machine.git = real_git(tmp_path / "git")
     daemon = world.daemon()

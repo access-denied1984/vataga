@@ -752,7 +752,7 @@ class Runner:
         """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names (`branches.branch_of`);
         None without such a branch or worktree, or when git cannot say."""
         from .. import run      # run reads the fleet through the engine
-        branch = branches.branch_of(run.workflow_of(engine, ref), entries) or next((entry["branch"] for entry in reversed(entries) if entry.get("branch")), None)
+        branch = branches.branch_of(run.workflow_of(engine, ref), entries)
         if branch is None:
             return None
         made = next((data for entry in reversed(entries)
