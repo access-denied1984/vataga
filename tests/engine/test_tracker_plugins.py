@@ -226,3 +226,13 @@ def test_the_tracker_kind_comes_from_repository_defaults_when_the_repository_set
     loaded = settings.load("bare", config / "machine.toml", shipped=shipped.DIR)
     assert trackers.tracker_name(loaded, "bare") == "process"
     assert trackers.tracker_name(loaded, "own") == "github"
+
+
+def test_parents_walks_parent_of_up_until_none_or_a_number_seen_before_and_is_empty_for_a_tracker_without_it():
+    class Tree:
+        up = {5: 4, 4: 3, 3: None, 8: 9, 9: 8, 1: 1}
+        def parent_of(self, number): return self.up.get(number)
+    assert trackers.parents(Tree(), 5) == [4, 3] and trackers.parents(Tree(), 3) == [] and trackers.parents(Tree(), 7) == []
+    assert trackers.parents(Tree(), 8) == [9] and trackers.parents(Tree(), 1) == []
+    assert trackers.parents(object(), 5) == []
+    assert "parent_of" in trackers.OPTIONAL and "parent_of" not in trackers.METHODS

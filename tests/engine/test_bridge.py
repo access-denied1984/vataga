@@ -395,7 +395,7 @@ def test_the_task_workflow_reaches_open_pr_over_a_process_tracker(setup, tmp_pat
     engine = run.Engine(loaded, "demo", trackers.connect_tracker(loaded, "demo"), test_run.Host(world), test_run.Git(world), agent,
                         state=tmp_path / "state", choose=test_run.PICK)
     ref = test_run.Ref("demo", "task", "7", "")
-    seen = [test_run.label(run.step(engine, ref)) for _ in range(15)]
+    seen = [test_run.label(run.step(engine, ref)) for _ in range(16)]
     assert seen[0] == ("take task", "ok") and seen[-1] == ("open PR", "ok")
     assert world.created == 1 and world.opened[0] == "calc: add power"
     assert setup.tasks()[7]["status"] == "taken"
@@ -569,3 +569,21 @@ def test_bridge_split_sends_labels_and_decodes_missing_labels(setup):
         tracker.split(7, [{"title": "a", "body": "", "labels": ["size/xl"]}])
     assert raised.value.names == ["size/xl"]
     assert len(tracker.split(7, [{"title": "b", "body": "", "labels": ["size/s"]}, {"title": "c"}])) == 2
+
+
+# ---- parent_of: an optional read
+
+def test_a_plugin_that_does_not_list_parent_of_is_accepted_and_the_proxy_gives_none_without_a_call(setup):
+    tracker = tracker_of(setup)
+    assert "parent_of" not in bridge.process_for(setup.load(), "file", "demo").methods["tracker"]
+    calls = []
+    real = tracker.process.call
+    tracker.process.call = lambda port, method, params: (calls.append(method), real(port, method, params))[1]
+    assert tracker.parent_of(1) is None and calls == []
+
+
+def test_a_plugin_that_lists_parent_of_is_called_for_it(setup):
+    setup.wrapper(methods="methods.tracker.parent_of = ({number}) => (number === 2 ? 1 : null);")
+    tracker = tracker_of(setup)
+    assert tracker.parent_of(2) == 1 and tracker.parent_of(1) is None
+    assert trackers.parents(tracker, 2) == [1]
