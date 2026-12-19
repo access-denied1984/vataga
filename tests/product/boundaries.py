@@ -103,7 +103,7 @@ NON_CODE_EXTENSIONS = {
     ".whl", ".so", ".dll", ".dylib", ".exe", ".bin", ".o", ".a", ".obj", ".class", ".jar", ".war",
     ".pyc", ".pyo", ".pyd", ".wasm", ".elc",
     ".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties",
-    ".csv", ".tsv", ".xml", ".xsd", ".xsl", ".xslt",
+    ".csv", ".tsv", ".xml",
     ".lock", ".sum",
     ".ttf", ".otf", ".woff", ".woff2", ".eot",
 }
@@ -163,7 +163,8 @@ def scan_folders(root, package, modules, legacy_folders):
     code is unlisted. A module's three layer folders are its own code; a folder inside one of them
     is its own code only when it is a listed module, a listed legacy folder or a namespace container
     of one, otherwise it is unlisted. Everything under a listed legacy folder is legacy, but a listed
-    module inside it is still checked.
+    module inside it is still checked, and a container of one is held to the namespace rule there too.
+    A reported folder is walked on as well, so the code folders nested inside it are named too.
 
     `mode` is the folder the walk is in: the package root ("root"), a module root ("module"), one of
     a module's three layers ("layer") or a listed legacy folder ("legacy"). Only the root, a module
@@ -197,6 +198,7 @@ def scan_folders(root, package, modules, legacy_folders):
                 # it is a listed module, a listed legacy folder or a namespace container of one.
                 if _has_code(child):
                     report(child)
+                    walk(child, name, "root")
                 else:
                     walk(child, name, mode)
             elif mode == "legacy":
@@ -204,6 +206,7 @@ def scan_folders(root, package, modules, legacy_folders):
                 walk(child, name, mode)
             elif _has_code(child):
                 report(child)
+                walk(child, name, "root")
 
     walk(Path(root, package), package, "root")
     return unlisted
@@ -216,7 +219,7 @@ def check(root, contexts, workdir):
     of a listed module fails the check, at any depth under the package; a folder that holds a listed
     module is a container and is walked on only when it is a namespace (no `__init__.py` and no source
     code of its own). Everything under a listed legacy folder is legacy, but a listed module inside it
-    is still checked.
+    is still checked, and a container of one is held to the namespace rule there too.
     """
     contexts_text = Path(contexts).read_text("utf-8")
     modules, legacy = read_contexts(contexts_text)

@@ -212,6 +212,9 @@ def test_container_with_its_own_code_folder_is_reported(tmp_path):
     ("svelte", "file.svelte"),
     ("modula-2", "file.mod"),
     ("new-language", "file.zig"),
+    ("xsl", "file.xsl"),
+    ("xslt", "file.xslt"),
+    ("xsd", "file.xsd"),
 ))
 def test_unlisted_folder_with_other_source_languages_fails(tmp_path, folder, file):
     _plan_module(tmp_path)
@@ -251,6 +254,21 @@ def test_unlisted_folder_inside_a_module_is_reported(tmp_path):
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert not passed
     assert "app/plan/extra" in output
+
+
+def test_every_nested_unlisted_code_folder_inside_a_layer_is_named(tmp_path):
+    # The check names every code folder, not just the outermost one of a nested chain.
+    _plan_module(tmp_path)
+    _touch(tmp_path / "app" / "plan" / "domain" / "extra" / "nested" / "code.py")
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/plan/domain/extra" in output, output
+    assert "app/plan/domain/extra/nested" in output, output
+    modules, legacy = boundaries.read_contexts(contexts.read_text("utf-8"))
+    assert boundaries.scan_folders(
+        tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
+    ) == ["app/plan/domain/extra", "app/plan/domain/extra/nested"]
 
 
 @pytest.mark.parametrize("layer", ("domain", "application", "adapters"))
@@ -307,6 +325,22 @@ def test_regular_container_inside_a_layer_with_a_listed_module_is_reported(tmp_p
     assert boundaries.scan_folders(
         tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
     ) == ["app/plan/domain/sub"]
+
+
+def test_regular_container_inside_a_legacy_folder_with_a_listed_module_is_reported(tmp_path):
+    # A listed module under a legacy folder is still checked, so its container must be a namespace
+    # there too: a regular package parent of one is unlisted even inside a listed legacy folder.
+    _touch(tmp_path / "app" / "engine" / "__init__.py")
+    _touch(tmp_path / "app" / "engine" / "group" / "__init__.py")   # a regular package, not a namespace
+    _touch(tmp_path / "app" / "engine" / "group" / "plan.py")       # the listed module
+    contexts = _contexts(tmp_path, "| plan | core | `app/engine/group/plan` | |\n## Legacy\n- `app/engine`\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed, output
+    assert "app/engine/group" in output, output
+    modules, legacy = boundaries.read_contexts(contexts.read_text("utf-8"))
+    assert boundaries.scan_folders(
+        tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
+    ) == ["app/engine/group"]
 
 
 def test_scan_folders_allows_a_namespace_container_inside_a_layer(tmp_path):
