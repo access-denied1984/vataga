@@ -7,6 +7,7 @@ before it); a scenario that wants the question unanswered says so by holding the
 """
 import re
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,7 +32,7 @@ def plan_of(scene):
     if getattr(scene, "plan", None) is None:
         scene.plan = SimpleNamespace(paths=None, task_tag=None, repo=[], answered_by=None, always_owner=None, workflow="task", base={}, head={},
                                      no_folders=[], parts=[], apart=False, listed=True, unreadable=set(), owner_yes=True, own_workflow=None,
-                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None, wait_notice_after=None, parent_unreadable=None)
+                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None)
     return scene.plan
 
 
@@ -272,7 +273,10 @@ def _plugin(scene):
 
 @given(parsers.parse("the tracker cannot read the parent of task {number:d} now"))
 def _unreadable(scene, number):
-    plan_of(scene).unreadable.add(number)
+    plan = plan_of(scene)
+    plan.unreadable.add(number)
+    if plan.ctx is not None:
+        plan.ctx.world.unreadable_parents.add(number)
 
 
 @given(parsers.parse('a rule tagged "{tag}" holds an example tagged "{first}" and an example tagged "{second}"'))
@@ -343,10 +347,6 @@ def engine_toml(plan):
         lines.append(f"[repositories.{REPOSITORY}.rules]")
         lines += [f"paths = {rules_list(plan.paths)}"] if plan.paths is not None else []
         lines += [f'task_tag = "{plan.task_tag}"'] if plan.task_tag else []
-        if plan.wait_notice_after is not None:
-            lines += [f"wait_notice_after = {plan.wait_notice_after}"]
-        if plan.parent_unreadable:
-            lines += [f'parent_unreadable = "{plan.parent_unreadable}"']
     if plan.answered_by or plan.always_owner is not None:
         lines.append(f"[repositories.{REPOSITORY}.questions]")
         lines += [f'answered_by = "{plan.answered_by}"'] if plan.answered_by else []
@@ -586,35 +586,44 @@ def step_until_worker_started(scene, kind, number, limit=80):
     """Step until `worker` starts; the engine is left at that start."""
     ctx, ref = world_of(scene), reference(kind, number)
     for _ in range(limit):
-        run.step(ctx.engine, ref)
+        application.step_task(ctx, ref)
         if worker_prompts(scene, number):
             return
     pytest.fail(f"the worker for {reference(kind, number)} did not start")
 
 
 def notice_items(scene, number):
-    """The daemon notices of a task whose text says why it waits."""
+    title = f"{reference('task', number)} waits for the tracker"
+    return [item for item in application.list_inbox(world_of(scene))
+            if item["ref"] == f"{REPOSITORY}#0" and item["kind"] == "notice" and item["step"] == title]
+
+
+@when(parsers.parse("the daemon ticks {seconds:d} seconds after the tracker wait of task {number:d} began"))
+def _tick_after_wait(scene, seconds, number):
     ctx = world_of(scene)
-    ref = reference("task", number)
-    found = []
-    for item in application.list_inbox(ctx):
-        if item["ref"] != ref or item.get("question"):
-            continue
-        text = " ".join(str(item.get(key) or "") for key in ("output", "text", "title", "step"))
-        if "tracker" in text.lower():
-            found.append(item)
-    return found
+    waits = [entry for entry in entries_of(scene, "task", number) if entry.get("waiting_for") == "tracker_read"]
+    assert waits, "the task has no tracker wait"
+    now = datetime.fromisoformat(waits[0]["at"]).timestamp() + seconds
+    ctx.daemon.clock = lambda: now
+    ctx.daemon.tick()
 
 
-def step_until_notice(scene, number, limit=200):
-    """Step and poll until the daemon writes the tracker-read notice of a task."""
-    ctx, ref = world_of(scene), reference("task", number)
-    for _ in range(limit):
-        ctx.daemon.poll()
-        if notice_items(scene, number):
-            return
-        run.step(ctx.engine, ref)
-    pytest.fail(f"no notice of task {number} about the tracker")
+@then(parsers.parse("the inbox holds no tracker notice for task {number:d}"))
+def _no_tracker_notice(scene, number):
+    assert not notice_items(scene, number)
+
+
+@then(parsers.parse('the inbox holds one tracker notice for task {number:d} with only "{option}"'))
+def _one_tracker_notice(scene, number, option):
+    items = notice_items(scene, number)
+    assert len(items) == 1, items
+    assert not items[0]["question"] and items[0]["options"] == [option], items[0]
+
+
+@when(parsers.parse('the owner answers "{answer}" to the tracker notice for task {number:d}'))
+def _ack_tracker_notice(scene, answer, number):
+    item, = notice_items(scene, number)
+    application.answer_option(world_of(scene), item["qid"], answer, None)
 
 
 @when(parsers.re(r"the engine steps task (?P<number>\d+) until the worker of task (?P<worker>\d+) was started once"))
@@ -633,29 +642,22 @@ def _started_once(scene, number):
     assert len(worker_prompts(scene, number)) == 1
 
 
-@given(parsers.parse('the rule policy is "{policy}"'))
-def _rule_policy(scene, policy):
-    assert policy in ("pending", "own_tag")
-    plan_of(scene).parent_unreadable = policy
+@then(parsers.parse("the journal has no start of the worker of task {number:d}"))
+def _no_worker_start(scene, number):
+    starts = [entry for entry in entries_of(scene, "task", number) if entry.get("started") == "worker"]
+    assert starts == [], starts
 
 
-@when(parsers.re(r"the wait notice is due after (?P<seconds>\d+) second"))
-def _notice_due(scene, seconds):
-    plan_of(scene).wait_notice_after = int(seconds)
-
-
-@when(parsers.re(r"the engine steps task (?P<number>\d+) until the inbox holds a notice of task (?P<notice>\d+) about the tracker"))
-def _until_notice(scene, number, notice):
-    assert int(number) == int(notice)
-    step_until_notice(scene, int(notice))
-
-
-@then(parsers.re(r"the inbox holds a notice of task (?P<number>\d+) about the tracker"))
-def _inbox_notice(scene, number):
-    assert notice_items(scene, int(number))
+@then(parsers.parse("the journal has one wait of the worker of task {number:d} for the tracker"))
+def _one_worker_wait(scene, number):
+    waits = [entry for entry in entries_of(scene, "task", number)
+             if entry.get("waiting") == "worker" and entry.get("waiting_for") == "tracker_read"]
+    assert len(waits) == 1 and waits[0].get("reason"), waits
 
 
 @then(parsers.parse("the rules action of task {number:d} is waiting on the tracker"))
 def _rules_waiting(scene, number):
     entries = entries_of(scene, "task", number)
-    assert any(entry.get("waiting") == "rules" and entry.get("waiting_for") == "tracker_read" for entry in entries), entries[-12:]
+    waits = [entry for entry in entries if entry.get("waiting") == "rules" and entry.get("waiting_for") == "tracker_read"]
+    assert len(waits) == 1 and waits[0].get("reason"), entries[-12:]
+    assert not any(entry.get("step") == "rules" and entry.get("result") == "changed" for entry in entries), entries[-12:]

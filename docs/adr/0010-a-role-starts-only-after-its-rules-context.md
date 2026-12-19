@@ -4,101 +4,42 @@ Status: accepted when the owner merges the pull request that adds this file.
 
 ## Context
 
-- **ADR 0007 decisions 4 and 6** say a tracker error while the rules part is made gives `Pending`, the role is not started on that poll, and a failed read waits for the next poll and never a false `changed`.
-- **The engine writes a generic `started` entry for every step before `kind.run`** (`vataga/engine/run.py:2564`). For a role, `role_run` writes the detailed `started` with a handle only after the prompt/model selection (`run.py:1985`). When the rules part raises `InputUnavailable`, the generic entry remains; `role_recover` finds no handle, returns `None` (`run.py:2075-2090`), and the step runs again, appending another generic entry. The run showed ~87 such entries in a second. That is the loop the design removes.
-- **The example is outdated.** `A part whose parent cannot be read waits` (`product/architecture/rules-guard.feature:117-124`) ends with "the worker ... was not started again", which asserts one prompt (`tests/product/steps/rules_steps.py:530-532`). With the rules part `Pending`, the worker is started zero times. The example must be split: zero starts when the parent is unreadable from the start; one start when it was readable and becomes unreadable.
-- **The inbox/CLI cannot show or answer a role's question.** `inbox.render` prints only the engine's options (`vataga/engine/inbox.py:606-622`); the daemon path rebuilds items without the question (`vataga/cli.py:899-901`); `engine answer` uses `answer_qid`, which accepts only engine options (`vataga/engine/inbox.py:752-800`). The owner cannot choose the role's options from the command line. ADR 0003 decision 8 declares the fix; this design adds the task.
+ADR 0007 decisions 4 and 6 already require the prompt and rules action to wait for a tracker read, not to treat a read failure as a change. On `master`, `run_rules` already reads again and returns `Pending` on a tracker error. `trackers.parents` already treats `None` as no parent and stops at the first repeat. The rules prompt itself belongs to #1146: its current branch falls back to the task's own tag on an unreadable parent. Changing just that fallback to `InputUnavailable` in an earlier revision exposed a loop: `run_step` had already written an outer start; `role_run` caught the error before writing a detailed start; `role_recover` found no handle and the same step ran again. `only_waited` already suppresses consecutive duplicate outer starts of the rules action. `journal_waiting`, however, compares against the last wait for the node even across progress. #1120 separately owns the command line for role questions.
 
 ## Decision
 
-1. **RulesContext.** One use case returns, for a task or an epic, either the full set (own and ancestors, tags) or an incomplete result with the reason. A tracker without `parent_of` has no parts; `None` means no parent; a `TrackerError` means incomplete. The role prompt and the `rules` action use the same use case; the action re-reads at check time. The policy `rules.parent_unreadable` is `pending` (default) or `own_tag` (the task's own tag only, not readable ancestors, recorded `rules_partial`). `pending` never starts a role; `own_tag` starts with the own tag and checks the same partial set. The owner accepted `pending`, the notice, the answering role's paths/escalation, `None = no parent`, and stop-at-repeat.
-2. **Launch invariant.** A role starts only after its rules context is complete or the policy says `own_tag`. `run_step` writes a generic start only for non-role steps; `role_run` writes the detailed `started` with a handle after preparation and before the agent start. A prepare failure writes no start. Recovery treats a handleless start as a failed preparation, not a launch; it closes it and does not relaunch in a loop. A `started` with a handle is the only proof of a launch. The same rule applies to actions/commands: a step that waits or refuses before launching writes no start, or a `not_sent`/`aborted` terminal entry.
-3. **Waiting is a state.** `waiting` entries carry `waiting_for`, `reason` and `since`; a stable wait is not rewritten or duplicated; the engine retries at the poll/backoff and does not append starts. After `rules.wait_notice_after` (default 600 s, minimum 60), the daemon writes one notice (journal 0) telling the owner the step waits and why. The notice offers `seen`/`stop`, not a question, and is not repeated for the same reason. A question is for decisions only.
-4. **Rules action and roles.** The action recomputes the RulesContext at check time; a failed read is `Pending`, never `changed`; the policy applies to the action and the prompt. The answering role gets the paths and the "changing the rules is never an answer" rule, without the parent tags (owner accepted), and escalates rule questions. `None = no parent`; a cycle stops at the repeated node and uses the tags already collected (owner accepted).
-5. **No screen changes.** The CLI/inbox output is a terminal surface with no Storybook; the inbox page already shows a question and its options (ADR 0003); no stories. The CLI/API answer task implements ADR 0003 decision 8; no new syntax.
+1. A worker, fixer or reviewer that needs rules tags waits when the tracker cannot supply them. Do not run with a partial tag set. The answering role's rules part is paths and escalation only: it does not read the parent chain. Leave the existing task lookup for prompts without a task, disabled rules, and unrelated roles unchanged.
+2. Preparing a role and launching it are different. The outer role step must not write a `started` entry before preparation. The detailed start with handle is still durable before the external start; its handle is a recovery key, not evidence that the agent received the call. An old handleless role start is closed as an aborted preparation; it is not a run or a role failure and cannot repeatedly enter recovery. Non-role start and recovery semantics are unchanged.
+3. A tracker wait can outlast one poll. After ten minutes the owner sees one notice about the wait, not a question. `seen` dismisses it without stopping the task or resolving its wait. No notice reopens for the same period of waiting after acknowledgment; a resolved wait closes its notice. The task retries under the existing poll and backoff rules.
 
 ## Contract
 
-### Settings (`vataga/engine/settings.py`, `vataga/shipped/defaults.toml`)
+### Reading rules
 
-```python
-# SPEC["repository_defaults"]["rules"]
+The existing tracker traversal is shared, not reimplemented in the pure rules module. The engine supplies the task numbers to `rules.own_tags`: for a task, its number and ancestors; for the rules action of an epic, the union produced by the current `numbers_of_rules` path over its members and their ancestors. The rules action performs its own fresh read, independently of any prompt read. It reports `changed` only after a successful read and a diff that violates the rules. `trackers.parents` keeps the optional `parent_of`, `None` and repeated-node behavior of ADR 0007.
 
-"parent_unreadable": Leaf("str", description="What to do when a task's rules context is incomplete: `pending` waits for the tracker, `own_tag` starts with the task's own tag only and records `rules_partial`. The default is `pending`."),
-"wait_notice_after": Leaf("int", minimum=60, description="Seconds a rules wait waits before one inbox notice tells the owner; a notice, not a question."),
+A read needed for rules tags yields either the full set of tags or a wait; neither path uses partial tags on failure. The product contract is the journal's `waiting_for: tracker_read` and nonempty reason, with no false `changed` result and no role start before preparation. Carry that kind through the engine's `Pending.wait` metadata, not by parsing a reason string. The answering prompt says that changing the rules is never an answer and a question that needs it is the owner's; no tag resolution is necessary for that prompt.
+
+### Starts and waiting (`vataga/engine/run.py`, reference journal)
+
+- After preparation, a role uses the existing detailed `{"started": "<node>", "handle": "<handle>", "runs": "agent", ...}`. It is the only role start written. Keep the identity and masking checks and the existing recovery for a handle with unknown agent state. Close a legacy handleless start once with `{"aborted": "<node>", "reason": "role preparation did not launch", "source": "engine"}` and the same branch token if present. Continue normal scheduling on the next eligible step; this closure spends no run or failure round.
+- A role or rules action held by a failed read writes `{"waiting": "<node>", "waiting_for": "tracker_read", "reason": "<read failure>", "source": "engine"}` plus the existing branch token when present. The journal supplies `at`. Both the writer and the notice watcher use the active wait for `(node, branch token)`: scan the current round backwards to the first wait or progress entry of that pair. A wait for a different input replaces the tracker wait; a wait for the tracker with a new reason starts a new period. Progress means a detailed role start with a handle, a step result or abort, or a whole-reference stop or end. A handleless outer start of a rules action does not by itself prove progress. If the scan finds no active matching wait, append a new wait row; if it finds the same tracker wait and reason, keep its original row. Keep the current guard for generic starts of non-role actions while they are waiting.
+
+### Notice (`vataga/engine/daemon.py`, `vataga/engine/inbox.py`)
+
+`repository_defaults.rules.wait_notice_after` (overridable by repository): integer seconds, minimum 60, shipped 600. Declare in `settings.SPEC`, `settings.schema.json` and `shipped/defaults.toml`. Other rules settings stay unchanged.
+
+On every daemon tick after harvesting and dispatch, `Daemon.watch_rules_waits(now)` checks active tracker waits of locally served references. Use the wait row's `at` and the tick clock (notice due at `now >= at + wait_notice_after`). Use its zero-based index in the append-only reference journal to distinguish periods, including a renewed wait of the same node and reason. The token is `rules-wait:<journal-name>:<wait-index>` in repository journal 0, and the title identifies the full reference. Opening and automatic closing use the journal-0 step lock, re-reading its entries under the lock. Open once per token, including across daemon restarts; the presence of the original ask prevents reopening after `seen`. Do not touch another notice's token. Closing for a no-longer-active wait requires no tracker read beyond normal scheduling. Use the existing inbox listing and `see_notice` route for `seen`:
+
+```json
+{"asked":"demo#13 waits for the tracker","reason":"<read failure>","options":["seen"],"head":null,"token":"rules-wait:13:8","source":"daemon"}
+{"step":"demo#13 waits for the tracker","result":"resolved","token":"rules-wait:13:8","source":"daemon"}
 ```
 
-```toml
-[repository_defaults.rules]
-parent_unreadable = "pending"    # pending | own_tag
-wait_notice_after = 600          # seconds, >= 60
-```
+The inbox row is a notice (`kind: notice`, `ref: demo#0` for this example), not a role question. No new command, screen, or notice controls.
 
-`rules.paths`, `rules.task_tag`, `rules.target_tag` and `rules.question_kind` stay as ADR 0007 declares them.
+## Acceptance and rollout
 
-### The context (`vataga/engine/rules.py`, legacy)
-
-```python
-@dataclass(frozen=True)
-class RulesContext:
-    numbers: tuple[int, ...]       # own then ancestors; a cycle stops at the repeated node
-    tags: frozenset[str]           # the task tags for those numbers
-    complete: bool                 # false when a required read failed or the policy is own_tag
-    reason: str = ""               # why incomplete
-    own_only: bool = False         # the policy chose the task's own tag only
-
-def rules_context(tracker, number, task_tag, *, policy="pending") -> RulesContext: ...
-    # walk parent_of until None or a number seen before; absent parent_of => own only, complete=True
-    # a TrackerError anywhere => complete=False, reason=..., own_only=(policy == "own_tag")
-    # policy own_tag => numbers/tags are the task's own number/tag only, complete=False, reason="..."
-```
-
-`trackers.parents` and the optional `parent_of` stay as ADR 0007 declares. The pure `rules.py` computes the chain; the tracker read and the policy decision are in the application/legacy `run_rules`/`rules_part`.
-
-### The start and the wait
-
-- A role's start is the detailed entry `role_run` already writes:
-  `{"started": step, "handle": handle, "runs": "agent", "model": ..., "head": ..., "branch": ..., "source": "engine", ...}`.
-  It is written after the rules context/prompt and before `agent.start`; it is the only role start. `run_step` writes no generic start for a role.
-- A non-role start is written only when the action/command launches. A `Pending` before launch writes a `waiting` entry (or a terminal `not_sent`/`aborted` for a refused write), not a start.
-- A handleless `started` (old journal or a crashed prepare) is not a launch. Recovery closes it with an `aborted` entry (`cause: "preparation"`) or a waiting entry and does not start the role again in the same loop.
-- A waiting entry: `{"waiting": step, "waiting_for": "tracker_read", "reason": "...", "since": <iso>, "source": "engine"}`. A stable wait is not rewritten; a changed reason writes a new entry. The daemon writes the notice once per wait/reason after `rules.wait_notice_after`; the notice is in journal 0 with its own token, offers `seen`/`stop`, and closes when answered or when the wait ends.
-
-### The prompt (`vataga/engine/run.py`, `rules_part`)
-
-- Worker/fixer/reviewer, complete context: the ADR 0007 text with every tag of the context.
-- Answering role, incomplete context: `"The rules of this repository are <paths>. Changing them is never an answer: a question that needs it is the owner's (escalate)."` It names no parent tags.
-- Answering role, complete context: the same text (it never turns on examples), so the parent tags are not part of the answering role's prompt at all.
-
-### The command line (`vataga/cli.py`, `inbox.py`)
-
-```
-vataga engine inbox
-<ref>
-  asked: <step>
-  question: <the role's question>
-  options of the role: <id> (recommended) label | <id> label
-  options of the engine: retry, stop
-  answer: vataga engine answer <ref> <role-option|engine-option> [text]
-          or vataga engine answer <ref> --words <text>
-
-vataga engine answer REPOSITORY#TASK [OPTION] [TEXT] [--words TEXT]
-```
-
-`OPTION` is an option id of the role or of the engine; `a:<id>`/`e:<option>` choose the side. The word becomes the arguments of `inbox.apply_answer`, the API's path, both when the daemon runs and offline; an unknown option exits 2 and names both lists. Both paths build the same `inbox.Item` with its question and call `inbox.render`. This is ADR 0003 decision 8; no new syntax.
-
-### Tests
-
-- Product: the split of `A part whose parent cannot be read waits` (`@task-1145`, last step `was not started`) and `A part whose parent becomes unreadable waits a second time` (`@target @task-plan-1`, `was started once`, no second start); the notice example (`@target @task-plan-1`).
-- Engine/unit: a handleless start is not a launch and recovery does not loop; a stable wait writes one waiting entry; the notice is written once after the threshold; the RulesContext for absent `parent_of`, `None`, a raise in the chain, a cycle, `pending` and `own_tag`; the answering role prompt names the paths/escalation and no parent tags.
-- The policy setting and the notice threshold are in the task's plan/settings, not hard-coded.
-
-## Consequences
-
-- A role is not started while its rules context is incomplete; the engine writes no generic start, so the loop stops and the journal shows one waiting entry.
-- The example that expected one start now expects zero when the parent is unreadable from the start; the second scenario pins the one start when the parent became unreadable after the first.
-- The owner sees one notice after 10 minutes, not a question and not a tight loop; a notice is not a decision.
-- The rules action recomputes; a changed head is still `changed`; a read failure is `Pending`; `own_tag` is explicit, partial and recorded, and the risk of missing parent examples is accepted in the ADR.
-- The answering role is not delayed by an unrelated parent read; it gets the paths/escalation and escalates rule questions.
-- The owner can answer a role's question from the CLI through the same use case as the API; no new syntax beyond ADR 0003.
-- Rollout: #1145/#1146; the interim instructions end when #1146 is released and no open round pins a scheme without `rules` (ADR 0007 decision 9).
+- #1146 owns the amended example for an initially unreadable parent, an unreadable ancestor and a failure after the role has already launched but before the rules action reads again. The checks for `None` and cycles exercise existing behavior; they are not `@target`. #1145's other settings and examples stay unchanged.
+- The follow-up task builds the timed notice. It shows no notice before the threshold, one at the threshold, and none after `seen` for the same wait. Its implementation also checks cleanup when a wait resolves, a new wait, and deduplication across daemon restarts. It depends on #1146 for typed tracker waits.
+- #1120 and ADR 0003 decision 8 are outside this change. The interim instructions still end under the conditions of ADR 0007 decision 9.
