@@ -319,35 +319,32 @@ class Git(Protocol):
     def merge_outgoing(self, target: str, new: str) -> list[str]: ...         # the texts `push_merge` would publish (branch, messages of the commits the remote lacks)
 
 
-def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None):
-    """`(the base task `number` should be on, what it waits for)`: the branch of the first open blocker whose PR is open
-    (the task is stacked on it; `stack`), else `default`; the wait (`wait`) is the open blockers with no open PR, as numbers,
-    and a reason (text) when the blockers or their PRs cannot be read: the task does not start on a guess.
+def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None, fetch=False):
+    """Choose an open blocker whose current head contains all the other open blockers.
 
-    `epic` (epics.Route): the task is delivered into its epic's branch. That branch is `default` once the epic has chosen it; a blocker inside the epic
-    is waited for until it is delivered into that branch, and is stacked on only with `stack_in_epic` (and `stack`, a PR workflow) when it is the one
-    undelivered member blocker and has an open PR; a task stacked on a member's PR has no other blocker offered or held. With a local workflow no blocker
-    is stacked on, and one outside the epic is waited for until its journal says its work is in its target.
-
-    `branch_of(n)`: the name of task `n`'s branch, as its journal holds it (the replica of the machine that works on it, on the hub), else the name its
-    title gives (`works_on.blocker_branch`); None: the task has no branch to look for, so its blocker is waited for."""
+    A round already begun on an open blocker keeps that base. Unavailable blockers
+    still hold the task, and an ancestry read failure never chooses a guessed base.
+    """
     if epic is not None and epic.branch:
         default = epic.branch
+    if stack and begun_on and begun_on != default:
+        pr = host.pr_for_branch(begun_on)
+        if pr is not None and pr.state == "open":
+            return begun_on, ()
     if not stack and not wait and epic is None:
         return default, ()
     try:
         blockers = sorted(tracker.blockers(number))
         branch_of = branch_of or (lambda blocker: None)
-        offered, held, members = {}, [], []
+        offered, held = {}, []
         undelivered = [b for b in blockers if epic is not None and epic.member(b) and not epic.delivered(b)]
         for blocker in blockers:
             if epic is not None and epic.member(blocker):
                 if blocker in undelivered:
-                    name = branch_of(blocker) if stack_in_epic and stack and not epic.local and len(undelivered) == 1 else None
+                    name = branch_of(blocker) if stack_in_epic and stack and not epic.local else None
                     pr = host.pr_for_branch(name) if name else None
                     if pr is not None and pr.state == "open":
-                        offered[blocker] = pr.branch
-                        members.append(blocker)
+                        offered[blocker] = pr
                     else:
                         held.append(blocker)
             elif epic is not None and epic.local:
@@ -357,19 +354,24 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
                 name = branch_of(blocker)
                 pr = host.pr_for_branch(name) if name else None
                 if pr is not None and pr.state == "open":
-                    offered[blocker] = pr.branch
+                    offered[blocker] = pr
                 else:
                     held.append(blocker)
     except Exception as error:      # an unreadable blocker (another repository, a failed read) is not "no blocker"
         return default, ((f"blockers unreadable: {error}",) if wait else ())
-    if members and (len(offered) > len(members) or held):     # a stacked member lacks the code of another blocker (offered or held): it waits for the member too
-        held.extend(members)
-        offered = {b: branch for b, branch in offered.items() if b not in members}
-    return (offered[min(offered)] if offered and stack else default), (tuple(sorted(held)) if wait else ())
+    if stack and offered:
+        try:
+            for candidate in offered.values():
+                if all(other is candidate or git.contains(other.head, candidate.head, fetch) for other in offered.values()):
+                    return candidate.branch, (tuple(sorted(held)) if wait else ())
+        except Exception as error:
+            return default, ((f"blockers unreadable: {error}",) if wait else ())
+        held.extend(offered)
+    return default, (tuple(sorted(held)) if wait else ())
 
 
 def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, host_checks=True, wait=None,
-               target=None, base_from="remote", fetch=True, epic=None, subject=None, stack_in_epic=False, branch_of=None):
+               target=None, base_from="remote", fetch=True, epic=None, subject=None, stack_in_epic=False, branch_of=None, begun_on=None):
     """The facts of task `number` and of the PR of `branch` (None: the task has no branch yet), read now. `stack`: a task
     whose blocker has an open PR is based on that PR's branch (the setting `stack_on_blockers`); `wait` (default: as `stack`)
     holds a task back while a blocker has no open PR (the setting `wait_for_blockers`). `target`: the task's target branch as its
@@ -386,7 +388,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     default = target if target is not None else (base or host.default_branch())
     if epic is not None and epic.target:
         default = epic.target
-    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic, branch_of) \
+    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic, branch_of, begun_on) \
         if (stack or wait or epic is not None) and git is not None else (default, ())
     own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,

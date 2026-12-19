@@ -185,3 +185,15 @@ def test_the_daemon_knows_the_tasks_of_an_epic_and_the_owners_order_names_the_ep
     assert sorted(found.known) == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
     assert found.owner_order() == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
     assert [r.reference for r in daemon.task_rows(found.loaded, {REPOSITORY: engine}, found.state, found.facts())] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
+
+
+def test_stacking_chooses_the_blocker_containing_all_current_heads():
+    from vataga.engine.ports import stacking, Pr
+    class Tracker:
+        def blockers(self, number): return [1, 2]
+    class Host:
+        def pr_for_branch(self, branch):
+            return Pr(int(branch), 'open', 'head-' + branch, 'main', branch, '')
+    class Git:
+        def contains(self, ancestor, head, fetch): return (ancestor, head) == ('head-1', 'head-2')
+    assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str) == ('2', ())
