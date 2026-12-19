@@ -43,7 +43,7 @@ def running(scene):
     """The daemon over the fake world, made from the plan on first use."""
     if scene.ctx is None:
         gathered = plan(scene)
-        scene.ctx = serve(scene.tmp, gathered["verdicts"], gathered["extra"])
+        scene.ctx = serve(scene.tmp, gathered["verdicts"], extra=gathered["extra"])
     return scene.ctx
 
 
