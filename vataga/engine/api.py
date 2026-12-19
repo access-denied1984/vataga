@@ -142,7 +142,7 @@ def listed_rows(server):
 
 
 def with_holds(daemon_, rows):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`)."""
+    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
     waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
     from .ports import blocked_reason
     found = []
