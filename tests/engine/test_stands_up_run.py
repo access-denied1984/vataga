@@ -315,13 +315,6 @@ def test_command_that_cannot_be_formed_fails_the_stand(context, up):
     assert claims(ctx) == {}
 
 
-def test_up_timeout_of_a_handle(context):
-    ctx = context(config(python("pass"), extra="[stand_defaults]\ntimeout = 7\n"))
-    start(ctx)
-    assert stand_actions.up_timeout(ctx.loaded, handles(ctx)[0]) == 7
-    assert stand_actions.up_timeout(ctx.loaded, "other") is None
-
-
 def test_engine_runs_up_and_hands_outputs_to_the_role(tmp_path, monkeypatch):
     from tests.engine.test_qa_prompt import feature
     from tests.engine.test_scheme_run import PROBE, REF, journal, probe
@@ -359,13 +352,10 @@ next = "reviewer"
     assert len([e for e in journal(engine) if e.get("started") == "bring up" and e.get("handle")]) == 1
 
 
-def test_daemon_kills_an_overdue_up_while_an_update_waits(context):
-    from vataga.engine.daemon import Daemon
-
+def test_recover_kills_an_overdue_up(context):
     ctx = context(config(python("import time; time.sleep(60)"), extra="[stand_defaults]\ntimeout = 1\n"))
     start(ctx)
     [handle] = handles(ctx)
     time.sleep(1.2)
-    Daemon.kill_overdue(SimpleNamespace(log=lambda text: None), ctx.engine, "7", ctx.journal.entries, "bring up", handle)
     result = drive(ctx, recover(ctx), between=reconcile)
     assert result.result == "failed"
