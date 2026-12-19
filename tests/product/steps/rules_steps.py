@@ -14,7 +14,7 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
-from vataga.engine import application, inbox, settings
+from vataga.engine import application, inbox, run, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 from tests.product.steps import rules_epic
@@ -31,7 +31,7 @@ def plan_of(scene):
     if getattr(scene, "plan", None) is None:
         scene.plan = SimpleNamespace(paths=None, task_tag=None, repo=[], answered_by=None, always_owner=None, workflow="task", base={}, head={},
                                      no_folders=[], parts=[], apart=False, listed=True, unreadable=set(), owner_yes=True, own_workflow=None,
-                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None)
+                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None, wait_notice_after=None, parent_unreadable=None)
     return scene.plan
 
 
@@ -343,6 +343,10 @@ def engine_toml(plan):
         lines.append(f"[repositories.{REPOSITORY}.rules]")
         lines += [f"paths = {rules_list(plan.paths)}"] if plan.paths is not None else []
         lines += [f'task_tag = "{plan.task_tag}"'] if plan.task_tag else []
+        if plan.wait_notice_after is not None:
+            lines += [f"wait_notice_after = {plan.wait_notice_after}"]
+        if plan.parent_unreadable:
+            lines += [f'parent_unreadable = "{plan.parent_unreadable}"']
     if plan.answered_by or plan.always_owner is not None:
         lines.append(f"[repositories.{REPOSITORY}.questions]")
         lines += [f'answered_by = "{plan.answered_by}"'] if plan.answered_by else []
@@ -576,3 +580,82 @@ def _settings_load(scene):
 def _load_warns(scene, name):
     assert scene.refused is None, str(scene.refused)
     assert any(f"{name}: merge merges without the rules check" in warning.message for warning in scene.loaded.warnings), [w.message for w in scene.loaded.warnings][-5:]
+
+
+def step_until_worker_started(scene, kind, number, limit=80):
+    """Step until `worker` starts; the engine is left at that start."""
+    ctx, ref = world_of(scene), reference(kind, number)
+    for _ in range(limit):
+        run.step(ctx.engine, ref)
+        if worker_prompts(scene, number):
+            return
+    pytest.fail(f"the worker for {reference(kind, number)} did not start")
+
+
+def notice_items(scene, number):
+    """The daemon notices of a task whose text says why it waits."""
+    ctx = world_of(scene)
+    ref = reference("task", number)
+    found = []
+    for item in application.list_inbox(ctx):
+        if item["ref"] != ref or item.get("question"):
+            continue
+        text = " ".join(str(item.get(key) or "") for key in ("output", "text", "title", "step"))
+        if "tracker" in text.lower():
+            found.append(item)
+    return found
+
+
+def step_until_notice(scene, number, limit=200):
+    """Step and poll until the daemon writes the tracker-read notice of a task."""
+    ctx, ref = world_of(scene), reference("task", number)
+    for _ in range(limit):
+        ctx.daemon.poll()
+        if notice_items(scene, number):
+            return
+        run.step(ctx.engine, ref)
+    pytest.fail(f"no notice of task {number} about the tracker")
+
+
+@when(parsers.re(r"the engine steps task (?P<number>\d+) until the worker of task (?P<worker>\d+) was started once"))
+def _until_worker_started(scene, number, worker):
+    assert int(number) == int(worker)
+    step_until_worker_started(scene, "task", int(worker))
+
+
+@then(parsers.parse("the worker of task {number:d} was not started"))
+def _not_started(scene, number):
+    assert len(worker_prompts(scene, number)) == 0
+
+
+@then(parsers.parse("the worker of task {number:d} was started once"))
+def _started_once(scene, number):
+    assert len(worker_prompts(scene, number)) == 1
+
+
+@given(parsers.parse('the rule policy is "{policy}"'))
+def _rule_policy(scene, policy):
+    assert policy in ("pending", "own_tag")
+    plan_of(scene).parent_unreadable = policy
+
+
+@when(parsers.re(r"the wait notice is due after (?P<seconds>\d+) second"))
+def _notice_due(scene, seconds):
+    plan_of(scene).wait_notice_after = int(seconds)
+
+
+@when(parsers.re(r"the engine steps task (?P<number>\d+) until the inbox holds a notice of task (?P<notice>\d+) about the tracker"))
+def _until_notice(scene, number, notice):
+    assert int(number) == int(notice)
+    step_until_notice(scene, int(notice))
+
+
+@then(parsers.re(r"the inbox holds a notice of task (?P<number>\d+) about the tracker"))
+def _inbox_notice(scene, number):
+    assert notice_items(scene, int(number))
+
+
+@then(parsers.parse("the rules action of task {number:d} is waiting on the tracker"))
+def _rules_waiting(scene, number):
+    entries = entries_of(scene, "task", number)
+    assert any(entry.get("waiting") == "rules" and entry.get("waiting_for") == "tracker_read" for entry in entries), entries[-12:]
