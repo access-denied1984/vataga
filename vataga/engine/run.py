@@ -32,8 +32,8 @@ Step `checks` follows the setting `checks_from`: the code host's checks, the rep
 worktree as a process of its own (adapters/command_check.py; its result is journalled with `data: {exit, head, tail}`), or both.
 A task whose blocker has an open PR is stacked on it (`ports.stacking`): its branch starts from the blocker's branch and its PR
 is opened against it; when the blocker's PR is no longer open the engine retargets the task's PR onto the repository's base
-(step `retarget`) and merges the base in. A role's verdict `split` with `data.tasks` is asked of the owner (`worker: split`); on
-yes the step `split task` creates them as sub-tasks through the tracker and the task ends.
+(step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
+through the tracker; no shipped workflow runs it, a repository's own may.
 When the task ends (any `End`), the engine's own work on it is cleaned up once (`cleanup`, a git action).
 """
 import fcntl

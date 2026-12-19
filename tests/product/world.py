@@ -36,6 +36,7 @@ class World:
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
     removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
+    filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
     parents: dict = field(default_factory=dict)     # {part: the task it is a part of}
     epic_ids: dict = field(default_factory=dict)    # {task: the id of its epic} where the tracker keeps epics apart from tasks
     unreadable_parents: set = field(default_factory=set)    # the tasks whose parent the tracker cannot read now
@@ -93,6 +94,14 @@ class Tracker(Numbered):
     def close(self, number, reason):
         self.w.states[number] = "closed"
         return True
+
+    def find_marked(self, marker): return [n for n, (title, body) in self.w.filed.items() if marker in body]
+
+    def create_task(self, title, body, labels=()):
+        number = 100 + len(self.w.filed)
+        self.w.filed[number] = (title, body)
+        self.w.states[number], self.w.blockers[number] = "open", []
+        return number
 
     def split(self, number, tasks):
         self.w.created += [(number, t["title"]) for t in tasks]
@@ -196,6 +205,14 @@ class Git:
         subprocess.run(["git", "init", "-q", folder], check=True)
         return folder
 
+    def checkout_detached(self, start, folder, fetch=True):
+        (self.tmp / folder).mkdir(exist_ok=True)
+        import subprocess
+        subprocess.run(["git", "init", "-q", str(self.tmp / folder)], check=True)
+        return str(self.tmp / folder), "c0"
+
+    def remove(self, branch, folder): pass
+
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
         self.w.ahead = {key: 0 for key in self.w.ahead}
@@ -258,15 +275,20 @@ class Agent:
         self.w, self.done, self.verdicts = w, {}, verdicts or {}
         self.starts = []        # (role, task number, handle), one per start
         self.prompts = []       # (role, task number, prompt), one per start
+        self.prompts_by_handle = {}    # {handle: the prompt of that start}
 
     def start(self, spec, handle=None):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
         number = number_of(folder)
         self.starts.append((role, number, handle))
         self.prompts.append((role, number, spec.prompt))
-        verdict, data = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
+        self.prompts_by_handle[handle] = prompt
+        found = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
+        if isinstance(found, list):             # a script: one verdict for each run, the last one for the runs after it
+            found = found.pop(0) if len(found) > 1 else found[0]
+        verdict, data = found
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
-        self.prompt = prompt
+        self.prompt = self.prompts_by_handle[handle] = prompt
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
     def result(self, handle): return self.done[handle]

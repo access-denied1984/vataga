@@ -15,21 +15,36 @@ REFERENCE = f"{REPOSITORY}#1"
 BRANCH = "feat/sp-1/task-1"      # the title of task 1 in the fake world is "task 1"
 
 
-def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None, hub=False):
+def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None, hub=False, extra=""):
     """The context of a daemon over a fake world in `folder` (`log`: the lines it logged), read once. `titles`: {number: the tracker's title}; `loaded`: the settings the engine
     reads, when they are not the shipped ones. `world`: the world of other machines too (each machine has its own `folder` and so its own state); `name`: the machine's
     name; `hub`: the machine is the hub of its fleet."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "machine.toml").write_text("")
     machine = (f'[machine]\nname = "{name}"\n' if name else "") + ("[hub]\nport = 5\n" if hub else "")
-    (folder / "engine.toml").write_text(f'{machine}[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n')
-    if loaded is None and name:
+    (folder / "engine.toml").write_text(f'{machine}[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n{extra}')
+    if loaded is None and (name or extra):
         loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
     world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles, world=world)
     log = []
     found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=log.append)
     found.poll()
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder, log=log)
+
+
+def plan(scene):
+    """What the `Given` steps gathered: the settings text and the scripts of the roles, by (role, task)."""
+    if not hasattr(scene, "plan"):
+        scene.plan = {"extra": "", "verdicts": {}}
+    return scene.plan
+
+
+def running(scene):
+    """The daemon over the fake world, made from the plan on first use."""
+    if scene.ctx is None:
+        gathered = plan(scene)
+        scene.ctx = serve(scene.tmp, gathered["verdicts"], gathered["extra"])
+    return scene.ctx
 
 
 def journal(ctx, number=1):
@@ -76,6 +91,7 @@ def _new_commit(scene):
 
 @when("the engine steps task 1 until it waits")
 def _step_until_waits(scene):
+    running(scene)
     step_until_it_waits(scene)
 
 
