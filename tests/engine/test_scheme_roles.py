@@ -203,7 +203,10 @@ def test_the_live_check_values_of_a_role_are_hidden_for_a_node_named_other_than_
 
 BY_SETTING = PROBE.replace('role = "worker"', 'role = "{setting:questions.answered_by}"', 1)
 ANSWERED_BY = '[repositories.demo.questions]\nanswered_by = "orchestrator"\n'
-STANDS_IN = '[roles.orchestrator]\nverdicts = ["answer", "done", "split", "ask_owner", "investigate", "drop"]\npasses = ["done"]\n'
+STANDS_IN = '[roles.orchestrator]\nverdicts = ["answer", "done", "ask_owner", "investigate", "drop"]\npasses = ["done"]\n'
+
+
+ASKS_BY_ROUTE = '[workflows.probe.edges."worker: asks"]\nfrom = "worker"\nto = "@owner"\nwhen = "result == \'ask_owner\'"\n'
 
 
 def test_a_role_node_runs_the_role_its_setting_names(tmp_path):
@@ -219,9 +222,9 @@ def test_a_role_node_runs_the_role_its_setting_names(tmp_path):
 
 def test_a_role_without_the_verdicts_the_routes_need_fails_the_load(tmp_path):
     with pytest.raises(Exception) as found:
-        probe(tmp_path, BY_SETTING, repository=ANSWERED_BY)
+        probe(tmp_path, BY_SETTING + ASKS_BY_ROUTE, repository=ANSWERED_BY)
     message = " ".join(map(str, [found.value, *found.value.others]))
-    assert "workflows.probe.nodes.worker" in message and "questions.answered_by" in message and "split" in message and "demo" in message
+    assert "workflows.probe.nodes.worker" in message and "questions.answered_by" in message and "ask_owner" in message and "demo" in message
 
 
 def test_a_node_with_a_plain_role_name_works_as_before(tmp_path):
@@ -235,7 +238,7 @@ def test_a_node_with_a_plain_role_name_works_as_before(tmp_path):
 ASKING = {"question": "Which key?", "options": [{"id": "staging", "label": "The staging key"}]}
 
 
-DECISIONS = ["worker: round limit", "reviewer: round limit", "base conflict: round limit", "split task: round limit", "worker: answers: limit"]
+DECISIONS = ["worker: round limit", "reviewer: round limit", "base conflict: round limit", "worker: answers: limit"]
 ROUTES = "".join(f'''
 [workflows."probe".edges."{ask}: answering"]
 from = "{ask}"

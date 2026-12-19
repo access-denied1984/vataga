@@ -1,0 +1,145 @@
+# The path of a worker's `split` through the workflow `task`, as the shipped scheme had it before ADR 0006: a repository's own settings layer.
+# Laid over the shipped settings it gives the migration tests a pinned round that passes the splitter and `split task`.
+
+[roles.worker]
+verdicts = ["done", "split", "ask_owner"]
+
+[roles.splitter]
+verdicts = ["split", "remainder", "refuse", "invalid result"]
+passes = ["split", "remainder", "refuse"]
+
+# A worker's `split` is a proposal: the splitter decides. `split` goes to `split task` (after the owner's yes when `cards.confirm` is `owner`), `refuse` back to the worker.
+[workflows."task".nodes.splitter]
+kind = "role"
+role = "splitter"
+on_limit = "splitter: round limit"
+
+
+[workflows."task".nodes."split task"]
+kind = "action"
+do = "split task"
+passes = ["ok"]
+max_visits = 3
+on_limit = "split task: round limit"
+next = "split into sub-tasks"
+
+
+[workflows."task".nodes."split into sub-tasks"]
+kind = "end"
+reason = "split into sub-tasks"
+
+# Each run of the worker and each answer counted for the old limit: the second answer `no` reaches the three rounds of the worker.
+[workflows."task".nodes."worker: split"]
+kind = "ask"
+options = ["yes", "no"]
+shows = "tasks"                  # the parts the splitter proposed, one line each
+max_visits = 2
+on_limit = "worker: round limit"
+
+[workflows."task".nodes."splitter: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+
+[workflows."task".nodes."split task: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+
+
+[workflows."task".edges."worker: split"]
+from = "worker"
+to = "splitter"
+when = "result == 'split'"
+order = 1
+
+[workflows."task".edges."splitter: split: owner"]
+from = "splitter"
+to = "worker: split"
+when = "result == 'split' && setting('cards.confirm') == 'owner'"
+order = 0
+
+[workflows."task".edges."splitter: split"]
+from = "splitter"
+to = "split task"
+when = "result == 'split'"
+order = 1
+
+[workflows."task".edges."splitter: refuse"]
+from = "splitter"
+to = "worker"
+when = "result == 'refuse'"
+order = 2
+return = true
+
+
+# An answer that is not valid: the splitter once more, over its rounds the owner.
+[workflows."task".edges."splitter: again"]
+from = "splitter"
+to = "splitter"
+return = true
+
+[workflows."task".edges."worker: split: yes"]
+from = "worker: split"
+to = "split task"
+when = "result == 'yes'"
+order = 1
+
+[workflows."task".edges."worker: split: no"]
+from = "worker: split"
+to = "worker"
+when = "result == 'no'"
+order = 2
+limit_of = "worker: split"
+
+[workflows."task".edges."worker: split: owner"]
+from = "worker: split"
+to = "@owner"
+
+[workflows."task".edges."splitter: round limit: one more round"]
+from = "splitter: round limit"
+to = "splitter"
+when = "result == 'one more round'"
+order = 1
+
+[workflows."task".edges."splitter: round limit: stop"]
+from = "splitter: round limit"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."splitter: round limit: owner"]
+from = "splitter: round limit"
+to = "@owner"
+
+[workflows."task".edges."split task: again"]
+from = "split task"
+to = "split task"
+when = "result != 'ok'"
+order = 1
+
+[workflows."task".edges."split task: round limit: one more round"]
+from = "split task: round limit"
+to = "split task"
+when = "result == 'one more round'"
+order = 1
+
+[workflows."task".edges."split task: round limit: stop"]
+from = "split task: round limit"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."split task: round limit: owner"]
+from = "split task: round limit"
+to = "@owner"
+
+[workflows.task.edges."splitter: round limit: orchestrator"]
+from = "splitter: round limit"
+to = "orchestrator"
+when = "role_answers('splitter: round limit')"
+order = 0
+
+[workflows.task.edges."split task: round limit: orchestrator"]
+from = "split task: round limit"
+to = "orchestrator"
+when = "role_answers('split task: round limit')"
+order = 0

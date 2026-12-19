@@ -8,13 +8,13 @@ Feature: The size of a task
 
   Rule: The worker finishes a task whole or asks
 
-    @target @task-1142
+    @task-1142
     Scenario: The worker may finish only with done or a question
       Given task 1 is taken
       When the engine starts the worker of task 1
       Then the worker of task 1 is told to finish with "done" or "ask_owner"
 
-    @target @task-1142
+    @task-1142
     Scenario: A worker that answers split anyway files no task
       Given cards are filed without asking
       And the worker of task 1 answers "split" with two parts
@@ -22,7 +22,7 @@ Feature: The size of a task
       Then no task is filed for task 1
       And the owner is asked about the worker of task 1
 
-    @target @task-1142
+    @task-1142
     Scenario Outline: A shipped workflow has no step that cuts a task
       When the shipped workflow "<workflow>" is read
       Then no edge of it leads from the worker to the splitter
@@ -35,7 +35,7 @@ Feature: The size of a task
 
   Rule: A task too big for one pull request is a question
 
-    @target @task-1142
+    @task-1142
     Scenario: An answer that leaves the rest as a remainder files it as a task of its own
       Given the orchestrator answers the questions of task 1
       And cards are filed without asking

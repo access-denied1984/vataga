@@ -231,7 +231,7 @@ def test_every_decision_ask_of_delivery_has_a_route_to_the_answering_role(tmp_pa
 
 
 @pytest.mark.parametrize("workflow, ask, found", [
-    ("task", "owner yes on merge", "approval"), ("task", "worker: split", "approval"), ("task", "reviewer: round limit", "decision"),
+    ("task", "owner yes on merge", "approval"), ("task", "reviewer: round limit", "decision"),
     ("pr comments", "owner yes on push", "approval"), ("pr comments", "owner yes on reply", "approval")])
 def test_an_ask_a_gated_action_names_is_an_approval(tmp_path, workflow, ask, found):
     assert scheme_check.authority(shipped_loaded(tmp_path).scheme("demo", workflow), ask) == found

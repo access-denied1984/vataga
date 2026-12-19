@@ -103,7 +103,7 @@ def test_the_prompt_of_a_task_is_todays_text_without_format_notes(tmp_path):
         "tracker text (tasks, their comments, tasks you create) in English; "
         "pull request titles, bodies and review replies in English; questions and answers to the owner in English.\n\n"
         "When you have finished, end with your result as one JSON object "
-        '{"verdict": "<one of: done, split, ask_owner>", "data": {...}} and nothing after it.')
+        '{"verdict": "<one of: done, ask_owner>", "data": {...}} and nothing after it.')
 
 
 def test_the_fingerprint_of_a_task_is_todays_tuple(tmp_path):
