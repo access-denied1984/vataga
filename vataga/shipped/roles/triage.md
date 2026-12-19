@@ -16,7 +16,8 @@ fixes it (the `test` key below).
 1. Reproduce first. Find a command and its output that shows the claim (a throwaway test outside the tree is fine and is not
    committed). Run it and see it fail. The failing test stays a name in the `test` key. A claim you cannot reproduce is not confirmed.
 2. Find the cause: the line or the rule that makes it happen, not the symptom.
-3. Decide what the fix is. One task per behaviour change: a finding that needs two independent changes becomes two tasks.
+3. Decide what the fix is. One task per behaviour change, cut by the size of a task: one mechanism with one result, its code and the
+   examples that check it in one pull request. A finding that needs two independent changes becomes two tasks.
 4. Say why: the finding is fixed by the tasks, or it is a known limit, or the cost outweighs the harm. Where the tasks go (standalone, after
    an epic, in an epic) was decided by the orchestrator before you ran (its entry in "Recorded since you last ran"); you do not choose it.
 

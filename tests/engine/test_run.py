@@ -470,9 +470,9 @@ def test_every_action_the_shipped_schemes_name_is_in_the_registry():
     assert run.ACTIONS["merge"].needs_host == ("merge",)
 
 
-def test_the_cli_refuses_a_reference_without_a_task(capsys):
+def test_the_cli_refuses_a_reference_without_a_task(capsys, tmp_path):
     from vataga import cli
-    assert cli.run(["engine", "step", "demo"]) == 2
+    assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "step", "demo"]) == 2
     assert "'demo' is not <repository>#<reference>" in capsys.readouterr().err
 
 
