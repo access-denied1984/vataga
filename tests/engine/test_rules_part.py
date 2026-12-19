@@ -1,6 +1,9 @@
-"""The `{rules}` part of a role's prompt (ADR 0007, decision 4): the reviewer of a task's pull request, and the fixer of one of no task."""
+"""The `{rules}` part of a role's prompt (ADR 0007, decision 4): the worker, the fixer and the reviewer of a task, and
+the answering role that answers a question of one. A parent the tracker cannot read makes the step Pending: the role is not started."""
+import pytest
+
 from vataga import shipped
-from vataga.engine import run, settings, works_on
+from vataga.engine import inputs, run, settings, works_on
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 from vataga.engine.refs import Ref
@@ -46,3 +49,16 @@ def test_the_fixer_of_a_pull_request_of_no_task_is_told_nothing(tmp_path):
     world.prs["feat/sp-41/x"] = Pr(41, "open", "head-41", "main", "feat/sp-41/x", "https://pr/41", "PR 41", "me")
     prompt = run.role_prompt(ctx_for(engine, "pr", 41), "fixer", "/f")
     assert "product/" not in prompt
+
+
+def test_the_worker_of_a_part_whose_parent_cannot_be_read_is_not_started(tmp_path):
+    """The tracker error makes the step Pending: the role is not started with its own tag only."""
+    world, engine = build(tmp_path, loaded=loaded(tmp_path))
+    world.states[13] = "open"
+    world.parents[13] = 12
+    world.unreadable_parents.add(13)
+    ref = Ref(REPOSITORY, "task", "13", "")
+    journal = Journal(REPOSITORY, "13", engine.state)
+    facts = works_on.WORKS_ON["task"].facts(engine, ref, [])
+    with pytest.raises(inputs.InputUnavailable):
+        run.role_prompt(run.Ctx(engine, ref, journal, [], facts), "worker", "/f")

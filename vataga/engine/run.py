@@ -1729,7 +1729,7 @@ def rules_part(ctx, role: str) -> str:
     The worker, the fixer and the reviewer are told the paths and every tag the task may turn on (its own and its parents'); the reviewer also
     that a loosened step definition is a `must`. The answering role, when it answers a question of a task, is told that a change of the rules is
     never an answer. Empty when the repository has no rules, when the reference is a pull request of no task, or for any other role. A parent the
-    tracker cannot read leaves the part with the task's own tag; the `rules` action waits for that parent (Pending)."""
+    tracker cannot read raises `inputs.InputUnavailable`, which the engine turns into `Pending`: the role is not started on that poll."""
     paths = ctx.loaded.repository_value(ctx.engine.repository, "rules.paths")
     if not paths:
         return ""
@@ -1742,10 +1742,8 @@ def rules_part(ctx, role: str) -> str:
             return (f"\nThe rules of this repository are {listed}. Changing them is never an answer: a question that needs it is the owner's (escalate).")
         try:
             parents = trackers_module.parents(ctx.tracker, number)
-        except TrackerError:
-            # The rules action waits for the unreadable parent (run_rules: Pending); the role still starts with the task's own tag, so a part
-            # whose parent cannot be read is not held before its worker.
-            parents = []
+        except TrackerError as error:
+            raise inputs.InputUnavailable(f"the parent of #{number} is not readable: {error}") from error
         tags = " or ".join(sorted(rules_module.own_tags(ctx.loaded.repository_value(ctx.engine.repository, "rules.task_tag"),
                                                          [number, *parents])))
         target = ctx.loaded.repository_value(ctx.engine.repository, "rules.target_tag")
