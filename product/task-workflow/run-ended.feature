@@ -89,7 +89,7 @@ Feature: Why a run ended
     Scenario: A step that waits for a held model makes no entry
       Given the provider "nous" is held for "limit" and every model of the worker is of "nous"
       When the daemon steps task 1 10 times
-      Then the journal of task 1 holds no new entry of the worker
+      Then the journal of task 1 holds no new aborted entry of the worker
       And the inbox holds no question of task 1
 
     @target @task-run-failure-3
@@ -114,6 +114,12 @@ Feature: Why a run ended
       And the worker of task 1 ends with the failure kind "too large" on each of them
       When the engine steps task 1 until it waits
       Then the journal of task 1 holds a failed result of the worker with the failure kind "too large"
+
+    @target @task-run-failure-3
+    Scenario: A valid result of a role clears the row of holds of its model
+      Given the provider "nous" was held for "limit" 3 times in a row and has reopened
+      When the worker of task 1 on "nous:solar" finishes with a valid result
+      Then the streak of the hold of "nous" is 0
 
     @target @task-run-failure-3
     Scenario: A workflow routes a failure kind by its own edge
@@ -163,7 +169,7 @@ Feature: Why a run ended
     @target @task-run-failure-2
     Scenario: A valid result ends the row of holds
       Given the provider "nous" was held for "limit" 3 times in a row
-      And a run on "nous:solar" finishes with a valid result
+      And the streak of the holds of "nous:solar" is cleared
       When it is held for "limit" again with no reset time
       Then the hold lasts 600 seconds
 
@@ -179,6 +185,12 @@ Feature: Why a run ended
       Given the provider "nous" was held for "limit" until "07:40"
       When the owner runs "vataga engine providers"
       Then its output shows "nous" held for "limit" until "07:40"
+
+    @target @task-run-failure-2
+    Scenario: A notice for a kind that holds nothing stops the load
+      Given the settings set "run_failures.client.notice" to "always"
+      When the settings are loaded
+      Then the load stops with a problem that names "run_failures.client.notice"
 
     @target @task-run-failure-2
     Scenario: A failure kind that is not known stops the load
@@ -204,6 +216,7 @@ Feature: Why a run ended
       Then the inbox holds the notice "held: nous:solar: limit until 07:40"
       And the inbox holds the notice "held: nous:hermes: unavailable until 07:20"
       And the inbox holds no question of the findings
+      And the inbox holds no notice of the findings
       When the hold of "nous:hermes" reopens
       And the daemon steps
       Then the inbox holds no notice "held: nous:hermes"

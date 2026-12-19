@@ -50,7 +50,9 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 - **Notices.** Journal 0 of a repository holds the daemon's notices. The inbox lists every open ask of it, one per token
   (`vataga/engine/inbox.py:508-513`, `_daemon_notices` over `_open`, `:288-302`). The daemon finds its own notices with
   `open_ask` (`daemon.py:649`, `:660` update, `:780` GitHub rate limit, `:1592`, `:1624` idle), which gives the last `asked`
-  entry and none after any `step` entry whatever its token (`inbox.py:277-286`); all of them have no token.
+  entry and none after any `step` entry whatever its token (`inbox.py:277-286`); all of them have no token. A step whose role
+  has no open model also notes `<role> waits for a pool: ...` once in its own journal (`run.py:1862-1880`, `model_wait`,
+  through `note_once`, `:847-854`), and the inbox shows it as one item per task (`inbox.py:323-333`, `:580`).
 
 ## Decision
 
@@ -88,10 +90,10 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    | `limit` | `provider` | `time` | 600 | 2 | 3600 | true | true | held |
    | `unavailable` | `provider` | `time` | 120 | 2 | 1800 | true | true | held |
    | `auth` | `provider` | `released` | 0 | 1 | 0 | true | false | always |
-   | `too large` | `model` | `step` | 0 | 1 | 0 | true | false | held |
-   | `no result` | `nothing` | `time` | 0 | 1 | 0 | false | false | held |
-   | `client` | `nothing` | `time` | 0 | 1 | 0 | false | false | held |
-   | `lost` | `nothing` | `time` | 0 | 1 | 0 | true | true | held |
+   | `too large` | `model` | `step` | 0 | 1 | 0 | true | false | — |
+   | `no result` | `nothing` | `time` | 0 | 1 | 0 | false | false | — |
+   | `client` | `nothing` | `time` | 0 | 1 | 0 | false | false | — |
+   | `lost` | `nothing` | `time` | 0 | 1 | 0 | true | true | — |
 
    The adapter's `scope` overrides `closes` only; `lasts` is the kind's whatever the scope.
 3. **A hold is a state of the engine.** `<state>/holds.json` keeps the holds with `lasts` `time` or `released`, keyed by
@@ -110,7 +112,8 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    entry and #1114's round does not either. ADR 0004's lost entry gains `"cause": "lost"` and keeps `lost`.
    `daemon.lost_limit` counts every `aborted` entry with a `cause` of one step in a row: that many ask the owner
    `<step>: gave up`, with the last reason shown. Any other result of the step, or an answer of the owner, ends the row. A
-   step that waits for a held model makes no entry, so waiting does not count; only runs that start and are refused again do.
+   step that waits for a held model makes no `aborted` entry, so waiting does not count; only runs that start and are refused
+   again do.
    Replay, `outcomes`, `rounds`, `model_use` and `report` read the entry as any `aborted`, as ADR 0004 says for `lost`.
 5. **The owner hears of a hold only when it holds work back.** A hold of the kinds with `notice = "held"` gives one notice in
    journal 0 of each repository that has a begun step whose role has no open model while that hold closes one of its models:
@@ -118,7 +121,11 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    daemon's other notices: every writer of journal 0 finds its own notice by its token (`open_ask_of`); it closes by
    itself when the hold ends or no role waits on it. A kind with `notice = "always"` (shipped: `auth`) gives its notice at
    once, in every repository whose roles list a model it closes, and keeps it until the owner releases the hold or answers
-   `seen`. A hold asks no question of a task; a step refused again `daemon.lost_limit` times in a row still does (decision 4).
+   `seen`. A hold asks no question of a task and gives no notice of a task: a step whose every closed model is closed by a
+   hold notes no `waits for a pool` in its journal, as the hold's notice in journal 0 says it for all of them. A step refused
+   again `daemon.lost_limit` times in a row still asks (decision 4). `notice` is read only for kinds whose hold is in
+   `holds.json` (`lasts` `time` or `released`, `closes` not `nothing`); for the others it must be absent, else the load
+   stops.
 6. **The Hermes adapter maps the classification Hermes gives.** It reads `error_surface.code` and `error_surface.resets_at`
    of the `message.complete` of a failed turn and maps them by the table in the Contract; without `error_surface` it reads
    the HTTP status at the start of `error`; Hermes is not patched. The task records a failed turn of a stock Hermes against a
@@ -133,7 +140,9 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    resumes that run's session (`RunSpec.resume`) with the prompt `run_failures.continue_prompt`, even on another model.
    The session is the outcome's `session`, else the one the adapter recorded in its state folder (`session` file, written
    when the client names the session, so a lost run has one too). Through another adapter, or with no session known, the
-   run starts afresh. An outcome with `failure.stage = "resume"` makes the step start afresh once, with no entry counted.
+   run starts afresh. An outcome with `failure.stage = "resume"`, whatever its kind, holds nothing, is journalled as `aborted`
+   with `stage` and makes the step start afresh: the next start does not resume after such an entry, and it does not count
+   toward `daemon.lost_limit`.
 9. **The scheme can read the kind.** The fact `data('<role>', 'failure')` is the kind of a run whose result is `failed`, so a
    workflow may route `no result` and `client` apart. The shipped workflows do not: both follow the edge `failed` of #1114.
 10. **No new context.** The change is in legacy code (`adapter_agent.py`, `providers.py`, `run.py`, `daemon.py`, `inbox.py`,
@@ -212,7 +221,7 @@ an `AgentError` or an invalid result).
 | `run_failures.<kind>.pause_max` | int ≥ 0 | decision 2 | the longest `time` hold the backoff reaches |
 | `run_failures.<kind>.again` | bool | decision 2 | the step runs again and the run is no failure |
 | `run_failures.<kind>.resume` | bool | decision 2 | the run that starts again resumes the refused run's session |
-| `run_failures.<kind>.notice` | `held` \| `always` | decision 2 | when the owner is told |
+| `run_failures.<kind>.notice` | `held` \| `always` | decision 2 | when the owner is told; only for a kind whose hold is in `holds.json` (decision 5) |
 | `run_failures.continue_prompt` | str, placeholders `{kind}`, `{detail}` | "Your last turn was cut off ({kind}: {detail}). Go on from where you were; the task and its rules are as before." | the prompt of a resumed run |
 | `daemon.lost_limit` (ADR 0004) | int ≥ 1 | `5` | now: `aborted` entries with a `cause` of one step in a row before `<step>: gave up` |
 
@@ -254,19 +263,22 @@ def all_holds(state, now_) -> list[Hold]: ...
 
 ### Runs (`vataga/engine/run.py`)
 
-- `role_recover` reads `found["failure"]`: with `run_failures.<kind>.again` it calls `holds.hold`, journals the `aborted`
-  entry with `cause` and returns `Aborted(reason, cause=kind, handle=...)`; else it returns `Done("failed", data)` with
-  `data["failure"] = kind`.
+- `role_recover` reads `found["failure"]`: with `stage = "resume"` it journals `aborted` with `cause` and `stage` and holds
+  nothing; else with `run_failures.<kind>.again` it calls `holds.hold`, journals the `aborted` entry with `cause` and
+  returns `Aborted(reason, cause=kind, handle=...)`; else it returns `Done("failed", data)` with `data["failure"] = kind`.
+  A result with a verdict of the role calls `holds.cleared(state, model)` before it is returned.
 - `Aborted` gains `cause: str | None = None`; ADR 0004's `lost` stays as the reason of the cause `lost`.
 - The start of a role reads the step's `aborted` entries since its last result: the models with `held` and `lasts = "step"`
   go to `choose` as `lacks`; when they are every model the role's list holds after its model rules, the start returns
   `Done("failed", {"failure": <that kind>, ...})` without calling `choose`; the last one with a `resume` kind gives `RunSpec.resume` (its session) and the prompt when the
-  chosen model runs through the same adapter.
+  chosen model runs through the same adapter, unless the last `aborted` entry since the step's last result has `stage`.
+- `model_wait` notes no `waits for a pool` notice in the task's journal when every closed model of `pick.reasons` is closed
+  by a hold (`held:`); it still returns its `Pending` with `waiting_for: pool`.
 
 ### Daemon and inbox (`vataga/engine/daemon.py`, `vataga/engine/inbox.py`)
 
 - `failures(entries, step)` skips an `aborted` entry with a `cause`. `again_in_a_row(entries, step) -> int` replaces
-  ADR 0004's `lost_in_a_row`.
+  ADR 0004's `lost_in_a_row`; it skips an entry with `stage`.
 - `Daemon.watch_holds()` once per tick opens and closes the hold notices of each repository (decision 5).
 - `inbox.open_ask_of(entries, token="") -> dict | None`: the open ask of one token, from `_open`. Every writer of journal 0
   uses it instead of `open_ask`: the update notices (`daemon.py:649`, `:660`), the GitHub rate limit (`:780`), the idle
@@ -278,6 +290,7 @@ def all_holds(state, now_) -> list[Hold]: ...
 {"aborted": "<node>", "cause": "limit", "reason": "<detail>", "handle": "<h>", "held": "nous", "until": "2026-12-19T07:40:00+00:00", "source": "engine", "token": "<t>"}
 {"aborted": "<node>", "cause": "too large", "reason": "<detail>", "handle": "<h>", "held": "nous:upstage/solar-mini-4-5:free", "until": null, "source": "engine", "token": "<t>"}
 {"aborted": "<node>", "cause": "lost", "lost": "process gone", "reason": "process gone", "handle": "<h>", "source": "engine", "token": "<t>"}
+{"aborted": "<node>", "cause": "client", "stage": "resume", "reason": "<detail>", "handle": "<h>", "source": "engine", "token": "<t>"}
 ```
 
 `held` and `until` are absent when nothing was held; `token` is there only for a branch's step, as in ADR 0004.
