@@ -68,8 +68,8 @@ def test_a_first_start_stops_nothing(machine):
     assert machine.agent.stops == [] and stops(machine) == []
 
 
-def test_setting_documented():
-    loaded = settings.load(None, None, shipped=shipped.DIR)
+def test_setting_documented(tmp_path):
+    loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
     assert loaded.value("daemon.orphan_grace") == 600
     assert re.search(r"^\| `daemon\.orphan_grace` \| 600 \|", (ROOT / "docs" / "engine-trackers.md").read_text(), re.M)
     assert "daemon.orphan_grace" in (ROOT / "docs" / "engine-settings.md").read_text()
