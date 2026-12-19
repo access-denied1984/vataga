@@ -79,7 +79,7 @@ def test_failure_of_normalizes_a_failure(tmp_path):
     assert protocol.failure_of({"kind": "limit", "scope": "model", "retry_after": 5, "stage": None, "detail": "x"}) == {
         "kind": "limit", "scope": "model", "retry_after": 5, "stage": None, "detail": "x"}
     assert protocol.failure_of({"kind": "nope"})["kind"] == "client"          # an unknown kind reads as client
-    assert protocol.failure_of({"kind": "lost", "detail": "process gone"})["kind"] == "lost"   # a run the engine lost
+    assert protocol.failure_of({"kind": "lost", "detail": "process gone"})["kind"] == "client"   # adapter kinds exclude lost
     assert protocol.failure_of(protocol.Failure("auth", "provider", 7))["retry_after"] == 7
     assert protocol.failure_of({"kind": "client", "detail": "x" * 900})["detail"] == "x" * 500
     assert protocol.failure_of(None) is None and protocol.failure_of("limit") is None

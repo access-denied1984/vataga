@@ -36,6 +36,10 @@ class AppServerError(Exception):
     pass
 
 
+class AppServerRefusal(AppServerError):
+    pass
+
+
 def _policy(client: dict):
     value = client.get("approval_policy", DEFAULTS["approval_policy"])
     if isinstance(value, str) and value.lstrip().startswith("{"):
@@ -113,7 +117,7 @@ class Server:
                     continue
                 if message.get("id") == wanted and "method" not in message:
                     if "error" in message:
-                        raise AppServerError(f"{method}: {message['error'].get('message') if isinstance(message['error'], dict) else message['error']}")
+                        raise AppServerRefusal(f"{method}: {message['error'].get('message') if isinstance(message['error'], dict) else message['error']}")
                     return message.get("result") or {}
                 if hold is not None:
                     hold.append(message)
@@ -439,7 +443,11 @@ class Run:
             server.start()
             params = self.thread_params()
             if spec.resume:
-                started = server.call("thread/resume", {"threadId": spec.resume, **params})
+                try:
+                    started = server.call("thread/resume", {"threadId": spec.resume, **params})
+                except AppServerRefusal as error:
+                    detail = str(error)[:500]
+                    return self.outcome("failed", {"errors": [detail]}, failure={"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": detail})
             else:
                 started = server.call("thread/start", params)
             self.session = (started.get("thread") or {}).get("id") or spec.resume

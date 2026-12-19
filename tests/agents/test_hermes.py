@@ -492,3 +492,19 @@ def test_a_nous_free_plan_429_is_a_free_plan_limit():
 def test_invalid_result_failure_kind(short, monkeypatch):
     run = Run(short, monkeypatch, "retry", result_retries=0)
     assert run.outcome["failure"]["kind"] == "no result"
+
+
+def test_refused_resume_reports_stage(short, monkeypatch):
+    def refuse(entries):
+        for who, frame in entries:
+            if who == "server" and frame.get("id") == 1 and "result" in frame:
+                frame.pop("result")
+                frame["error"] = {"code": -32000, "message": "session missing"}
+                break
+        return entries
+
+    run = Run(short, monkeypatch, "resume", edit=refuse, resume=session_of("resume"))
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"]["kind"] == "client"
+    assert run.outcome["failure"]["stage"] == "resume"
+    assert "session missing" in run.outcome["failure"]["detail"]

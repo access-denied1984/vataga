@@ -193,7 +193,7 @@ def failure_of(value) -> dict | None:
     if not isinstance(value, dict):
         return None
     kind = value.get("kind")
-    if kind not in FAILURE_KINDS and kind != LOST_KIND:
+    if kind not in FAILURE_KINDS:
         kind = "client"
     return {"kind": kind, "scope": value.get("scope"), "retry_after": value.get("retry_after"),
             "stage": value.get("stage"), "detail": (value.get("detail") or "")[:500]}

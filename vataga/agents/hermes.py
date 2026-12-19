@@ -438,7 +438,13 @@ class Run:
         server = self.serve()
         gateway = hermes_gateway.connect(_profile(spec.client), _binary(spec.client))
         try:
-            self.open(gateway)
+            try:
+                self.open(gateway)
+            except hermes_gateway.GatewayRefusal as error:
+                if not spec.resume:
+                    raise
+                detail = str(error)[:500]
+                return self.outcome("failed", {"errors": [detail]}, failure={"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": detail})
             if self.stored:
                 protocol.write_session(self.home, self.stored)
             self.write_map(self.stored)

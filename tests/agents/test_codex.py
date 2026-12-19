@@ -417,3 +417,19 @@ def test_spent_secondary_window_reset(tmp_path, monkeypatch):
         return entries
     run = Run(tmp_path, monkeypatch, "usage_limit", edit=edit)
     assert run.outcome["failure"]["retry_after"] == 1900001000
+
+
+def test_refused_resume_reports_stage(tmp_path, monkeypatch):
+    def refuse(entries):
+        for who, frame in entries:
+            if who == "server" and frame.get("id") == 2 and "result" in frame:
+                frame.pop("result")
+                frame["error"] = {"code": -32000, "message": "session missing"}
+                break
+        return entries
+
+    run = Run(tmp_path, monkeypatch, "resume", edit=refuse, resume=session_of("resume"))
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"]["kind"] == "client"
+    assert run.outcome["failure"]["stage"] == "resume"
+    assert "session missing" in run.outcome["failure"]["detail"]
