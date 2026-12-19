@@ -725,13 +725,8 @@ def test_a_moved_base_stops_new_steps_waits_for_the_running_one_and_exits_75(mac
     found.tick()
     assert found.exit_code is None and not machine.checkout.updates     # a step still runs: wait for it
     pool.release()
-    found.tick()
-    assert found.exit_code is None                                      # the agent the step started still runs
-    machine.finish(1)
-    found.tick()
-    pool.release()
-    found.tick()
-    assert machine.calls == [1, 1] and 2 not in machine.calls           # nothing new started
+    found.tick()                                                        # the agent the step started is not waited for
+    assert machine.calls == [1] and 2 not in machine.calls              # nothing new started
     assert found.exit_code == daemon.RESTART_CODE == 75
     assert machine.checkout.updates == [("origin", "main")]              # fast-forwarded before the exit
 
@@ -2369,12 +2364,7 @@ def test_ref_move_restarts_after_running_steps(machine, remote):
     later(machine, found)
     assert found.exit_code is None and remote.head() == remote.first     # the step runs
     pool.release()
-    found.tick()
-    assert found.exit_code is None and remote.head() == remote.first     # the agent it started runs
-    machine.finish(1)
-    found.tick()
-    pool.release()
-    found.tick()
+    found.tick()                                                         # the agent it started is not waited for
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and 2 not in machine.calls
 
 
@@ -2437,7 +2427,7 @@ def survivor():
     return subprocess.Popen(["sleep", "60"], start_new_session=True)
 
 
-def test_update_waits_for_surviving_live_agent(machine, remote):
+def test_update_ignores_a_surviving_live_agent(machine, remote):
     process = survivor()
 
     class Agent(FakeAgent):
@@ -2452,17 +2442,12 @@ def test_update_waits_for_surviving_live_agent(machine, remote):
     try:
         found = on_ref(machine, remote)
         found.tick()
-        later(machine, found)
-        assert found.exit_code is None and remote.head() == remote.first and machine.calls == []
-        process.kill()
-        process.wait()
-        found.tick()
         assert machine.calls == [] and found.exit_code == daemon.RESTART_CODE and remote.head() == moved
     finally:
         process.kill()
 
 
-def test_update_waits_for_surviving_live_check(machine, remote, tmp_path):
+def test_update_ignores_a_surviving_live_check(machine, remote, tmp_path):
     checks = CommandCheck(state=tmp_path / "checks")
     connect = machine.connect
     machine.connect = lambda loaded, repository: replace(connect(loaded, repository), command=checks)
@@ -2474,18 +2459,123 @@ def test_update_waits_for_surviving_live_check(machine, remote, tmp_path):
     try:
         found = on_ref(machine, remote)
         found.tick()
-        later(machine, found)
-        assert found.exit_code is None and remote.head() == remote.first and machine.calls == []
-        checks.kill("old")
-        checks.children["old"].wait(10)
-        for _ in range(100):
-            found.tick()
-            if found.exit_code is not None:
-                break
-            time.sleep(0.05)
         assert machine.calls == [] and found.exit_code == daemon.RESTART_CODE and remote.head() == moved
     finally:
         checks.kill("old")
+
+
+def test_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    moved = remote.push("release")
+    later(machine, found)                       # the step runs: waited for, and no new one starts
+    assert found.exit_code is None and remote.head() == remote.first
+    machine.time += 50
+    found.tick()
+    assert found.exit_code is None and remote.head() == remote.first
+    machine.time += 80                          # 130 s since the move was seen
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    pool.release()
+
+
+def test_hub_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    found.tick()
+    moved = remote.push("release")
+    assert found.update_to(moved) is False      # the step is in flight: waited for
+    assert found.exit_code is None
+    machine.time += 130
+    found.update_to(moved)                      # past `daemon.update_wait`: the exit cuts the step off
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    pool.release()
+
+
+def test_update_deadline_stays_at_first_move_when_head_moves_again(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    remote.push("release")
+    later(machine, found)
+    machine.time += 100
+    moved = remote.push("release")
+    found.tick()
+    assert found.exit_code is None and remote.head() == remote.first
+    machine.time += 20
+    found.tick()
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    pool.release()
+
+
+def test_canceled_ref_update_does_not_expire_fleet_update(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    remote.push("release")
+    later(machine, found)
+    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
+    later(machine, found)
+    machine.time += 121
+    assert found.update_to(remote.first) is False
+    pool.release()
+
+
+def test_serve_wakes_at_update_deadline_and_does_not_sleep_after_exit(machine, remote, monkeypatch):
+    pool = Held()
+    machine.tracker.add(1)
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()
+    moved = remote.push("release")
+    found.look_at_code()
+    machine.time += 119
+    waits = []
+
+    class Kick:
+        def wait(self, timeout):
+            waits.append(timeout)
+            machine.time += timeout
+            if len(waits) > 2:
+                raise AssertionError("serve did not exit")
+        def clear(self):
+            pass
+        def set(self):
+            pass
+
+    found.kick = Kick()
+    found.pool.shutdown = lambda wait: None
+    monkeypatch.setattr(api.Server, "start", lambda self: (_ for _ in ()).throw(OSError("port taken")))
+    found.serve(threading.Event())
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    assert waits == [1]
+    pool.release()
+
+
+def test_update_wait_is_a_setting(machine, remote):
+    pool = Held()
+    machine.tracker.add(1)
+    machine.set(remote.settings().replace("[queue]", "update_wait = 0\n[queue]"))
+    remote.clone()
+    found = machine.daemon(pool=pool)
+    found.tick()
+    moved = remote.push("release")
+    later(machine, found)
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
+    pool.release()
+
+
+def test_leave_stops_bridges_and_exits_with_the_code(machine, monkeypatch):
+    seen = []
+    monkeypatch.setattr(daemon.bridge, "stop_all", lambda: seen.append("stopped"))
+    monkeypatch.setattr(daemon.os, "_exit", lambda code: seen.append(code))
+    machine.daemon().leave(75)
+    assert seen == ["stopped", 75]
 
 
 def test_install_clones_runtime_at_ref(machine, remote, tmp_path, monkeypatch):
@@ -2514,6 +2604,7 @@ def test_start_line_and_report_name_running_commit(machine, remote, monkeypatch)
     monkeypatch.setattr(daemon.Daemon, "serve", lambda self, stop: None)
     monkeypatch.setattr(daemon.orphans, "spawn", lambda *args: None)
     monkeypatch.setattr(daemon.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(daemon.Daemon, "leave", lambda self, code: None)
     monkeypatch.setenv("HOME", str(machine.root))
     monkeypatch.setenv("XDG_STATE_HOME", str(machine.state))
     daemon.run_daemon(machine.machine, log=lines.append)
@@ -2521,43 +2612,6 @@ def test_start_line_and_report_name_running_commit(machine, remote, monkeypatch)
     found = machine.daemon()
     status, report = api.get_report(SimpleNamespace(daemon=found, loaded=found.loaded), {}, {}, b"")
     assert status == 200 and report["commit"] == remote.first
-
-
-def surviving_command(machine, remote, tmp_path, step, extra="", pinned=False):
-    """A daemon that starts on another commit while a real command run of `step` is left; `(daemon, its command port, the remote's commit)`."""
-    checks = CommandCheck(state=tmp_path / "checks")
-    connect = machine.connect
-    machine.connect = lambda loaded, repository: replace(connect(loaded, repository), command=checks)
-    machine.set(remote.settings() + extra)
-    checks.start("old", tmp_path, "exec sleep 60")
-    if pinned:
-        scheme = settings.load(REPOSITORY, machine_file=machine.machine, shipped=shipped.DIR).scheme(REPOSITORY, "cmd")
-        machine.journal(1).append({"scheme": pin.pin_record(scheme)})
-    machine.journal(1).append({"started": step, "handle": "old", "runs": "command", "source": "engine"})
-    machine.tracker.add(1)
-    remote.clone()
-    moved = remote.push("release")
-    return machine.daemon(), checks, moved
-
-
-@pytest.mark.parametrize("step, extra, pinned", [("setup", "", False), ("run it", table(["true"], extra="timeout = 600\n"), True)],
-                         ids=["setup", "command node"])
-def test_update_kills_a_surviving_command_past_its_timeout(machine, remote, tmp_path, step, extra, pinned):
-    found, checks, moved = surviving_command(machine, remote, tmp_path, step, extra, pinned)
-    try:
-        found.tick()
-        later(machine, found)
-        assert checks.poll("old") == RUNNING and found.exit_code is None     # within its timeout: waited for
-        checks.clock = lambda: time.time() + 601
-        for _ in range(100):
-            found.tick()
-            if found.exit_code is not None:
-                break
-            time.sleep(0.05)
-        assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == []
-        assert checks.result("old")["timeout"]                              # its result will say why
-    finally:
-        checks.kill("old")
 
 
 def test_an_unreachable_remote_is_no_notice(machine, remote, tmp_path):
@@ -2596,80 +2650,51 @@ def test_the_git_timeout_is_a_setting(machine, remote):
     assert found.checkout.timeout == 7
 
 
-def test_update_waits_for_a_chat_reply_in_flight(machine, remote):
+def test_update_proceeds_with_a_chat_reply_in_flight(machine, remote):
     remote.clone()
     moved = remote.push("release")
     found = on_ref(machine, remote)
-    reply = found.chatting[f"{REPOSITORY}#1"] = Future()
-    found.tick()
-    later(machine, found)
-    assert found.exit_code is None and remote.head() == remote.first
-    reply.set_result(None)
+    found.chatting[f"{REPOSITORY}#1"] = Future()         # a flush that is still running: a turn the next daemon reads
     found.tick()
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
 
 
 def test_turning_the_restart_off_releases_a_due_update(machine, remote):
     remote.clone()
-    remote.push("release")
     machine.tracker.add(1)
-    found = on_ref(machine, remote)
-    found.chatting[f"{REPOSITORY}#9"] = Future()         # something to wait for: the update stays due
-    found.tick()
-    assert machine.calls == []
-    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]").replace("parallel = 1", "parallel = 2"))     # the chat holds one slot
-    later(machine, found)
-    later(machine, found)
-    assert machine.calls == [1] and found.exit_code is None and remote.head() == remote.first
-
-
-def test_a_wait_on_an_unreachable_repository_is_logged_once(machine, remote):
-    process = survivor()
-
-    class Agent(FakeAgent):
-        def poll(self, handle):
-            return RUNNING if process.poll() is None else FINISHED
-
-    machine.agent = Agent()
-    machine.journal(1).append({"started": "worker", "handle": "old", "runs": "agent", "source": "engine"})
-    remote.clone()
+    machine.tracker.add(2)
+    pool = Held()
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()                                         # the step of one task is in flight: the update waits for it
     remote.push("release")
-    try:
-        found = on_ref(machine, remote)
-        found.tick()
-        lines = []
-        found.log, found.cache = lines.append, {}
-
-        def unreachable(loaded, repository):
-            raise OSError("no network")
-
-        found.connect = unreachable
-        later(machine, found)
-        later(machine, found)
-        assert [line for line in lines if "waits for" in line] == [f"the update waits for: {REPOSITORY}#1 worker (the repository cannot be reached)"]
-    finally:
-        process.kill()
-        process.wait()
+    later(machine, found)
+    assert not found.exit_code and len(pool.waiting) == 1
+    machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]").replace("parallel = 1", "parallel = 2"))
+    later(machine, found)
+    later(machine, found)
+    assert len(pool.waiting) == 2 and found.exit_code is None and remote.head() == remote.first      # the other task is dispatched
+    pool.release()
 
 
 def test_a_remote_lost_during_the_update_is_tried_again_at_the_next_poll(machine, remote, tmp_path):
     remote.clone()
-    moved = remote.push("release")
     machine.tracker.add(1)
-    found = on_ref(machine, remote)
+    pool = Held()
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()                                                 # the step in flight keeps the update due
+    moved = remote.push("release")
     lines = []
     found.log = lines.append
-    reply = found.chatting[f"{REPOSITORY}#9"] = Future()         # the update stays due
-    found.tick()
+    later(machine, found)
     away = remote.bare.rename(tmp_path / "away.git")
-    reply.set_result(None)
+    pool.release()
     found.tick()
     found.tick()
-    assert not notices(machine) and machine.calls == [] and found.exit_code is None
+    assert not notices(machine) and machine.calls == [1] and found.exit_code is None
     assert len([line for line in lines if "the update failed, trying again" in line]) == 1     # not at every tick
     away.rename(remote.bare)
     later(machine, found)
-    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == []
+    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and machine.calls == [1]
 
 
 def test_a_failed_fetch_is_one_notice_and_dispatch_goes_on(machine, remote):
@@ -2823,6 +2848,7 @@ def slow_chat(machine, found, monkeypatch):
     replying, reply = threading.Event(), threading.Event()
 
     def turn(*args, **options):
+        args[7]()                                   # the run is started: the send gate is let go
         replying.set()
         reply.wait(30)
         return "hello", None
@@ -2837,20 +2863,17 @@ def slow_chat(machine, found, monkeypatch):
     return thread, reply
 
 
-def test_update_waits_for_a_chat_reply_the_daemon_did_not_start(machine, remote, monkeypatch):
+def test_update_proceeds_while_a_chat_turn_the_daemon_did_not_start_runs(machine, remote, monkeypatch):
     remote.clone()
     moved = remote.push("release")
     found = on_ref(machine, remote)
     thread, reply = slow_chat(machine, found, monkeypatch)
     try:
         found.tick()
-        later(machine, found)
-        assert found.exit_code is None and remote.head() == remote.first
+        assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
     finally:
         reply.set()
         thread.join(10)
-    found.tick()
-    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
 
 
 def test_no_chat_message_is_sent_once_the_code_is_updated(machine, remote, monkeypatch):
@@ -2886,11 +2909,13 @@ def test_a_failed_checkout_leaves_head(remote, annotated):
 @pytest.mark.parametrize("ending", ["dropped", "failed"])
 def test_chat_messages_held_at_start_are_sent_when_the_update_ends_without_a_restart(machine, remote, monkeypatch, ending):
     remote.clone()
+    machine.tracker.add(1)
+    pool = Held()
+    found = on_ref(machine, remote, pool=pool)
+    found.tick()                                         # a step in flight: the update is due at start and stays due
     remote.push("release")
     if ending == "failed":
         (remote.runtime / "vataga" / "__init__.py").write_text("dirty")
-    found = on_ref(machine, remote)
-    waited = found.chatting[f"{REPOSITORY}#9"] = Future()        # the update is due at start and stays due
     flushed, seen, stop, tick = [], [], threading.Event(), found.tick
     found.flush_chats = lambda: flushed.append(True)
 
@@ -2900,7 +2925,7 @@ def test_chat_messages_held_at_start_are_sent_when_the_update_ends_without_a_res
         if len(seen) == 1 and ending == "dropped":
             machine.set(remote.settings().replace("[queue]", "restart_on_update = false\n[queue]"))
         elif len(seen) == 1:
-            waited.set_result(None)
+            pool.release()
         machine.time += 61
         if len(seen) == 4:
             stop.set()

@@ -404,6 +404,16 @@ class Process:
         with self.lock:
             self._kill()
 
+    def abort(self):
+        """Kill the process without the lock and without waiting: a call in flight holds the lock, and the daemon's exit must not wait for it.
+        That call sees the process end and fails; nothing is reaped here, the exit does it."""
+        proc = self.proc
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
 
 # ---- one process per (adapter, repository)
 
@@ -462,10 +472,12 @@ def stop_changed(loaded):
 
 
 def stop_all():
+    """The daemon's exit: every process is killed at once, also one whose call in flight holds its lock (`Process.abort`)."""
     with _LOCK:
         gone = [found[0] for found in _PROCESSES.values()]
         _PROCESSES.clear()
-    _stop(gone)
+    for process in gone:
+        process.abort()
 
 
 # ---- the tracker port

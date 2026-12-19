@@ -287,6 +287,39 @@ def test_restart_resends_sending_without_handle(tmp_path, hermes):
     assert len(hermes()) == 2 and chat.flush(engine, TASK) == []
 
 
+def test_the_send_gate_is_free_while_a_turn_runs(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    agent.chat_polls = 3                                    # the turn runs for a few polls
+    held, poll = [], agent.poll
+
+    def polling(handle):
+        if handle in agent.waiting and agent.waiting[handle]:
+            gate = chat.hold_sends(engine.state)            # the daemon replacing its code takes the gate whole
+            held.append(gate is not None)
+            if gate:
+                gate.close()
+        return poll(handle)
+
+    agent.poll = polling
+    found = chat.send(engine, TASK, "hi")
+    assert found["state"] == "replied" and held and all(held)
+
+
+def test_a_new_daemon_records_the_reply_of_a_turn_in_flight_once(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    agent.chat_polls = 3
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    agent.start(fakes.agents.spec_of(engine.loaded, REPOSITORY, "chat", "claude:sonnet", tmp_path, "again", None, kind="chat", resume="S"),
+                handle="turn-1")                            # the old daemon's turn, still running when it was replaced
+    assert [m["state"] for m in chat.flush(engine, TASK)] == ["replied"]
+    assert chat.flush(engine, TASK) == [] and [e for e in hermes() if e[0] == "TURN"] == [["TURN", "S", "again"]]
+    assert [json.loads(l)["state"] for l in box.path.read_text().splitlines() if json.loads(l)["id"] == "m1"].count("replied") == 1
+
+
 def test_restart_reads_running_turn_not_resend(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     drive(engine, 5)
