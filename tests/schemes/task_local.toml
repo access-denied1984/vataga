@@ -85,19 +85,9 @@ do = "close task"
 passes = ["ok"]
 next = "done"
 
-[workflows."task local".nodes."split task"]
-kind = "action"
-do = "split task"
-passes = ["ok"]
-next = "split into sub-tasks"
-
 [workflows."task local".nodes.done]
 kind = "end"
 reason = "done"
-
-[workflows."task local".nodes."split into sub-tasks"]
-kind = "end"
-reason = "split into sub-tasks"
 
 [workflows."task local".nodes.stopped]
 kind = "end"
@@ -114,13 +104,6 @@ reason = "task closed"
 kind = "wait"
 until = "false"
 next = "stopped"
-
-# Each run of the worker and each answer counted for the old limit: the second answer `no` reaches the three rounds of the worker.
-[workflows."task local".nodes."worker: split"]
-kind = "ask"
-options = ["yes", "no"]
-max_visits = 2
-on_limit = "worker: round limit"
 
 [workflows."task local".nodes."worker: round limit"]
 kind = "ask"
@@ -195,29 +178,6 @@ from = "owner yes on merge"
 to = "stopped"
 when = "result == 'stop'"
 order = 2
-
-[workflows."task local".edges."worker: split"]
-from = "worker"
-to = "worker: split"
-when = "result == 'split'"
-order = 1
-
-[workflows."task local".edges."worker: split: yes"]
-from = "worker: split"
-to = "split task"
-when = "result == 'yes'"
-order = 1
-
-[workflows."task local".edges."worker: split: no"]
-from = "worker: split"
-to = "worker"
-when = "result == 'no'"
-order = 2
-limit_of = "worker: split"
-
-[workflows."task local".edges."worker: split: owner"]
-from = "worker: split"
-to = "@owner"
 
 [workflows."task local".edges."worker: round limit: one more round"]
 from = "worker: round limit"

@@ -267,7 +267,7 @@ models = ["claude:sonnet", "codex:terra"]   # the first one within its limits
 effort = "medium"
 tier_min = "local"
 writes_code = true
-verdicts = ["done", "split", "ask_owner"]
+verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
 passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
 rounds = 3
@@ -335,19 +335,19 @@ tail_lines = 40                                 # lines of a failed check comman
 passes = ["pass"]
 rounds = 3
 
-# Cuts one card that holds several independent mechanisms into parts, or turns a remainder into cards, or refuses when the card fits one cycle (`[workflows.task]` sends a worker's `split` here;
-# `cards.confirm` says whether the owner confirms the parts). Writes nothing: `split` carries the parts (`data.tasks`), `refuse` the reason (`data.reason`).
+# Turns a remainder (work an answer left outside its task) into cards, or refuses when it fits one card (`[workflows.remainder]` runs it; `cards.confirm` says whether the owner confirms the cards).
+# Writes nothing: `remainder` carries the cards (`data.tasks`), `refuse` the reason (`data.reason`).
 [roles.splitter]
 instruction = "roles/splitter.md"
 models = ["claude:sonnet", "codex:terra"]
 effort = "medium"
 tier_min = "standard"
 writes_code = false
-verdicts = ["split", "remainder", "refuse", "invalid result"]   # `remainder` is for `[workflows.remainder]`; the last is the check's: an answer that does not keep to the shape of the parts
+verdicts = ["remainder", "refuse", "invalid result"]   # the last is the check's: an answer that does not keep to the shape of the cards
 skills = []
 inputs = ["open_cards"]
 check = "cards"                                  # the result check (checks.py)
-passes = ["split", "remainder", "refuse"]
+passes = ["remainder", "refuse"]
 rounds = 3                                       # answers a card takes before the owner is asked
 
 [roles."pr reviewer"]
@@ -442,26 +442,6 @@ return = true
 [workflows."task".edges."reviewer: changed"]
 from = "reviewer"
 to = "reviewer"
-when = "result == 'changed'"
-order = 1
-return = true
-
-# A worker's `split` is a proposal: the splitter decides. `split` goes to `split task` (after the owner's yes when `cards.confirm` is `owner`), `refuse` back to the worker.
-[workflows."task".nodes.splitter]
-kind = "role"
-role = "splitter"
-on_limit = "splitter: round limit"
-
-[workflows."task".edges."splitter: failed"]
-from = "splitter"
-to = "splitter"
-when = "result == 'failed'"
-order = 1
-return = true
-
-[workflows."task".edges."splitter: changed"]
-from = "splitter"
-to = "splitter"
 when = "result == 'changed'"
 order = 1
 return = true
@@ -741,14 +721,6 @@ passes = ["ok"]
 tags = ["closes"]
 next = "done"
 
-[workflows."task".nodes."split task"]
-kind = "action"
-do = "split task"
-passes = ["ok"]
-max_visits = 3
-on_limit = "split task: round limit"
-next = "split into sub-tasks"
-
 # Run only for the interrupt `retarget`, which returns: its edge is never taken.
 [workflows."task".nodes.retarget]
 kind = "action"
@@ -759,10 +731,6 @@ next = "stopped"
 [workflows."task".nodes.done]
 kind = "end"
 reason = "done"
-
-[workflows."task".nodes."split into sub-tasks"]
-kind = "end"
-reason = "split into sub-tasks"
 
 [workflows."task".nodes.stopped]
 kind = "end"
@@ -780,14 +748,6 @@ kind = "wait"
 until = "false"
 next = "stopped"
 
-# Each run of the worker and each answer counted for the old limit: the second answer `no` reaches the three rounds of the worker.
-[workflows."task".nodes."worker: split"]
-kind = "ask"
-options = ["yes", "no"]
-shows = "tasks"                  # the parts the splitter proposed, one line each
-max_visits = 2
-on_limit = "worker: round limit"
-
 [workflows."task".nodes."worker: round limit"]
 kind = "ask"
 options = ["one more round", "stop"]
@@ -803,14 +763,6 @@ kind = "ask"
 options = ["one more round", "stop"]
 recommended = "one more round"
 resets = ["conflict"]
-
-[workflows."task".nodes."splitter: round limit"]
-kind = "ask"
-options = ["one more round", "stop"]
-
-[workflows."task".nodes."split task: round limit"]
-kind = "ask"
-options = ["one more round", "stop"]
 
 # What a delivery into the epic branch leaves undone: the statuses and the closing wait for the epic.
 [workflows."task".edges."merge: in epic"]
@@ -856,7 +808,7 @@ order = 1
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker')"
+when = "result != 'done' && role_answers('worker')"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
@@ -919,54 +871,6 @@ to = "stopped"
 when = "result == 'stop'"
 order = 2
 
-[workflows."task".edges."worker: split"]
-from = "worker"
-to = "splitter"
-when = "result == 'split'"
-order = 1
-
-[workflows."task".edges."splitter: split: owner"]
-from = "splitter"
-to = "worker: split"
-when = "result == 'split' && setting('cards.confirm') == 'owner'"
-order = 0
-
-[workflows."task".edges."splitter: split"]
-from = "splitter"
-to = "split task"
-when = "result == 'split'"
-order = 1
-
-[workflows."task".edges."splitter: refuse"]
-from = "splitter"
-to = "worker"
-when = "result == 'refuse'"
-order = 2
-return = true
-
-# An answer that is not valid: the splitter once more, over its rounds the owner.
-[workflows."task".edges."splitter: again"]
-from = "splitter"
-to = "splitter"
-return = true
-
-[workflows."task".edges."worker: split: yes"]
-from = "worker: split"
-to = "split task"
-when = "result == 'yes'"
-order = 1
-
-[workflows."task".edges."worker: split: no"]
-from = "worker: split"
-to = "worker"
-when = "result == 'no'"
-order = 2
-limit_of = "worker: split"
-
-[workflows."task".edges."worker: split: owner"]
-from = "worker: split"
-to = "@owner"
-
 [workflows."task".edges."worker: round limit: one more round"]
 from = "worker: round limit"
 to = "worker"
@@ -1019,44 +923,6 @@ to = "@owner"
 
 [workflows."task".edges."base conflict: round limit: owner"]
 from = "base conflict: round limit"
-to = "@owner"
-
-[workflows."task".edges."splitter: round limit: one more round"]
-from = "splitter: round limit"
-to = "splitter"
-when = "result == 'one more round'"
-order = 1
-
-[workflows."task".edges."splitter: round limit: stop"]
-from = "splitter: round limit"
-to = "stop"
-when = "result == 'stop'"
-order = 2
-
-[workflows."task".edges."splitter: round limit: owner"]
-from = "splitter: round limit"
-to = "@owner"
-
-[workflows."task".edges."split task: again"]
-from = "split task"
-to = "split task"
-when = "result != 'ok'"
-order = 1
-
-[workflows."task".edges."split task: round limit: one more round"]
-from = "split task: round limit"
-to = "split task"
-when = "result == 'one more round'"
-order = 1
-
-[workflows."task".edges."split task: round limit: stop"]
-from = "split task: round limit"
-to = "stop"
-when = "result == 'stop'"
-order = 2
-
-[workflows."task".edges."split task: round limit: owner"]
-from = "split task: round limit"
 to = "@owner"
 
 [workflows."task".edges."qa gate: to qa"]
@@ -1209,21 +1075,9 @@ to = "orchestrator"
 when = "role_answers('base conflict: round limit')"
 order = 0
 
-[workflows.task.edges."splitter: round limit: orchestrator"]
-from = "splitter: round limit"
-to = "orchestrator"
-when = "role_answers('splitter: round limit')"
-order = 0
-
-[workflows.task.edges."split task: round limit: orchestrator"]
-from = "split task: round limit"
-to = "orchestrator"
-when = "role_answers('split task: round limit')"
-order = 0
-
 [workflows."task".interrupts.closed]
 phase = "first"
-when = "closed && !passed_any('final') && result('merge') != 'unchecked' && result('merge') != 'closed' && result('merge') != 'refused' && !passed('split task')"
+when = "closed && !passed_any('final') && result('merge') != 'unchecked' && result('merge') != 'closed' && result('merge') != 'refused'"
 to = "task closed"
 
 [workflows."task".interrupts.blocked]
@@ -1236,7 +1090,7 @@ order = 0
 # worker of a conflict), and again after a failure, until the daemon gives up.
 [workflows."task".interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && visits('split task') == 0 && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "setup"
 order = 0
 return = true
@@ -1244,7 +1098,7 @@ return = true
 # A pull request on another base than wanted (the blocker merged) is retargeted until the work is delivered.
 [workflows."task".interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "retarget"
 order = 0
 return = true
@@ -1252,7 +1106,7 @@ via = "retarget"
 
 [workflows."task".interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
 to = "merge base"
 order = 4
 return = true
@@ -1260,19 +1114,19 @@ via = "redo"
 
 [workflows."task".interrupts."conflict: limit"]
 phase = "after"
-when = "conflict && fired('conflict') >= 5 && result('worker: split') != 'yes' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && fired('conflict') >= 5"
 to = "base conflict: round limit"
 order = 1
 
 [workflows."task".interrupts."conflict: worker limit"]
 phase = "after"
-when = "conflict && visits('worker') >= 3 && result('worker: split') != 'yes' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && visits('worker') >= 3"
 to = "worker: round limit"
 order = 2
 
 [workflows."task".interrupts.conflict]
 phase = "after"
-when = "conflict && result('worker: split') != 'yes' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict"
 to = "worker"
 order = 3
 return = true
@@ -1283,19 +1137,19 @@ reset_on = { node = "merge base", result = "ok", clean = true }
 # A conflict goes to the worker before the merge of the base is redone, even while a gate holds the run.
 [workflows."task".interrupts."conflict: redo limit"]
 phase = "before"
-when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "base conflict: round limit"
 order = 1
 
 [workflows."task".interrupts."conflict: redo worker limit"]
 phase = "before"
-when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "worker: round limit"
 order = 2
 
 [workflows."task".interrupts."conflict: redo worker"]
 phase = "before"
-when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('worker: split') != 'yes' && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && (result('splitter') != 'split' || result('worker: split') == 'no')"
+when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "worker"
 order = 3
 return = true
@@ -1634,19 +1488,9 @@ passes = ["ok"]
 tags = ["closes"]
 next = "done"
 
-[workflows."task local".nodes."split task"]
-kind = "action"
-do = "split task"
-passes = ["ok"]
-next = "split into sub-tasks"
-
 [workflows."task local".nodes.done]
 kind = "end"
 reason = "done"
-
-[workflows."task local".nodes."split into sub-tasks"]
-kind = "end"
-reason = "split into sub-tasks"
 
 [workflows."task local".nodes.stopped]
 kind = "end"
@@ -1663,14 +1507,6 @@ reason = "task closed"
 kind = "wait"
 until = "false"
 next = "stopped"
-
-# Each run of the worker and each answer counted for the old limit: the second answer `no` reaches the three rounds of the worker.
-[workflows."task local".nodes."worker: split"]
-kind = "ask"
-options = ["yes", "no"]
-shows = "tasks"                  # the parts the worker proposed, one line each
-max_visits = 2
-on_limit = "worker: round limit"
 
 [workflows."task local".nodes."worker: round limit"]
 kind = "ask"
@@ -1747,29 +1583,6 @@ from = "owner yes on merge"
 to = "stopped"
 when = "result == 'stop'"
 order = 2
-
-[workflows."task local".edges."worker: split"]
-from = "worker"
-to = "worker: split"
-when = "result == 'split'"
-order = 1
-
-[workflows."task local".edges."worker: split: yes"]
-from = "worker: split"
-to = "split task"
-when = "result == 'yes'"
-order = 1
-
-[workflows."task local".edges."worker: split: no"]
-from = "worker: split"
-to = "worker"
-when = "result == 'no'"
-order = 2
-limit_of = "worker: split"
-
-[workflows."task local".edges."worker: split: owner"]
-from = "worker: split"
-to = "@owner"
 
 [workflows."task local".edges."worker: round limit: one more round"]
 from = "worker: round limit"
@@ -1960,7 +1773,7 @@ return = true
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker')"
+when = "result != 'done' && role_answers('worker')"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
@@ -2036,7 +1849,7 @@ order = 0
 # worker of a conflict), and again after a failure, until the daemon gives up.
 [workflows."task local".interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && visits('split task') == 0 && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "setup"
 order = 0
 return = true
@@ -5242,7 +5055,7 @@ order = 1
 from = "owner decides place"
 to = "stopped"
 
-# The workflow "remainder -> cards" (B2). Not enabled: list `remainder` in the repository's `workflows`. A role's `remainder` (work left over outside its task,
+# The workflow "remainder -> cards" (B2). Enabled by default (`repository_defaults.workflows`). A role's `remainder` (work left over outside its task,
 # in the data of any answer; the answer itself goes on to the asker at once) is entered once as a reference of this workflow. The splitter cuts it into
 # cards (`remainder`, the cards in `data.tasks`) or refuses it (`refuse`, `data.reason`). With `cards.confirm = "owner"` the owner is shown the cards first.
 # Each card is made in the epic of the task the remainder came from (standalone when it has none, or the epic is closed), blocked by that task.
@@ -5407,7 +5220,7 @@ check_event = "taken"   # `adapter check --write`: the status event set on the s
 
 # The shipped value of each setting a repository may override as `[repositories.<name>]` (read by Settings.repository_value).
 [repository_defaults]
-workflows = ["task", "pr comments", "pr review", "mention"]   # the workflows the daemon runs for a repository
+workflows = ["task", "pr comments", "pr review", "mention", "remainder"]   # the workflows the daemon runs for a repository
 code_host = "github"                 # github | process:<name>: which code host serves the repository
 branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (of the title)
 folder = "sp-{number}"               # the task's worktree folder under the worktrees directory
@@ -5475,7 +5288,7 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
-size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the `size` a splitter gives a part and the tracker label the part is made with; a label the repository lacks is not created (the part is made without it, with a notice)
+size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` makes for a card `size` (only `split task` reads a `size`; `add tasks` files a card with its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`

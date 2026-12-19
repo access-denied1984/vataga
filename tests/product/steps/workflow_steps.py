@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application, daemon, inbox
+from vataga import shipped
+from vataga.engine import application, daemon, inbox, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 from tests.product.world import REPOSITORY, build
@@ -14,12 +15,13 @@ REFERENCE = f"{REPOSITORY}#1"
 BRANCH = "feat/sp-1/x"
 
 
-def serve(folder, verdicts=None):
-    """The context of a daemon over a fake world in `folder`, read once."""
+def serve(folder, verdicts=None, extra=""):
+    """The context of a daemon over a fake world in `folder`, read once. `extra`: more settings for the machine's engine.toml."""
     folder.mkdir(exist_ok=True)
-    world, engine = build(folder, verdicts)
     (folder / "machine.toml").write_text("")
-    (folder / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n')
+    (folder / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n{extra}')
+    loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR) if extra else None
+    world, engine = build(folder, verdicts, *([loaded] if loaded else []))
     found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=lambda text: None)
     found.poll()
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder, answered=False)
@@ -38,6 +40,21 @@ def settings_of(ctx, text):
     file.write_text(file.read_text() + text)
     ctx.daemon.reload(force=True)
     ctx.loaded = ctx.engine.loaded = ctx.daemon.loaded
+
+
+def plan(scene):
+    """What the `Given` steps gathered: the settings text and the scripts of the roles, by (role, task)."""
+    if not hasattr(scene, "plan"):
+        scene.plan = {"extra": "", "verdicts": {}}
+    return scene.plan
+
+
+def running(scene):
+    """The daemon over the fake world, made from the plan on first use."""
+    if scene.ctx is None:
+        gathered = plan(scene)
+        scene.ctx = serve(scene.tmp, gathered["verdicts"], gathered["extra"])
+    return scene.ctx
 
 
 def journal(ctx, number=1):
@@ -84,6 +101,7 @@ def _new_commit(scene):
 
 @when("the engine steps task 1 until it waits")
 def _step_until_waits(scene):
+    running(scene)
     step_until_it_waits(scene)
 
 
