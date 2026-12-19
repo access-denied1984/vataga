@@ -10,6 +10,7 @@ from pytest_bdd import given, then, when
 
 from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.chat import outbox
+from vataga.engine.daemon import RESTART_CODE
 from tests.product.update_world import UpdateWorld
 
 
@@ -70,10 +71,9 @@ def _code_moves(scene):
     scene.worker_starts = {1: worker_starts(world, 1), 2: worker_starts(world, 2)}
     world.move_code(tick=False)
     if world.daemon.busy:
-        # a step is in flight: the daemon sees the move but does not exit; a finished run elsewhere is recorded
+        # a step is in flight: the daemon sees the move but holds the update; it does not exit yet
         world.tick()
-        if "beta" in world.engines:
-            drive(world, lambda: recorded(world, "beta", 2), "beta's finished worker to be recorded")
+        assert world.running.exit_code is None, world.running.exit_code
 
 
 @when("the daemon takes a tick")
@@ -90,7 +90,7 @@ def _takes_a_tick(scene):
 @then("the daemon exits to start again on the new code")
 def _exited(scene):
     world = scene.update
-    assert world.running.exit_code == 75, world.running.exit_code
+    assert world.running.exit_code == RESTART_CODE, world.running.exit_code
     assert world.remote.head() == world.new_commit
 
 
@@ -198,14 +198,15 @@ def _no_new_worker(scene):
 @then("the result of the worker of task 2 of beta is recorded")
 def _beta_result_recorded(scene):
     world = scene.update
-    assert recorded(world, "beta", 2)
+    # the move's tick submitted the harvest of the finished worker; give the daemon its turns to record it
+    drive(world, lambda: recorded(world, "beta", 2), "beta's finished worker to be recorded")
 
 
 @when("the step of task 1 of alpha ends")
 def _alpha_step_ends(scene):
     world = scene.update
     world.release("alpha", 1)
-    world.wait_exit(75)
+    world.wait_exit(RESTART_CODE)
     assert world.remote.head() == world.new_commit
 
 
@@ -223,5 +224,11 @@ def _step_in_flight_and_never_ends(scene):
 @when("daemon.update_wait seconds pass")
 def _update_wait_passes(scene):
     world = scene.update
-    world.advance(world.daemon.value("daemon.update_wait") + 1)
+    wait = world.daemon.value("daemon.update_wait")
+    # just before the deadline the step is still in flight: the update holds the repositories
+    world.advance(wait - 1)
+    world.tick()
+    assert world.running.exit_code is None, world.running.exit_code
+    # past the deadline the update no longer waits for the step: it exits on the new code
+    world.advance(2)
     world.tick()

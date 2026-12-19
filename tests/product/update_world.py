@@ -2,7 +2,7 @@
 
 A daemon loop runs in a thread over a fake world of repositories; `Daemon.leave` is replaced so it records its exit instead of
 killing the test process. The world holds the code checkout the daemon updates (a real bare remote and clone), the tasks and
-their branches/PRs (the fakes of `tests/product/world.py`), and agents the test runs, finishes or leaves running on command.
+their branches/PRs (the fakes of `tests/product/world.py`), and agents the test runs, finishes or vanishes on command.
 A step of one task can block until the test releases it, which is what "a step in flight" is. The clock is the test's: it
 advances the daemon's poll and update deadlines without waiting in real time.
 """
@@ -119,7 +119,7 @@ class RepoTracker(Numbered):
 
 
 class ControlledAgent(Agent):
-    """The fake agent whose runs the test runs, finishes or leaves running: a worker is RUNNING until told, a chat turn writes its events."""
+    """The fake agent whose runs the test runs, finishes or vanishes: a worker is RUNNING until told, a chat turn writes its events."""
 
     def __init__(self, world, runs_root, verdicts=None):
         super().__init__(world, verdicts)
@@ -161,9 +161,9 @@ class ControlledAgent(Agent):
         """Let the run end, with the result it was started with."""
         self.state[handle] = FINISHED
 
-    def hold(self, handle):
-        """Keep the run running (the default of a start)."""
-        self.state[handle] = RUNNING
+    def vanish(self, handle):
+        """Make the run vanish: the agent no longer knows it, so its poll answers UNKNOWN."""
+        self.state[handle] = UNKNOWN
 
 
 class Running:
@@ -221,7 +221,7 @@ class Running:
 class UpdateWorld:
     """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs."""
 
-    def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5, blocked=None):
+    def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5):
         self.tmp = Path(tmp_path)
         self.state = self.tmp / "state"
         self.remote = Remote(self.tmp)
@@ -369,22 +369,6 @@ class UpdateWorld:
                 return self.running.exit_code
             try:
                 self.tick()
-            except AssertionError:
-                time.sleep(0.01)
-                continue
-            time.sleep(0.01)
-        raise AssertionError(f"timed out waiting for the exit {code}, got {self.running.exit_code}")
-
-    def release_and_exit(self, repository, number, code=None, timeout=10):
-        """Release a blocked step and tick until the daemon exits on the new code (the step may still be running when the release returns)."""
-        import time
-        self.release(repository, number)
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if self.running.exit_code is not None and (code is None or self.running.exit_code == code):
-                return self.running.exit_code
-            try:
-                self.running.tick()
             except AssertionError:
                 time.sleep(0.01)
                 continue
