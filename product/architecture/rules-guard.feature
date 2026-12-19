@@ -6,14 +6,14 @@ Feature: A task does not change the rules
 
   Rule: A task may only turn on its own examples
 
-    @target @task-1145
+    @task-1145
     Scenario: A task that turns on its own examples is merged
       Given the repository's rules are "product/" and "docs/adr/"
       And the head of task 12 takes "@target" out of the tags "@target @task-12" of an example
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A part of a split task may turn on the examples of the task it is a part of
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -21,14 +21,14 @@ Feature: A task does not change the rules
       When the engine steps task 13 until it waits
       Then task 13 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: An example whose tag target stands on a line of its own is turned on by taking that line out
       Given the repository's rules are "product/" and "docs/adr/"
       And the head of task 12 takes out the line "@target" above the line "@task-12" of an example
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario Outline: A task that changes a rule goes back to its worker
       Given the repository's rules are "product/" and "docs/adr/"
       And the head of task 12 <change>
@@ -55,14 +55,14 @@ Feature: A task does not change the rules
         | adds "@target" to the tags of a rule tagged "@doc"              | rule tags changed                   |
         | gives two examples of one rule the same title                   | does not parse                      |
 
-    @target @task-1145
+    @task-1145
     Scenario: A task may turn on one Examples block of an outline
       Given the repository's rules are "product/" and "docs/adr/"
       And the head of task 12 takes "@target" out of the tags "@target @task-12" of an Examples block of an outline
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A part of a split task in a tracker whose epics are not tasks may turn on the examples of its parent
       Given the repository's rules are "product/" and "docs/adr/"
       And the tracker keeps epics apart from tasks
@@ -71,7 +71,7 @@ Feature: A task does not change the rules
       When the engine steps task 13 until it waits
       Then task 13 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A part of a part may turn on the examples of the task at the top
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -80,7 +80,7 @@ Feature: A task does not change the rules
       When the engine steps task 14 until it waits
       Then task 14 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A part in a plugin tracker that has no parents may turn on only its own examples
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository's tracker is a plugin that does not list the method parent_of
@@ -88,7 +88,7 @@ Feature: A task does not change the rules
       When the engine steps task 13 until it waits
       Then task 13 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A part in a plugin tracker that has no parents may not turn on the examples of another task
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository's tracker is a plugin that does not list the method parent_of
@@ -97,14 +97,14 @@ Feature: A task does not change the rules
       When the engine steps task 13 until it waits
       Then task 13 was not merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A task turns on a whole rule tagged with it
       Given the repository's rules are "product/" and "docs/adr/"
       And the head of task 12 takes "@target" out of the tags "@target @task-12" of a rule
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A task that turns on a whole rule does not turn on the example of another task in it
       Given the repository's rules are "product/" and "docs/adr/"
       And a rule tagged "@target" holds an example tagged "@task-12" and an example tagged "@task-7"
@@ -113,7 +113,7 @@ Feature: A task does not change the rules
       Then task 12 was not merged
       And the worker of task 12 was started again with a problem that names the example of "@task-7"
 
-    @target @task-1145
+    @task-1145
     Scenario: A part whose parent cannot be read waits
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -123,14 +123,14 @@ Feature: A task does not change the rules
       Then task 13 was not merged
       And the worker of task 13 was not started again
 
-    @target @task-1145
+    @task-1145
     Scenario: A change of the rules is not offered to the owner
       Given the repository's rules are "product/" and "docs/adr/"
       And the head of task 12 changes a step of an example tagged "@task-12"
       When the engine steps task 12 until it waits
       Then the inbox holds no question "owner yes on merge" of task 12
 
-    @target @task-1145
+    @task-1145
     Scenario: A change of the rules is not merged in a repository that merges without the owner
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository merges tasks without the owner
@@ -138,14 +138,14 @@ Feature: A task does not change the rules
       When the engine steps task 12 until it waits
       Then task 12 was not merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A task that keeps changing the rules reaches the owner at the limit of its worker
       Given the repository's rules are "product/" and "docs/adr/"
       And every head of task 12 changes a step of an example tagged "@task-12"
       When the engine steps task 12 until it waits
       Then the inbox holds the question "worker: round limit" of task 12
 
-    @target @task-1145
+    @task-1145
     Scenario: A head pushed after the review is checked before the merge
       Given the repository's rules are "product/" and "docs/adr/"
       And task 12 has an open pull request
@@ -154,7 +154,7 @@ Feature: A task does not change the rules
       When the engine steps task 12 until it waits
       Then task 12 was not merged
 
-    @target @task-1145
+    @task-1145
     Scenario: An epic that changes the rules asks the owner
       Given the repository's rules are "product/" and "docs/adr/"
       And epic 20 has the tasks 21 and 22
@@ -163,7 +163,7 @@ Feature: A task does not change the rules
       Then epic 20 was not merged
       And the inbox holds the question "rules: changed" of epic 20
 
-    @target @task-1145
+    @task-1145
     Scenario: The question of an epic that changes the rules is the owner's also when the orchestrator answers
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository's questions are answered by the orchestrator
@@ -173,7 +173,7 @@ Feature: A task does not change the rules
       Then the inbox holds the question "rules: changed" of epic 20
       And the orchestrator was not started for epic 20
 
-    @target @task-1145
+    @task-1145
     Scenario Outline: The owner answers the question of an epic that changes the rules
       Given the repository's rules are "product/" and "docs/adr/"
       And epic 20 has the tasks 21 and 22
@@ -190,7 +190,7 @@ Feature: A task does not change the rules
         | nothing has changed                                            | retry  | was not merged and holds the question "rules: changed"  |
         | nothing has changed                                            | stop   | was stopped                                             |
 
-    @target @task-1145
+    @task-1145
     Scenario Outline: An epic whose members turned on their examples is merged
       Given the repository's rules are "product/" and "docs/adr/"
       And the tracker <epics>
@@ -205,7 +205,7 @@ Feature: A task does not change the rules
         | 20                        | epic local | names an epic by a task number   |
         | e1abcdefghijklmnopqrstuv  | epic       | keeps epics apart from tasks     |
 
-    @target @task-1145
+    @task-1145
     Scenario: A task merged locally is checked too
       Given the repository's rules are "product/" and "docs/adr/"
       And task 12 runs in the workflow "task local"
@@ -215,14 +215,14 @@ Feature: A task does not change the rules
 
   Rule: The rules are a setting
 
-    @target @task-1145
+    @task-1145
     Scenario: With the shipped settings a repository has no rules
       Given the repository keeps the shipped rules
       And the head of task 12 changes a step of an example tagged "@task-12"
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A task does not create the folder of the rules its repository lists
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository has no folder "product/"
@@ -231,14 +231,14 @@ Feature: A task does not change the rules
       Then task 12 was not merged
       And the worker of task 12 was started again with a problem that says "product/area/a.feature: added"
 
-    @target @task-1145
+    @task-1145
     Scenario: A repository names its rules by a glob
       Given the repository's rules are "spec/**/*.feature"
       And the head of task 12 changes a step of an example tagged "@task-12" in "spec/area/a.feature"
       When the engine steps task 12 until it waits
       Then task 12 was not merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A repository with rules whose questions go to the orchestrator needs a kind that stays the owner's
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository's questions are answered by the orchestrator
@@ -246,7 +246,7 @@ Feature: A task does not change the rules
       When the settings of the repository are loaded
       Then the load stops naming rules.question_kind and questions.always_owner
 
-    @target @task-1145
+    @task-1145
     Scenario: A repository without rules loads whatever kinds reach the owner
       Given the repository has no rules
       And the repository's questions are answered by the orchestrator
@@ -254,21 +254,21 @@ Feature: A task does not change the rules
       When the settings of the repository are loaded
       Then the settings load
 
-    @target @task-1145
+    @task-1145
     Scenario: A workflow of the repository that merges past the rules check is warned of
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository's own workflow "fast" merges without a rules node
       When the settings of the repository are loaded
       Then the load warns that "fast" merges without the rules check
 
-    @target @task-1145
+    @task-1145
     Scenario: A repository with no rules is not checked
       Given the repository has no rules
       And the head of task 12 changes a step of an example tagged "@task-12"
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: A repository names its own tag of a task
       Given the repository's rules are "spec/"
       And the repository's tag of a task is "@issue-{number}"
@@ -276,7 +276,7 @@ Feature: A task does not change the rules
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
-    @target @task-1145
+    @task-1145
     Scenario: The step code and the plain words are not rules
       Given the repository's rules are "product/" and "docs/adr/"
       And the head of task 12 changes "tests/product/steps/inbox_steps.py" and "tests/product/plain_words.txt"

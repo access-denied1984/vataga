@@ -187,6 +187,7 @@ def test_an_epic_goes_through_checks_the_yes_and_the_merge_and_ends_with_its_mem
     assert remote.w.prs[EPIC_BRANCH]["base"] == "master"
     assert remote.e() == ("owner yes on merge", None)
     remote.yes()
+    assert remote.e() == ("rules", "ok")
     assert remote.e() == ("merge", "ok")
     done = [e for e in remote.entries() if e.get("step") == "merge"][-1]
     assert sh(remote.origin, "rev-parse", "refs/heads/master") == done["data"]["merged"]
@@ -201,6 +202,7 @@ def test_a_local_epic_is_checked_by_the_command_and_merged_locally_without_the_c
     local.euntil(("checks", "passed"))
     assert local.e() == ("owner yes on merge", None)
     local.yes()
+    assert local.e() == ("rules", "ok")
     assert local.e() == ("merge locally", "ok")
     assert (Path(local.repo) / "t11.txt").exists() and (Path(local.repo) / "t13.txt").exists()
     assert [local.e() for _ in range(4)] == [("tasks status: done", "ok"), ("close tasks", "ok"), ("task status: done", "ok"), ("close task", "ok")]
@@ -219,6 +221,7 @@ def test_a_member_added_after_the_pr_is_open_holds_the_merge_and_the_new_head_is
     assert remote.e() == ("checks", "passed")                      # the head is new: checks and the yes again
     assert remote.e() == ("owner yes on merge", None)
     remote.yes()
+    assert remote.e() == ("rules", "ok")
     assert remote.e() == ("merge", "ok")
 
 
@@ -227,6 +230,7 @@ def test_killed_after_the_first_status_the_next_step_writes_the_rest_and_nothing
     remote.euntil(("open PR", "ok"))
     remote.e()
     remote.yes()
+    assert remote.e() == ("rules", "ok")
     assert remote.e() == ("merge", "ok")
     merges = remote.w.merges
     remote.w.crash_after_status = 1
@@ -244,6 +248,7 @@ def test_a_failing_status_write_is_partial_retried_and_after_three_failures_a_qu
     remote.e()
     remote.yes()
     remote.e()
+    remote.e()
     remote.w.fail_status = {12}
     assert [remote.e() for _ in range(3)] == [("tasks status: done", "partial")] * 3
     label, outcome = remote.estep()
@@ -258,6 +263,7 @@ def test_a_member_removed_from_the_epic_after_its_delivery_is_still_closed_by_it
     remote.e()
     remote.yes()
     remote.e()
+    remote.e()
     del remote.w.epic_of[11]
     assert [remote.e() for _ in range(2)] == [("tasks status: done", "ok"), ("close tasks", "ok")]
     assert 11 in remote.w.closed and (11, "done") in remote.w.statuses
@@ -268,6 +274,7 @@ def test_killed_after_the_merge_before_its_entry_the_epic_is_delivered_and_no_se
     remote.euntil(("open PR", "ok"))
     remote.e()
     remote.yes()
+    remote.e()
     remote.w.crash_after_merge = True
     with pytest.raises(base.Crash):
         remote.estep()
@@ -380,6 +387,7 @@ def test_a_member_delivered_between_the_facts_and_the_lock_makes_the_merge_chang
     remote.e()
     remote.yes()
     monkeypatch.setattr(epics, "lock", _advance_epic(remote))
+    assert remote.e() == ("rules", "ok")
     assert remote.e() == ("merge", "changed")
     monkeypatch.undo()
     assert remote.w.prs[EPIC_BRANCH]["state"] == "open"
@@ -394,6 +402,7 @@ def test_a_local_member_delivered_between_the_facts_and_the_lock_makes_the_merge
     local.e()
     local.yes()
     monkeypatch.setattr(epics, "lock", _advance_epic(local))
+    assert local.e() == ("rules", "ok")
     assert local.e() == ("merge locally", "changed")
     monkeypatch.undo()
     master_before = master(local)
@@ -471,6 +480,7 @@ def test_a_task_added_between_the_facts_and_the_lock_holds_the_delivery(local, m
     local.euntil(("checks", "passed"))
     local.e()
     local.yes()
+    local.e()
     entered = epics.lock
 
     def late(engine, number):
@@ -568,6 +578,7 @@ def test_an_epic_closed_after_a_merge_nobody_vouched_for_still_asks(remote, monk
     remote.e()
     remote.yes()
     monkeypatch.setattr(run, "merge_one", lambda ctx, step: run.Done(result, head=ctx.facts.head))
+    assert remote.e() == ("rules", "ok")
     assert remote.e() == ("merge", result)
     remote.w.states[10] = "closed"
     for _ in range(2):
@@ -579,8 +590,8 @@ def test_an_epic_closed_after_a_merge_nobody_vouched_for_still_asks(remote, monk
 # ---- the shipped tables
 
 ROAD = {"epic": ["epic branch", "merge base", "push", "checks gate", "host checks gate", "checks", "open PR start", "open PR gate", "open PR",
-                 "qa gate", "owner yes on merge", "merge gate", "merge", "tasks status: done", "close tasks", "task status: done", "close task"],
-        "epic local": ["epic branch", "merge base", "checks gate", "checks", "qa gate", "owner yes on merge", "merge gate", "checkout gate", "merge locally",
+                 "qa gate", "owner yes on merge", "merge gate", "rules", "merge", "tasks status: done", "close tasks", "task status: done", "close task"],
+        "epic local": ["epic branch", "merge base", "checks gate", "checks", "qa gate", "owner yes on merge", "merge gate", "rules", "checkout gate", "merge locally",
                        "tasks status: done", "close tasks", "task status: done", "close task"]}
 
 
@@ -599,7 +610,7 @@ def test_the_shipped_epic_schemes_are_complete_disabled_and_pass_the_settings_ch
             node = next((e.to for e in edges if e.id == f"{node}: next"), None) or next(e.to for e in edges if not e.when)
         assert walked == ROAD[name] and node == "done"
         assert scheme.start == "epic start" and [e.to for e in scheme.edges_from("epic start")] == ["merge base", "epic branch"]
-        assert {id: n.max_visits for id, n in scheme.nodes.items() if n.max_visits} == {"merge base": 3, "tasks status: done": 3, "close tasks": 3, "stands up": 3, "qa": 3, "qa again": 1, "add tasks": 3}
+        assert {id: n.max_visits for id, n in scheme.nodes.items() if n.max_visits} == {"merge base": 3, "tasks status: done": 3, "close tasks": 3, "stands up": 3, "qa": 3, "qa again": 1, "add tasks": 3, "rules": 3}
         routes = {e.id: e.to for e in scheme.edges}
         assert routes["checks: changed"] == "merge base" and routes["tasks status: done: partial"] == "tasks status: done"
         assert [scheme.nodes[gate].until for gate in ("checks gate", "merge gate")] == ["!members_not_ready"] * 2

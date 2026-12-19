@@ -364,10 +364,11 @@ class Process:
                                 "properties": {"protocol": {"type": "integer"}, "methods": {"type": "object"}}}, answer, "hello")
             if problem is None and answer["protocol"] != PROTOCOL:
                 problem = f"hello: the adapter speaks protocol {answer['protocol']}, the engine {PROTOCOL}"
+            from . import trackers          # it imports this module
             wanted = contracts()[1]
             for port in self.ports:
                 listed = answer["methods"].get(port) if problem is None else None
-                missing = [method for method in wanted[port] if method not in (listed or [])]
+                missing = [method for method in wanted[port] if method not in (listed or []) and not (port == "tracker" and method in trackers.OPTIONAL)]
                 if problem is None and missing and port != "host":      # a host says what it can do (`supports`); the settings check holds the rest to it
                     problem = f"hello: the adapter lacks the {port} methods {', '.join(missing)}"
             if problem:
@@ -402,6 +403,16 @@ class Process:
     def stop(self):
         with self.lock:
             self._kill()
+
+    def abort(self):
+        """Kill the process without the lock and without waiting: a call in flight holds the lock, and the daemon's exit must not wait for it.
+        That call sees the process end and fails; nothing is reaped here, the exit does it."""
+        proc = self.proc
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
 
 # ---- one process per (adapter, repository)
@@ -461,10 +472,12 @@ def stop_changed(loaded):
 
 
 def stop_all():
+    """The daemon's exit: every process is killed at once, also one whose call in flight holds its lock (`Process.abort`)."""
     with _LOCK:
         gone = [found[0] for found in _PROCESSES.values()]
         _PROCESSES.clear()
-    _stop(gone)
+    for process in gone:
+        process.abort()
 
 
 # ---- the tracker port
@@ -541,6 +554,11 @@ class TrackerProxy:
 
     def epic_of(self, number):
         return self._call("epic_of", number=number)
+
+    def parent_of(self, number):
+        if "parent_of" not in self.process.methods.get("tracker", ()):      # an optional read the plugin did not list: no parts
+            return None
+        return self._call("parent_of", number=number)
 
     def set_epic_status(self, id, event):
         return self._call("set_epic_status", id=id, event=event, status=self._status(event))
