@@ -388,6 +388,6 @@ class UpdateWorld:
 
     def stop(self):
         self.running.stop()
-        for event in self.blocked.values():      # a step the test never released must not hold the interpreter's pool at exit
+        for event in (*self.blocked.values(), *self.block_worker.values()):  # release every unfinished step
             event.set()
         self.daemon.pool.shutdown(wait=True)

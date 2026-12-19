@@ -200,6 +200,7 @@ def _beta_result_recorded(scene):
     world = scene.update
     # the move's tick submitted the harvest of the finished worker; give the daemon its turns to record it
     drive(world, lambda: recorded(world, "beta", 2), "beta's finished worker to be recorded")
+    _no_new_worker(scene)
 
 
 @when("the step of task 1 of alpha ends")
