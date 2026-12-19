@@ -1512,7 +1512,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}
-{inputs}
+{inputs}{rules}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -1708,18 +1708,71 @@ def check_text(ctx, role, selection):
     return role_check(ctx, role).prompt(ctx, selection, entry, ctx.loaded.value(f"roles.{role}.tail_lines"))
 
 
+def _rules_number(ctx, role: str) -> int | None:
+    """The task the rules part of `role` is about: a task's own for a worker or a reviewer, and the task of a pull
+    request for a fixer or a reviewer. An answering role is told by its `answers`, not by a name: the task of a task
+    reference or of a pull request's task. None when the reference is no such task (a pull request of no task, an epic...)."""
+    from . import works_on
+    answering = bool(ctx.answers)
+    if ctx.works is works_on.WORKS_ON["task"]:
+        if role in ("worker", "reviewer") or answering:
+            return int(ctx.ref.id)
+        return None
+    if ctx.works is works_on.WORKS_ON["pr"] and (role in ("fixer", "reviewer") or answering):
+        return works_on.task_of_branch(ctx.engine, ctx.branch)
+    return None
+
+
+def rules_part(ctx, role: str) -> str:
+    """The `{rules}` part of the prompt of `role` (ADR 0007, decision 4): what the role may and may not change in the repository's rules.
+
+    The worker, the fixer and the reviewer are told the paths and every tag the task may turn on (its own and its parents'); the reviewer also
+    that a loosened step definition is a `must`. The answering role, when it answers a question of a task, is told that a change of the rules is
+    never an answer. Empty when the repository has no rules, when the reference is a pull request of no task, or for any other role. A parent the
+    tracker cannot read leaves the part with the task's own tag; the `rules` action waits for that parent (Pending)."""
+    paths = ctx.loaded.repository_value(ctx.engine.repository, "rules.paths")
+    if not paths:
+        return ""
+    listed = ", ".join(paths)
+    if role in ("worker", "fixer", "reviewer") or ctx.answers:
+        number = _rules_number(ctx, role)
+        if number is None:
+            return ""
+        if ctx.answers:
+            return (f"\nThe rules of this repository are {listed}. Changing them is never an answer: a question that needs it is the owner's (escalate).")
+        try:
+            parents = trackers_module.parents(ctx.tracker, number)
+        except TrackerError:
+            # The rules action waits for the unreadable parent (run_rules: Pending); the role still starts with the task's own tag, so a part
+            # whose parent cannot be read is not held before its worker.
+            parents = []
+        tags = " or ".join(sorted(rules_module.own_tags(ctx.loaded.repository_value(ctx.engine.repository, "rules.task_tag"),
+                                                         [number, *parents])))
+        target = ctx.loaded.repository_value(ctx.engine.repository, "rules.target_tag")
+        if role == "reviewer":
+            return (f"\nThe rules of this repository are {listed}. A change there other than taking {target} out of the tags of the examples "
+                    f"tagged {tags} is a `must`, and the verdict is `no_go`. So is a step definition that examples already use, loosened so that "
+                    f"it accepts more than it did: a task adds steps, it does not widen the ones others rely on.")
+        kind = ctx.loaded.repository_value(ctx.engine.repository, "rules.question_kind")
+        return (f"\nThe rules of this repository are {listed}. The examples tagged {tags} are the acceptance of this task: make them pass and "
+                f"take {target} out of their tags. Change nothing else there. When an example is wrong, ask, with `\"kind\": \"{kind}\"` in the "
+                f"data of your question. The engine sends back a head that changes anything else there.")
+    return ""
+
+
 def role_prompt(ctx, role, folder, selection=None):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
     words = {"remote": remote, "base": ctx.facts.base, "base_ref": targets.ref_of(remote, ctx.facts.base, ctx.source()[0])}
     writes = loaded.value(f"roles.{role}.writes_code")
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
+    rules = rules_part(ctx, role)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
                          finish=agents.finish_text(loaded, ctx.model, loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection),
+                         qa=check_text(ctx, role, selection), rules=rules,
                          **words)
 
 
