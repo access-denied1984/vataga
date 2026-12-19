@@ -71,14 +71,6 @@ def stand_timeout(loaded, stand):
     return loaded.value(f"stands.{stand}.timeout", loaded.value("stand_defaults.timeout"))
 
 
-def up_timeout(loaded, handle):
-    """The timeout of the stand whose `up` runs under `handle`, None when no claim holds it (the daemon's kill of an overdue run)."""
-    where = stands.folder(loaded)
-    if not (where / stands.FILE).exists():
-        return None
-    return next((stand_timeout(loaded, claim.stand) for claim in stands.read(where) if claim.up == handle), None)
-
-
 def _command(loaded, claim, kind):
     """`(folder, argv, given)` of the `up` or `down` of `claim` (C7); `given` are the values its words hold that must not be shown.
     `down` is the command recorded at `take`, run in the worktree while it exists, else in the main checkout."""
