@@ -103,7 +103,8 @@ def test_finished_outcome_to_result(world):
     finished(agent, handle)
     done = agent.result(handle)
     assert done == {"verdict": "done", "data": {"words": "done now"}, "session": "s1",
-                    "usage": {"input": 1, "output": 2, "cache_read": 0, "cache_write": 0, "reasoning": 0}}
+                    "usage": {"input": 1, "output": 2, "cache_read": 0, "cache_write": 0, "reasoning": 0},
+                    "failure": None}      # the AgentResult carries the failure key, None when the verdict is not failed
     assert agent.result(handle) == done and (agent.state / handle / "result.json").exists()
 
 

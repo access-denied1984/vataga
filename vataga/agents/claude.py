@@ -134,6 +134,23 @@ def limits(client: dict) -> dict:
     return {"windows": windows, "credits": None}
 
 
+def _claude_failure(result: dict, rejected_reset: float | None) -> dict:
+    """The failure of a failed Claude turn: the API error status of its result, else the rejected rate limit, else client."""
+    text = str(result.get("result") or result.get("subtype") or "the client reported an error")
+    detail = text[:500]
+    status = result.get("api_error_status")
+    status = int(status) if isinstance(status, (int, float)) and not isinstance(status, bool) else None
+    if status == 429 or rejected_reset is not None:
+        return {"kind": "limit", "scope": "provider", "retry_after": rejected_reset, "stage": None, "detail": detail}
+    if status in (401, 403):
+        return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+    if status == 529 or (status is not None and 500 <= status <= 599):
+        return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+    if status == 413 or "prompt is too long" in text:
+        return {"kind": "too large", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+    return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+
+
 def _text_of(content) -> str:
     if isinstance(content, str):
         return content
@@ -160,6 +177,7 @@ class _Session:
         self.pending: dict[str, tuple[str, str, dict]] = {}      # tool_use_id -> (name, kind, input) of calls not yet reported
         self.asked: set[str] = set()
         self.interrupt_sent = False
+        self.rejected_reset: float | None = None      # the resetsAt of a rate_limit_event the account refused, if one came
         self.lines: queue.Queue = queue.Queue()
         self.stderr: list[str] = []
         self.process: subprocess.Popen | None = None
@@ -250,6 +268,9 @@ class _Session:
             self.callback(message)
         elif kind == "rate_limit_event":
             self.limits(message.get("rate_limit_info") or {})
+            info = message.get("rate_limit_info") or {}
+            if info.get("status") == "rejected":
+                self.rejected_reset = info.get("resetsAt")
 
     def assistant_block(self, block: dict) -> None:
         if block.get("type") == "text" and block.get("text"):
@@ -372,8 +393,11 @@ class _Session:
         self.event({"type": "usage", **usage})
         self.usage = usage if self.usage is None else {k: self.usage[k] + v for k, v in usage.items()}
 
-    def outcome(self, verdict: str, data: dict) -> dict:
-        return {"verdict": verdict, "data": data, "session": self.id, "usage": self.usage}
+    def outcome(self, verdict: str, data: dict, failure: dict | None = None) -> dict:
+        result = {"verdict": verdict, "data": data, "session": self.id, "usage": self.usage}
+        if failure is not None:
+            result["failure"] = failure
+        return result
 
 
 def run(home: Path, spec: protocol.RunSpec, secrets: dict) -> dict:
@@ -394,7 +418,7 @@ def run(home: Path, spec: protocol.RunSpec, secrets: dict) -> dict:
                 return session.outcome("stopped", {})
             if result.get("is_error") or result.get("subtype") != "success":
                 reason = str(result.get("result") or result.get("subtype") or "the client reported an error")
-                return session.outcome("failed", {"errors": [reason]})
+                return session.outcome("failed", {"errors": [reason]}, failure=_claude_failure(result, session.rejected_reset))
             if spec.kind == "chat":
                 return session.outcome("replied", {})
             value = result.get("structured_output")
@@ -402,7 +426,9 @@ def run(home: Path, spec: protocol.RunSpec, secrets: dict) -> dict:
             if not errors:
                 return session.outcome(value["verdict"], value["data"])
             if retries <= 0:
-                return session.outcome("failed", {"errors": errors})
+                return session.outcome("failed", {"errors": errors},
+                                       failure={"kind": "no result", "scope": None, "retry_after": None, "stage": None,
+                                                "detail": "; ".join(errors)[:500]})
             retries -= 1
             prompt = ("Your last answer is not a valid result: " + "; ".join(errors) +
                       ". Call the StructuredOutput tool now with an object that follows its schema.")

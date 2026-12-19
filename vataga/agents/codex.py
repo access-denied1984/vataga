@@ -171,6 +171,38 @@ def describe(client: dict) -> dict:
             "version": version}
 
 
+def _codex_failure(error: dict, window_reset: float | None) -> dict:
+    """The failure of a failed Codex turn: the code of its turn/completed error, else the HTTP status the error carries."""
+    info = error.get("codexErrorInfo") or {}
+    detail = str(error.get("message") or "the turn failed")[:500]
+    status, code = None, None
+    if isinstance(info, dict):
+        for key in ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected",
+                    "responseTooManyFailedAttempts"):
+            inner = info.get(key)
+            if isinstance(inner, dict):
+                status = inner.get("httpStatusCode")
+                break
+        if "httpConnectionFailed" in info or any(key in info for key in ("responseStreamConnectionFailed", "responseStreamDisconnected",
+                                                                        "responseTooManyFailedAttempts")):
+            code = "httpConnectionFailed"
+        else:
+            code = info.get("code") or info.get("type")
+    elif isinstance(info, str):
+        code = info
+    if code == "usageLimitExceeded":
+        return {"kind": "limit", "scope": "provider", "retry_after": window_reset, "stage": None, "detail": detail}
+    if code == "unauthorized":
+        return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+    if code == "contextWindowExceeded":
+        return {"kind": "too large", "scope": "model", "retry_after": None, "stage": None, "detail": detail}
+    if isinstance(status, int) and 500 <= status <= 599:
+        return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+    if code in ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"):
+        return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+    return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+
+
 def _windows(limits: dict) -> list[dict]:
     found = []
     for kind in ("primary", "secondary"):
@@ -222,6 +254,9 @@ class Run:
         self.decisions: dict[str, str] = {}
         self.final: str | None = None
         self.last_message: str | None = None
+        self.error: str = ""
+        self.error_info: dict = {}          # the turn/completed error object, with its codexErrorInfo
+        self.window_reset: float | None = None      # the resetsAt of the last spent window the app-server reported
 
     def event(self, **event) -> None:
         protocol.append_event(self.home, event)
@@ -335,7 +370,11 @@ class Run:
                 self.usage[key] += value
             self.event(type="usage", **step)
         elif method == "account/rateLimits/updated":
-            self.event(type="limits", windows=_windows(params.get("rateLimits") or {}))
+            windows = _windows(params.get("rateLimits") or {})
+            self.event(type="limits", windows=windows)
+            primary = (params.get("rateLimits") or {}).get("primary")
+            if isinstance(primary, dict) and isinstance(primary.get("resetsAt"), (int, float)) and not isinstance(primary.get("resetsAt"), bool):
+                self.window_reset = primary["resetsAt"]
 
     # one turn
     def turn_over(self, server: Server, prompt: str) -> str:
@@ -367,7 +406,8 @@ class Run:
                 turn = (message.get("params") or {}).get("turn") or {}
                 status = turn.get("status") or "completed"
                 if status == "failed":
-                    self.error = str((turn.get("error") or {}).get("message") or "the turn failed")
+                    self.error_info = turn.get("error") or {}
+                    self.error = str(self.error_info.get("message") or "the turn failed")
             elif method:
                 self.on_notification(message)
             elif message.get("id") == wanted:
@@ -379,8 +419,12 @@ class Run:
 
     error = ""
 
-    def outcome(self, verdict: str, data: dict | None = None) -> dict:
-        return {"verdict": verdict, "data": data or {}, "session": self.session, "usage": dict(self.usage) if self.seen_usage else None}
+    def outcome(self, verdict: str, data: dict | None = None, failure: dict | None = None) -> dict:
+        result = {"verdict": verdict, "data": data or {}, "session": self.session,
+                  "usage": dict(self.usage) if self.seen_usage else None}
+        if failure is not None:
+            result["failure"] = failure
+        return result
 
     def run(self) -> dict:
         spec, self.changes = self.spec, {}
@@ -409,14 +453,17 @@ class Run:
                 if status == "interrupted" or _STOP.is_set():
                     return self.outcome("stopped")
                 if status == "failed":
-                    return self.outcome("failed", {"errors": [self.error]})
+                    return self.outcome("failed", {"errors": [self.error]},
+                                        failure=_codex_failure(self.error_info, self.window_reset))
                 if spec.kind == "chat":
                     return self.outcome("replied")
                 errors = self.problems()
                 if not errors:
                     return self.outcome(self.value["verdict"], self.value["data"])
                 if retries >= spec.result_retries:
-                    return self.outcome("failed", {"errors": errors})
+                    return self.outcome("failed", {"errors": errors},
+                                        failure={"kind": "no result", "scope": None, "retry_after": None, "stage": None,
+                                                 "detail": "; ".join(errors)[:500]})
                 retries += 1
                 prompt = ("Your final message was not a valid result:\n" + "\n".join(f"- {e}" for e in errors)
                           + "\nAnswer again with one JSON object only.")

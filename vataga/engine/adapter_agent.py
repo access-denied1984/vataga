@@ -148,11 +148,18 @@ class AdapterAgent(ProcessAgent):
         outcome = protocol.read_outcome(home)
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         if outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict):
-            done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": outcome.get("session"), "usage": outcome.get("usage")}
+            failure = protocol.failure_of(outcome.get("failure"))
+            if failure is None and outcome["verdict"] == FAILED:      # a failed outcome with no failure reads as client
+                failure = {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": ""}
+            session = outcome.get("session") or protocol.read_session(home)
+            done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": session, "usage": outcome.get("usage"),
+                    "failure": failure}
         else:
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip() if (home / "err.txt").exists() else ""
             reason = LOST_CAPTURE if code is None else f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"
-            done = {"verdict": FAILED, "data": {"reason": reason + (f": {tail}" if tail else "")}, "session": None, "usage": None}
+            done = {"verdict": FAILED, "data": {"reason": reason + (f": {tail}" if tail else "")},
+                    "session": protocol.read_session(home), "usage": None,
+                    "failure": {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": ""}}
         done = self.hide(done, hidden)
         with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as out:
             json.dump(done, out)

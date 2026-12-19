@@ -358,3 +358,54 @@ def test_permission_request_for_shell_is_allowed_without_hooks(tmp_path, monkeyp
 
 def test_describe_reports_limits_command():
     assert claude.CAPABILITIES["limits"] is True
+
+
+# --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
+
+def error_run(tmp_path, monkeypatch, messages):
+    lines = [{"dir": "to", "msg": {"type": "user", "message": {"role": "user", "content": "go"}}}]
+    lines += [{"dir": "from", "msg": message} for message in messages]
+    return Run(tmp_path, monkeypatch, lines)
+
+
+def test_rejected_rate_limit_event_is_a_limit_of_the_provider(tmp_path, monkeypatch):
+    run = error_run(tmp_path, monkeypatch, [
+        {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1900000000,
+                                                         "rateLimitType": "five_hour", "utilization": 1.0}},
+        {"type": "result", "subtype": "error_during_execution", "is_error": True, "api_error_status": 429,
+         "result": "429", "session_id": "s"},
+    ])
+    assert run.go() == 0
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"] == {"kind": "limit", "scope": "provider", "retry_after": 1900000000,
+                                      "stage": None, "detail": "429"}
+
+
+@pytest.mark.parametrize("status,kind,scope", [(401, "auth", None), (403, "auth", None), (500, "unavailable", None),
+                                               (529, "unavailable", None), (413, "too large", None)])
+def test_the_api_error_status_of_the_result(tmp_path, monkeypatch, status, kind, scope):
+    run = error_run(tmp_path, monkeypatch, [
+        {"type": "result", "subtype": "error_during_execution", "is_error": True, "api_error_status": status,
+         "result": f"HTTP {status}", "session_id": "s"},
+    ])
+    assert run.go() == 0
+    assert run.outcome["failure"]["kind"] == kind and run.outcome["failure"]["scope"] == scope
+
+
+def test_a_prompt_that_is_too_long_is_too_large(tmp_path, monkeypatch):
+    run = error_run(tmp_path, monkeypatch, [
+        {"type": "result", "subtype": "error_during_execution", "is_error": True, "api_error_status": None,
+         "result": "prompt is too long: 300000 tokens > 200000 tokens", "session_id": "s"},
+    ])
+    assert run.go() == 0
+    assert run.outcome["failure"]["kind"] == "too large"
+
+
+def test_a_failed_turn_with_no_valid_result_is_of_kind_no_result(tmp_path, monkeypatch):
+    run = error_run(tmp_path, monkeypatch, [
+        {"type": "result", "subtype": "success", "is_error": False, "api_error_status": None, "result": "not json",
+         "structured_output": {"verdict": "nope", "data": {}}, "session_id": "s"},
+    ])
+    assert run.go() == 0
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"]["kind"] == "no result"

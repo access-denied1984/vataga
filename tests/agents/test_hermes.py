@@ -386,3 +386,103 @@ def test_sigterm_interrupts(short):
     assert fake.problem is None and [f["method"] for f in fake.seen] == ["session.create", "prompt.submit", "session.interrupt"]
     assert protocol.read_outcome(home)["verdict"] == "stopped" and (home / "exit").read_text() == "0"
     assert list((short / ".local" / "state" / "vataga" / "hermes-sessions").iterdir()) == []
+
+
+# --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("code,kind,scope", [
+    ("rate_limit", "limit", None),
+    ("upstream_rate_limit", "limit", "model"),
+    ("free_plan_limit", "limit", "provider"),
+    ("usage_window", "limit", "provider"),
+    ("free_tier_rate_limited", "limit", "provider"),
+    ("free_tier_at_capacity", "unavailable", None),
+    ("free_tier_outage", "unavailable", None),
+    ("overloaded", "unavailable", None),
+    ("server_error", "unavailable", None),
+    ("timeout", "unavailable", None),
+    ("stream_drop", "unavailable", None),
+    ("upstream_blocked", "unavailable", "model"),
+    ("region_blocked", "unavailable", "model"),
+    ("provider_policy_blocked", "unavailable", "model"),
+    ("auth_permanent", "auth", "provider"),
+    ("billing", "auth", "provider"),
+    ("billing_unverified", "auth", "provider"),
+    ("auth", "auth", "provider"),
+    ("free_tier_refused", "auth", "provider"),
+    ("model_entitlement", "auth", "model"),
+    ("model_not_found", "auth", "model"),
+    ("context_overflow", "too large", "model"),
+    ("payload_too_large", "too large", "model"),
+    ("long_context_tier", "too large", "model"),
+    ("format_error", "client", None),
+])
+def test_hermes_failure_table(code, kind, scope):
+    failure = hermes._hermes_failure({"code": code}, "the provider said no")
+    assert (failure["kind"], failure["scope"]) == (kind, scope)
+    assert failure["stage"] is None and failure["retry_after"] is None
+
+
+def test_hermes_unknown_code_with_a_5xx_is_unavailable():
+    assert hermes._hermes_failure({"code": "unknown"}, "HTTP 502: bad gateway")["kind"] == "unavailable"
+    assert hermes._hermes_failure({"code": "unknown"}, "HTTP 429: rate limited")["kind"] == "client"
+
+
+def test_hermes_http_status_without_a_classification():
+    def status(text):
+        return hermes._hermes_failure(None, text)
+    assert (status("HTTP 429: rate limited")["kind"], status("HTTP 429: rate limited")["scope"]) == ("limit", None)
+    assert (status("HTTP 401: no key")["kind"], status("HTTP 403: forbidden")["kind"]) == ("auth", "auth")
+    assert (status("HTTP 413: too large")["kind"], status("HTTP 413: too large")["scope"]) == ("too large", None)
+    assert (status("HTTP 502: bad gateway")["kind"], status("HTTP 502: bad gateway")["scope"]) == ("unavailable", "model")
+    assert status("the client gave up")["kind"] == "client"
+
+
+def test_hermes_failure_detail_is_capped():
+    failure = hermes._hermes_failure({"code": "rate_limit"}, "x" * 900)
+    assert len(failure["detail"]) == 500
+
+
+def test_failed_429_recording_is_a_limit(short, monkeypatch):
+    """The recorded turn of a stock Hermes against a provider that answered 429: its code is `rate_limit`, so the run is a limit of no scope."""
+    run = Run(short, monkeypatch, "failed_429")
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"]["kind"] == "limit" and run.outcome["failure"]["scope"] is None
+    assert run.outcome["failure"]["detail"].startswith("custom rate-limited")
+
+
+def test_failed_turn_without_a_classification_reads_the_http_status(short, monkeypatch):
+    def edit(entries):
+        found = []
+        for who, frame in entries:
+            if who == "server" and (frame.get("params") or {}).get("type") == "message.complete":
+                payload = {**frame["params"]["payload"], "error_surface": None, "text": "HTTP 502: bad gateway"}
+                frame = {**frame, "params": {**frame["params"], "payload": payload}}
+            found.append([who, frame])
+        return found
+    run = Run(short, monkeypatch, "failed_429", edit=edit)
+    assert run.outcome["failure"]["kind"] == "unavailable" and run.outcome["failure"]["scope"] == "model"
+
+
+def test_failed_503_recording_is_unavailable(short, monkeypatch):
+    """The recorded turn of a stock Hermes against a provider that answered 503: its code is `overloaded`, so the run is unavailable."""
+    run = Run(short, monkeypatch, "failed_503")
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"]["kind"] == "unavailable" and run.outcome["failure"]["scope"] is None
+    assert "HTTP 503" in run.outcome["failure"]["detail"]
+
+
+def test_failed_413_recording_is_too_large(short, monkeypatch):
+    """The recorded turn of a stock Hermes against a provider that answered 413: its code is `context_overflow`, so the run is too large for the model."""
+    run = Run(short, monkeypatch, "failed_413")
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"]["kind"] == "too large" and run.outcome["failure"]["scope"] == "model"
+
+
+def test_a_nous_free_plan_429_is_a_free_plan_limit():
+    """What a stock Hermes gives for the night's case: a 429 of the Nous Portal's free models is classified `free_plan_limit`
+    (the gateway stamps the free plan on the 429 and `error_surface._with_limit_details` renames the code), which the table
+    reads as a limit of the provider. The recordings above use a plain custom provider, so they show `rate_limit`."""
+    assert hermes._HERMES_FAILURES["free_plan_limit"] == ("limit", "provider")
+    assert hermes._hermes_failure({"code": "free_plan_limit", "resets_at": 1900000000}, "HTTP 429: free plan") == {
+        "kind": "limit", "scope": "provider", "retry_after": 1900000000, "stage": None, "detail": "HTTP 429: free plan"}

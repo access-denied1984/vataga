@@ -47,6 +47,61 @@ def _profile(client: dict) -> str | None:
     return client.get("profile") or None
 
 
+# the failure kind and scope of each error_surface code Hermes gives (ADR 0009 decision 6); an unknown code reads as client
+_HERMES_FAILURES = {
+    "rate_limit": ("limit", None),
+    "upstream_rate_limit": ("limit", "model"),
+    "free_plan_limit": ("limit", "provider"),
+    "usage_window": ("limit", "provider"),
+    "free_tier_rate_limited": ("limit", "provider"),
+    "free_tier_at_capacity": ("unavailable", None),
+    "free_tier_outage": ("unavailable", None),
+    "overloaded": ("unavailable", None),
+    "server_error": ("unavailable", None),
+    "timeout": ("unavailable", None),
+    "stream_drop": ("unavailable", None),
+    "upstream_blocked": ("unavailable", "model"),
+    "region_blocked": ("unavailable", "model"),
+    "provider_policy_blocked": ("unavailable", "model"),
+    "auth_permanent": ("auth", "provider"),
+    "billing": ("auth", "provider"),
+    "billing_unverified": ("auth", "provider"),
+    "auth": ("auth", "provider"),
+    "free_tier_refused": ("auth", "provider"),
+    "model_entitlement": ("auth", "model"),
+    "model_not_found": ("auth", "model"),
+    "context_overflow": ("too large", "model"),
+    "payload_too_large": ("too large", "model"),
+    "long_context_tier": ("too large", "model"),
+}
+DETAIL_MAX = 500
+
+
+def _hermes_failure(surface: dict | None, error: str) -> dict:
+    """The failure of a failed Hermes turn: the error_surface code and its reset, else the HTTP status in the error text."""
+    surface = surface if isinstance(surface, dict) else {}
+    code = surface.get("code")
+    retry_after = surface.get("resets_at")
+    if code:
+        if code == "unknown" and re.search(r"HTTP 5\d\d", error or ""):
+            kind, scope = "unavailable", None          # the classification Hermes could not make, but the status says 5xx
+        else:
+            kind, scope = _HERMES_FAILURES.get(code, ("client", None))
+        return {"kind": kind, "scope": scope, "retry_after": retry_after, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+    match = re.match(r"HTTP (\d{3})", error or "")       # no classification: the provider's HTTP status
+    if match:
+        status = int(match.group(1))
+        if status == 429:
+            return {"kind": "limit", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+        if status in (401, 403):
+            return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+        if status == 413:
+            return {"kind": "too large", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+        if 500 <= status <= 599:
+            return {"kind": "unavailable", "scope": "model", "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+    return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+
+
 def _major(version) -> int | None:
     found = re.match(r"\s*v?(\d+)", str(version or ""))
     return int(found.group(1)) if found else None
@@ -291,7 +346,7 @@ class Run:
 
     def turn(self, gateway: hermes_gateway.Gateway, prompt: str) -> str:
         """Runs one turn; its status: `completed`, `interrupted` or `failed`. The final message is left in `self.last_message`."""
-        self.last_message, self.error = None, ""
+        self.last_message, self.error, self.failure_surface = None, "", None
         receipt = gateway.call("prompt.submit", {"session_id": self.session, "text": prompt, "submission_id": uuid.uuid4().hex})
         admission = receipt.get("admission_id")
         if receipt.get("outcome") == "refused" or receipt.get("status") == "rejected":
@@ -336,6 +391,7 @@ class Run:
                 self.last_message = payload.get("text") or payload.get("content") or ""
                 if outcome != "completed":
                     self.error = self.last_message or f"the turn ended: {outcome}"
+                    self.failure_surface = payload.get("error_surface")
                     return "failed"
                 self.event(type="message", text=self.last_message)
                 return "completed"
@@ -352,11 +408,14 @@ class Run:
         if isinstance(used, dict) and self.last_usage is None:
             self.last_usage = {"input_tokens": used.get("input"), "output_tokens": used.get("output"), "reasoning_tokens": used.get("reasoning")}
 
-    def outcome(self, verdict: str, data: dict | None = None) -> dict:
+    def outcome(self, verdict: str, data: dict | None = None, failure: dict | None = None) -> dict:
         usage = self.final_usage()
         if usage is not None:
             self.event(type="usage", **usage)
-        return {"verdict": verdict, "data": data or {}, "session": self.stored, "usage": usage}
+        result = {"verdict": verdict, "data": data or {}, "session": self.stored, "usage": usage}
+        if failure is not None:
+            result["failure"] = failure
+        return result
 
     def problems(self) -> list[str]:
         if not self.last_message:
@@ -378,6 +437,8 @@ class Run:
         gateway = hermes_gateway.connect(_profile(spec.client), _binary(spec.client))
         try:
             self.open(gateway)
+            if self.stored:
+                protocol.write_session(self.home, self.stored)
             self.write_map(self.stored)
             self.event(type="session", id=self.stored)
             prompt = spec.prompt
@@ -394,7 +455,7 @@ class Run:
                 if status == "interrupted" or _STOP.is_set():
                     return self.outcome("stopped")
                 if status == "failed":
-                    return self.outcome("failed", {"errors": [self.error]})
+                    return self.outcome("failed", {"errors": [self.error]}, failure=_hermes_failure(self.failure_surface, self.error))
                 if spec.kind == "chat":
                     return self.outcome("replied")
                 errors = self.problems()

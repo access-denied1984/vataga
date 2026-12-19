@@ -4,7 +4,7 @@ Feature: Why a run ended
 
   Rule: An adapter says the failure kind of a run that ended without a result
 
-    @target @task-1191
+    @task-1191
     Scenario Outline: The Hermes adapter takes the failure kind from the classification Hermes gives
       Given a Hermes turn of the worker of task 1 ends with the error code "<code>"
       When the run of the worker is read
@@ -24,38 +24,38 @@ Feature: Why a run ended
         | context_overflow    | too large   | model    |
         | format_error        | client      | none     |
 
-    @target @task-1191
+    @task-1191
     Scenario: The Hermes adapter takes the reset time Hermes gives
       Given a Hermes turn of the worker of task 1 ends with the error code "rate_limit" and the reset time "07:40"
       When the run of the worker is read
       Then its failure reopens at "07:40"
 
-    @target @task-1191
+    @task-1191
     Scenario: The Hermes adapter falls back to the status of the provider's error
       Given a Hermes turn of the worker of task 1 ends with the error "HTTP 429: rate limited" and no classification
       When the run of the worker is read
       Then its result is failed with the failure kind "limit" and the scope "none"
 
-    @target @task-1191
+    @task-1191
     Scenario: The Claude adapter takes a rejected limit window as a limit of the provider
       Given a Claude run of the worker of task 1 gets a rejected rate limit event that resets at "07:40" and ends with an error
       When the run of the worker is read
       Then its result is failed with the failure kind "limit" and the scope "provider"
       And its failure reopens at "07:40"
 
-    @target @task-1191
+    @task-1191
     Scenario: The Codex adapter takes a spent usage limit as a limit of the provider
       Given a Codex turn of the worker of task 1 fails with the error "usageLimitExceeded"
       When the run of the worker is read
       Then its result is failed with the failure kind "limit" and the scope "provider"
 
-    @target @task-1191
+    @task-1191
     Scenario: A failed outcome that names no failure kind is of the kind client
       Given the adapter of the worker of task 1 writes a failed outcome with no failure
       When the run of the worker is read
       Then its result is failed with the failure kind "client" and the scope "none"
 
-    @target @task-1191
+    @task-1191
     Scenario: A run killed before its outcome still names its session
       Given the Hermes turn of the worker of task 1 named the session "s1"
       When the process of the worker is killed and leaves no exit code

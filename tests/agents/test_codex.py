@@ -382,3 +382,21 @@ def test_describe_reads_a_remote_marketplace_plugin_by_name(tmp_path, monkeypatc
         ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'superpowers', 'remoteMarketplaceName': 'openai-curated-remote'}}],
         ['server', {'id': 4, 'result': {'plugin': {'skills': [{'name': 'verification-before-completion', 'enabled': True}]}}}]])
     assert 'superpowers:verification-before-completion' in skills
+
+
+# --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
+
+def test_usage_limit_is_a_limit_of_the_provider(tmp_path, monkeypatch):
+    """The recorded turn of a Codex app-server whose turn/completed error is `usageLimitExceeded`, with the spent window's reset."""
+    run = Run(tmp_path, monkeypatch, "usage_limit")
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"] == {"kind": "limit", "scope": "provider", "retry_after": 1900000000,
+                                      "stage": None, "detail": "usage limit exceeded"}
+
+
+@pytest.mark.parametrize("info,kind,scope", [("unauthorized", "auth", None), ("contextWindowExceeded", "too large", "model"),
+                                             ({"httpConnectionFailed": {"httpStatusCode": 503}}, "unavailable", None),
+                                             ({"httpConnectionFailed": {"httpStatusCode": 404}}, "unavailable", None)])
+def test_codex_failure_codes(info, kind, scope):
+    failure = codex._codex_failure({"message": "the turn failed", "codexErrorInfo": info}, 1900000000)
+    assert (failure["kind"], failure["scope"]) == (kind, scope)
