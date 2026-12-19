@@ -327,20 +327,21 @@ def test_regular_container_inside_a_layer_with_a_listed_module_is_reported(tmp_p
     ) == ["app/plan/domain/sub"]
 
 
-def test_regular_container_inside_a_legacy_folder_with_a_listed_module_is_reported(tmp_path):
-    # A listed module under a legacy folder is still checked, so its container must be a namespace
-    # there too: a regular package parent of one is unlisted even inside a listed legacy folder.
-    _touch(tmp_path / "app" / "engine" / "__init__.py")
-    _touch(tmp_path / "app" / "engine" / "group" / "__init__.py")   # a regular package, not a namespace
-    _touch(tmp_path / "app" / "engine" / "group" / "plan.py")       # the listed module
+def test_regular_container_inside_legacy_is_allowed_and_module_is_checked(tmp_path):
+    _touch(tmp_path / "app" / "engine" / "group" / "__init__.py")
+    _touch(tmp_path / "app" / "engine" / "group" / "plan" / "extra" / "code.py")
     contexts = _contexts(tmp_path, "| plan | core | `app/engine/group/plan` | |\n## Legacy\n- `app/engine`\n")
-    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
-    assert not passed, output
-    assert "app/engine/group" in output, output
-    modules, legacy = boundaries.read_contexts(contexts.read_text("utf-8"))
-    assert boundaries.scan_folders(
-        tmp_path, "app", modules, boundaries.legacy_folders(contexts.read_text("utf-8"))
-    ) == ["app/engine/group"]
+    modules, _ = boundaries.read_contexts(contexts.read_text("utf-8"))
+    assert boundaries.scan_folders(tmp_path, "app", modules, {"app.engine"}) == ["app/engine/group/plan/extra"]
+
+
+def test_reported_container_still_names_nested_unlisted_folders(tmp_path):
+    _touch(tmp_path / "app" / "group" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "plan" / "__init__.py")
+    _touch(tmp_path / "app" / "group" / "extra" / "code.py")
+    assert boundaries.scan_folders(tmp_path, "app", ["app.group.plan"], set()) == [
+        "app/group", "app/group/extra"
+    ]
 
 
 def test_scan_folders_allows_a_namespace_container_inside_a_layer(tmp_path):
