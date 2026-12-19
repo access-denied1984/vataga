@@ -162,6 +162,12 @@ Feature: Why a run ended
       Then the hold lasts 3600 seconds
 
     @target @task-run-failure-2
+    Scenario: Runs refused at the same time make one hold
+      Given two runs on "nous:solar" started before the provider "nous" was held for "limit"
+      When both end with the failure kind "limit" and no reset time
+      Then the hold of "nous" lasts 600 seconds and its streak is 1
+
+    @target @task-run-failure-2
     Scenario: The reset time the adapter gave is the reopening
       When the provider "nous" is held for "limit" with the reset time "07:40"
       Then the hold of "nous" reopens at "07:40"
@@ -241,6 +247,13 @@ Feature: Why a run ended
       And the daemon steps
       Then the inbox holds the notice "held: nous: auth"
 
+    @target @task-run-failure-4
+    Scenario: A notice the owner has seen is not opened again for the same hold
+      Given the provider "nous" is held for "auth" and the inbox holds the notice "held: nous: auth"
+      When the owner answers "seen" to it
+      And the daemon steps 3 times
+      Then the inbox holds no notice "held: nous"
+
   Rule: The work of an interrupted run goes on in its session
 
     @target @task-run-failure-5
@@ -271,6 +284,13 @@ Feature: Why a run ended
       And the worker of task 1 on "nous:solar" ends with the failure kind "too large" in the session "s1"
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started on "nous:hermes" with no session to resume
+
+    @target @task-run-failure-5
+    Scenario: A resumed session that grew too large is not resumed again
+      Given the worker of task 1 on "nous:solar" ended with the failure kind "limit" in the session "s1"
+      And its resumed run on "nous:hermes" ended with the failure kind "too large"
+      When the engine steps task 1 until the worker is started again
+      Then the worker of task 1 is started with no session to resume
 
     @target @task-run-failure-5
     Scenario: A session the client will not resume starts afresh once

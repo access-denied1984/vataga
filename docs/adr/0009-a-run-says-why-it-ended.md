@@ -18,7 +18,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   its client's text into `data.errors` (`vataga/agents/claude.py:395-397`; `vataga/agents/codex.py:411-412`). The Hermes
   adapter takes `text` of a `message.complete` whose `outcome` is not `completed` as the error of the turn
   (`vataga/agents/hermes.py:332-339`). The engine also makes `failed` itself: a withheld result and an `AgentError`
-  (`vataga/engine/run.py:2098-2104`).
+  (`vataga/engine/run.py:2098-2105`).
 - **What the clients say.** Hermes classifies every provider error (`agent/error_classifier.py` `FailoverReason`, 33
   reasons: `rate_limit`, `upstream_rate_limit`, `billing`, `overloaded`, `server_error`, `timeout`, `auth`,
   `auth_permanent`, `model_entitlement`, `context_overflow`, `payload_too_large`, ...). Its gateway's `message.complete` of
@@ -52,7 +52,8 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   `open_ask` (`daemon.py:649`, `:660` update, `:780` GitHub rate limit, `:1592`, `:1624` idle), which gives the last `asked`
   entry and none after any `step` entry whatever its token (`inbox.py:277-286`); all of them have no token. A step whose role
   has no open model also notes `<role> waits for a pool: ...` once in its own journal (`run.py:1862-1880`, `model_wait`,
-  through `note_once`, `:847-854`), and the inbox shows it as one item per task (`inbox.py:323-333`, `:580`).
+  through `note_once`, `:847-854`), and the inbox shows it as one item per task (`inbox.py:323-333`, `:580`); its `Pending`
+  is journalled as `{waiting: <step>, waiting_for: "pool", pools, reason}` when the reason changes (`run.py:2494-2504`).
 
 ## Decision
 
@@ -95,7 +96,10 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    | `client` | `nothing` | `time` | 0 | 1 | 0 | false | false | — |
    | `lost` | `nothing` | `time` | 0 | 1 | 0 | true | true | — |
 
-   The adapter's `scope` overrides `closes` only; `lasts` is the kind's whatever the scope.
+   The adapter's `scope` replaces `provider` or `model` only: `closes = "nothing"` holds nothing whatever the scope, and
+   `lasts` is the kind's whatever the scope. A refusal of a run that started before the hold now in force on its key was
+   written (two runs refused at once) keeps that hold: its `streak` does not grow, and only a later `retry_after` moves its
+   `until`.
 3. **A hold is a state of the engine.** `<state>/holds.json` keeps the holds with `lasts` `time` or `released`, keyed by
    `<provider>` or `<provider>:<model>` (schema in the Contract). `providers.status` closes a held model with the reason
    `held: <kind>: <reason>` and `reopens = until` (none for `released`), before its provider is read, as it does for a ban.
@@ -119,7 +123,9 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    journal 0 of each repository that has a begun step whose role has no open model while that hold closes one of its models:
    `held: <key>: <kind> until <time>`. Each notice has its own token, `hold:<key>`, so several stand at once beside the
    daemon's other notices: every writer of journal 0 finds its own notice by its token (`open_ask_of`); it closes by
-   itself when the hold ends or no role waits on it. A kind with `notice = "always"` (shipped: `auth`) gives its notice at
+   itself when the hold ends or no role waits on it. A step waits on a hold when its last entry is a `waiting` entry with
+   `waiting_for: "pool"` whose `pools` name the hold's provider. A notice is opened once per hold (its `at`): after the owner
+   answers `seen` on its token it is not opened again until a new hold of the key is written. A kind with `notice = "always"` (shipped: `auth`) gives its notice at
    once, in every repository whose roles list a model it closes, and keeps it until the owner releases the hold or answers
    `seen`. A hold asks no question of a task and gives no notice of a task: a step whose every closed model is closed by a
    hold notes no `waits for a pool` in its journal, as the hold's notice in journal 0 says it for all of them. A step refused
@@ -268,7 +274,8 @@ def all_holds(state, now_) -> list[Hold]: ...
   returns `Aborted(reason, cause=kind, handle=...)`; else it returns `Done("failed", data)` with `data["failure"] = kind`.
   A result with a verdict of the role calls `holds.cleared(state, model)` before it is returned.
 - `Aborted` gains `cause: str | None = None`; ADR 0004's `lost` stays as the reason of the cause `lost`.
-- The start of a role reads the step's `aborted` entries since its last result: the models with `held` and `lasts = "step"`
+- The start of a role reads the step's `aborted` entries since its last result (resume only when the last of them has a kind
+  with `resume = true` and no `stage`): the models with `held` and `lasts = "step"`
   go to `choose` as `lacks`; when they are every model the role's list holds after its model rules, the start returns
   `Done("failed", {"failure": <that kind>, ...})` without calling `choose`; the last one with a `resume` kind gives `RunSpec.resume` (its session) and the prompt when the
   chosen model runs through the same adapter, unless the last `aborted` entry since the step's last result has `stage`.
@@ -279,7 +286,9 @@ def all_holds(state, now_) -> list[Hold]: ...
 
 - `failures(entries, step)` skips an `aborted` entry with a `cause`. `again_in_a_row(entries, step) -> int` replaces
   ADR 0004's `lost_in_a_row`; it skips an entry with `stage`.
-- `Daemon.watch_holds()` once per tick opens and closes the hold notices of each repository (decision 5).
+- `Daemon.watch_holds()` once per tick opens and closes the hold notices of each repository (decision 5): it reads
+  `holds.all_holds` and, per repository, the references whose last entry is a `waiting` entry with `waiting_for: "pool"`;
+  it opens a notice for a hold once per its `at`, and not again after an owner's entry on the token `hold:<key>`.
 - `inbox.open_ask_of(entries, token="") -> dict | None`: the open ask of one token, from `_open`. Every writer of journal 0
   uses it instead of `open_ask`: the update notices (`daemon.py:649`, `:660`), the GitHub rate limit (`:780`), the idle
   notice (`:1592`, `:1624`) and the hold notices (token `hold:<key>`). `open_ask` stays for the journals of references.
