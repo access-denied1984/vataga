@@ -181,7 +181,9 @@ class Git:
 
     def folder(self, number, n=1): return str(self.tmp / f"sp-{number}") + (f"-r{n}" if n > 1 else "")
     def conflict(self, branch): return False
-    def remove(self, branch, folder): self.w.removed.append((branch, folder))
+    def remove(self, branch, folder):
+        self.w.removed.append((branch, folder))
+        self.w.worktrees.pop(str(folder), None)
     def outgoing(self, folder, expected_remote_head): return []
     def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
     def commit(self, branch): return f"local-{branch}"
@@ -210,8 +212,6 @@ class Git:
         import subprocess
         subprocess.run(["git", "init", "-q", str(self.tmp / folder)], check=True)
         return str(self.tmp / folder), "c0"
-
-    def remove(self, branch, folder): pass
 
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
