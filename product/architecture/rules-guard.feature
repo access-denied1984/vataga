@@ -217,7 +217,7 @@ Feature: A task does not change the rules
 
   Rule: A wait is a state
 
-    @target @task-plan-1
+    @target @task-1202
     Scenario: A part whose parent cannot be read sends one notice and waits
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
