@@ -432,9 +432,9 @@ def test_a_second_run_of_the_answering_role_keeps_the_path_walked_since_the_firs
     script = at_the_limit(("answer", ANSWER), ("answer", {"option": "accept"}))
     script["worker"] = [("ask_owner", QUESTION)] + [("done", {})] * 3
     world, agent, engine = orchestrated(tmp_path, script)
-    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "rules")
     walked = replay(engine.loaded.scheme(REPOSITORY, "task"), entries(tmp_path), settings.SettingsLive(engine.loaded, REPOSITORY)).path_nodes()
-    assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "checks"]
+    assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "rules"]
 
 
 def members_limit(tmp_path, monkeypatch, members):

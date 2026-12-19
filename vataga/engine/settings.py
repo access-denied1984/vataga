@@ -140,6 +140,14 @@ QUESTIONS = Table({
     "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
 })
 
+# `repository_defaults.rules` and `repositories.<r>.rules`: the rules a task may not change (docs/engine-settings.md, "rules").
+RULES = Table({
+    "paths": Leaf("list", empty=True, description="The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."),
+    "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
+    "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
+    "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
+})
+
 # `repository_defaults.languages` and `repositories.<r>.languages`: the language each kind of writing is in (docs/engine-settings.md,
 # "repository_defaults.languages"); every value is "" or a tag of `languages.names()`.
 LANGUAGES = Table({
@@ -616,6 +624,7 @@ SPEC = Table({
         "tests": REPOSITORY_TESTS,
         "hooks": Each(HOOK),
         "questions": QUESTIONS,
+        "rules": RULES,
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
@@ -676,6 +685,7 @@ SPEC = Table({
         "tests": REPOSITORY_TESTS,
         "hooks": Each(HOOK),
         "questions": QUESTIONS,
+        "rules": RULES,
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
@@ -1402,6 +1412,7 @@ class Settings:
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_rules()
         self.check_role_effort()
         self.check_live_check()
         self.check_surfaces()
@@ -1534,6 +1545,19 @@ class Settings:
                     if name != OWNER and name not in roles:
                         self.fail(path, f"names {name!r}, which is `{OWNER}` or a role of roles.* (known: {', '.join(roles)})", repository or None)
                     break
+
+    def check_rules(self):
+        """A repository with rules whose questions go to an answering role marks a question about a wrong rule with a kind that always reaches the owner."""
+        from .vocabulary import OWNER
+        for repository in self.names("repositories"):
+            if not self.repository_value(repository, "rules.paths"):
+                continue
+            kind = self.repository_value(repository, "rules.question_kind")
+            if self.repository_value(repository, "questions.answered_by") != OWNER and kind not in (self.repository_value(repository, "questions.always_owner") or []):
+                path = f"repositories.{repository}.rules.question_kind"
+                held = next(one for one in (path, f"repositories.{repository}.rules.paths", "repository_defaults.rules.question_kind") if one in self.values)
+                self.fail(path, f"is {kind!r}, which is not in questions.always_owner: a question about a wrong rule would not reach the owner "
+                                f"while questions.answered_by is not `{OWNER}`", repository, self.layer(held))
 
     def check_role_effort(self):
         """Every role of `roles.*` has an `effort` in some layer: there is no default the engine would fill in."""

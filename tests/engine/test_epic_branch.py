@@ -463,7 +463,7 @@ def test_a_changed_delivery_in_the_shipped_tables_goes_back_through_merge_base_r
     assert flow.decisions(facts(), entries)[0] == Step("merge base")
     entries += _entries(("merge base", "ok"), head="h2")
     again = [flow.decisions(facts(head="h2"), entries)[0]]
-    again_steps = (("worker", "done"), ("push", "ok"), ("reviewer", "go"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the open PR is not run again
+    again_steps = (("worker", "done"), ("push", "ok"), ("reviewer", "go"), ("rules", "ok"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the open PR is not run again
     for step, result in (again_steps if name == "task" else [x for x in again_steps if x[0] != "push"]):
         assert again[-1] == (Wait(step) if step == "owner yes on merge" else Step(step))   # the yes is an ask: the owner is waited for
         entries += _entries((step, result), head="h2")

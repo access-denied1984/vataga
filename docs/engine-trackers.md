@@ -54,6 +54,9 @@ The returned object has these methods (`ports.Task`, `ports.Epic` and `ports.Que
   parent line and the dependency edge).
 - `epic_of(number) -> str | None`: the id of the epic the task is a sub-task of (GitHub: GraphQL `issue.parent`, as text), `None` for a
   task in no epic; `TrackerError` when the read fails (never `None` for "unknown").
+- `parent_of(number) -> int | None` (optional read, `trackers.OPTIONAL`): the task this one is a part of (GitHub: the sub-issue parent; Forgejo: the
+  parent line; a tracker whose epics are not tasks: the card the part hangs under), `None` for none; `TrackerError` when the read fails. The
+  `rules` step walks it up to find the examples a part may turn on (`docs/engine-settings.md`, "rules"). A tracker without it has no parts.
 - `set_epic_status(id, event) -> bool` and `close_epic(id, reason) -> bool`: `set_status` and `close` for an epic. The shipped steps
   `task status: done` and `close task` call them (or the task methods) by what the reference's workflow works on; no step names epics.
 

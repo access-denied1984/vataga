@@ -236,6 +236,7 @@ class Tracker(Protocol):
     def epic_tasks(self, id: str) -> list[int]: ...                  # the numbers of the tasks an epic groups, open or closed; [] for an id that is no epic
     def epic_members(self, id: str) -> list[Task]: ...               # the tasks an epic groups, open or closed, in the tracker's order, with the row counts it gives; [] for an id that is no epic; TrackerError on a failed read
     def epic_of(self, number: int) -> str | None: ...                # the id of the epic the task is a sub-task of; None for a task in none; TrackerError on a failed read
+    def parent_of(self, number: int) -> int | None: ...              # optional: the task this one is a part of; None for none; TrackerError on a failed read
     def set_epic_status(self, id: str, event: str) -> bool: ...      # as `set_status`, for an epic
     def close_epic(self, id: str, reason: str) -> bool: ...          # as `close`, for an epic
     def split(self, number: int, tasks: list[dict]) -> list[int]: ...   # create `tasks` ({title, body, labels?: [name]}) as sub-tasks of `number`; one already there (same title) is not made again; their numbers; MissingLabels(names) before anything is made when the repository lacks a wanted label (one read of its labels; none is created)
@@ -307,7 +308,9 @@ class Git(Protocol):
     def recover_merge(self, target: str, old: str, new: str, checkout: str) -> str: ...    # applied | not applied | checkout not updated
     def checkout_state(self, target: str, checkout: str) -> bool | None: ...   # None: `checkout` is not on `target`; else whether its files are the target's head
     def contains(self, ancestor: str, head: str, fetch: bool) -> bool: ...       # `head` has the commit `ancestor` in its history (`git fetch` first only when `fetch`)
-    def changed_paths(self, base: str, head: str) -> list[str]: ...   # `git diff --name-only <base>...<head>`: the paths `head` changes since it left `base`
+    def changed_paths(self, base: str, head: str, renames: bool = True) -> list[str]: ...   # `git diff --name-only <base>...<head>`: the paths `head` changes since it left `base`; `renames=False` (`--no-renames`): a moved file is its old path and its new path
+    def text_at(self, rev: str, path: str) -> str | None: ...         # `git show <rev>:<path>`; None when no file is there
+    def fork_point(self, base: str, head: str) -> str: ...            # `git merge-base <base> <head>`
     def changed_lines(self, base: str, head: str, path: str) -> list[tuple[int, int]]: ...   # `git diff -U0 <base>...<head> -- <path>`: the `(first, last)` lines `head` changes, as numbered in `base` and as numbered in `head` (both kinds in one list)
     def fetch(self, *refs: str) -> None: ...                          # `git fetch <remote> <refs>`
     def build_merge(self, base: str, head: str, message: str) -> str | None: ...   # a merge commit of exactly `base` and `head`, written to no ref; None on conflict
