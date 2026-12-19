@@ -327,13 +327,13 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
     """
     if epic is not None and epic.branch:
         default = epic.branch
-    if stack and begun_on and begun_on != default:
-        pr = host.pr_for_branch(begun_on)
-        if pr is not None and pr.state == "open":
-            return begun_on, ()
     if not stack and not wait and epic is None:
         return default, ()
     try:
+        if stack and begun_on and begun_on != default:
+            pr = host.pr_for_branch(begun_on)
+            if pr is not None and pr.state == "open":
+                return begun_on, ()
         blockers = sorted(tracker.blockers(number))
         branch_of = branch_of or (lambda blocker: None)
         offered, held = {}, []
@@ -388,7 +388,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     default = target if target is not None else (base or host.default_branch())
     if epic is not None and epic.target:
         default = epic.target
-    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic, branch_of, begun_on) \
+    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic, branch_of, begun_on, fetch) \
         if (stack or wait or epic is not None) and git is not None else (default, ())
     own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,
