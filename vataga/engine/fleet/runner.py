@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
+from .. import branches, events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
 from ..agents import NAMES
 from ..journal import Journal
 from ..writes import context
@@ -749,9 +749,10 @@ class Runner:
         return begun_.local_begun(daemon, self.state)
 
     def commits_ahead(self, engine, ref, entries):
-        """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names last;
+        """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names (`branches.branch_of`);
         None without such a branch or worktree, or when git cannot say."""
-        branch = next((entry["branch"] for entry in reversed(entries) if entry.get("branch")), None)
+        from .. import run      # run reads the fleet through the engine
+        branch = branches.branch_of(run.workflow_of(engine, ref), entries)
         if branch is None:
             return None
         made = next((data for entry in reversed(entries)

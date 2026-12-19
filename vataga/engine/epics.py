@@ -11,8 +11,7 @@ import fcntl
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..adapters.github.git_tools import slug
-from . import targets
+from . import branches, targets
 from .journal import Journal, state_root
 from .ports import subject_id
 
@@ -87,7 +86,8 @@ def choose(engine, ref, epic):
             return chosen
         loaded = engine.loaded
         target = targets.of_settings(loaded, engine.repository, ref.workflow, engine.git, engine.host)
-        name = loaded.repository_value(engine.repository, "epic_branch_name").format(number=epic, slug=slug(engine.tracker.epic(epic).title))
+        name = branches.name_of(epic, engine.tracker.epic(epic).title, loaded.repository_value(engine.repository, "epic_branch_name"),
+                                loaded.repository_value(engine.repository, "epic_branch_fallback"))
         journal(engine, epic).append({"target": target, "epic_branch": name, "source": "engine"})
         return target, name
 
