@@ -157,7 +157,7 @@ class FakeHost:
 class FakeGit:
     ahead = 0
 
-    def branch(self, task): return f"feat/sp-{task.number}/x"
+    def folder(self, number, n=1): return f"/work/sp-{number}"
     def base_ahead(self, branch, base=None, *_): return self.ahead
     def commit(self, branch): return None
     def conflict(self, branch): return False
@@ -846,7 +846,7 @@ def test_an_idle_daemon_makes_no_outside_call_and_reads_no_unchanged_journal_bet
     monkeypatch.setattr(Journal, "read", lambda self: (reads.append(self.path), original(self))[1])
     Counting(calls, "tracker", machine.tracker, ["task", "queue_candidates", "blockers", "epic_tasks"])
     Counting(calls, "host", machine.host, ["pr_for_branch", "branch_head", "checks", "default_branch"])
-    Counting(calls, "git", machine.git, ["branch", "base_ahead", "conflict"])
+    Counting(calls, "git", machine.git, ["folder", "base_ahead", "conflict"])
     machine.time += 1                               # the next poll is some seconds away: only watch passes follow
     found.next_poll = machine.time + 100
     for _ in range(20):
@@ -1775,6 +1775,7 @@ def test_a_waiting_task_starts_on_the_pr_its_begun_blocker_opened(machine):
     tracker, found, engine = tree_world(machine)
     found.tick()                                            # member 11 begins; 12 waits for it in the tree
     assert 11 in machine.calls and 12 not in machine.calls
+    machine.journal(11).append({"step": "branch", "result": "ok", "data": {"name": "feat/sp-11/x"}, "source": "engine"})
     machine.host.pr_for_branch = lambda branch: Pr(7, "open", "h11", "main", branch) if branch == "feat/sp-11/x" else None
     machine.time += 301                                     # past `daemon.quiet_poll_interval`: the facts are read again
     found.tick()

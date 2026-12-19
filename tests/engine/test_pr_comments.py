@@ -17,7 +17,7 @@ from vataga.engine.works_on import SOURCES, WORKS_ON
 
 REPOSITORY = "demo"
 ME = "me"
-BRANCH = "feat/sp-7/x"
+BRANCH = "feat/sp-7/task-7"
 
 
 def comment(id, author="alice", updated="2026-12-01T10:00:00Z", bot=False, body="fix this"):
@@ -58,7 +58,7 @@ class Tracker(Numbered):
 
 
 class Git:
-    def branch(self, task): return f"feat/sp-{task.number}/x"
+    def folder(self, number, n=1): return f"/work/sp-{number}"
     def commit(self, branch): return "c0"
     def status_outside(self, folder, keep): return []
     def base_ahead(self, branch, base=None, *_): return 0

@@ -316,7 +316,8 @@ def _new_head(scene, number, change):
     apply_change(plan, change)
     world.rules_base, head = files_of(plan)
     world.rules_head = world.rules_base
-    branch = f"feat/sp-{number}/x"
+    branch = next(e["data"]["name"] for e in entries_of(scene, "task", number)
+                  if e.get("step") == "branch" and (e.get("data") or {}).get("name"))
     world.rules_at["head-new"] = head
     world.remote[branch] = "head-new"
     world.prs[branch] = Pr(world.prs[branch].number, "open", "head-new", world.prs[branch].base, branch, world.prs[branch].url)

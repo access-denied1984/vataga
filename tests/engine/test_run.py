@@ -139,13 +139,12 @@ class Git:
     def __init__(self, world):
         self.w = world
 
-    def branch(self, task): return self.w.branch
-    def folder(self, task): return str(self.w.tmp / "sp-7")
+    def folder(self, number, n=1): return str(self.w.tmp / "sp-7") + (f"-r{n}" if n > 1 else "")
 
-    def prepare(self, task, base=None, *_):
-        Path(self.folder(task)).mkdir(exist_ok=True)
-        subprocess.run(["git", "init", "-q", self.folder(task)], check=True)
-        return self.folder(task)
+    def prepare(self, branch, folder, base=None, *_):
+        Path(folder).mkdir(exist_ok=True)
+        subprocess.run(["git", "init", "-q", folder], check=True)
+        return folder
 
     def base_ahead(self, branch, base=None, *_): return 0
 
@@ -164,7 +163,7 @@ class Git:
 
     def status_outside(self, folder, keep): return status_outside(folder, keep)
 
-    def cleanup(self, task): self.w.cleanups += 1
+    def remove(self, branch, folder): self.w.cleanups += 1
 
     def push(self, folder, expected_remote_head):
         remote = self.w.remote.get(self.w.branch)
