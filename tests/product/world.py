@@ -274,7 +274,7 @@ class Agent:
     def start(self, spec, handle=None):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
         name = folder.rsplit("/", 1)[1]
-        subject = int(name[3:]) if name.startswith("sp-") else "finding"
+        subject = int(name[3:]) if name.startswith("sp-") else ("finding" if name.startswith("finding-") else None)
         run = self.runs(role, subject)
         self.starts.append((role, subject, handle))
         self.prompts.append((role, subject, prompt))

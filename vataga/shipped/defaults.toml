@@ -808,7 +808,7 @@ order = 1
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result != 'done' && role_answers('worker')"
+when = "result != 'done' && result != 'failed' && role_answers('worker')"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
@@ -1773,7 +1773,7 @@ return = true
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result != 'done' && role_answers('worker')"
+when = "result != 'done' && result != 'failed' && role_answers('worker')"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
