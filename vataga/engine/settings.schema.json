@@ -2216,6 +2216,11 @@
         "restart_on_update": {
           "type": "boolean"
         },
+        "update_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."
+        },
         "code_repository": {
           "type": "string",
           "minLength": 1
