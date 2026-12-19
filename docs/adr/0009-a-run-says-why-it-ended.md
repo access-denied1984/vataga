@@ -10,20 +10,25 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   the next one of the rule `local-fallback-all`. 37 role runs ended on `HTTP 429: You've reached this model's current
   fair-share rate limit`; in the morning the inbox held 31 questions of the workflow `finding` (`retry`, `stop`), each with
   `agent exited with code 1: Session: ...` as the only output shown. The laptop model's check was up and it was never
-  tried. The reset time Hermes printed was a minute away (`Limit resets at 06:40 (in 1m)`).
+  tried. The reset time Hermes printed was a minute away (`Limit resets at 06:40 (in 1m)`). The machine's runtime still ran
+  the command path of Hermes then; on `master` Hermes runs through its adapter over the gateway (#1039).
 - **What an agent result says today.** An adapter agent's result is the adapter's `outcome.json` (`verdict`, `data`,
-  `session`, `usage`), or, with none, `failed` with `adapter exited <code>` and the last 200 characters of `err.txt`
-  (`vataga/engine/adapter_agent.py:140-160`). The outcome has no field for why a run ended badly: each adapter puts its
-  client's text into `data.errors` (`vataga/agents/claude.py:395-397`; `vataga/agents/codex.py:411-412`). The Hermes adapter
-  takes the text of `message.complete` as the error of a turn that did not complete (`vataga/agents/hermes.py:337-339`).
-- **What the clients say.** Hermes classifies every provider error (`agent/error_classifier.py` `FailoverReason`:
-  `rate_limit`, `upstream_rate_limit`, `overloaded`, `server_error`, `timeout`, `auth`, `auth_permanent`, `billing`,
-  `context_overflow`, `payload_too_large`, ...) and knows the cooldown deadline it prints as `Limit resets at HH:MM`. Its
-  gateway's `message.complete` carries `status: "error"` and `error` (the provider's text, with its HTTP status) but
-  `failure_reason` only for a billing wall (`tui_gateway/prompt_turn.py`); NousResearch/hermes-agent#135630 asks for it on
-  every completion, and the owner asked there for `resets_at` too. Claude Code's stream has `rate_limit_event`
-  (`claude.py:251`) and a `result` with `is_error`, `subtype` and the API error; Codex's `turn/completed` has an `error` object, of which
-  the adapter reads the message (`codex.py:366-370`).
+  `session`, `usage`), or, with none, `failed` with `adapter exited <code>` and the last 200 characters of `err.txt` and no
+  session (`vataga/engine/adapter_agent.py:140-160`). The outcome has no field for why a run ended badly: each adapter puts
+  its client's text into `data.errors` (`vataga/agents/claude.py:395-397`; `vataga/agents/codex.py:411-412`). The Hermes
+  adapter takes `text` of a `message.complete` whose `outcome` is not `completed` as the error of the turn
+  (`vataga/agents/hermes.py:332-339`). The engine also makes `failed` itself: a withheld result and an `AgentError`
+  (`vataga/engine/run.py:2098-2104`).
+- **What the clients say.** Hermes classifies every provider error (`agent/error_classifier.py` `FailoverReason`, 33
+  reasons: `rate_limit`, `upstream_rate_limit`, `billing`, `overloaded`, `server_error`, `timeout`, `auth`,
+  `auth_permanent`, `model_entitlement`, `context_overflow`, `payload_too_large`, ...). Its gateway's `message.complete` of
+  a turn that ended in an error carries `status: "error"`, `error` (the provider's text) and `error_surface: {layer, code,
+  retryable}` with `code` the `FailoverReason` and, when known, `resets_at` in epoch seconds
+  (`tui_gateway/prompt_turn.py:1031-1039`, `:1104-1105`; `agent/error_surface.py:178-182`, `:237-251`); `text` is then a
+  plain account written for a person (`prompt_turn.py:392-393`). The repository holds no recording of such a turn
+  (`tests/agents/data/hermes_*.jsonl` record completed turns only). Claude Code's stream has `rate_limit_event`
+  (`claude.py:251`) and a `result` with `is_error`, `subtype` and the API error; Codex's `turn/completed` has an `error`
+  object, of which the adapter reads the message (`codex.py:366-370`).
 - **What the engine already has for a closed model.** A role's model is the first open one of its list after the model rules
   (`vataga/engine/providers.py:516-536`, `choose`); a closed one has a reason and may have a time it reopens (`Verdict`,
   `:254-259`); when none is open the step waits until the earliest reopening (`Wait`, `:270`). A model is closed today by a
@@ -36,87 +41,100 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   again, and spends the role's rounds until the owner gets `<role>: round limit`.
 - **What the engine does with a lost run.** ADR 0004 decision 4 (#1124, not built yet): a run whose process is gone is
   recorded `aborted` with `lost`, run again at once, not counted as a failure, and `daemon.lost_limit` lost runs of one step in
-  a row ask the owner `<step>: gave up`.
-- **One notice already exists for a held outside service.** When GitHub's remaining requests fall under
-  `daemon.rate_reserve`, the daemon reads nothing and holds one notice in journal 0 until the reset, then closes it
-  (`vataga/engine/daemon.py:771-791`, `pause_reads`).
+  a row ask the owner `<step>: gave up`. Replay, `outcomes`, `rounds`, `model_use` and `report` read such an entry as any
+  `aborted` (ADR 0004, Contract, Journal).
+- **Notices.** Journal 0 of a repository holds the daemon's notices. The GitHub rate-limit notice is one `asked` entry with no
+  token, closed by a `step` entry (`vataga/engine/daemon.py:771-791`, `pause_reads`). Open questions are kept per token, so
+  several stay open at once only when their tokens differ (`vataga/engine/inbox.py:288-302`, `_open`); `open_ask` sees only
+  the last (`:277-286`).
 
 ## Decision
 
 1. **An adapter says why a run ended badly.** The outcome of a run that did not end with a valid result has
-   `failure: {kind, scope, retry_after, detail}`. `kind` is one of the engine's words:
-   - `limit`: the provider refused for a quota or a rate (HTTP 429, a subscription window, a fair-share limit);
-   - `unavailable`: the provider or the way to it did not answer (5xx, overloaded, a timeout, a refused connection);
-   - `auth`: the key or the login was refused (401, 403 that is not a policy wall, an expired login);
+   `failure: {kind, scope, retry_after, stage, detail}`. `kind` is one of the engine's words:
+   - `limit`: the provider refused for a quota, a rate or a spent plan with a known reset;
+   - `unavailable`: the provider or the way to it did not answer or let the request through (5xx, overloaded, a timeout, a
+     refused connection, a proxy or region wall);
+   - `auth`: the key or the login was refused, or the account may not use the model or has no money left;
    - `too large`: the request does not fit the model (context overflow, 413);
    - `no result`: the model ended its turn without a valid result (today's `failed` of a role);
    - `client`: anything else, the client's own error included.
 
    `scope` is `model` or `provider` when the adapter knows which one refused, else absent. `retry_after` is the time, in
-   epoch seconds, the client gave for the reopening, else absent. `detail` is the client's text, at most 500 characters.
-   Each adapter maps its own client's signals; the engine never reads a client's text. An outcome without `failure` and with
-   the verdict `failed` is `client`; a run with no outcome stays as ADR 0004 says (`lost` when it was killed, else
-   `client` with the exit code). The verdict stays `failed`: `failure` says why.
+   epoch seconds, the client gave for the reopening, else absent. `stage` is `resume` when the client refused to resume the
+   session it was given, before any turn; else absent. `detail` is the client's text, at most 500 characters. Each adapter
+   maps its own client's signals (the table in the Contract); the engine never reads a client's text. An outcome with the
+   verdict `failed` and no `failure` is `client`; a run with no outcome stays as ADR 0004 says (`lost` when it was killed,
+   else `client` with the exit code). Every `failed` the engine makes itself carries `failure` too (`client`). The verdict
+   stays `failed`: `failure` says why.
 2. **What each kind does is a setting.** `run_failures.<kind>` holds:
-   - `closes`: `provider`, `model` or `nothing`: what a run that ended so holds closed when the adapter gave no `scope`;
-   - `pause`: seconds the hold lasts when the adapter gave no `retry_after`; `backoff`: the factor each further hold of the
-     same provider or model in a row is longer by, up to `pause_max` seconds;
+   - `closes`: `provider`, `model` or `nothing`: what a run that ended so holds when the adapter gave no `scope`;
+   - `lasts`: `time` (until `retry_after`, else `pause` seconds, `backoff` times longer for each further hold of the same
+     key in a row, at most `pause_max`), `released` (until the owner releases it) or `step` (only the further starts of this
+     step, until its next result);
    - `again`: `true` when the step runs again at once and the run is not a failure of the role; `false` when it is the result
      `failed`, routed by the scheme and counted in the round as #1114 says;
+   - `resume`: `true` when the run that starts again resumes the refused run's session (decision 8);
    - `notice`: `held` (a notice only while a role has no open model, decision 5) or `always`.
 
    Shipped:
 
-   | kind | closes | pause | backoff | pause_max | again | notice |
-   |---|---|---|---|---|---|---|
-   | `limit` | `provider` | 600 | 2 | 3600 | true | held |
-   | `unavailable` | `provider` | 120 | 2 | 1800 | true | held |
-   | `auth` | `provider` | 0 (until the owner releases it) | 1 | 0 | true | always |
-   | `too large` | `model` | 0 (for this step only) | 1 | 0 | true | held |
-   | `no result` | `nothing` | 0 | 1 | 0 | false | held |
-   | `client` | `nothing` | 0 | 1 | 0 | false | held |
+   | kind | closes | lasts | pause | backoff | pause_max | again | resume | notice |
+   |---|---|---|---|---|---|---|---|---|
+   | `limit` | `provider` | `time` | 600 | 2 | 3600 | true | true | held |
+   | `unavailable` | `provider` | `time` | 120 | 2 | 1800 | true | true | held |
+   | `auth` | `provider` | `released` | 0 | 1 | 0 | true | false | always |
+   | `too large` | `model` | `step` | 0 | 1 | 0 | true | false | held |
+   | `no result` | `nothing` | `time` | 0 | 1 | 0 | false | false | held |
+   | `client` | `nothing` | `time` | 0 | 1 | 0 | false | false | held |
+   | `lost` | `nothing` | `time` | 0 | 1 | 0 | true | true | held |
 
-   `lost` is a kind too (decision 4); its row is `nothing`, `again = true`.
-3. **A hold is a state of the engine.** `<state>/holds.json` keeps `{"<provider>" or "<provider>:<model>": {until, kind,
-   reason, streak, handle, at}}`. `providers.status` closes a held model with the reason `held: <kind>: <reason>` and
-   `reopens = until`, before its provider is read, as it does for a ban. `choose` then gives the next open model of the role,
-   or `Wait` until the earliest reopening, as today. A hold with `pause = 0` and no `retry_after` has no `until`: an `auth`
-   hold lasts until the owner releases it, a `too large` hold is not written to the file and closes the model for the next
-   start of that step alone. A run that ends with a valid result on a held provider or model clears its `streak`.
-   `vataga engine providers` shows each hold with its reopening; `vataga engine providers release <provider>[:<model>]`
-   removes it; the settings page shows it on the provider (`held until 07:40: limit`).
+   The adapter's `scope` overrides `closes` only; `lasts` is the kind's whatever the scope.
+3. **A hold is a state of the engine.** `<state>/holds.json` keeps the holds with `lasts` `time` or `released`, keyed by
+   `<provider>` or `<provider>:<model>` (schema in the Contract). `providers.status` closes a held model with the reason
+   `held: <kind>: <reason>` and `reopens = until` (none for `released`), before its provider is read, as it does for a ban.
+   `choose` then gives the next open model of the role, or `Wait` until the earliest reopening, as today. A hold with
+   `lasts = "step"` is not in the file: the step keeps it in its journal (`aborted` with `held`) and passes every model so
+   held since its last result to `choose` as `lacks`; when that leaves no model the step ends with the result `failed` with
+   kind `too large`, routed and counted as #1114 says. A run on a model that ends with a valid result resets the `streak` of
+   the holds on that model and its provider. `vataga engine providers` lists each hold with its reopening;
+   `vataga engine providers release <provider>[:<model>]` removes it; the settings page shows it as the provider's reason
+   (`held until 07:40: limit`).
 4. **A run that ends for a cause outside the model is not a failure.** When `run_failures.<kind>.again` is true, the step's
-   recover records `{"aborted": <node>, "cause": <kind>, "reason": ..., "handle": ...}` and the daemon runs the step again
-   at once: it chooses the model again, so it starts on the next open model or waits. `failures()` does not count such an
-   entry and #1114's round does not either. ADR 0004's lost entry becomes `{"aborted": <node>, "cause": "lost", "lost":
-   "process gone" | "daemon gone", ...}`; `daemon.lost_limit` counts every entry with a `cause` whose `again` is true: that
-   many of one step in a row ask the owner `<step>: gave up`, with the last reason shown. Any other result of the step, or
-   an answer of the owner, ends the row.
-5. **The owner hears of a hold only when it holds work back.** While a role of a begun step has no open model and at least
-   one of its closed models is held, journal 0 of the repository holds one notice `models held: <role> waits until <time>`
-   with the holds; it closes by itself when a model opens, as the GitHub rate-limit notice does. A kind with
-   `notice = "always"` (shipped: `auth`) gives its notice `<provider>: held: <kind>` at once and keeps it until the owner
-   releases the hold or answers `seen`. No question of a task is asked for a hold.
-6. **The Hermes adapter maps the HTTP status it is given.** Until Hermes sends `failure_reason` on every `message.complete`
-   (hermes-agent#135630), the adapter reads the status of the provider's error in `error`: 429 is `limit`, 401 and 403 are
-   `auth`, 5xx and a timeout are `unavailable`, 413 and a context overflow are `too large`, anything else `client`. When the
-   payload carries `failure_reason` (and `resets_at`), the adapter uses them first: `rate_limit` and `upstream_rate_limit`
-   are `limit`, the latter with `scope = model`. Hermes is not patched. Claude's adapter maps its result's API error
+   recover records an `aborted` entry with `cause` (shape in the Contract) and the daemon runs the step again at once: it
+   chooses the model again, so it starts on the next open model or waits without a run. `failures()` does not count such an
+   entry and #1114's round does not either. ADR 0004's lost entry gains `"cause": "lost"` and keeps `lost`.
+   `daemon.lost_limit` counts every `aborted` entry with a `cause` of one step in a row: that many ask the owner
+   `<step>: gave up`, with the last reason shown. Any other result of the step, or an answer of the owner, ends the row. A
+   step that waits for a held model makes no entry, so waiting does not count; only runs that start and are refused again do.
+   Replay, `outcomes`, `rounds`, `model_use` and `report` read the entry as any `aborted`, as ADR 0004 says for `lost`.
+5. **The owner hears of a hold only when it holds work back.** A hold of the kinds with `notice = "held"` gives one notice in
+   journal 0 of each repository that has a begun step whose role has no open model while that hold closes one of its models:
+   `held: <key>: <kind> until <time>`. Each notice has its own token, `hold:<key>`, so several stand at once; it closes by
+   itself when the hold ends or no role waits on it. A kind with `notice = "always"` (shipped: `auth`) gives its notice at
+   once, in every repository whose roles list a model it closes, and keeps it until the owner releases the hold or answers
+   `seen`. A hold asks no question of a task; a step refused again `daemon.lost_limit` times in a row still does (decision 4).
+6. **The Hermes adapter maps the classification Hermes gives.** It reads `error_surface.code` and `error_surface.resets_at`
+   of the `message.complete` of a failed turn and maps them by the table in the Contract; without `error_surface` it reads
+   the HTTP status at the start of `error`; Hermes is not patched. The task records a failed turn of a stock Hermes against a
+   fake provider that answers 429, 503 and 413, beside the existing recordings. Claude's adapter maps its result's API error
    status and `rate_limit_event`; Codex's maps the error of `turn/completed`.
-7. **The scope of a hold comes from the adapter.** A fair-share limit of one model (`upstream_rate_limit`) holds that model
-   only; a subscription's window holds the provider. Without a scope the kind's `closes` decides; shipped `limit` closes the
+7. **The scope of a hold comes from the adapter.** A limit of one model (`upstream_rate_limit`) holds that model only; a
+   subscription's window holds the provider. Without a scope the kind's `closes` decides; shipped `limit` closes the
    provider, so the same key is not tried again.
-8. **The work of an interrupted run goes on.** When a step runs again after a kind with `again = true` and the model it
-   starts on runs through the same adapter as the interrupted run, the new run resumes that run's session (`RunSpec.resume`)
-   with the prompt `continue_prompt` (shipped: "Your last turn was cut off by <kind>: <detail>. Go on from where you were;
-   the task and its rules are as before."), even on another model. Through another adapter, the run starts afresh. A resume
-   the client refuses (`client`) starts afresh once.
+8. **The work of an interrupted run goes on.** When a step runs again after a kind with `resume = true` (shipped: `limit`,
+   `unavailable`, `lost`) and the model it starts on runs through the same adapter as the interrupted run, the new run
+   resumes that run's session (`RunSpec.resume`) with the prompt `run_failures.continue_prompt`, even on another model.
+   The session is the outcome's `session`, else the one the adapter recorded in its state folder (`session` file, written
+   when the client names the session, so a lost run has one too). Through another adapter, or with no session known, the
+   run starts afresh. An outcome with `failure.stage = "resume"` makes the step start afresh once, with no entry counted.
 9. **The scheme can read the kind.** The fact `data('<role>', 'failure')` is the kind of a run whose result is `failed`, so a
    workflow may route `no result` and `client` apart. The shipped workflows do not: both follow the edge `failed` of #1114.
-10. **No new context.** The change is in legacy code (`adapter_agent.py`, `providers.py`, `run.py`, `daemon.py`, the three
-    adapters, `agents/protocol.py`) that already holds the run, the choice of a model and the notices.
-11. **No screen changes but a line.** The settings page's provider row gains the hold as a reason, a state the row already
-    shows for a closed provider. No story is added.
+10. **No new context.** The change is in legacy code (`adapter_agent.py`, `providers.py`, `run.py`, `daemon.py`, `inbox.py`,
+    the three adapters, `agents/protocol.py`) that already holds the run, the choice of a model and the notices; the holds go
+    in a legacy module beside `providers.py`.
+11. **No screen changes but a reason.** The settings page's provider row gains the hold as its reason, a state the row
+    already shows for a closed provider. No story is added.
 
 ## Contract
 
@@ -127,14 +145,40 @@ FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "clie
 
 @dataclass(frozen=True)
 class Failure:
-    kind: str                         # one of FAILURE_KINDS
+    kind: str                                   # one of FAILURE_KINDS
     scope: Literal["model", "provider"] | None = None
-    retry_after: float | None = None  # epoch seconds
-    detail: str = ""                  # the client's text, at most 500 characters
+    retry_after: float | None = None            # epoch seconds
+    stage: Literal["resume"] | None = None      # the client refused the session to resume, before any turn
+    detail: str = ""                            # the client's text, at most 500 characters
+
+SESSION_FILE = "session"                        # <home>/session: the client's session id, written as soon as it is known
 ```
 
-`outcome.json` of a run whose verdict is `failed` may hold `"failure": {"kind", "scope", "retry_after", "detail"}`. The
-engine reads an unknown `kind` as `client`. `PROTOCOL` stays 1: the field is additive.
+`outcome.json` of a run whose verdict is `failed` may hold `"failure": {"kind", "scope", "retry_after", "stage",
+"detail"}` (absent keys are None). The engine reads an unknown `kind` as `client`. `PROTOCOL` stays 1: both are additive.
+
+### Mapping of the adapters
+
+| Signal | kind | scope |
+|---|---|---|
+| Hermes `rate_limit` | `limit` | — |
+| Hermes `upstream_rate_limit` | `limit` | `model` |
+| Hermes `billing` with `resets_at` | `limit` | `provider` |
+| Hermes `billing` without `resets_at`, `auth`, `auth_permanent` | `auth` | `provider` |
+| Hermes `model_entitlement`, `model_not_found` | `auth` | `model` |
+| Hermes `overloaded`, `server_error`, `timeout`, `unknown` with a 5xx | `unavailable` | — |
+| Hermes `upstream_blocked`, `region_blocked`, `provider_policy_blocked` | `unavailable` | `model` |
+| Hermes `context_overflow`, `payload_too_large`, `long_context_tier` | `too large` | `model` |
+| any other Hermes code | `client` | — |
+| HTTP status in `error` without `error_surface`: 429 / 401, 403 / 5xx / 413 | `limit` / `auth` / `unavailable` / `too large` | — |
+| Claude result API error 429 or a `rate_limit_event` with `status: rejected` | `limit` | `provider` |
+| Claude result API error 401, 403 / 5xx, 529 / 413, `prompt is too long` | `auth` / `unavailable` / `too large` | — |
+| Codex `turn/completed` error `usageLimitExceeded` / `unauthorized` / `httpConnectionFailed`, 5xx / `contextWindowExceeded` | `limit` / `auth` / `unavailable` / `too large` | `provider` / — / — / `model` |
+| a turn that completed with no valid result after `result_retries` | `no result` | — |
+
+`retry_after` is Hermes' `resets_at`, Claude's `resetsAt` of the rejecting `rate_limit_event`, Codex's `resetsAt` of the
+spent window, else absent. The Codex names are those of `codex app-server`'s schema; the task checks them against the
+installed client and records what it finds.
 
 ### Agent port (`vataga/engine/agent.py`)
 
@@ -142,29 +186,42 @@ engine reads an unknown `kind` as `client`. `PROTOCOL` stays 1: the field is add
 class AgentResult(TypedDict):
     verdict: str
     data: dict
-    session: str | None
+    session: str | None       # the outcome's, else <home>/session
     usage: dict | None
-    failure: dict | None      # {"kind", "scope", "retry_after", "detail"} when verdict is failed (or lost); None otherwise
+    failure: dict | None      # {"kind", "scope", "retry_after", "stage", "detail"} when verdict is failed or lost; None otherwise
 ```
 
 ADR 0004's lost result (`verdict: "lost"`) carries `failure: {"kind": "lost", "detail": "process gone" | "daemon gone"}`.
+Every `Done("failed", data)` of a role the engine makes holds `data["failure"]` (the kind; `client` for a withheld result,
+an `AgentError` or an invalid result).
 
 ### Settings (`vataga/engine/settings.py` `SPEC`, `settings.schema.json`, `vataga/shipped/defaults.toml`)
 
 | Key | Type | Shipped | Meaning |
 |---|---|---|---|
 | `run_failures.<kind>.closes` | `provider` \| `model` \| `nothing` | decision 2 | what a run that ended so holds when its adapter gave no scope |
-| `run_failures.<kind>.pause` | int ≥ 0 | decision 2 | seconds of the hold without `retry_after`; 0: until released (`provider`) or this step only (`model`) |
-| `run_failures.<kind>.backoff` | number ≥ 1 | decision 2 | the factor of each further hold in a row |
-| `run_failures.<kind>.pause_max` | int ≥ 0 | decision 2 | the longest hold the backoff reaches |
+| `run_failures.<kind>.lasts` | `time` \| `released` \| `step` | decision 2 | how long the hold lasts |
+| `run_failures.<kind>.pause` | int ≥ 0 | decision 2 | seconds of a `time` hold without `retry_after` |
+| `run_failures.<kind>.backoff` | number ≥ 1 | decision 2 | the factor of each further `time` hold of a key in a row |
+| `run_failures.<kind>.pause_max` | int ≥ 0 | decision 2 | the longest `time` hold the backoff reaches |
 | `run_failures.<kind>.again` | bool | decision 2 | the step runs again and the run is no failure |
+| `run_failures.<kind>.resume` | bool | decision 2 | the run that starts again resumes the refused run's session |
 | `run_failures.<kind>.notice` | `held` \| `always` | decision 2 | when the owner is told |
-| `run_failures.continue_prompt` | str, placeholders `{kind}`, `{detail}` | decision 8 | the prompt of a resumed run |
-| `daemon.lost_limit` (ADR 0004) | int ≥ 1 | `5` | now: entries with an `again` cause of one step in a row before `<step>: gave up` |
+| `run_failures.continue_prompt` | str, placeholders `{kind}`, `{detail}` | "Your last turn was cut off ({kind}: {detail}). Go on from where you were; the task and its rules are as before." | the prompt of a resumed run |
+| `daemon.lost_limit` (ADR 0004) | int ≥ 1 | `5` | now: `aborted` entries with a `cause` of one step in a row before `<step>: gave up` |
 
-`<kind>` is one of `FAILURE_KINDS` and `lost`; another name stops the load.
+`<kind>` is one of `FAILURE_KINDS` and `lost`; another name stops the load. `closes = "nothing"` with `again = true` holds
+nothing and only runs the step again (`lost`).
 
-### Holds (`vataga/engine/holds.py`, new legacy module beside `providers.py`)
+### Holds (`vataga/engine/holds.py`, a legacy module beside `providers.py`)
+
+`<state>/holds.json`, written atomically under a lock as `providers.jsonl` is:
+
+```json
+{"nous": {"kind": "limit", "reason": "HTTP 429 ...", "until": "2026-12-19T07:40:00+00:00", "streak": 3,
+          "handle": "c25b...", "at": "2026-12-19T07:00:00+00:00"},
+ "nous:upstage/solar-mini-4-5:free": {"kind": "auth", "reason": "...", "until": null, "streak": 1, "handle": "...", "at": "..."}}
+```
 
 ```python
 HOLDS = "holds.json"
@@ -176,13 +233,13 @@ class Hold:
     reason: str
     until: datetime | None    # None: until the owner releases it
     streak: int
-    handle: str | None        # the run that was refused
+    handle: str | None
     at: datetime
 
 def hold(state, loaded, model: str, failure: dict, handle: str, now_) -> Hold | None: ...
-    # writes the hold `run_failures.<kind>` asks for (decision 2, 3, 7); None when it closes nothing or this step only
+    # writes the hold `run_failures.<kind>` asks for (decisions 2, 3, 7); None when it holds nothing or `lasts = "step"`
 def held(state, model: str, now_) -> Hold | None: ...     # the hold on the model or its provider still in force
-def cleared(state, model: str) -> None: ...                # a valid result: the streak of its hold is reset
+def cleared(state, model: str) -> None: ...                # a valid result: the streaks of its holds are reset
 def release(state, key: str) -> bool: ...                  # the owner's release; False when nothing was held
 def all_holds(state, now_) -> list[Hold]: ...
 ```
@@ -193,26 +250,34 @@ def all_holds(state, now_) -> list[Hold]: ...
 
 - `role_recover` reads `found["failure"]`: with `run_failures.<kind>.again` it calls `holds.hold`, journals the `aborted`
   entry with `cause` and returns `Aborted(reason, cause=kind, handle=...)`; else it returns `Done("failed", data)` with
-  `data["failure"] = kind`, as today.
-- `Aborted` gains `cause: str | None = None`; ADR 0004's `lost` is kept as the reason of the cause `lost`.
-- The step that starts a role after an `aborted` entry with a cause whose `again` is true sets `RunSpec.resume` to that run's
-  session when the chosen model runs through the same adapter, and its prompt to `run_failures.continue_prompt`.
-- A `too large` cause passes its model to the next `choose` of that step as `lacks` (closed: `held: too large`).
+  `data["failure"] = kind`.
+- `Aborted` gains `cause: str | None = None`; ADR 0004's `lost` stays as the reason of the cause `lost`.
+- The start of a role reads the step's `aborted` entries since its last result: the models with `held` and `lasts = "step"`
+  go to `choose` as `lacks`; the last one with a `resume` kind gives `RunSpec.resume` (its session) and the prompt when the
+  chosen model runs through the same adapter.
 
-### Daemon (`vataga/engine/daemon.py`)
+### Daemon and inbox (`vataga/engine/daemon.py`, `vataga/engine/inbox.py`)
 
 - `failures(entries, step)` skips an `aborted` entry with a `cause`. `again_in_a_row(entries, step) -> int` replaces
   ADR 0004's `lost_in_a_row`.
-- `Daemon.watch_holds()` once per tick: opens, moves or closes the notice `models held` of each repository (decision 5) and
-  the `always` notices.
+- `Daemon.watch_holds()` once per tick opens and closes the hold notices of each repository (decision 5).
+- The inbox lists every open ask of journal 0 (`open_asks`), not only the last.
 
 ### Journal
 
 ```json
-{"aborted": "<node>", "cause": "limit", "reason": "<detail>", "handle": "<h>", "held": "nous", "until": "2026-12-19T06:50:00+00:00", "source": "engine", "token": "<t>"}
+{"aborted": "<node>", "cause": "limit", "reason": "<detail>", "handle": "<h>", "held": "nous", "until": "2026-12-19T07:40:00+00:00", "source": "engine", "token": "<t>"}
+{"aborted": "<node>", "cause": "too large", "reason": "<detail>", "handle": "<h>", "held": "nous:upstage/solar-mini-4-5:free", "until": null, "source": "engine", "token": "<t>"}
 {"aborted": "<node>", "cause": "lost", "lost": "process gone", "reason": "process gone", "handle": "<h>", "source": "engine", "token": "<t>"}
-{"asked": "models held: orchestrator waits until 07:40", "options": {}, "head": null, "reason": "nous: limit (HTTP 429), laptop: down", "source": "daemon"}
-{"step": "daemon", "result": "resumed", "source": "daemon"}
+```
+
+`held` and `until` are absent when nothing was held; `token` is there only for a branch's step, as in ADR 0004.
+
+Journal 0 (a hold's notice and its end):
+
+```json
+{"asked": "held: nous: limit until 07:40", "options": {}, "head": null, "reason": "orchestrator of 3 tasks waits; laptop: down", "token": "hold:nous", "source": "daemon"}
+{"step": "daemon", "result": "released", "token": "hold:nous", "source": "daemon"}
 ```
 
 ### Command line
@@ -225,8 +290,8 @@ vataga engine providers release <provider>[:<model>]                # removes a 
 ## Consequences
 
 - A rate limit moves the work to the next model of the role, or holds it with one notice; it asks no question of a task and
-  spends no round.
+  spends no round unless runs keep being refused `daemon.lost_limit` times in a row.
 - A role whose every model is held waits; with no model left that can open by itself (`auth`) the owner is told at once.
-- A step held again and again still reaches the owner, at `daemon.lost_limit`.
 - An adapter that never fills `failure` behaves as today but for `client` in the journal.
-- Until #1137 lands, a `failed` role goes to the owner as today; this design's kinds with `again` do not depend on it.
+- Until #1137 lands, a `failed` role goes to the owner as today; the kinds with `again` do not depend on it.
+- The report counts the new `aborted` entries among the aborted steps.
