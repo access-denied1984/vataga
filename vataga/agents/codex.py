@@ -372,9 +372,14 @@ class Run:
         elif method == "account/rateLimits/updated":
             windows = _windows(params.get("rateLimits") or {})
             self.event(type="limits", windows=windows)
-            primary = (params.get("rateLimits") or {}).get("primary")
-            if isinstance(primary, dict) and isinstance(primary.get("resetsAt"), (int, float)) and not isinstance(primary.get("resetsAt"), bool):
-                self.window_reset = primary["resetsAt"]
+            self.window_reset = None
+            for key in ("primary", "secondary"):
+                window = (params.get("rateLimits") or {}).get(key)
+                if isinstance(window, dict) and isinstance(window.get("usedPercent"), (int, float)) and window["usedPercent"] >= 100:
+                    reset = window.get("resetsAt")
+                    if isinstance(reset, (int, float)) and not isinstance(reset, bool):
+                        self.window_reset = reset
+                        break
 
     # one turn
     def turn_over(self, server: Server, prompt: str) -> str:
@@ -438,6 +443,8 @@ class Run:
             else:
                 started = server.call("thread/start", params)
             self.session = (started.get("thread") or {}).get("id") or spec.resume
+            if self.session:
+                protocol.write_session(self.home, self.session)
             self.event(type="session", id=self.session)
             if spec.title:
                 server.call("thread/name/set", {"threadId": self.session, "name": spec.title})

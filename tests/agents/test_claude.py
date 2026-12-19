@@ -409,3 +409,16 @@ def test_a_failed_turn_with_no_valid_result_is_of_kind_no_result(tmp_path, monke
     assert run.go() == 0
     assert run.outcome["verdict"] == "failed"
     assert run.outcome["failure"]["kind"] == "no result"
+
+
+def test_rejected_limit_without_reset(tmp_path, monkeypatch):
+    run = error_run(tmp_path, monkeypatch, [{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}, {"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "refused"}])
+    run.go()
+    assert run.outcome["failure"]["kind"] == "limit"
+    assert run.outcome["failure"]["retry_after"] is None
+
+
+def test_session_is_persisted(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, recording("structured"))
+    run.go()
+    assert (run.home / "session").read_text() == run.outcome["session"]

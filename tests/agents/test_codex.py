@@ -400,3 +400,20 @@ def test_usage_limit_is_a_limit_of_the_provider(tmp_path, monkeypatch):
 def test_codex_failure_codes(info, kind, scope):
     failure = codex._codex_failure({"message": "the turn failed", "codexErrorInfo": info}, 1900000000)
     assert (failure["kind"], failure["scope"]) == (kind, scope)
+
+
+def test_session_is_persisted(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, "final")
+    assert (run.home / "session").read_text() == run.outcome["session"]
+
+
+def test_spent_secondary_window_reset(tmp_path, monkeypatch):
+    def edit(entries):
+        for who, frame in entries:
+            if who == "server" and frame.get("method") == "account/rateLimits/updated":
+                limits = frame["params"]["rateLimits"]
+                limits["primary"]["usedPercent"] = 20
+                limits["secondary"] = {"usedPercent": 100, "resetsAt": 1900001000}
+        return entries
+    run = Run(tmp_path, monkeypatch, "usage_limit", edit=edit)
+    assert run.outcome["failure"]["retry_after"] == 1900001000

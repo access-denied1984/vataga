@@ -432,9 +432,9 @@ def test_hermes_http_status_without_a_classification():
     def status(text):
         return hermes._hermes_failure(None, text)
     assert (status("HTTP 429: rate limited")["kind"], status("HTTP 429: rate limited")["scope"]) == ("limit", None)
-    assert (status("HTTP 401: no key")["kind"], status("HTTP 403: forbidden")["kind"]) == ("auth", "auth")
+    assert (status("HTTP 403: forbidden")["kind"], status("HTTP 403: forbidden")["scope"]) == ("unavailable", "model")
     assert (status("HTTP 413: too large")["kind"], status("HTTP 413: too large")["scope"]) == ("too large", None)
-    assert (status("HTTP 502: bad gateway")["kind"], status("HTTP 502: bad gateway")["scope"]) == ("unavailable", "model")
+    assert (status("HTTP 502: bad gateway")["kind"], status("HTTP 502: bad gateway")["scope"]) == ("unavailable", None)
     assert status("the client gave up")["kind"] == "client"
 
 
@@ -456,12 +456,13 @@ def test_failed_turn_without_a_classification_reads_the_http_status(short, monke
         found = []
         for who, frame in entries:
             if who == "server" and (frame.get("params") or {}).get("type") == "message.complete":
-                payload = {**frame["params"]["payload"], "error_surface": None, "text": "HTTP 502: bad gateway"}
+                payload = {**frame["params"]["payload"], "error_surface": None, "error": "HTTP 502: bad gateway", "text": "different message"}
                 frame = {**frame, "params": {**frame["params"], "payload": payload}}
             found.append([who, frame])
         return found
     run = Run(short, monkeypatch, "failed_429", edit=edit)
-    assert run.outcome["failure"]["kind"] == "unavailable" and run.outcome["failure"]["scope"] == "model"
+    assert run.outcome["failure"]["kind"] == "unavailable" and run.outcome["failure"]["scope"] is None
+    assert run.outcome["failure"]["detail"] == "HTTP 502: bad gateway"
 
 
 def test_failed_503_recording_is_unavailable(short, monkeypatch):
@@ -486,3 +487,8 @@ def test_a_nous_free_plan_429_is_a_free_plan_limit():
     assert hermes._HERMES_FAILURES["free_plan_limit"] == ("limit", "provider")
     assert hermes._hermes_failure({"code": "free_plan_limit", "resets_at": 1900000000}, "HTTP 429: free plan") == {
         "kind": "limit", "scope": "provider", "retry_after": 1900000000, "stage": None, "detail": "HTTP 429: free plan"}
+
+
+def test_invalid_result_failure_kind(short, monkeypatch):
+    run = Run(short, monkeypatch, "retry", result_retries=0)
+    assert run.outcome["failure"]["kind"] == "no result"

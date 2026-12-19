@@ -134,13 +134,13 @@ def limits(client: dict) -> dict:
     return {"windows": windows, "credits": None}
 
 
-def _claude_failure(result: dict, rejected_reset: float | None) -> dict:
+def _claude_failure(result: dict, rejected_reset: float | None, rejected: bool = False) -> dict:
     """The failure of a failed Claude turn: the API error status of its result, else the rejected rate limit, else client."""
     text = str(result.get("result") or result.get("subtype") or "the client reported an error")
     detail = text[:500]
     status = result.get("api_error_status")
     status = int(status) if isinstance(status, (int, float)) and not isinstance(status, bool) else None
-    if status == 429 or rejected_reset is not None:
+    if status == 429 or rejected or rejected_reset is not None:
         return {"kind": "limit", "scope": "provider", "retry_after": rejected_reset, "stage": None, "detail": detail}
     if status in (401, 403):
         return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": detail}
@@ -177,6 +177,7 @@ class _Session:
         self.pending: dict[str, tuple[str, str, dict]] = {}      # tool_use_id -> (name, kind, input) of calls not yet reported
         self.asked: set[str] = set()
         self.interrupt_sent = False
+        self.rejected = False
         self.rejected_reset: float | None = None      # the resetsAt of a rate_limit_event the account refused, if one came
         self.lines: queue.Queue = queue.Queue()
         self.stderr: list[str] = []
@@ -258,6 +259,8 @@ class _Session:
         kind = message.get("type")
         if kind == "system" and message.get("subtype") == "init" and self.id is None:
             self.id = message.get("session_id")
+            if self.id:
+                protocol.write_session(self.home, self.id)
             self.event({"type": "session", "id": self.id})
         elif kind == "assistant":
             for block in (message.get("message") or {}).get("content") or []:
@@ -270,6 +273,7 @@ class _Session:
             self.limits(message.get("rate_limit_info") or {})
             info = message.get("rate_limit_info") or {}
             if info.get("status") == "rejected":
+                self.rejected = True
                 self.rejected_reset = info.get("resetsAt")
 
     def assistant_block(self, block: dict) -> None:
@@ -418,7 +422,7 @@ def run(home: Path, spec: protocol.RunSpec, secrets: dict) -> dict:
                 return session.outcome("stopped", {})
             if result.get("is_error") or result.get("subtype") != "success":
                 reason = str(result.get("result") or result.get("subtype") or "the client reported an error")
-                return session.outcome("failed", {"errors": [reason]}, failure=_claude_failure(result, session.rejected_reset))
+                return session.outcome("failed", {"errors": [reason]}, failure=_claude_failure(result, session.rejected_reset, session.rejected))
             if spec.kind == "chat":
                 return session.outcome("replied", {})
             value = result.get("structured_output")

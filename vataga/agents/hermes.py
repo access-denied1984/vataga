@@ -93,12 +93,14 @@ def _hermes_failure(surface: dict | None, error: str) -> dict:
         status = int(match.group(1))
         if status == 429:
             return {"kind": "limit", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
-        if status in (401, 403):
+        if status == 401:
             return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+        if status == 403:
+            return {"kind": "unavailable", "scope": "model", "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
         if status == 413:
             return {"kind": "too large", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
         if 500 <= status <= 599:
-            return {"kind": "unavailable", "scope": "model", "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+            return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
     return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
 
 
@@ -390,7 +392,7 @@ class Run:
                     return "interrupted"
                 self.last_message = payload.get("text") or payload.get("content") or ""
                 if outcome != "completed":
-                    self.error = self.last_message or f"the turn ended: {outcome}"
+                    self.error = payload.get("error") or self.last_message or f"the turn ended: {outcome}"
                     self.failure_surface = payload.get("error_surface")
                     return "failed"
                 self.event(type="message", text=self.last_message)
@@ -462,7 +464,7 @@ class Run:
                 if not errors:
                     return self.outcome(self.value["verdict"], self.value["data"])
                 if retries >= spec.result_retries:
-                    return self.outcome("failed", {"errors": errors})
+                    return self.outcome("failed", {"errors": errors}, failure={"kind": "no result", "scope": None, "retry_after": None, "stage": None, "detail": "; ".join(errors)[:500]})
                 retries += 1
                 prompt = ("Your final message was not a valid result:\n" + "\n".join(f"- {e}" for e in errors)
                           + "\nAnswer again with one JSON object only.")
