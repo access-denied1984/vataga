@@ -26,7 +26,11 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   retryable}` with `code` the `FailoverReason` and, when known, `resets_at` in epoch seconds
   (`tui_gateway/prompt_turn.py:1031-1039`, `:1104-1105`; `agent/error_surface.py:178-182`, `:237-251`); `text` is then a
   plain account written for a person (`prompt_turn.py:392-393`). The repository holds no recording of such a turn
-  (`tests/agents/data/hermes_*.jsonl` record completed turns only). Claude Code's stream has `rate_limit_event`
+  (`tests/agents/data/hermes_*.jsonl` record completed turns only). Before the payload is sent Hermes rewrites some codes
+  (`agent/error_surface.py:178-233`): a Nous free plan's 429 is `free_plan_limit`; a window plan's limit is `usage_window`,
+  with `resets_at`; a Nous free tier's refusal is `free_tier_<kind>` (`rate_limited`, `at_capacity`, `outage`, `refused`),
+  and a free-tier rate limit carries no `resets_at` (`agent/turn_recovery.py:1340-1341`); an empty account is `billing` or
+  `billing_unverified`, with no `resets_at`; an unclassified failure is `stream_drop` or `unknown`. Claude Code's stream has `rate_limit_event`
   (`claude.py:251`) and a `result` with `is_error`, `subtype` and the API error; Codex's `turn/completed` has an `error`
   object, of which the adapter reads the message (`codex.py:366-370`).
 - **What the engine already has for a closed model.** A role's model is the first open one of its list after the model rules
@@ -43,10 +47,10 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   recorded `aborted` with `lost`, run again at once, not counted as a failure, and `daemon.lost_limit` lost runs of one step in
   a row ask the owner `<step>: gave up`. Replay, `outcomes`, `rounds`, `model_use` and `report` read such an entry as any
   `aborted` (ADR 0004, Contract, Journal).
-- **Notices.** Journal 0 of a repository holds the daemon's notices. The GitHub rate-limit notice is one `asked` entry with no
-  token, closed by a `step` entry (`vataga/engine/daemon.py:771-791`, `pause_reads`). Open questions are kept per token, so
-  several stay open at once only when their tokens differ (`vataga/engine/inbox.py:288-302`, `_open`); `open_ask` sees only
-  the last (`:277-286`).
+- **Notices.** Journal 0 of a repository holds the daemon's notices. The inbox lists every open ask of it, one per token
+  (`vataga/engine/inbox.py:508-513`, `_daemon_notices` over `_open`, `:288-302`). The daemon finds its own notices with
+  `open_ask` (`daemon.py:649`, `:660` update, `:780` GitHub rate limit, `:1592`, `:1624` idle), which gives the last `asked`
+  entry and none after any `step` entry whatever its token (`inbox.py:277-286`); all of them have no token.
 
 ## Decision
 
@@ -110,14 +114,16 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    Replay, `outcomes`, `rounds`, `model_use` and `report` read the entry as any `aborted`, as ADR 0004 says for `lost`.
 5. **The owner hears of a hold only when it holds work back.** A hold of the kinds with `notice = "held"` gives one notice in
    journal 0 of each repository that has a begun step whose role has no open model while that hold closes one of its models:
-   `held: <key>: <kind> until <time>`. Each notice has its own token, `hold:<key>`, so several stand at once; it closes by
+   `held: <key>: <kind> until <time>`. Each notice has its own token, `hold:<key>`, so several stand at once beside the
+   daemon's other notices: every writer of journal 0 finds its own notice by its token (`open_ask_of`); it closes by
    itself when the hold ends or no role waits on it. A kind with `notice = "always"` (shipped: `auth`) gives its notice at
    once, in every repository whose roles list a model it closes, and keeps it until the owner releases the hold or answers
    `seen`. A hold asks no question of a task; a step refused again `daemon.lost_limit` times in a row still does (decision 4).
 6. **The Hermes adapter maps the classification Hermes gives.** It reads `error_surface.code` and `error_surface.resets_at`
    of the `message.complete` of a failed turn and maps them by the table in the Contract; without `error_surface` it reads
    the HTTP status at the start of `error`; Hermes is not patched. The task records a failed turn of a stock Hermes against a
-   fake provider that answers 429, 503 and 413, beside the existing recordings. Claude's adapter maps its result's API error
+   fake provider that answers 429, 503 and 413, beside the existing recordings, and writes down which code a stock Hermes
+   gives for a 429 of the Nous Portal's free models (the night's case). Claude's adapter maps its result's API error
    status and `rate_limit_event`; Codex's maps the error of `turn/completed`.
 7. **The scope of a hold comes from the adapter.** A limit of one model (`upstream_rate_limit`) holds that model only; a
    subscription's window holds the provider. Without a scope the kind's `closes` decides; shipped `limit` closes the
@@ -163,20 +169,20 @@ SESSION_FILE = "session"                        # <home>/session: the client's s
 |---|---|---|
 | Hermes `rate_limit` | `limit` | — |
 | Hermes `upstream_rate_limit` | `limit` | `model` |
-| Hermes `billing` with `resets_at` | `limit` | `provider` |
-| Hermes `billing` without `resets_at`, `auth`, `auth_permanent` | `auth` | `provider` |
+| Hermes `free_plan_limit`, `usage_window`, `free_tier_rate_limited` | `limit` | `provider` |
+| Hermes `billing`, `billing_unverified`, `auth`, `auth_permanent`, `free_tier_refused` | `auth` | `provider` |
 | Hermes `model_entitlement`, `model_not_found` | `auth` | `model` |
-| Hermes `overloaded`, `server_error`, `timeout`, `unknown` with a 5xx | `unavailable` | — |
+| Hermes `overloaded`, `server_error`, `timeout`, `stream_drop`, `free_tier_at_capacity`, `free_tier_outage`, `unknown` with a 5xx | `unavailable` | — |
 | Hermes `upstream_blocked`, `region_blocked`, `provider_policy_blocked` | `unavailable` | `model` |
 | Hermes `context_overflow`, `payload_too_large`, `long_context_tier` | `too large` | `model` |
 | any other Hermes code | `client` | — |
-| HTTP status in `error` without `error_surface`: 429 / 401, 403 / 5xx / 413 | `limit` / `auth` / `unavailable` / `too large` | — |
+| HTTP status in `error` without `error_surface`: 429 / 401 / 403 / 5xx / 413 | `limit` / `auth` / `unavailable` / `unavailable` / `too large` | — / — / `model` / — / — |
 | Claude result API error 429 or a `rate_limit_event` with `status: rejected` | `limit` | `provider` |
 | Claude result API error 401, 403 / 5xx, 529 / 413, `prompt is too long` | `auth` / `unavailable` / `too large` | — |
 | Codex `turn/completed` error `usageLimitExceeded` / `unauthorized` / `httpConnectionFailed`, 5xx / `contextWindowExceeded` | `limit` / `auth` / `unavailable` / `too large` | `provider` / — / — / `model` |
 | a turn that completed with no valid result after `result_retries` | `no result` | — |
 
-`retry_after` is Hermes' `resets_at`, Claude's `resetsAt` of the rejecting `rate_limit_event`, Codex's `resetsAt` of the
+`retry_after` is Hermes' `resets_at` (absent for `free_tier_rate_limited`, so the kind's `pause` applies), Claude's `resetsAt` of the rejecting `rate_limit_event`, Codex's `resetsAt` of the
 spent window, else absent. The Codex names are those of `codex app-server`'s schema; the task checks them against the
 installed client and records what it finds.
 
@@ -253,7 +259,8 @@ def all_holds(state, now_) -> list[Hold]: ...
   `data["failure"] = kind`.
 - `Aborted` gains `cause: str | None = None`; ADR 0004's `lost` stays as the reason of the cause `lost`.
 - The start of a role reads the step's `aborted` entries since its last result: the models with `held` and `lasts = "step"`
-  go to `choose` as `lacks`; the last one with a `resume` kind gives `RunSpec.resume` (its session) and the prompt when the
+  go to `choose` as `lacks`; when they are every model the role's list holds after its model rules, the start returns
+  `Done("failed", {"failure": <that kind>, ...})` without calling `choose`; the last one with a `resume` kind gives `RunSpec.resume` (its session) and the prompt when the
   chosen model runs through the same adapter.
 
 ### Daemon and inbox (`vataga/engine/daemon.py`, `vataga/engine/inbox.py`)
@@ -261,7 +268,9 @@ def all_holds(state, now_) -> list[Hold]: ...
 - `failures(entries, step)` skips an `aborted` entry with a `cause`. `again_in_a_row(entries, step) -> int` replaces
   ADR 0004's `lost_in_a_row`.
 - `Daemon.watch_holds()` once per tick opens and closes the hold notices of each repository (decision 5).
-- The inbox lists every open ask of journal 0 (`open_asks`), not only the last.
+- `inbox.open_ask_of(entries, token="") -> dict | None`: the open ask of one token, from `_open`. Every writer of journal 0
+  uses it instead of `open_ask`: the update notices (`daemon.py:649`, `:660`), the GitHub rate limit (`:780`), the idle
+  notice (`:1592`, `:1624`) and the hold notices (token `hold:<key>`). `open_ask` stays for the journals of references.
 
 ### Journal
 

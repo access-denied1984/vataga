@@ -14,6 +14,10 @@ Feature: Why a run ended
         | code                | kind        | scope    |
         | rate_limit          | limit       | none     |
         | upstream_rate_limit | limit       | model    |
+        | free_plan_limit     | limit       | provider |
+        | usage_window        | limit       | provider |
+        | free_tier_rate_limited | limit    | provider |
+        | free_tier_at_capacity | unavailable | none   |
         | overloaded          | unavailable | none     |
         | auth_permanent      | auth        | provider |
         | model_entitlement   | auth        | model    |
@@ -204,6 +208,19 @@ Feature: Why a run ended
       And the daemon steps
       Then the inbox holds no notice "held: nous:hermes"
       And the inbox holds no notice "held: nous:solar"
+
+    @target @task-run-failure-4
+    Scenario: A hold's notice leaves the GitHub rate-limit notice as it was
+      Given journal 0 of the repository holds the GitHub rate-limit notice
+      And the provider "nous" is held for "limit" and every model of the orchestrator is of "nous"
+      And a finding waits for the orchestrator
+      When the daemon steps
+      And the hold of "nous" reopens
+      And the daemon steps
+      Then the inbox holds the GitHub rate-limit notice
+      When GitHub's reset time has passed
+      And the daemon steps
+      Then the inbox holds no notice
 
     @target @task-run-failure-4
     Scenario: A refused login is told at once
