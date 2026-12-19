@@ -245,20 +245,17 @@ def _readonly(key, value, listener, edit, public_readonly):
             or (listener == "public" and any(matches(pattern, key) for pattern in public_readonly)))
 
 
-OLD_DEFAULT_WORKFLOWS = "repository_defaults.workflows"        # the old name of the list, read as the new one and shown under it
 NEW_DEFAULT_WORKFLOWS = "repository_defaults.enabled_workflows"
 
 
 def _shown(loaded, path):
     """`(value, layer)` the settings page shows for `path`: for the new list key, the old key's value when the new key holds only the shipped one,
-    so the page shows the old key under the new name and the move from one to the other is one edit."""
+    so the page shows the old key under the new name and the move from one to the other is one edit. `flatten` renames the old key into the new
+    one's history, so the new key already carries the old value and there is no separate old history to fall back to."""
     if path == NEW_DEFAULT_WORKFLOWS:
         held = loaded.history.get(path, [])
         if not held or held[-1][0] != settings.SHIPPED:
             return loaded.value(path), held[-1][0] if held else None
-        old = loaded.history.get(OLD_DEFAULT_WORKFLOWS, [])
-        if old and old[-1][0] != settings.SHIPPED:
-            return old[-1][1], old[-1][0]
     return loaded.values.get(path, (None, None))
 
 

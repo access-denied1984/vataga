@@ -4553,7 +4553,7 @@ phase = "first"
 when = "closed"
 to = "task closed"
 
-# The workflow "finding -> tasks" (#412). Not enabled: list `finding` in the repository's `enabled_workflows`. It takes the findings of the source `command`
+# The workflow "finding -> tasks" (#412). Not enabled: list `finding` in the repository's `workflows`. It takes the findings of the source `command`
 # (`engine finding add`, a role's `findings`); a copy with another `starts_from` takes those of `file` or `tracker label`.
 # The role `orchestrator` decides whether a finding is looked into and where its tasks go: `investigate` (with `outcome`, `reason`, and `task`
 # for `comment on task`), `drop` (with `reason`) or `escalate`. `triage` reproduces it: `confirmed` files the tasks as the outcome says, `disproved`

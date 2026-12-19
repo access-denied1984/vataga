@@ -382,6 +382,7 @@ class Daemon:
         self.clock, self.now, self.log, self.load = clock, now, log, load
         self.funnel_run = funnel_run
         self.stats = stats or github.STATS     # the GitHub requests of this process (see adapters/github.py)
+        self.reported_renames = set()       # (file, old key) the log already carries, so a repository load does not report the machine's twice
         self.loaded = load(None, self.machine_file)
         self.report_renames(self.loaded.renamed)        # the first load too: the old key is logged once, before the first tick
         self.fleet = fleet or fleet_.connect(self.loaded, state, machine_file)
@@ -460,9 +461,11 @@ class Daemon:
         return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
 
     def report_renames(self, renamed):
-        """Log every old key a load read as the new one, once per load: the one at the start and each reload."""
+        """Log every old key a load read as the new one, once per load: the one at the start and each reload. The set keeps what the log
+        already carries, so a repository load does not report the machine's own old key a second time."""
         for file, old in renamed:
             self.log(f"engine: {file}: {old} is read as repository_defaults.enabled_workflows; rename it")
+            self.reported_renames.add((file, old))
 
     def reload(self, force=False):
         """Read the settings again when a file changed (`force`: whatever the files' times say, as after the API's own edit)."""
@@ -496,7 +499,10 @@ class Daemon:
     def engine(self, repository):
         if repository not in self.cache:
             try:
-                self.cache[repository] = self.connect(self.load(repository, self.machine_file), repository)
+                loaded = self.load(repository, self.machine_file)
+                # the machine-level load logged its own old keys at the start; a repository layer's are new here
+                self.report_renames([item for item in loaded.renamed if item not in self.reported_renames])
+                self.cache[repository] = self.connect(loaded, repository)
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 self.log(f"engine: {repository}: {error}")
                 return None
