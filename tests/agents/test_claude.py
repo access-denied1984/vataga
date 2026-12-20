@@ -422,3 +422,20 @@ def test_session_is_persisted(tmp_path, monkeypatch):
     run = Run(tmp_path, monkeypatch, recording("structured"))
     run.go()
     assert (run.home / "session").read_text() == run.outcome["session"]
+
+
+def test_refused_resume_result_has_resume_stage(tmp_path, monkeypatch):
+    run = error_run(tmp_path, monkeypatch, [{"type": "result", "subtype": "error_during_execution", "is_error": True,
+                                             "result": "No conversation found with session ID: missing"}])
+    spec = run.spec.__class__(**{**run.spec.__dict__, "resume": "missing"})
+    assert run.go(spec=spec) == 0
+    assert run.outcome["failure"]["stage"] == "resume"
+
+
+def test_refused_resume_on_stderr_has_resume_stage(tmp_path, monkeypatch):
+    run = error_run(tmp_path, monkeypatch, [])
+    binary = Path(run.spec.client["binary"])
+    binary.write_text('#!/bin/sh\necho "No conversation found with session ID: missing" >&2\nexit 1\n')
+    spec = run.spec.__class__(**{**run.spec.__dict__, "resume": "missing"})
+    assert run.go(spec=spec) == 0
+    assert run.outcome["failure"]["stage"] == "resume"

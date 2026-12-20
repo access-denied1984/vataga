@@ -151,6 +151,10 @@ def _claude_failure(result: dict, rejected_reset: float | None, rejected: bool =
     return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": detail}
 
 
+def _resume_refused(spec: protocol.RunSpec, text: str) -> bool:
+    return bool(spec.resume and "no conversation found with session id" in text.lower())
+
+
 def _text_of(content) -> str:
     if isinstance(content, str):
         return content
@@ -189,7 +193,8 @@ class _Session:
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                         cwd=self.spec.folder, env=_env(self.spec, self.secret_env))
         threading.Thread(target=self._read_stdout, daemon=True).start()
-        threading.Thread(target=self._read_stderr, daemon=True).start()
+        self.stderr_thread = threading.Thread(target=self._read_stderr, daemon=True)
+        self.stderr_thread.start()
 
     def _read_stdout(self) -> None:
         for line in self.process.stdout:
@@ -416,13 +421,21 @@ def run(home: Path, spec: protocol.RunSpec, secrets: dict) -> dict:
             if result is None:
                 if _STOP["requested"]:
                     return session.outcome("stopped", {})
-                raise RuntimeError(f"the client ended without a result: {''.join(session.stderr)[-STDERR_TAIL:].strip()}")
+                session.stderr_thread.join(timeout=CLOSE_WAIT)
+                detail = ''.join(session.stderr)[-STDERR_TAIL:].strip()
+                if _resume_refused(spec, detail):
+                    failure = {"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": detail[:500]}
+                    return session.outcome("failed", {"errors": [detail]}, failure=failure)
+                raise RuntimeError(f"the client ended without a result: {detail}")
             session.account(result)
             if _STOP["requested"]:
                 return session.outcome("stopped", {})
             if result.get("is_error") or result.get("subtype") != "success":
                 reason = str(result.get("result") or result.get("subtype") or "the client reported an error")
-                return session.outcome("failed", {"errors": [reason]}, failure=_claude_failure(result, session.rejected_reset, session.rejected))
+                failure = _claude_failure(result, session.rejected_reset, session.rejected)
+                if _resume_refused(spec, reason):
+                    failure["stage"] = "resume"
+                return session.outcome("failed", {"errors": [reason]}, failure=failure)
             if spec.kind == "chat":
                 return session.outcome("replied", {})
             value = result.get("structured_output")

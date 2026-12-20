@@ -176,7 +176,7 @@ def claude_script(resets_at: float | None, error: str) -> list[dict]:
     if resets_at is not None:
         messages.append({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": resets_at,
                                                                         "rateLimitType": "five_hour", "utilization": 1.0}})
-    messages.append({"type": "result", "subtype": "error_during_execution", "is_error": True, "api_error_status": 429,
+    messages.append({"type": "result", "subtype": "error_during_execution", "is_error": True,
                      "result": error, "session_id": "s1"})
     return [{"dir": "to", "msg": {"type": "user", "message": {"role": "user", "content": "go"}}},
             *[{"dir": "from", "msg": message} for message in messages]]
