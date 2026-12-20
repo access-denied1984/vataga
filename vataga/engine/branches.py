@@ -6,7 +6,7 @@ A title renamed in the tracker never moves a branch. The step is found by its ta
 import re
 
 from .flow import tagged
-from .rounds import last_ended, restarts
+from .rounds import begun, last_ended, restart_cut, restarts
 
 TAG = "target_journal"
 PLAIN = re.compile(r"[A-Za-z]")
@@ -65,3 +65,8 @@ def n_of(flow, entries: list[dict]) -> int:
     found = tagged(flow, entries[cut or 0:], TAG, "ok")
     n = (found[-1].get("data") or {}).get("n") if found else None
     return n if isinstance(n, int) and n > 0 else 1
+
+
+def begun_since_restart(entries: list[dict], on_end: str | None) -> bool:
+    """Whether the current round has begun since the last owner restart."""
+    return begun(entries[restart_cut(entries):], on_end)
