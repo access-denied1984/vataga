@@ -12,19 +12,39 @@ from vataga.engine.ports import Pr
 from tests.product.world import REPOSITORY, build
 
 REFERENCE = f"{REPOSITORY}#1"
-BRANCH = "feat/sp-1/x"
+BRANCH = "feat/sp-1/task-1"      # the title of task 1 in the fake world is "task 1"
 
 
-def serve(folder, verdicts=None, extra=""):
-    """The context of a daemon over a fake world in `folder`, read once. `extra`: more settings for the machine's engine.toml."""
-    folder.mkdir(exist_ok=True)
+def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None, hub=False, extra=""):
+    """The context of a daemon over a fake world in `folder` (`log`: the lines it logged), read once. `titles`: {number: the tracker's title}; `loaded`: the settings the engine
+    reads, when they are not the shipped ones. `world`: the world of other machines too (each machine has its own `folder` and so its own state); `name`: the machine's
+    name; `hub`: the machine is the hub of its fleet."""
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "machine.toml").write_text("")
-    (folder / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n{extra}')
-    loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR) if extra else None
-    world, engine = build(folder, verdicts, *([loaded] if loaded else []))
-    found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=lambda text: None)
+    machine = (f'[machine]\nname = "{name}"\n' if name else "") + ("[hub]\nport = 5\n" if hub else "")
+    (folder / "engine.toml").write_text(f'{machine}[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n{extra}')
+    if loaded is None and (name or extra):
+        loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
+    world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles, world=world)
+    log = []
+    found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=log.append)
     found.poll()
-    return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder)
+    return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder, answered=False, log=log)
+
+
+def ctx_of(scene):
+    """The daemon of the scene, made on first use: a step that scripts a role or sets a setting comes before the one that steps the task."""
+    if scene.ctx is None:
+        scene.ctx = serve(scene.tmp)
+    return scene.ctx
+
+
+def settings_of(ctx, text):
+    """The settings with `text` added to the repository's `engine.toml`, read again as the daemon reads them when the file changes."""
+    file = ctx.folder / "engine.toml"
+    file.write_text(file.read_text() + text)
+    ctx.daemon.reload(force=True)
+    ctx.loaded = ctx.engine.loaded = ctx.daemon.loaded
 
 
 def plan(scene):
@@ -38,7 +58,7 @@ def running(scene):
     """The daemon over the fake world, made from the plan on first use."""
     if scene.ctx is None:
         gathered = plan(scene)
-        scene.ctx = serve(scene.tmp, gathered["verdicts"], gathered["extra"])
+        scene.ctx = serve(scene.tmp, gathered["verdicts"], extra=gathered["extra"])
     return scene.ctx
 
 
@@ -52,12 +72,12 @@ def reviews(scene):
     return [entry for entry in journal(scene.ctx).read() if entry.get("step") == "reviewer" and "result" in entry]
 
 
-def step_until_it_waits(scene):
-    """Step task 1 until a step adds nothing: it waits (for the owner's yes, or for a change)."""
+def step_until_it_waits(scene, reference=REFERENCE):
+    """Step the task (task 1) until a step adds nothing: it waits (for the owner's yes, or for a change)."""
     for _ in range(40):
-        if not application.step_task(scene.ctx, REFERENCE)["entries"]:
+        if not application.step_task(scene.ctx, reference)["entries"]:
             return
-    pytest.fail("task 1 did not settle in 40 steps")
+    pytest.fail(f"{reference} did not settle in 40 steps")
 
 
 def reviewers_started(scene):
@@ -111,6 +131,6 @@ def _checks_fail(scene):
     scene.ctx.world.checks_result = "failed"
 
 
-@then(parsers.parse("the worker of task 1 was run {count:d} times"))
-def _worker_runs(scene, count):
-    assert len([start for start in scene.ctx.engine.agent.starts if start[:2] == ("worker", 1)]) == count
+@then(parsers.re(r"the (?P<role>worker|reviewer|orchestrator) of task 1 was run (?P<count>\d+) times?"))
+def _role_runs(scene, role, count):
+    assert scene.ctx.engine.agent.runs(role, 1) == int(count)
