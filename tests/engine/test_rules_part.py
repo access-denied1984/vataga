@@ -60,5 +60,5 @@ def test_the_worker_of_a_part_whose_parent_cannot_be_read_is_not_started(tmp_pat
     ref = Ref(REPOSITORY, "task", "13", "")
     journal = Journal(REPOSITORY, "13", engine.state)
     facts = works_on.WORKS_ON["task"].facts(engine, ref, [])
-    with pytest.raises(inputs.InputUnavailable):
+    with pytest.raises(inputs.TrackerUnavailable):
         run.role_prompt(run.Ctx(engine, ref, journal, [], facts), "worker", "/f")
