@@ -86,7 +86,7 @@ Feature: An update of the daemon
 
   Rule: A stop of the daemon ends within its time
 
-    @target @task-1127
+    @task-1127
     Scenario: A stopping daemon waits for a step in flight no longer than daemon.stop_wait
       Given task 1 is in work and its worker runs
       And a step of task 2 is in flight and does not end
@@ -95,7 +95,7 @@ Feature: An update of the daemon
       Then the daemon has exited
       And the worker of task 1 still runs
 
-    @target @task-1127
+    @task-1127
     Scenario: The unit the engine installs gives the daemon its stop time and outlives a killed agent
       Given daemon.stop_wait is 120
       When the engine writes the unit of its daemon

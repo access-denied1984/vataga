@@ -2216,6 +2216,11 @@
         "restart_on_update": {
           "type": "boolean"
         },
+        "stop_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a stopping daemon waits for steps in flight."
+        },
         "update_wait": {
           "type": "integer",
           "minimum": 0,
