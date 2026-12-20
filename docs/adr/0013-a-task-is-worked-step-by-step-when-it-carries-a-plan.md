@@ -53,9 +53,12 @@ given, whole": a planned task is given to it one step at a time).
    (`checks.outcome_from`); an id reported nowhere failed. Without a rerun command the result is `passed` with the note
    "no rerun command". The steps done are the `step tests` results `passed` of the task's **whole journal** (every round)
    for this plan (the plan's key) whose `commit` the **local HEAD** of the task's worktree still holds (`Git.contains`;
-   step commits stay local until `push`, so the remote head `facts.head` would hold none). So a restarted daemon and a later round (all held) give the right steps. A stop ends the round with the
-   cleanup that removes the worktree and its local branch (`run.py:835-848`), and the step commits are not pushed before
-   the last step: a task stopped and restarted starts its steps again, as a fresh branch does. A plan
+   step commits stay local until `push`, so the remote head `facts.head` would hold none). So a restarted daemon and a later round (all held) give the right steps. The steps are read from the local
+   HEAD whatever happened to the round: a stop whose cleanup removed the task's worktree and local branch (`run.py:835-848`)
+   leaves no step commit, since none is pushed before the last step, so the restarted task starts its steps again, as a
+   fresh branch does; a restart that keeps the branch (`keep_branch`) keeps only the remote branch, which holds no step
+   commit, so it starts them again too. Where the cleanup keeps the worktree (another reference keeps it,
+   `run.py:2970-2973`; an epic not delivered, `:838-841`), the held step commits count and the steps go on. A plan
    changed in the body has another key: its steps start again. One function decides the done steps and the next step;
    the facts, the step a run is given and the choice's `size` all call it.
 4. **The trailer is for the reader.** Each step's commit carries `Step: <n>/<N>`; the reviewer and the owner see the steps

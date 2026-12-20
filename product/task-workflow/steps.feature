@@ -105,8 +105,7 @@ Feature: A task worked step by step
       And task 1 has a plan of 3 steps
       And the worker of task 1 commits each step it is given
       And the engine stepped task 1 until step 3 of its worker was started
-      When the owner stops task 1
-      And the owner restarts task 1
+      When the owner stops task 1 and restarts it
       And the engine steps task 1 until it waits
       Then the runs of the worker of task 1 after the restart were given the steps 1, 2 and 3
 
