@@ -86,6 +86,14 @@ def program_paths():
     from .adapter_agent import pythonpath      # it imports this module's neighbours
     found = {os.path.normpath(os.path.join(pythonpath(), "vataga")),      # the package, not the clone around it
              os.path.normpath(sys.prefix), os.path.normpath(sys.base_prefix)}
+    path = os.path.abspath(sys.executable)
+    seen = set()
+    while os.path.islink(path) and path not in seen:
+        seen.add(path)
+        target = os.readlink(path)
+        path = os.path.normpath(os.path.join(os.path.dirname(path), target))
+        found.add(path)
+        found.add(os.path.dirname(path))
     return sorted(path for path in found if os.path.exists(path))
 
 

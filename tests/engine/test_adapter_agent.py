@@ -2,6 +2,7 @@
 import json
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import time
@@ -313,3 +314,28 @@ def test_boundary_selftest(world):
     assert done.returncode == 0, done.stderr
     found = json.loads(done.stdout)
     assert found["package"] == str(Path(ROOT, "vataga", "agents")) and found["tmp_writable"] and found["imports"]["jsonschema"]
+
+
+@needs_boundary
+def test_isolated_interpreter_with_external_symlink_chain(world, monkeypatch):
+    tmp_path, _ = world
+    from vataga.engine import isolation
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = outside / "python"
+    link.symlink_to(sys.executable)
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    site = next((venv / "lib").glob("python*/site-packages"))
+    source = next(Path(path) for path in sys.path if (Path(path) / "jsonschema").is_dir())
+    shutil.copytree(source, site, dirs_exist_ok=True)
+    interpreter = venv / "bin" / "python"
+    interpreter.unlink()
+    interpreter.symlink_to(link)
+    monkeypatch.setattr(sys, "executable", str(interpreter))
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    assert str(link) in isolation.program_paths()
+    agent = adapter_agent.AdapterAgent(inside(tmp_path), "claude", tmp_path / "agents")
+    handle = agent.start(spec_for(tmp_path, "done"), isolate=True)
+    finished(agent, handle)
+    assert agent.result(handle)["verdict"] == "done"
