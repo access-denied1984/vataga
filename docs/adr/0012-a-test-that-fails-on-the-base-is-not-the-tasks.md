@@ -55,10 +55,11 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
    ADR 0008). When the task is stacked (its base is a blocker's branch, ADR 0005 decision 2) and a test is a base
    failure, no finding is entered: the step waits (`Pending`, note "the base <branch> fails <tests>"). A pending step holds
    every decision (`run.py:2854-2855`), so the wait is ended by the step itself: at each poll `command_recover`
-   recomputes the base ref (`facts.base`), the head and `git merge-base <head> <base ref>`. When the base ref or that
-   commit differs from the `base_commit` of the base rerun, or the head moved, the step settles `changed` (data: why), and
-   the workflow goes on as after any `changed` check: `redo` merges the moved base (`base_ahead`,
-   `defaults.toml:1108-1114`) and the check runs again. When the blocker is delivered, `facts.base` is the target, so the
+   recomputes the base ref (`facts.base`), the head and `git merge-base <head> <base ref>`. When the base ref differs from the `base` of the
+   base rerun's start entry, or that commit from its `base_commit`, or the head moved, the step settles **`base moved`**
+   (data: which of the three). Its edge `checks: base moved` goes to `merge base` (as `checks: changed` does in `epic`,
+   `defaults.toml:2384-2388`), which merges the live base, and the check runs again; it is not counted against the
+   worker. A `changed` check keeps its edges (`task`: the owner; `task local`: the worker). When the blocker is delivered, `facts.base` is the target, so the
    wait ends the same way and the next check is against the target. A flaky test of a stacked task is entered as on the
    target.
 
@@ -83,10 +84,13 @@ The owner's `vataga` sets `rerun` to its `check` with `-n 6 tests` replaced by `
 - `checks.classify(failed: list[str], head: dict[str, str], base: dict[str, str], changed: set[str]) ->
   dict[str, list[str]]` with keys `task`, `flaky`, `base`; `head`/`base` map an id to its reported outcome. Pure,
   in the context of checks.
-- The step `checks` keeps its results `passed`, `failed`, `changed`, `none`. Its data gains `"tests": {"task": [...],
+- The step `checks` keeps its results `passed`, `failed`, `changed`, `none` and gains `base moved` (only from a
+  stacked wait). The workflows `task` and `task local` gain the edge `checks: base moved` (`from = "checks"`, `to =
+  "merge base"`, `when = "result == 'base moved'"`, `order = 0`); `scheme_check` knows the result for the node `checks`. Its data gains `"tests": {"task": [...],
   "flaky": [...], "base": [...]}` and `"base_commit"`.
 - The reruns are further command runs of the step: start entries `{"started": "checks", "runs": "command", "purpose":
-  "rerun head" | "rerun base", "tests": [...], "folder": ..., "commit": ..., "handle": ...}`. `command_recover` reads
+  "rerun head" | "rerun base", "tests": [...], "folder": ..., "commit": ..., "handle": ...}`; the `rerun base` entry also carries `"base"` (the
+  base ref) and `"base_commit"`. `command_recover` reads
   the last start entry of the round: a check without a result is read as today; after a failed check it starts the
   head rerun, after the head rerun the base rerun (when a test is left to tell apart), after the base rerun it
   classifies. A daemon restart resumes at the start entry without a result.
@@ -94,7 +98,8 @@ The owner's `vataga` sets `rerun` to its `check` with `-n 6 tests` replaced by `
   passed when run again", why "a check that fails without a change sends every task back to its worker". The base commit
   is in the journal of the step, not in the finding, so the marker is the same for every task. A finding whose journal
   has ended (its issue closed) does not hide the test later: `findings.enter(..., again=True)`, for a journal of the marker
-  whose last round ended (an `ended` entry after the last `restart`, as `rounds.last_ended` reads it), appends
+  whose last round ended (an `ended` entry after the last `restart`, as `rounds.last_ended` reads it) and was not
+  stopped by the owner (`rounds.stopped_round`: a finding the owner stopped stays stopped), appends
   `{"restart": true}` and a new `finding` record (without `only_new`). `restart` is the round boundary
   `rounds.restart_cut` already knows, so the next step starts a new round of the workflow `finding`; `findings.of_command`
   gives the reference the version `str(<count of finding records>)`, so the daemon's "found again with a new version"
