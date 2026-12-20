@@ -2271,7 +2271,7 @@ def test_a_startup_load_logs_the_old_key_it_reads_as_the_new_one(machine):
     assert machine.calls == [1]        # the old key still drives the daemon
     assert machine.engines[0].loaded.value("repository_defaults.enabled_workflows") == ["task local"]
     reads = [text for text in logs if "is read as repository_defaults.enabled_workflows" in text]
-    assert len(reads) == 1             # logged once at the start, not again by the tick
+    assert len(reads) == 2             # once at startup and once for the repository load
 
 
 def test_a_repository_startup_load_logs_the_old_key_it_reads_as_the_new_one(tmp_path, machine, monkeypatch):
@@ -2293,7 +2293,7 @@ def test_a_repository_startup_load_logs_the_old_key_it_reads_as_the_new_one(tmp_
     assert machine.engines[0].loaded.value("repository_defaults.enabled_workflows") == ["task local"]
 
 
-def test_a_reload_logs_the_repository_old_key_once_and_the_next_load_does_not_repeat_it(tmp_path, machine, monkeypatch):
+def test_a_reload_and_the_next_repository_load_each_log_the_old_key(tmp_path, machine, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     repo = tmp_path / "cfg"
     (repo / "engine").mkdir(parents=True)
@@ -2308,8 +2308,11 @@ def test_a_reload_logs_the_repository_old_key_once_and_the_next_load_does_not_re
     reads = [text for text in logs if "is read as repository_defaults.enabled_workflows" in text]
     assert len(reads) == 1
     assert str(repo / "engine" / "demo.toml") in reads[0]
-    found.tick()                       # the next tick loads the repository again; the reload already logged it
-    assert len([text for text in logs if "is read as repository_defaults.enabled_workflows" in text]) == 1
+    found.tick()                       # the next tick loads the repository again
+    assert len([text for text in logs if "is read as repository_defaults.enabled_workflows" in text]) == 2
+    found.cache.clear()
+    found.engine("demo")
+    assert len([text for text in logs if "is read as repository_defaults.enabled_workflows" in text]) == 3
 
 
 def drain(machine, found):

@@ -382,7 +382,6 @@ class Daemon:
         self.clock, self.now, self.log, self.load = clock, now, log, load
         self.funnel_run = funnel_run
         self.stats = stats or github.STATS     # the GitHub requests of this process (see adapters/github.py)
-        self.reported_renames = set()       # (file, old key) the log already carries, so a repository load does not report the machine's twice
         self.loaded = load(None, self.machine_file)
         self.report_renames(self.loaded.renamed)        # the first load too: the old key is logged once, before the first tick
         self.fleet = fleet or fleet_.connect(self.loaded, state, machine_file)
@@ -461,11 +460,9 @@ class Daemon:
         return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
 
     def report_renames(self, renamed):
-        """Log every old key a load read as the new one, once per load: the one at the start and each reload. The set keeps what the log
-        already carries, so a repository load does not report the machine's own old key a second time."""
+        """Log every old key a load read as the new one, once per load."""
         for file, old in renamed:
             self.log(f"engine: {file}: {old} is read as repository_defaults.enabled_workflows; rename it")
-            self.reported_renames.add((file, old))
 
     def reload(self, force=False):
         """Read the settings again when a file changed (`force`: whatever the files' times say, as after the API's own edit)."""
@@ -475,13 +472,12 @@ class Daemon:
         self.seen = found
         try:
             loaded = self.load(None, self.machine_file)
-            renamed = list(loaded.renamed)
+            self.report_renames(loaded.renamed)
             for repository in loaded.names("repositories"):
-                renamed += [item for item in self.load(repository, self.machine_file).renamed if item not in renamed]
+                self.report_renames(self.load(repository, self.machine_file).renamed)
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
             return
-        self.report_renames(renamed)
         telegram = lambda found: {key: value for key, value in found.values.items() if key.startswith("telegram.")}
         changed = telegram(loaded) != telegram(self.loaded)
         self.loaded, self.cache = loaded, {}
@@ -500,8 +496,7 @@ class Daemon:
         if repository not in self.cache:
             try:
                 loaded = self.load(repository, self.machine_file)
-                # the machine-level load logged its own old keys at the start; a repository layer's are new here
-                self.report_renames([item for item in loaded.renamed if item not in self.reported_renames])
+                self.report_renames(loaded.renamed)
                 self.cache[repository] = self.connect(loaded, repository)
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 self.log(f"engine: {repository}: {error}")
