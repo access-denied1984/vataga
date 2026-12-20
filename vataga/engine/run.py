@@ -70,7 +70,7 @@ from .journal import Journal, ReadOnly, state_root
 from . import ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
-from .works_on import WORKS_ON
+from .works_on import WORKS_ON, round_of
 
 
 @dataclass
@@ -606,7 +606,13 @@ def git_branch(ctx, step, journal=True):
         return Done("no target", note=f"{error}: set repositories.{ctx.engine.repository}.base to a branch, or to a glob that matches one")
     base = ctx.facts.wanted or target
     workspace(ctx, base)
-    return Done("ok", {"target": target, "name": ctx.branch, "base": base})
+    return Done("ok", {"target": target, **branch_data(ctx, base)})
+
+
+def branch_data(ctx, base):
+    """What the step `branch` journals about the round's branch: its `name`, the `base` it starts on and, for a fresh round's branch, its `n`."""
+    n = round_of(ctx.engine, ctx.flow, ctx.entries, int(ctx.ref.id), lambda: ctx.facts.title, ctx.local())[1]
+    return {"name": ctx.branch, "base": base, **({"n": n} if n > 1 else {})}
 
 
 def git_pr_branch(ctx, step):
@@ -638,7 +644,7 @@ def epic_member_branch(ctx):
     stacked = ctx.facts.wanted not in ("", target, name)        # on a blocker's PR: outside the epic (today's rule), or a member's with `stack_in_epic`
     base = ctx.facts.wanted if stacked else name
     workspace(ctx, base)
-    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, "name": ctx.branch, "base": base})
+    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, **branch_data(ctx, base)})
 
 
 def git_epic_branch(ctx, step):
@@ -818,7 +824,7 @@ def git_checkout_target(ctx, step):
         return Done("no target", note="the epic has a branch of its own: nothing to check out")
     base_from, fetch = ctx.source()
     folder, commit = ctx.git.checkout_detached(targets.ref_of(repository_value(ctx, "remote"), target, base_from), ctx.folder_name(), fetch)
-    return Done("ok", {"head": commit, "folder": folder}, head=commit)
+    return Done("ok", {"head": commit, "folder": folder, }, head=commit)
 
 
 def git_cleanup(ctx, step):

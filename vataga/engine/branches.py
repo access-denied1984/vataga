@@ -5,6 +5,8 @@ A title renamed in the tracker never moves a branch. The step is found by its ta
 """
 import re
 
+from typing import Callable
+
 from .flow import tagged
 from .rounds import begun, last_ended, restart_cut, restarts
 
@@ -65,6 +67,21 @@ def n_of(flow, entries: list[dict]) -> int:
     found = tagged(flow, entries[cut or 0:], TAG, "ok")
     n = (found[-1].get("data") or {}).get("n") if found else None
     return n if isinstance(n, int) and n > 0 else 1
+
+
+def fresh_name(flow, entries: list[dict], template: str, number: int, exists: Callable[[str], bool]) -> tuple[str, int] | None:
+    """`(name, n)` of a fresh round: `template` over the task's first name (`{name}`) and the round's number `{n}`, one more than the last fresh
+    round's (2 for the first); a name `exists` (on the remote) is skipped. The first name is the first the step `branch` journalled, else the
+    `branch` of the first entry that names one; None when the task never had a branch: there is nothing to be fresh from."""
+    steps = tagged(flow, entries, TAG, "ok")
+    first = next((e["data"]["name"] for e in _named(flow, entries, "name")), None) \
+        or next((e["branch"] for e in entries if isinstance(e.get("branch"), str) and e["branch"]), None)
+    if first is None:
+        return None
+    n = max([1, *((e.get("data") or {}).get("n") or 1 for e in steps)]) + 1
+    while exists(name := template.format(name=first, n=n, number=number)):
+        n += 1
+    return name, n
 
 
 def begun_since_restart(entries: list[dict], on_end: str | None) -> bool:

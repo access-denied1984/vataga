@@ -1,12 +1,199 @@
-"""Restarted tasks at the daemon's queue boundary."""
+"""Restarted tasks: at the daemon's queue boundary, and the branch and folder of the new round."""
 import time
 
-from pytest_bdd import given, then, when
+from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application
+from vataga.engine import api, application, run
+from vataga.engine.fleet import channel, runner, store
+from vataga.engine.refs import Ref
 from tests.product.steps.workflow_steps import journal, serve
-from tests.product.steps.branch_steps import settings_with
+from tests.product.steps.branch_steps import settings_with, work_until_pull_request
 from tests.product.world import REPOSITORY
+
+FIRST = "feat/sp-1/task-1"
+OTHER = f"{REPOSITORY}#1"
+
+
+def step(ctx):
+    return run.step(ctx.engine, Ref(REPOSITORY, "task", "1", ""))
+
+
+def names(ctx):
+    """The branches the step `branch` of task 1 named, oldest first."""
+    return [e["data"]["name"] for e in journal(ctx, 1).read() if e.get("step") == "branch" and e.get("result") == "ok"]
+
+
+def folder_of(ctx, branch):
+    return next(folder for folder, made in ctx.world.worktrees.items() if made == branch)
+
+
+def stop(ctx):
+    """The owner stops task 1, and the engine takes the step that ends the round (and cleans up after it)."""
+    written = journal(ctx, 1)
+    written.append({"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"})
+    step(ctx)
+
+
+def restart_task_1(ctx, keep=False):
+    application.restart_task(ctx, OTHER, keep_branch=keep)
+
+
+def take_again(ctx):
+    before = len(names(ctx))
+    for _ in range(20):
+        step(ctx)
+        if len(names(ctx)) > before:
+            return
+    raise AssertionError("the step branch did not run again")
+
+
+def in_work(scene):
+    scene.ctx = serve(scene.tmp)
+    work_until_pull_request(scene.ctx, 1)
+    scene.old = names(scene.ctx)[-1]
+    scene.folder = folder_of(scene.ctx, scene.old)
+    assert scene.old == FIRST
+
+
+@given("task 1 was in work on its branch and the owner stopped it")
+def was_in_work(scene):
+    in_work(scene)
+    stop(scene.ctx)
+
+
+@given("the branch of task 1 is on the remote with an open pull request")
+def on_remote(scene):
+    assert scene.old in scene.ctx.world.remote and scene.ctx.world.prs[scene.old].state == "open"
+
+
+@given(parsers.parse('a branch named like it with "{suffix}" at the end is already on the remote'))
+def taken(scene, suffix):
+    scene.ctx.world.remote[scene.old + suffix] = "head-of-somebody"
+
+
+@given("the worktree of task 1 is kept for another reference")
+def kept(scene):
+    """Task 2 has a round under way on the branch of task 1: the cleanup after the stop left the worktree for it."""
+    scene.ctx.world.worktrees[scene.folder] = scene.old
+    written = journal(scene.ctx, 2)
+    written.append({"step": "take task", "result": "ok", "source": "engine"})
+    written.append({"branch": scene.old, "run": "released", "source": "engine"})
+
+
+@given('task 1 was restarted once and works on its branch with "-r2" at the end')
+def restarted_once(scene):
+    in_work(scene)
+    stop(scene.ctx)
+    restart_task_1(scene.ctx)
+    work_until_pull_request_again(scene)
+    assert names(scene.ctx)[-1] == FIRST + "-r2"
+    scene.folder = folder_of(scene.ctx, FIRST + "-r2")
+
+
+def work_until_pull_request_again(scene):
+    for _ in range(40):
+        if not application.step_task(scene.ctx, OTHER)["entries"]:
+            break
+    assert scene.ctx.world.prs[names(scene.ctx)[-1]].state == "open"
+
+
+@when("the owner restarts task 1")
+def restarts(scene):
+    restart_task_1(scene.ctx)
+
+
+@when("the owner restarts task 1 and keeps its branch")
+def restarts_keeping(scene):
+    restart_task_1(scene.ctx, keep=True)
+
+
+@when("the owner stops task 1 and restarts it")
+def stops_and_restarts(scene):
+    stop(scene.ctx)
+    restart_task_1(scene.ctx)
+
+
+@when("the owner stops task 1 and restarts it and keeps its branch")
+def stops_and_restarts_keeping(scene):
+    stop(scene.ctx)
+    restart_task_1(scene.ctx, keep=True)
+
+
+@when("the engine takes task 1 again")
+def takes_again(scene):
+    take_again(scene.ctx)
+
+
+@then(parsers.parse('task 1 works on a branch named like its old branch with "{suffix}" at the end'))
+@then(parsers.parse('task 1 works on a branch named like its first branch with "{suffix}" at the end'))
+def works_on_suffixed(scene, suffix):
+    name = FIRST + suffix
+    assert names(scene.ctx)[-1] == name and name in scene.ctx.world.worktrees.values()
+
+
+@then("the new branch started from the target, not from the old branch")
+def from_target(scene):
+    assert scene.ctx.world.started_from[names(scene.ctx)[-1]] == "main"
+
+
+@then("the journal of task 1 names both branches")
+def both(scene):
+    assert names(scene.ctx) == [scene.old, scene.old + "-r2"]
+
+
+@then("task 1 works in a folder other than its old one")
+def other_folder(scene):
+    assert folder_of(scene.ctx, names(scene.ctx)[-1]) != scene.folder
+
+
+@then("the old worktree still holds the old branch")
+def old_holds(scene):
+    assert scene.ctx.world.worktrees[scene.folder] == scene.old
+
+
+@then('task 1 works on the branch with "-r2" at the end in the folder it had')
+def same_folder(scene):
+    assert names(scene.ctx)[-1] == FIRST + "-r2"
+    assert folder_of(scene.ctx, FIRST + "-r2") == scene.folder and scene.folder.endswith("-r2")
+
+
+@then("task 1 works on the same branch as before")
+def same_branch(scene):
+    assert names(scene.ctx) == [scene.old, scene.old]
+
+
+# ---- two machines over one world
+
+@given("task 1 is held by the machine beta and the owner stopped it")
+def held_by_beta(scene, monkeypatch):
+    """Alpha is the hub and holds the lease for beta, which is online; beta has worked task 1 and stopped it."""
+    scene.ctx = serve(scene.tmp / "alpha", name="alpha", hub=True)
+    scene.ctx.state = scene.ctx.folder / "state"      # a relayed action reads the hub's commands there
+    value = scene.ctx.loaded.value
+    monkeypatch.setattr(scene.ctx.loaded, "value", lambda path: 0 if path == "hub.relay_wait" else value(path))    # beta answers when the test delivers
+    scene.beta = serve(scene.tmp / "beta", world=scene.ctx.world, name="beta")
+    work_until_pull_request(scene.beta, 1)
+    stop(scene.beta)
+    state = scene.ctx.folder / "state"
+    store.save_machine(state, store.Machine("beta", "synthetic", store.now_text(), None))
+    store.grant(state, OTHER, "beta", (1, "alpha"))
+    assert channel.heartbeat(state, "beta", "synthetic", {}, api.datetime.now().astimezone())
+
+
+@when("the owner restarts task 1 and keeps its branch on the machine alpha")
+def restarts_on_alpha(scene):
+    sent = application.restart_task(scene.ctx, OTHER, keep_branch=True)
+    command, = store.pending(scene.ctx.folder / "state", "beta")
+    assert sent == {"command": command.id, "state": "sent"} and command.kind == "restart"
+    outcome, detail = runner.HANDLERS[command.kind](scene.beta.daemon, command.args)
+    assert (outcome, detail["status"]) == ("ok", 200)
+
+
+@then("the journal of task 1 on beta holds the restart that keeps the branch")
+def beta_holds(scene):
+    last = journal(scene.beta, 1).read()[-1]
+    assert last["restart"] is True and last["keep_branch"] is True
+    assert not journal(scene.ctx, 1).read()
 
 
 @given("the queue takes tasks in the owner's order and task 2 is not named in it")

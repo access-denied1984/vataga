@@ -387,20 +387,22 @@ def post_stop(server, query, headers, body):
 
 
 def post_restart(server, query, headers, body):
-    """`POST /api/task/restart {ref}`: the owner starts a stopped task again (`inbox.restart_task`); 409 unless its last round ended by their stop."""
+    """`POST /api/task/restart {ref, keep_branch?}`: the owner starts a stopped task again (`inbox.restart_task`), on a fresh branch unless
+    `keep_branch`; 409 unless its last round ended by their stop."""
     try:
         given = json.loads(body or b"{}")
-        if not isinstance(given["ref"], str):
+        keep = given.get("keep_branch", False)
+        if not isinstance(given["ref"], str) or not isinstance(keep, bool):
             raise TypeError
         engine, ref = locate(server, given["ref"])
     except UnknownRepository as error:
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
-        return 400, {"error": "expected {ref}"}
+        return 400, {"error": "expected {ref, keep_branch?}"}
     if machine := relay.owner_of(server.daemon, ref.text()):
-        return relay.call(server, machine, "restart", {"reference": ref.text()})
+        return relay.call(server, machine, "restart", {"reference": ref.text(), "keep_branch": keep})
     try:
-        inbox.restart_task(engine, ref)
+        inbox.restart_task(engine, ref, keep)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
     server.daemon.kick.set()

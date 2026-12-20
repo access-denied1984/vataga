@@ -149,3 +149,33 @@ def test_cli_restart_refusal_of_the_daemon_is_exit_1(tmp_path, monkeypatch, caps
     monkeypatch.setattr(api, "ask_local", refuse)
     assert cli.run(["engine", "restart", TASK.text()]) == 1
     assert "not stopped" in capsys.readouterr().err
+
+
+def test_restart_that_keeps_the_branch_is_journalled(tmp_path):
+    world, agent, engine = stopped(tmp_path)
+    inbox.restart_task(engine, TASK, keep_branch=True)
+    assert journal(tmp_path).read()[-1]["keep_branch"] is True
+
+
+def test_api_restart_keeps_the_branch_only_when_asked(tmp_path):
+    world, agent, engine = stopped(tmp_path)
+    server, _ = server_of(tmp_path, engine)
+    route = api.ROUTES[("POST", "/api/task/restart")]
+    assert route(server, {}, {}, json.dumps({"ref": TASK.text(), "keep_branch": "yes"}).encode())[0] == 400
+    assert route(server, {}, {}, json.dumps({"ref": TASK.text(), "keep_branch": True}).encode()) == (200, {"ok": True})
+    assert journal(tmp_path).read()[-1]["keep_branch"] is True
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_cli_restart_keep_branch(tmp_path, monkeypatch, running):
+    world, agent, engine = stopped(tmp_path)
+    engine_step(engine)
+    monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(LOADED, args.reference)))
+    asked = []
+    monkeypatch.setattr(daemon, "running", lambda state: running)
+    monkeypatch.setattr(api, "ask_local", lambda loaded, path, body: asked.append(body))
+    assert cli.run(["engine", "restart", TASK.text(), "--keep-branch"]) == 0
+    if running:
+        assert asked == [{"ref": TASK.text(), "keep_branch": True}]
+    else:
+        assert journal(tmp_path).read()[-1]["keep_branch"] is True

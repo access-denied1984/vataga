@@ -58,10 +58,9 @@ export const TwoRepositories = story(["tasks/grouped_by_epic.json", "tasks/queue
 });
 
 // The page of a task the owner stopped: "Start again" offers a fresh branch (first) or the old branch with its open pull
-// request, and posts the choice. A target state: its task removes the tags and lists it in states.json.
+// request, and posts the choice.
 const restarts = [];
 export const StoppedTaskRestart = {
-  tags: ["target", "task-1132", "!test"],
   render: () => screen("tasks", "task", "demo/app#21"),
   parameters: { msw: { handlers: [...handlersFor("task/stopped.json"),
                                   handlerOf(fixtureOf("task/restart_ok.json"), (body) => restarts.push(body))] } },
