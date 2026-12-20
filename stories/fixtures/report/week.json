@@ -1,7 +1,7 @@
 {
   "route": "GET /api/report",
   "status": 200,
-  "schema": "4e109c036e973fdc4d5f4a7fb0c2f5565a4cee06162d9d3425e1eda1498477c5",
+  "schema": "003c70afb1281aea3815df823e3bb4c6e7029d928c145d8c36b0b46d93ec8aae",
   "body": {
     "week": "2026-W50",
     "commit": "",
@@ -142,6 +142,61 @@
       ],
       "not_recorded": false
     },
+    "models": [
+      {
+        "model": "laptop:Qwen3-Coder",
+        "role": "worker",
+        "machine": "laptop",
+        "runs": 5,
+        "failed": 1,
+        "stopped": 1,
+        "aborted": 0,
+        "released": 1,
+        "going": 0,
+        "accepted": 1,
+        "rejected": 1,
+        "rounds_per_task": 1.5,
+        "run_minutes": 12.5,
+        "tasks": [
+          "demo/app#11",
+          "demo/app#12"
+        ]
+      },
+      {
+        "model": "demo:large",
+        "role": "reviewer",
+        "machine": "",
+        "runs": 3,
+        "failed": 0,
+        "stopped": 0,
+        "aborted": 1,
+        "released": 0,
+        "going": 1,
+        "accepted": 0,
+        "rejected": 0,
+        "rounds_per_task": null,
+        "run_minutes": null,
+        "tasks": [
+          "demo/app#11"
+        ]
+      }
+    ],
+    "model_starts": [
+      {
+        "provider": "laptop",
+        "machine": "laptop",
+        "starts": 3,
+        "failed": 1,
+        "start_seconds": 42.5
+      },
+      {
+        "provider": "idle",
+        "machine": "",
+        "starts": 1,
+        "failed": 1,
+        "start_seconds": null
+      }
+    ],
     "stuck": {
       "first_review": {
         "accepted": 1,

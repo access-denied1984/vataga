@@ -13,7 +13,7 @@ from typing import Protocol
 
 from ...adapters.github.git_tools import git as run_git
 from .. import guard, ports
-from . import context, ledger, scopes
+from . import context, ledger, legacy, scopes
 
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
 NOTHING_WRITTEN = (ports.StaleHead, guard.Forbidden, ValueError)      # beside any exception whose `write` is "none"
@@ -38,6 +38,7 @@ class WriteRefused(Exception):
 class Writer(Protocol):
     def admit(self, op: scopes.Op, reference: str | None) -> ledger.Granted | ledger.Done | ledger.Held | ledger.Refused: ...
     def settle(self, repository: str, id: str, outcome: str, result: object) -> None: ...
+    def fence(self, repository: str, reference: str, generation: tuple[int, str, int]) -> None: ...
 
 
 class LocalWriter:
@@ -51,6 +52,10 @@ class LocalWriter:
 
     def settle(self, repository, id, outcome, result):
         ledger.settle(self.state, repository, id, outcome, result)
+
+    def fence(self, repository, reference, generation):
+        """T2: a move takes effect for writes when the writer records the new generation; the old one is fenced here."""
+        ledger.fence(self.state, repository, reference, generation)
 
 
 class _Resolve:
@@ -130,6 +135,8 @@ class _Gate:
             call.arguments[spec.body] = _marked(given[spec.body], op.id)
         if (port, method) == ("tracker", "comment") and getattr(self.resolve.tracker, "find_comment", None) is None:
             op = dataclasses.replace(op, detail={})     # no read of this tracker finds it again: nothing to verify
+        if unregistered := legacy.unproven(self.repository):        # a legacy run that could not be registered holds every write
+            raise WriteHeld(next(iter(unregistered.values())), ())
         answer = self.writer.admit(op, reference)
         if isinstance(answer, ledger.Done):
             return _restored(method, answer.result)
@@ -176,5 +183,6 @@ class Gated:
 def protect(engine, writer: Writer):
     """Put the gate in front of the outside writes of `engine` (its ports are replaced); the engine."""
     gate = _Gate(engine.repository, writer, _Resolve(engine))
+    engine.writer = writer
     engine.tracker, engine.host, engine.git = (Gated(getattr(engine, port), port, gate) for port in ("tracker", "host", "git"))
     return engine

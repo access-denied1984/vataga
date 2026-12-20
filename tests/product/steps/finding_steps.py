@@ -1,0 +1,138 @@
+"""Queue examples for findings, using the daemon and its controlled agent."""
+import pytest
+from pytest_bdd import given, parsers, then, when
+
+from tests.engine.test_daemon import Machine, REPOSITORY
+from tests.engine import test_run as base
+from tests.engine.test_finding_workflow import Git, Tracker
+from tests.product.steps.rules_steps import plan_of, world_of
+from tests.product.world import REPOSITORY as PRODUCT_REPOSITORY
+from vataga import shipped
+from vataga.engine import findings, inbox, refs, run, settings
+from vataga.engine.journal import Journal
+
+
+@given('the repository runs the workflows "task" and "finding"')
+def workflows(scene):
+    scene.tmp.mkdir()
+    scene.machine = Machine(scene.tmp, '[repository_defaults]\nworkflows = ["task", "finding"]\n[queue]\nparallel = 1\n')
+    world = base.World(scene.tmp)
+    agent = base.Agent(world, {"orchestrator": [("escalate", {"question": "What next?", "options": [{"id": "a", "label": "A"}]})]})
+    def step(engine, ref):
+        scene.machine.refs.append(ref.text())
+        if ref.workflow == "finding":
+            finding_engine = run.Engine(engine.loaded, REPOSITORY, Tracker(), base.Host(world), Git(world), agent, state=scene.machine.state, choose=base.PICK)
+            return run.step(finding_engine, ref)
+        scene.machine.calls.append(int(ref.id))
+        return scene.machine.script(engine, int(ref.id))
+    scene.machine.step = step
+    scene.daemon = scene.machine.daemon()
+
+
+@given('the queue runs at most 1 agent at once')
+def parallel(scene):
+    assert scene.daemon.value('queue.parallel') == 1
+
+
+@given('task 2 has a running agent')
+def running(scene):
+    scene.machine.tracker.add(2)
+    scene.daemon.tick()
+    assert scene.daemon.held_slots() == 1
+
+
+@given('a finding at "a.py:1" was entered')
+def entered(scene):
+    scene.ref, _ = findings.enter(scene.machine.connect(scene.daemon.loaded, REPOSITORY), findings.make('a.py:1', 'seen', 'why'))
+    scene.daemon.poll()
+    assert scene.ref.text() in scene.daemon.known
+
+
+@given('a finding at "a.py:1" waits for the owner')
+def waiting(scene):
+    entered(scene)
+    for _ in range(30):
+        scene.daemon.tick()
+        if inbox.open_ask(Journal(REPOSITORY, scene.ref.name(), scene.machine.state).read()):
+            break
+    assert scene.ref.text() in scene.machine.refs
+    assert inbox.open_ask(Journal(REPOSITORY, scene.ref.name(), scene.machine.state).read())
+    assert scene.daemon.held_slots() == 0
+
+
+@given('task 2 is in Now')
+def task(scene):
+    scene.machine.tracker.add(2)
+    scene.daemon.poll()
+
+
+@when('the daemon takes a step')
+def tick(scene):
+    scene.daemon.tick()
+
+
+@then('no agent was started for the finding')
+def no_finding(scene):
+    assert scene.ref.text() not in scene.machine.refs
+
+
+@then('an agent was started for task 2')
+def task_started(scene):
+    assert 2 in scene.machine.calls and scene.daemon.held_slots() == 1
+    assert inbox.open_ask(Journal(REPOSITORY, scene.ref.name(), scene.machine.state).read())
+
+
+# ---- the shipped settings enable the workflow finding (task 1153)
+
+@then(parsers.cfparse('a repository with no list of its own runs the workflow "{first}"'))
+def _no_list_runs(scene, first):
+    """A repository with no list of its own runs what `repository_defaults.enabled_workflows` says (the shipped ones here)."""
+    loaded = getattr(scene, "loaded", None)
+    if loaded is None:
+        loaded = settings.load(None, machine_file=base.no_skills_machine(), shipped=shipped.DIR)
+    assert first in refs.enabled(loaded, REPOSITORY)
+
+
+@given(parsers.cfparse('the worker of task 1 answers "done" and notices "{location}" with "{seen}" and "{why}"'))
+def _worker_notifies(scene, location, seen, why):
+    """The worker of task 1 answers done with one finding. The plan's world scripts the worker and the finding's orchestrator; the engine
+    steps task 1 (the step the feature names) and the daemon then runs the finding."""
+    plan = plan_of(scene)
+    plan.verdicts = {
+        ("worker", 1): ("done", {"noticed": [{"location": location, "seen": seen, "why": why}]}),
+        ("orchestrator", "finding"): ("escalate", {"question": "What next?", "options": [{"id": "a", "label": "A"}]}),
+    }
+    scene.ctx = world_of(scene)
+
+
+@when("the daemon steps the findings of the repository until they wait")
+def _daemon_steps_findings(scene):
+    ctx = world_of(scene)
+    engine = ctx.engine
+    found = findings.of_command(engine, "finding", "")
+    assert found, "no finding was entered"
+    ref = found[0][0]
+    for _ in range(60):
+        ctx.daemon.poll()
+        ctx.daemon.tick()
+        if inbox.open_ask(Journal(PRODUCT_REPOSITORY, ref.name(), engine.state).read()):
+            return
+    pytest.fail("the finding did not wait in 60 daemon steps")
+
+
+@then(parsers.cfparse('a finding at "{location}" was entered with task 1 as its origin'))
+def _finding_entered(scene, location):
+    engine = world_of(scene).engine
+    found = findings.of_command(engine, "finding", "")
+    assert len(found) == 1, [ref.text() for ref, _ in found]
+    ref, _ = found[0]
+    entries = Journal(PRODUCT_REPOSITORY, ref.name(), engine.state).read()
+    assert findings.origin_of(entries) == 1
+    record = next(entry["finding"] for entry in entries if "finding" in entry)
+    assert record["location"] == location
+
+
+@then("the orchestrator was started for that finding")
+def _orchestrator_started(scene):
+    engine = world_of(scene).engine
+    assert any(start[0] == "orchestrator" and start[1] == "finding" for start in engine.agent.starts)

@@ -14,6 +14,7 @@ or the end. A step of a node tagged `releases` is taken as it is: no `before` or
 A *return edge* leads to a node on the path; when the node it counts (`limit_of`, else its `from`) has used its `max_visits`
 (a role node's `rounds` by default), the chain takes that node's `on_limit` instead.
 """
+import json
 from dataclasses import replace
 
 from . import cel, journal_facts  # noqa: F401  (registers the journal facts)
@@ -184,7 +185,9 @@ class _Chain:
     def _owners_question(self, asker, entry):
         """The question of `asker` that the answering role (its `entry`) did not answer: the owner's, with the same options."""
         data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
-        reason = next((data[key] for key in ("reason", "question") if isinstance(data.get(key), str) and data[key]), "")
+        reason = f"{entry['step']}: {entry['result']}" if entry.get("step") and entry.get("result") else ""
+        if data:
+            reason += f" {json.dumps(data, ensure_ascii=False)}"
         self.question = True
         return Ask(asker, dict.fromkeys(self.scheme.nodes[asker].options, ""), reason=reason)
 
@@ -227,6 +230,8 @@ class _Chain:
         target = self.route(edge) if edge else OWNER
         entry = (self.r.latest(node) or {}) if self._answering(node) else {}
         asker = entry.get("answers")
+        if asker in self.scheme.nodes and target == node:
+            return Step(node, answers=asker)        # the answering role retries the same question; a spent limit routes elsewhere and the owner gets the question below
         if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") == "answer")):
             return self._owners_question(asker, entry)      # an ask's answer is recorded as the ask's own result: none was
         if target == OWNER:

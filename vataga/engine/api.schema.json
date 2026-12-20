@@ -18,6 +18,11 @@
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
       "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "POST /api/task/move": {
+      "200": {"$ref": "#/$defs/moved"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
+      "404": {"$ref": "#/$defs/error"}, "409": {"oneOf": [{"$ref": "#/$defs/error"}, {"$ref": "#/$defs/ahead_changed"}]},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "POST /api/task/stop": {
       "200": {"$ref": "#/$defs/ok"}, "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
       "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
@@ -112,6 +117,11 @@
       "200": {"type": "array", "items": {"$ref": "#/$defs/machine"}}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "POST /api/hub/promote": {
+      "200": {"type": "object", "additionalProperties": false, "required": ["term", "hub_url"],
+              "properties": {"term": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}], "minItems": 2, "maxItems": 2}, "hub_url": {"type": "string"}}}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "POST /api/machines/join-code": {
       "200": {"type": "object", "additionalProperties": false, "required": ["code", "expires", "command"],
               "properties": {"code": {"type": "string"}, "expires": {"type": "string"}, "command": {"type": "string"}}}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
@@ -124,6 +134,11 @@
     "PUT /api/machines/{m}/repositories/{r}": {
       "200": {"$ref": "#/$defs/machine"}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"},
       "409": {"$ref": "#/$defs/refused"},
+      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
+    "POST /api/machines/{m}/update": {
+      "202": {"type": "object", "additionalProperties": false, "required": ["command"], "properties": {"command": {"type": "string"}}},
+      "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "GET /api/machines/{m}/settings": {
@@ -155,6 +170,13 @@
     "GET /api/providers": {
       "200": {"type": "array", "items": {"$ref": "#/$defs/provider"}}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
+      "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
+    "POST /api/providers/{p}/stop-runs": {
+      "200": {"type": "object", "additionalProperties": false, "required": ["stopped"],
+              "properties": {"stopped": {"type": "array", "items": {"type": "string"}}}},
+      "202": {"$ref": "#/$defs/relayed"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
+      "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
       "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "GET /api/settings": {
@@ -245,6 +267,15 @@
     },
     "error": {"type": "object", "additionalProperties": false, "required": ["error"], "properties": {"error": {"type": "string"}}},
     "ok": {"type": "object", "additionalProperties": false, "required": ["ok"], "properties": {"ok": {"const": true}}},
+    "moved": {
+      "type": "object", "additionalProperties": false, "required": ["ok", "lease"],
+      "properties": {"ok": {"const": true}, "lease": {"type": "object", "additionalProperties": false, "required": ["machine", "seq"],
+                                                       "properties": {"machine": {"type": "string"}, "seq": {"type": "integer"}}}}
+    },
+    "ahead_changed": {
+      "type": "object", "additionalProperties": false, "required": ["error", "ahead", "as_of"],
+      "properties": {"error": {"const": "ahead changed"}, "ahead": {"type": "integer"}, "as_of": {"type": ["string", "null"]}}
+    },
     "rechecked": {"type": "object", "additionalProperties": false, "required": ["ok", "settled"], "properties": {"ok": {"const": true}, "settled": {"type": "boolean"}}},
     "settled": {
       "type": "object", "additionalProperties": false, "required": ["settled"],
@@ -293,14 +324,14 @@
     },
     "task": {
       "type": "object", "additionalProperties": false,
-      "required": ["ref", "title", "step", "state", "since", "last_output", "pr", "workflow", "id", "number", "epic", "position", "kind", "machine"],
+      "required": ["ref", "title", "step", "state", "since", "last_output", "pr", "workflow", "id", "number", "epic", "position", "kind", "machine", "hold"],
       "properties": {
         "ref": {"type": "string"}, "title": {"type": "string"}, "step": {"type": "string"}, "state": {"type": "string"},
         "since": {"type": ["string", "null"]}, "last_output": {"type": ["string", "null"]}, "pr": {"type": ["string", "null"]},
         "workflow": {"type": "string"}, "id": {"type": "string"}, "number": {"type": ["integer", "null"]},
         "epic": {"$ref": "#/$defs/epic"},
         "position": {"type": ["integer", "null"]}, "kind": {"enum": ["now", "queued", "done"]},
-        "machine": {"type": "string"}
+        "machine": {"type": "string"}, "hold": {"type": "string"}
       }
     },
     "entry": {"description": "A journal entry, a map by design: its keys differ from step to step.", "type": "object", "additionalProperties": false, "patternProperties": {"^": {}}},
@@ -359,6 +390,8 @@
       "type": "object", "additionalProperties": false,
       "required": ["ref", "workflow", "id", "number", "title", "closed", "pr", "step", "history", "row", "pin", "actions", "machine", "runs", "sessions"],
       "properties": {
+        "ahead": {"anyOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["count", "as_of"],
+                                               "properties": {"count": {"type": "integer"}, "as_of": {"type": "string"}}}]},
         "ref": {"type": "string"}, "workflow": {"type": "string"}, "id": {"type": "string"}, "number": {"type": ["integer", "null"]},
         "title": {"type": "string"}, "closed": {"type": "boolean"}, "pr": {"type": ["string", "null"]},
         "step": {"type": ["string", "null"]},
@@ -592,7 +625,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "kind", "models", "layers", "state", "reason", "reopens", "used_by", "removable"],
+        "required": ["name", "kind", "models", "layers", "state", "reason", "reopens", "used_by", "removable", "machines"],
         "properties": {
           "name": {"type": "string"},
           "kind": {"type": "string"},
@@ -602,7 +635,8 @@
           "reason": {"type": ["string", "null"]},
           "reopens": {"type": ["string", "null"]},
           "used_by": {"type": "array", "items": {"type": "string"}},
-          "removable": {"type": "boolean"}
+          "removable": {"type": "boolean"},
+          "machines": {"type": "array", "items": {"type": "string"}}
         }
       }
     },
@@ -632,10 +666,23 @@
       }
     },
     "provider": {
-      "type": "object", "additionalProperties": false, "required": ["name", "kind", "state", "reason", "reopens", "reading"],
+      "type": "object", "additionalProperties": false, "required": ["name", "kind", "state", "reason", "reopens", "reading", "runtime", "paused_until"],
       "properties": {
         "name": {"type": "string"}, "kind": {"type": "string"}, "state": {"enum": ["open", "closed"]},
         "reason": {"type": ["string", "null"]}, "reopens": {"type": ["string", "null"]},
+        "paused_until": {"type": ["string", "null"]},
+        "runtime": {
+          "anyOf": [
+            {"type": "null"},
+            {
+              "type": "object", "additionalProperties": false, "required": ["state", "url", "reason", "at"],
+              "properties": {
+                "state": {"type": "string"}, "url": {"type": ["string", "null"]}, "reason": {"type": ["string", "null"]},
+                "at": {"type": ["string", "null"]}
+              }
+            }
+          ]
+        },
         "reading": {
           "anyOf": [
             {"type": "null"},
@@ -667,7 +714,7 @@
     },
     "report": {
       "type": "object", "additionalProperties": false,
-      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck", "commit"],
+      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck", "models", "model_starts", "commit"],
       "properties": {
         "week": {"type": ["string", "null"]}, "commit": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"},
         "merged": {
@@ -718,6 +765,31 @@
                   "added": {"type": "integer"}, "added_known": {"type": "boolean"}
                 }
               }
+            }
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["model", "role", "machine", "runs", "failed", "stopped", "aborted", "released", "going", "accepted", "rejected",
+                         "rounds_per_task", "run_minutes", "tasks"],
+            "properties": {
+              "model": {"type": "string"}, "role": {"type": "string"}, "machine": {"type": "string"}, "runs": {"type": "integer"},
+              "failed": {"type": "integer"}, "stopped": {"type": "integer"}, "aborted": {"type": "integer"}, "released": {"type": "integer"},
+              "going": {"type": "integer"}, "accepted": {"type": "integer"}, "rejected": {"type": "integer"},
+              "rounds_per_task": {"type": ["number", "null"]}, "run_minutes": {"type": ["number", "null"]},
+              "tasks": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "model_starts": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["provider", "machine", "starts", "failed", "start_seconds"],
+            "properties": {
+              "provider": {"type": "string"}, "machine": {"type": "string"}, "starts": {"type": "integer"}, "failed": {"type": "integer"},
+              "start_seconds": {"type": ["number", "null"]}
             }
           }
         },

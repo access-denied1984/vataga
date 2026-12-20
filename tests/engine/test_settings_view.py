@@ -69,6 +69,19 @@ def test_a_machine_value_shows_its_layer_and_the_one_below(tmp_path):
     assert section(found, "queue.mode")["below"] is None
 
 
+def test_the_page_shows_the_old_list_under_the_new_name(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nworkflows = [\"task\", \"mention\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "mention"] and one["layer"] == "machine"
+    assert all(s["path"] != "repository_defaults.workflows" for s in found["sections"])
+
+
+def test_the_page_shows_the_new_list_when_the_new_key_is_set(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nenabled_workflows = [\"task\", \"finding\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "finding"] and one["layer"] == "machine"
+
+
 def test_an_env_value_that_is_not_a_reference_is_masked_and_a_reference_is_shown(tmp_path):
     found = make(tmp_path, '[agents.claude.env]\nTOKEN = "abc123"\nOTHER = "{config_dir}"\nAPI_TOKEN = "{file:~/t}"\n')
     token = section(found, "agents.claude.env.TOKEN")
@@ -160,8 +173,8 @@ def test_a_subscription_closed_at_ninety_percent_reopens_later(tmp_path):
     assert provider(found, "codex")["state"] == "open" and provider(found, "codex")["reopens"] is None
 
 
-def test_a_local_provider_without_a_url_is_closed_as_incomplete(tmp_path):
-    found = make(tmp_path, '[providers.mine]\nkind = "local"\n')
+def test_a_local_provider_without_a_timeout_is_closed_as_incomplete(tmp_path):
+    found = make(tmp_path, '[providers.mine]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\n')      # a missing url is refused at load (runtime external needs it)
     mine = provider(found, "mine")
     assert mine["state"] == "closed" and mine["reason"].startswith("incomplete: ")
     assert provider(found, "claude")["state"] == "open"
@@ -200,7 +213,7 @@ def test_a_role_with_every_model_closed_waits(tmp_path):
 
 
 def test_a_role_naming_an_incomplete_provider_has_an_error_and_the_rest_is_served(tmp_path):
-    found = make(tmp_path, '[providers.mine]\nkind = "local"\n[roles.worker]\nmodels = ["mine:m"]\n')
+    found = make(tmp_path, '[providers.mine]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\n[roles.worker]\nmodels = ["mine:m"]\n')
     worker = role(found, "worker")
     assert worker["picks"] is None and worker["error"]
     assert any(r["picks"] for r in found["roles"] if r["name"] != "worker")
@@ -262,3 +275,33 @@ def test_settings_show_lists_the_owner_as_the_shipped_answerer(tmp_path, capsys)
     (tmp_path / "engine.toml").write_text('[repositories.demo]\npath = "/x"\n')
     assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "settings", "show", "demo"]) == 0
     assert 'ask task "reviewer: round limit": decision, answered by owner' in capsys.readouterr().out.splitlines()
+
+
+ELSEWHERE = {"laptop": {"kind": "local", "models": ["qwen"], "machines": ["beta", "gamma"]},
+             "ghost": {"kind": "subscription", "models": ["x"], "machines": []}}
+FLEET = '[hub]\nport = 1\n[roles.worker]\nmodels = ["laptop:qwen"]\n'
+
+
+def fleet_make(tmp_path, found=None):
+    from vataga.engine.fleet import known
+    known.write(tmp_path, ELSEWHERE if found is None else found)
+    return make(tmp_path, FLEET)
+
+
+def test_view_lists_a_provider_of_another_machine_as_closed_here(tmp_path):
+    found = fleet_make(tmp_path)
+    laptop = provider(found, "laptop")
+    assert (laptop["kind"], laptop["models"], laptop["layers"], laptop["state"], laptop["machines"]) == \
+        ("local", ["qwen"], [], "closed", ["beta", "gamma"])
+    assert laptop["reason"] == "provider laptop is not on this machine" and laptop["used_by"] == ["worker"] and laptop["removable"] is False
+    assert provider(found, "ghost")["machines"] == [] and provider(found, "claude")["machines"] == []
+
+
+def test_settings_show_lists_machines(tmp_path, capsys):
+    from vataga.engine.fleet import known
+    known.write(tmp_path, ELSEWHERE)
+    (tmp_path / "engine.toml").write_text(FLEET + '[repositories.demo]\npath = "/x"\n')
+    assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "settings", "show", "demo"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "provider laptop (local): on beta, gamma" in lines
+    assert "provider ghost (subscription): on no machine" in lines

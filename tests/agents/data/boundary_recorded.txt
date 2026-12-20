@@ -1,0 +1,10 @@
+Boundary probe of the adapter launcher (task #1030, step 1)
+adapter: unshare (bwrap is not installed on the recording machine)
+command: isolation.launch(loaded, [sys.executable, "-P", "-m", "vataga.agents.protocol", "--selftest"],
+         {"PYTHONPATH": <package root>, "TMPDIR": <tmp_of(...)>}, writable=[worktree, tmp_of(...)],
+         readable=isolation.program_paths())   with isolation.expose = the system folders only
+test: tests/engine/test_adapter_agent.py::test_boundary_selftest repeats it
+result (exit code, stdout, stderr): 0 {"package": "<worktree>/vataga/agents", "python": "3.13.5", "tmp_writable": true, "imports": {"jsonschema": true, "websockets": false}} 
+finding: the package and the interpreter's virtual environment are not under isolation.expose, so they are bound read-only
+         by `isolation.program_paths()` (passed as `readable` of `isolation.launch`); then the package, jsonschema import and
+         the tmp folder is writable. websockets is not installed in the recording environment: the selftest reports it.

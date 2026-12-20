@@ -453,6 +453,31 @@ def test_split_creates_the_missing_sub_issues_and_not_those_already_there():
                              ("POST", url("/issues/9/sub_issues"), {"sub_issue_id": 555})]
 
 
+# The labels-list answer of the sandbox repository, recorded with `gh api repos/<sandbox>/labels?per_page=100`.
+RECORDED_LABELS = json.loads((Path(__file__).parent / "data" / "github_labels_recorded.json").read_text())
+
+
+def test_split_labels_a_part_with_an_existing_label():
+    existing = RECORDED_LABELS[0]["name"]
+    tracker, _, replay = make({("GET", url("/issues/9/sub_issues?per_page=100")): (200, []),
+                               ("GET", url("/labels?per_page=100")): (200, RECORDED_LABELS),
+                               ("POST", url("/issues")): (201, {"id": 555, "number": 31}),
+                               ("POST", url("/issues/9/sub_issues")): (201, {})})
+    assert tracker.split(9, [{"title": "part", "body": "", "labels": [existing]}]) == [31]
+    assert replay.writes[0] == ("POST", url("/issues"), {"title": "part", "body": "", "labels": [existing]})
+
+
+def test_github_unknown_label_not_created():
+    from vataga.engine.ports import MissingLabels
+    tracker, _, replay = make({("GET", url("/issues/9/sub_issues?per_page=100")): (200, []),
+                               ("GET", url("/labels?per_page=100")): (200, RECORDED_LABELS)})
+    with pytest.raises(MissingLabels) as raised:
+        tracker.split(9, [{"title": "a", "body": "", "labels": [RECORDED_LABELS[0]["name"]]}, {"title": "b", "body": "", "labels": ["size/l", "size/xl"]}])
+    assert raised.value.names == ["size/l", "size/xl"]
+    assert replay.writes == []                                                  # nothing created, no label either
+    assert len([call for call in replay.seen if call[1].endswith("/labels?per_page=100")]) == 1
+
+
 # ---- the login token is asked for once for a while, not by every request (`gh auth token` is a process each time)
 
 def test_the_login_token_is_asked_once_within_its_lifetime(home, monkeypatch):

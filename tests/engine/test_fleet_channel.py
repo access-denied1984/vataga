@@ -16,12 +16,6 @@ from vataga.engine.fleet import admission, channel, claims, clock, keys, replica
 from vataga.engine.fleet.ports import Hold
 
 
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
@@ -32,16 +26,34 @@ def folder(tmp_path, monkeypatch):
 @pytest.fixture
 def loaded(folder):
     (folder / "engine.toml").write_text(
-        f'[machine]\nname = "alpha"\n[api]\ntoken_file = "{folder / "api.token"}"\n[hub]\nport = {free_port()}\npoll_wait = 1\n')
+        f'[machine]\nname = "alpha"\n[api]\ntoken_file = "{folder / "api.token"}"\n[hub]\nport = 1\npoll_wait = 1\n')
     return settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
 
 
 @pytest.fixture
 def server(loaded, folder):
     found = api.Server(SimpleNamespace(state=folder / "state"), loaded, ports=(0, 0))
-    found.start()
+    class EphemeralPort(int):
+        def __bool__(self):
+            return True
+
+    value = loaded.value
+    loaded.value = lambda key: EphemeralPort(0) if key == "hub.port" else value(key)
+    try:
+        found.start()
+    finally:
+        loaded.value = value
     yield found
     found.stop()
+
+
+def test_hub_starts_when_an_old_probe_port_is_occupied(request, monkeypatch):
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        monkeypatch.setitem(globals(), "free_port", lambda: occupied.getsockname()[1])
+        server = request.getfixturevalue("server")
+        assert server.hub_port != occupied.getsockname()[1]
 
 
 def joined(server, name="beta", token="tok-beta"):
@@ -158,7 +170,7 @@ def test_machines_online_from_last_seen(server, monkeypatch):
 def test_answer_tokens_are_hashes(server):
     token = joined(server)
     status, body = hub(server, "/api/hub/poll", {"machine": "beta"}, token)
-    assert token not in json.dumps(body) and store.machines(server.state)["beta"].token_sha256 in body["tokens"]
+    assert token not in json.dumps(body) and store.machines(server.state)["beta"].token_sha256 in body["tokens"].values()
 
 
 def test_keys_render_non_own_only(folder):
@@ -461,3 +473,12 @@ def test_revoked_during_pause(server, monkeypatch):
     thread.join(10)
     assert found == [(401, {"error": "refused"})]
     assert claims.holders(server.state, ONE) == {} and replicated(server) == b""
+
+
+def test_machines_route_shows_local(server):
+    token = joined(server)
+    entry = {"runtime": "system", "state": "ready", "open": False, "reason": "paused by the owner always", "reopens": None,
+             "paused_until": "always", "at": "2026-01-01T00:00:00+00:00"}
+    hub(server, "/api/hub/poll", {"machine": "beta", "capabilities": {"local": {"box": entry}}}, token)
+    by = {r["name"]: r for r in owner(server, "/api/machines")[1]}
+    assert by["beta"]["local"] == {"box": entry}

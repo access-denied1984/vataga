@@ -12,12 +12,15 @@ import secrets
 import threading
 from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from ... import shipped
 from .. import api, machine_file, settings, settings_view
 from ..writes import context, scopes
 from ..writes import ledger as write_ledger
-from . import channel, claims, clock, hub, ledger, placement, relay, remote_writer, store, writers
+from . import channel, claims, clock, hub, keys, ledger, loss, placement, reconcile, relay, remote_writer, runner, store, writers
+
+UNREADABLE = reconcile.UNREADABLE
 
 HUB_ROUTES = {}                 # (method, path) -> handler: all the runner listener serves
 JOINING = threading.Lock()      # the check of a name and its row are one step
@@ -84,8 +87,8 @@ def handle_poll(server, headers, body):
         return 400, {"error": "term is [number, name]"}
     if any(given.get(key) is not None and type(given[key]) is not int for key in ("slots_free", "slots_total")):
         return 400, {"error": "slots_free and slots_total are integers"}
-    if sent is not None and held is not None and tuple(sent) > held[0]:
-        return 409, {"term": list(held[0]), "hub_url": held[1]}
+    if sent is not None and held is not None and (tuple(sent) > held[0] or (tuple(sent) < held[0] and held[1])):
+        return 409, {"term": list(held[0]), "hub_url": held[1]}      # a higher poller: this hub is stale; a lower one: it follows the URL
     try:
         report = claims.parse(given)
     except claims.InvalidClaims as error:
@@ -96,6 +99,11 @@ def handle_poll(server, headers, body):
         if row is None:
             return 401, {"error": "refused"}
         registered = claims.register(server.state, name, sha, report)
+        if registered in ("new", "new epoch") and isinstance(report, claims.Report):
+            try:        # only a report accepted as new is kept: a stale, replayed or reordered one decides nothing
+                reconcile.keep(server.state, name, report, given.get("unprotected"))
+            except UNREADABLE as error:
+                server.daemon.log(f"fleet: the unprotected handles of {name} are not kept: {error}")
     if registered == "revoked":
         return 401, {"error": "refused"}
     # F12 (#822): a "new epoch" answer moves the machine's replica aside inside `claims.register`, under the same
@@ -225,16 +233,111 @@ def join_code(server, query, headers, body):
     return 200, {"code": code, "expires": (now + timedelta(seconds=ttl)).isoformat(), "command": f"vataga machine join {url} {code}"}
 
 
+def promote(server, query, headers, body):
+    """`POST /api/hub/promote`: this runner becomes the hub with a higher term. Local listener only. The term is stored first, then the
+    machine rows (the token hashes the runner last received) and the writers table, and last `hub.url` is unset in one
+    `machine_file.transaction`: a crash before that leaves a runner from which promote yields the same term."""
+    if headers.get(":listener") != api.LOCAL:
+        return 404, {"error": "not found"}
+    loaded = server.loaded
+    if not loaded.value("hub.port") or not loaded.value("hub.listen_url"):
+        return 409, {"error": "set hub.port and hub.listen_url first"}
+    if not loaded.value("hub.url"):
+        return 409, {"error": "this machine is already a hub"}
+    name = settings.machine_name(loaded)
+    seen, tokens, table = runner.promotion(server.state)
+    new = ((seen[0] if seen else 0) + 1, name)
+    with store.locked(server.state) as root:       # the former hub's URL is kept first: the new hub tells it the term until it answers
+        store.write(root, hub.FORMER_FILE, {"term": list(new), "url": loaded.value("hub.url")})
+    store.set_term(server.state, *new, loaded.value("hub.listen_url"))
+    known = store.machines(server.state)
+    for other, sha in sorted(tokens.items()):
+        if other != name and other not in known:
+            store.save_machine(server.state, store.Machine(other, sha, store.now_text(), None))
+    if table:
+        with store.locked(server.state) as root:
+            store.write(root, writers.NAME, table)
+    file = settings.engine_file(server.daemon.machine_file)
+    machine_file.transaction(file, machine_file.read(file)[1], lambda text: machine_file.apply(text, [machine_file.Change(("hub", "url"), remove=True)]))
+    from ..daemon import RESTART_CODE
+    server.daemon.exit_code = RESTART_CODE
+    return 200, {"term": list(new), "hub_url": loaded.value("hub.listen_url")}
+
+
+def term_notice(server, query, headers, body):
+    """`POST /api/hub/term {term, hub_url}` (C17): the promoted hub tells this former hub its term. Only a higher term is accepted:
+    the hub-only leaves of the machine file are set aside, `hub.url` becomes the caller's URL and the daemon restarts as a runner.
+    The settings change precedes the term, so a retry after a crash can finish recording the higher term."""
+    given = asked(body)
+    sent, url = (given or {}).get("term"), (given or {}).get("hub_url")
+    if not (isinstance(sent, list) and len(sent) == 2 and type(sent[0]) is int and isinstance(sent[1], str)) or not isinstance(url, str) or not url:
+        return 400, {"error": "expected {term: [number, name], hub_url}"}
+    with claims.admission(server.state):
+        held = term_of(server.state)
+        if held is not None and tuple(sent) <= held[0]:
+            return 409, {"term": list(held[0])}
+        if headers[":machine"] != sent[1]:
+            return 403, {"error": "the term names another machine"}
+        try:
+            settings.flatten({"hub": {"url": url}}, settings.SPEC, settings.MACHINE, "notice")
+        except settings.SettingsError:
+            return 400, {"error": "invalid hub_url"}
+        loaded = settings.load(None, machine_file=server.daemon.machine_file, shipped=server.loaded.shipped)
+        if loaded.value("hub.url") != url:
+            written = []
+            if not loaded.value("hub.url"):
+                written, _ = keys.set_aside(Path(server.daemon.machine_file).parent, loaded, moment(server))
+            file = settings.engine_file(server.daemon.machine_file)
+            machine_file.transaction(file, machine_file.read(file)[1], lambda text: machine_file.apply(
+                text, [machine_file.Change(segments, remove=True) for segments in written] + [machine_file.Change(("hub", "url"), url)]))
+            from ..daemon import RESTART_CODE
+            server.daemon.exit_code = RESTART_CODE
+        store.set_term(server.state, *sent, url)
+    return 200, {"ok": True}
+
+
 def delete_machine(server, query, headers, body):
-    """`DELETE /api/machines/{m}`: revoke a machine; its token stops working at once. The hub's own row stays."""
+    """`DELETE /api/machines/{m}`: revoke a machine; its token stops working at once, after the holds of `loss`. The hub's own row stays."""
     name = headers[":name"]
     found = store.machines(server.state).get(name)
     if found is None:
         return 404, {"error": f"no machine {name}"}
     if found.hub:
         return 409, {"error": f"{name} is this hub's own row"}
-    store.remove_machine(server.state, name)
+    # The token stops working only once every writer that may be affected holds its repository (W8); a refusal is retried.
+    outcome = loss.secure(server, name, "revocation", lambda: store.remove_machine(server.state, name))
+    if not outcome.done:
+        return 409, {"error": f"{name} is not revoked yet: {outcome.reason}", "retry": True}
     return 200, {"ok": True}
+
+
+def update_machine(server, query, headers, body):
+    """`POST /api/machines/{m}/update` (U1): queue `update <commit>` for the machine, the commit being the hub's own. `409` when the
+    machine is offline or, with `hub.update_requires_checks`, when the checks of that commit on the code host of
+    `daemon.code_repository` do not read `passed` (a read that fails is refused too)."""
+    name = headers[":name"]
+    rows = store.machines(server.state)
+    found = rows.get(name)
+    if found is None:
+        return 404, {"error": f"no machine {name}"}
+    if not channel.online(found, server.loaded):
+        return 409, {"error": f"{name} offline"}
+    own = rows.get(settings.machine_name(server.loaded))
+    commit = own.commit if own else None
+    if not commit:
+        return 409, {"error": "the hub's commit is not known"}
+    if server.loaded.value("hub.update_requires_checks"):
+        repository = server.loaded.value("daemon.code_repository")
+        engine = server.daemon.engine(repository) if repository else None
+        if engine is None:
+            return 409, {"error": f"checks of {commit} are unreadable: daemon.code_repository is not served"}
+        try:
+            state = engine.host.checks(commit)
+        except Exception as error:      # the host may fail in any way; an unreadable read is a refusal
+            return 409, {"error": f"checks of {commit} are unreadable: {type(error).__name__}"}
+        if state != "passed":
+            return 409, {"error": f"checks of {commit} are {state}"}
+    return 202, {"command": store.enqueue(server.state, name, "update", {"commit": commit}).id}
 
 
 def switch(server, query, headers, body):
@@ -275,6 +378,28 @@ def switch(server, query, headers, body):
         api.commit(server, headers, version, {settings.toml_key(path): [name]}, [], build)
         return 200, listed(server, row, store.leases(server.state), settings.machine_name(server.loaded))
     return api.guarded(server, {}, work)
+
+
+def move(server, query, headers, body):
+    """`POST /api/task/move {ref, machine, ahead_seen}` (C15): the owner moves a leased task to `machine`, which starts it at once.
+    `409` when the old machine's last reported commits ahead differ from `ahead_seen` (with the count), or `machine` is not in the
+    task's set; `404` for an unknown reference. The old machine is released, whether it is online or not."""
+    given = asked(body) or {}
+    text, target, seen = (given.get(key) for key in ("ref", "machine", "ahead_seen"))
+    if not (isinstance(text, str) and isinstance(target, str) and type(seen) is int and seen >= 0):
+        return 400, {"error": "expected {ref: str, machine: str, ahead_seen: int}"}
+    try:
+        engine, ref = api.locate(server, text)
+    except api.UnknownRepository as error:
+        return 404, {"error": str(error)}
+    except ValueError as error:
+        return 400, {"error": str(error)}
+    if not isinstance(server.daemon.fleet, hub.Hub):
+        return 409, {"error": "this machine is not a hub"}
+    try:
+        return server.daemon.fleet.move(server.daemon, engine, ref, target, seen)
+    except (*UNREADABLE, write_ledger.Moved, write_ledger.LedgerError) as error:
+        return 503, {"error": f"the task is not moved: {error}"}
 
 
 def get_machine_settings(server, query, headers, body):
@@ -347,11 +472,12 @@ def ensure_self(loaded, state):
 
 
 HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result,
-                   ("POST", "/api/hub/write"): write, ("POST", "/api/hub/write-outcome"): write_outcome})
-api.ROUTES.update({("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
+                   ("POST", "/api/hub/write"): write, ("POST", "/api/hub/term"): term_notice, ("POST", "/api/hub/write-outcome"): write_outcome})
+api.ROUTES.update({("POST", "/api/hub/promote"): promote, ("POST", "/api/task/move"): move, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
                    ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch,
-                   ("GET", "/api/machines/{m}/settings"): get_machine_settings,
+                   ("GET", "/api/machines/{m}/settings"): get_machine_settings, ("POST", "/api/machines/{m}/update"): update_machine,
                    ("PUT", "/api/machines/{m}/settings"): put_machine_settings})
 api.NAMED_ROUTES.extend([(re.compile(r"/api/machines/([^/]+)"), "/api/machines/{m}"),
                          (re.compile(r"/api/machines/([^/]+)/repositories/([^/]+)"), "/api/machines/{m}/repositories/{r}"),
-                         (re.compile(r"/api/machines/([^/]+)/settings"), "/api/machines/{m}/settings")])
+                         (re.compile(r"/api/machines/([^/]+)/settings"), "/api/machines/{m}/settings"),
+                         (re.compile(r"/api/machines/([^/]+)/update"), "/api/machines/{m}/update")])

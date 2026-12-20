@@ -1,7 +1,7 @@
 """Engine providers and limits: for a role, the first model of its settings whose provider is within its limits.
 
 What each kind of provider is checked by (all of it settings, `[providers.<name>]`):
-  subscription  the limit windows, read by `accounts/usage.py` for its `client` (claude: under `config_dir`; codex), judged by
+  subscription  the limit windows, read through its adapter (`accounts/adapter_limits.py`) for its `client` (claude: under `config_dir`; codex), judged by
                 `accounts/governor.py` against `limits` (`five_hour_max`, `weekly_max`, `weekly_buffer`); a codex
                 account past its plan goes on only if `credits` is "allow" (shipped: deny)
   local         its `url` answers (`accounts/endpoint.py`)
@@ -21,11 +21,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..accounts import endpoint, usage
+from ..accounts.adapter_limits import adapter_reading
 from ..accounts.governor import Limits, _blocking_window, pool_verdict
+from . import runtimes
 from .journal import state_root
-from .settings import SettingsError
+from .settings import SettingsError, pause_until
 
-READERS = {"claude": usage.claude_usage, "codex": usage.codex_usage, "local": endpoint.check}
+READERS = {"claude": adapter_reading("claude"), "codex": adapter_reading("codex"), "local": endpoint.check}
 
 
 def now():
@@ -57,7 +59,12 @@ def _lines(path):
 def tier_of(loaded, model):
     """The tier of `model` (`provider:name`): the last of `tiers` for a `local` provider, else `model_tiers.<name>`."""
     provider, _, name = model.partition(":")
-    if loaded.value(f"providers.{provider}.kind") == "local":
+    kind = loaded.value(f"providers.{provider}.kind")
+    if kind is None and provider not in loaded.names("providers"):
+        kind = (loaded.known_providers.get(provider) or {}).get("kind")     # C16: a provider another machine reported
+        if kind is None:
+            return None
+    if kind == "local":
         return loaded.value("tiers")[-1]
     found = loaded.table("model_tiers").get(name)
     if found is None:
@@ -69,7 +76,8 @@ def meets(loaded, role, model):
     """Whether `model` is at or above the floor of `role`; a role without `tier_min` has none."""
     floor = loaded.value(f"roles.{role}.tier_min")
     tiers = loaded.value("tiers")
-    return floor is None or tiers.index(tier_of(loaded, model)) <= tiers.index(floor)
+    tier = tier_of(loaded, model)
+    return tier is not None and (floor is None or tiers.index(tier) <= tiers.index(floor))
 
 
 def account_of(loaded, provider):
@@ -295,14 +303,24 @@ def _reopening(windows, limits):
     return max(w.resets_at for w in over)
 
 
-def _subscription(loaded, provider, now_, read, record=None, reuse=None):
+@dataclass(frozen=True)
+class KindContext:
+    """What a kind's verdict may need besides the settings: the `state` root (None: none), the handle of a run that is starting
+    its model server (`starting_of`), and whether the readings come from `stored` alone."""
+    state: Path | None = None
+    starting_of: str | None = None
+    stored: bool = False
+    slots: bool = True           # False: the slot count does not close a managed provider (a runner's own verdict, C14)
+
+
+def _subscription(loaded, provider, now_, read, record=None, reuse=None, context=None):
     client = _need(loaded, provider, "client", "a subscription says whether it is claude or codex")
     limits = _limits(loaded, provider)
     credits = _need(loaded, provider, "credits", "whether a codex account may draw paid credits past its plan") if client != "claude" else None
     config_dir = _need(loaded, provider, "config_dir", "where the Claude account's files are") if client == "claude" else None
     reading = reuse(provider, client) if reuse else None
     if reading is None:
-        reading = read(provider, client, config_dir) if client == "claude" else read(provider, client)
+        reading = read(provider, client, loaded, provider, f"{provider}:", config_dir)      # the adapter reader: settings, provider, any model of it, its config_dir
         if record:
             record(provider, reading if client == "claude" else reading.under(credits))
     if client != "claude":
@@ -311,7 +329,14 @@ def _subscription(loaded, provider, now_, read, record=None, reuse=None):
     return is_open, reason, None if is_open else _reopening(reading, limits)
 
 
-def _local(loaded, provider, read, record=None):
+def _local(loaded, provider, now_, read, record=None, reuse=None, context=None):
+    runtime = runtimes.of(loaded, provider).name
+    if runtime not in LOCAL_RUNTIMES:
+        raise SettingsError(f"providers.{provider}.runtime is {runtime!r}, whose verdict is not decided here")
+    return LOCAL_RUNTIMES[runtime](loaded, provider, now_, read, record, context)
+
+
+def _external(loaded, provider, now_, read, record=None, context=None):
     pool = SimpleNamespace(check_url=_need(loaded, provider, "url", "where the local model answers"),
                            check_key_file=loaded.value(f"providers.{provider}.key_file"),
                            check_timeout=_need(loaded, provider, "timeout", "seconds the endpoint check may take"))
@@ -321,7 +346,55 @@ def _local(loaded, provider, read, record=None):
     return reading.up, reading.reason, None
 
 
-def _api_key(loaded, provider):
+def paused(loaded, provider, now_):
+    """None when `provider` is not paused (a time that has passed is no pause), `""` for `always`, else `until <t>` (C10)."""
+    value = loaded.value(f"providers.{provider}.paused_until")
+    if value is None:
+        return None
+    if value == "always":
+        return ""
+    return f"until {value}" if now_ < pause_until(value) else None
+
+
+def _managed(loaded, provider, now_, read, record=None, context=None):
+    """The verdict of a provider whose model server the engine keeps (C5): a failed start closes it for `retry_after`, a failed state
+    closes it with its reason, the owner's pause closes it first, and `slots` runs (or starts, but the one of `context.starting_of`) close it; a stopped server is open.
+    With `context.stored`, or no state root, the state is read from its file alone and the runtime's `check` never runs."""
+    return managed_verdict(loaded, provider, now_, context)[:3]
+
+
+def managed_verdict(loaded, provider, now_, context):
+    """`(open, reason, reopens, state)` of a managed provider (C5); `state` is the checked runtime state when available.
+    With `context.slots` False the slot count does not close it."""
+    from . import model_use
+    root = context.state if context.state is not None else state_root()
+    found = runtimes.read(root, provider)
+    state, reason = found["state"], None
+    if not (context.stored or context.state is None):
+        checked = runtimes.of(loaded, provider).check(loaded, provider, root)
+        state, reason = checked.state, checked.reason
+    if (pause := paused(loaded, provider, now_)) is not None:
+        until = pause_until(loaded.value(f"providers.{provider}.paused_until"))
+        return False, f"paused by the owner{' ' + pause if pause else ''}", until if pause else None, state
+    attempt = found["attempt"]
+    if attempt and attempt.get("result") == "failed":
+        reopens = datetime.fromisoformat(attempt["at"]) + timedelta(seconds=loaded.provider_value(provider, "retry_after"))
+        if now_ < reopens:
+            return False, f"start failed: {attempt.get('reason')}", reopens, state
+    if state == "failed":
+        return False, reason or (attempt or {}).get("reason") or "the server failed", None, state
+    if context.slots:
+        slots = loaded.provider_value(provider, "slots")
+        taken = len([handle for handle in found["starting"] if handle != context.starting_of])
+        if model_use.running(root, provider) + taken >= slots:
+            return False, f"all {slots} slots in use", None, state
+    return True, state, None, state
+
+
+LOCAL_RUNTIMES = {"external": _external, "system": _managed}        # runtime name -> its verdict `(loaded, provider, now_, read, record, context)`
+
+
+def _api_key(loaded, provider, now_=None, read=None, record=None, reuse=None, context=None):
     budget = _need(loaded, provider, "budget", "an api_key provider needs a spend budget")
     spent = _need(loaded, provider, "spent", "the spend so far, entered by hand")
     if spent >= budget:
@@ -364,14 +437,14 @@ def _reuse(loaded, now_, state):
     return lambda provider, client: cached_reading(state, provider, client, now_, seconds, loaded)
 
 
-def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None):
+KINDS = {"subscription": _subscription, "local": _local, "api_key": _api_key}
+
+
+def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None, context=None):
+    if kind not in KINDS:
+        return Verdict(model, False, f"unknown kind {kind!r}")
     try:
-        if kind == "subscription":
-            is_open, reason, reopens = _subscription(loaded, provider, now_, read, record, reuse)
-        elif kind == "local":
-            is_open, reason, reopens = _local(loaded, provider, read, record)
-        else:
-            is_open, reason, reopens = _api_key(loaded, provider)
+        is_open, reason, reopens = KINDS[kind](loaded, provider, now_, read, record, reuse, context or KindContext())
     except NotRead:
         is_open, reason, reopens = False, "not read yet", None
     except (usage.UsageError, OSError, ValueError) as error:
@@ -379,30 +452,32 @@ def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None)
     return Verdict(model, is_open, reason, reopens)
 
 
-def provider_status(loaded, name, now_, readers=None, stored=None):
+def provider_status(loaded, name, now_, readers=None, stored=None, state=None):
     """The `Verdict` of provider `name` alone (its `model` is the name): a missing field closes it as `incomplete: ...`, a reader
-    that fails as `unreadable: ...`. With `stored` (`stored_readings`) no reader runs: what it does not hold is `not read yet`."""
+    that fails as `unreadable: ...`. With `stored` (`stored_readings`) no reader runs: what it does not hold is `not read yet`. `state` is where a managed provider's
+    state file is (None: the default state folder)."""
     kind = loaded.value(f"providers.{name}.kind")
     if kind is None:
         return Verdict(name, False, f"incomplete: providers.{name}.kind is not set")
     try:
         read = _only(stored) if stored else _reader(readers)
-        return _verdict(name, loaded, name, kind, now_, read, reuse=stored)
+        return _verdict(name, loaded, name, kind, now_, read, reuse=stored, context=KindContext(Path(state) if state is not None else None, None, bool(stored)))
     except SettingsError as error:
         return Verdict(name, False, f"incomplete: {error}")
 
 
-def plan(role, loaded, now_, state=None, stored=None):
+def plan(role, loaded, now_, state=None, stored=None, task=None):
     """The `model_rules.Edited` list of `role`: its settings' models after the rules that match. No reader runs: a rule reads `stored`
-    or, with a `state`, `stored_readings(state, now_, loaded)`, else nothing is recorded."""
+    or, with a `state`, `stored_readings(state, now_, loaded)`, else nothing is recorded. `task` (`choice_facts.TaskFacts`) is set when the
+    choice is for a task: the rules' task facts read it."""
     from . import choice_facts, model_rules
     if stored is None and state is not None:
         stored = stored_readings(state, now_, loaded)
-    env = choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, now_, stored), role, now_, state)
+    env = choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, now_, stored, state), role, now_, state, task)
     return model_rules.evaluate(loaded, role, loaded.value(f"roles.{role}.models", []), env, state)
 
 
-def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None):
+def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None):
     """A `Verdict` for each model of `role` (after its model rules), in order. Each provider is read once; with a `state`, each
     subscription's reading is recorded there (`record_reading`), and a recorded one younger than `report.reading_reuse` seconds
     is taken instead of running its reader (`cached_reading`). With `stored` (`stored_readings`) no reader runs. `edited` is a
@@ -410,10 +485,11 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
-        edited = plan(role, loaded, now_, state, stored)
+        edited = plan(role, loaded, now_, state, stored, task)
     read, record, reuse = _reader(readers), _recorder(loaded, now_, state), _reuse(loaded, now_, state)
     if stored:
         read, record, reuse = _only(stored), None, stored
+    context = KindContext(Path(state) if state is not None else None, starting_of, bool(stored))
     banned = loaded.value("models.banned")
     found = []
     for model in edited.models:
@@ -425,22 +501,25 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
             found.append(Verdict(model, False, reason))
             continue
         kind = loaded.value(f"providers.{provider}.kind")
+        if kind is None and provider in loaded.known_providers and provider not in loaded.names("providers"):
+            found.append(Verdict(model, False, f"provider {provider} is not on this machine"))
+            continue
         if kind is None:
             raise SettingsError(f"no provider {provider!r} in the settings (known: {', '.join(loaded.names('providers'))})")
         if not meets(loaded, role, model):
             found.append(Verdict(model, False, f"tier {tier_of(loaded, model)} is below tier_min {loaded.value(f'roles.{role}.tier_min')}"))
             continue
-        found.append(_verdict(model, loaded, provider, kind, now_, read, record, reuse))
+        found.append(_verdict(model, loaded, provider, kind, now_, read, record, reuse, context))
     return found
 
 
-def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None):
+def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None):
     """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
-        edited = plan(role, loaded, now_, state, stored)
-    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks)
+        edited = plan(role, loaded, now_, state, stored, task)
+    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of, task)
     for verdict in verdicts:
         if verdict.open:
             return Pick(verdict.model, edited.matched, edited.commits)

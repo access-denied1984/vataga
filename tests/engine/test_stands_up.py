@@ -361,9 +361,11 @@ tools = ["browser"]
 [models]
 banned = ["claude:sonnet"]
 [agents.claude.tools.browser]
-args = []
+server = ["browser-mcp"]
 check = "true"
 install = "install browser"
+[agents.codex.tools.browser]
+server = []
 """
     ctx = context(config)
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
@@ -385,7 +387,7 @@ def test_real_tool_choice_closed_capable_waits(context, monkeypatch):
 tools = ["browser"]
 models = ["claude:sonnet"]
 [agents.claude.tools.browser]
-args = []
+server = ["browser-mcp"]
 check = "true"
 install = "install browser"
 """
@@ -825,7 +827,7 @@ next = "reviewer"
     else:
         pytest.fail('role did not start')
     started = next(e for e in journal(engine) if e.get('started') == 'reviewer' and 'check' in e)
-    assert started['check'] == {}
+    assert started['check'] == {'sizes': ['l', 'm', 's']}
 
 
 def test_masked_stand_records_preserve_answered_role_history(context, tmp_path, monkeypatch):

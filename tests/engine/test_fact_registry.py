@@ -47,6 +47,14 @@ def test_projections():
     assert FACTS["threads"].read(facts(needs_work=triples)) == per.work_digest(triples)
 
 
+def test_the_branch_and_the_folder_of_a_task_are_facts_that_cost_no_request():
+    sample = facts(branch="feat/sp-1/x", folder="/work/sp-1")
+    assert FACTS["branch"].read(sample) == "feat/sp-1/x" and FACTS["folder"].read(sample) == "/work/sp-1"
+    assert FACTS["branch"].read(facts()) is None and FACTS["folder"].read(facts()) is None
+    assert all(FACTS[name].nullable and FACTS[name].type == "string" and FACTS[name].cost.rate == "free" and not FACTS[name].ports
+               for name in ("branch", "folder"))
+
+
 def test_live_facts_read_the_attribute():
     sample = facts(base_ahead=2, commit="c1", reviewed=True)
     assert FACTS["head"].read(sample) == "h1" and FACTS["base_ahead"].read(sample) == 2

@@ -10,10 +10,20 @@ case "$1" in
 up)
     mkdir -p "$dir"
     if ! alive; then
-        python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' >"$dir/port"
-        setsid python3 -m http.server "$(cat "$dir/port")" --bind 127.0.0.1 --directory "$dir" </dev/null >/dev/null 2>&1 &
+        rm -f "$dir/port"
+        setsid python3 -c 'import functools, http.server, pathlib, sys
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+pathlib.Path(sys.argv[1], "port").write_text(str(server.server_address[1]))
+server.serve_forever()' "$dir" </dev/null >/dev/null 2>&1 &
         echo $! >"$dir/pid"
     fi
+    tries=0
+    until [ -s "$dir/port" ]; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 100 ] && alive || exit 1
+        sleep 0.1
+    done
     url="http://127.0.0.1:$(cat "$dir/port")/"
     tries=0
     until answers "$url"; do

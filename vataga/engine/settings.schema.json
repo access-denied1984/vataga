@@ -107,6 +107,10 @@
           "minimum": 0,
           "maximum": 65535
         },
+        "listen_url": {
+          "type": "string",
+          "description": "The URL runners reach this hub at; `vataga hub promote` needs it."
+        },
         "token_file": {
           "type": "string",
           "minLength": 1
@@ -168,6 +172,26 @@
         }
       }
     },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rank": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "models",
+              "prefer",
+              "slots"
+            ]
+          },
+          "description": "How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."
+        }
+      }
+    },
     "writes": {
       "type": "object",
       "additionalProperties": false,
@@ -201,36 +225,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "hermes": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "dirs": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "install": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
             "claude": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "dirs": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
                 "install": {
                   "type": "string",
                   "minLength": 1
@@ -241,14 +239,16 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "dirs": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
+                "install": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "hermes": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
                 "install": {
                   "type": "string",
                   "minLength": 1
@@ -267,9 +267,9 @@
           "type": "string",
           "minLength": 1,
           "enum": [
-            "hermes",
             "claude",
-            "codex"
+            "codex",
+            "hermes"
           ],
           "description": "The agent adapter that runs the roles: one of the registry's (vataga/engine/agents.py)."
         }
@@ -279,93 +279,24 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "hermes": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat_send": {
-              "type": "string",
-              "minLength": 1
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "env": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "tools": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "args": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
-                  },
-                  "check": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "A command; exit 0 = the tool is ready."
-                  },
-                  "install": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Text shown to the owner when the tool is not ready."
-                  }
-                }
-              }
-            },
-            "models": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "profiles": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          }
-        },
         "claude": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
+            },
             "command": {
               "type": "string",
               "minLength": 1
             },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat_send": {
               "type": "string",
               "minLength": 1
             },
@@ -390,13 +321,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "args": {
+                  "server": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
                   },
                   "check": {
                     "type": "string",
@@ -409,6 +340,21 @@
                     "description": "Text shown to the owner when the tool is not ready."
                   }
                 }
+              }
+            },
+            "client": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
               }
             },
             "models": {
@@ -431,15 +377,20 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
+            },
             "command": {
               "type": "string",
               "minLength": 1
             },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat_send": {
               "type": "string",
               "minLength": 1
             },
@@ -464,13 +415,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "args": {
+                  "server": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
                   },
                   "check": {
                     "type": "string",
@@ -483,6 +434,21 @@
                     "description": "Text shown to the owner when the tool is not ready."
                   }
                 }
+              }
+            },
+            "client": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
               }
             },
             "models": {
@@ -500,6 +466,155 @@
               }
             }
           }
+        },
+        "hermes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
+            },
+            "command": {
+              "type": "string",
+              "minLength": 1
+            },
+            "chat": {
+              "type": "string",
+              "minLength": 1
+            },
+            "write_args": {
+              "type": "string",
+              "minLength": 1
+            },
+            "read_args": {
+              "type": "string",
+              "minLength": 1
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "tools": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "server": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
+                  },
+                  "check": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A command; exit 0 = the tool is ready."
+                  },
+                  "install": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Text shown to the owner when the tool is not ready."
+                  }
+                }
+              }
+            },
+            "client": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
+              }
+            },
+            "models": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "stop_grace": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds after the first Stop of an adapter run before every process of the run gets a signal; until then only the adapter itself is asked to stop."
+        },
+        "result_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many more turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors."
+        },
+        "describe_ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds an adapter's `describe` answer is kept before the program is asked again."
+        },
+        "hook_wait": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds a Hermes gate hook waits for the adapter's answer about a tool call (the socket timeout); it must stay under the profile's `plugins.hook_callback_timeout`, which `engine setup` checks."
+        },
+        "describe_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds an adapter's `describe` may take before it counts as failed."
+        },
+        "limits_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds an adapter's `limits` may take before the reading fails."
+        },
+        "question_reply": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What a client's question during a run is answered with (nobody answers during a run)."
+        }
+      }
+    },
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "permission": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "read",
+            "write"
+          ],
+          "description": "What the agent may do in a chat turn: `read` (it reads the task's folder) or `write` (it may change it too)."
+        },
+        "poll_interval": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds between the engine's looks at a chat turn's run while it waits for the reply."
         }
       }
     },
@@ -554,6 +669,53 @@
         }
       }
     },
+    "runtimes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "watch_interval": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds between two looks of the daemon at the model servers its runtimes keep."
+        },
+        "health_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Seconds between two `/health` polls while a runtime waits for a model server."
+        },
+        "system": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The server command of the `system` runtime, split into arguments (no shell); {port}, {model_path}, {model_id}, {context}, {slots} are replaced."
+            },
+            "guard": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "programs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "Program names (`comm`) of which a running process refuses a start: another model server."
+                },
+                "gtt_max": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "A start is refused when a GPU's GTT memory is used at or above this share; unset: not checked."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "tools": {
       "type": "object",
       "additionalProperties": false,
@@ -567,6 +729,25 @@
           "type": "integer",
           "minimum": 1,
           "description": "Seconds a tool's `check` may take."
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "queue": {
+          "type": "string",
+          "description": "The lock the test tool of every run on this machine queues on (`TEST_AFFECTED_QUEUE`); `~` expanded, then absolute. Empty: no machine queue, each repository keeps the tool's own default."
+        },
+        "reserve_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The memory reserve in MiB of the machine queue (`TEST_AFFECTED_RESERVE_MIB`); used only with a set `tests.queue`."
+        },
+        "tool": {
+          "type": "string",
+          "description": "The test tool (`VATAGA_TEST_AFFECTED`): an executable file of any name; empty: `tools/test-affected` beside the running vataga package."
         }
       }
     },
@@ -732,6 +913,21 @@
             "minLength": 1
           },
           "description": "The role steps whose first result in a round counts as the first review (accepted when it is one of the role's `passes`)."
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "producers": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The roles whose runs are judged by the review of the commit they produced (`accepted` / `rejected` in the models block)."
+            }
+          }
         },
         "fix_labels": {
           "type": "array",
@@ -1461,6 +1657,14 @@
               "minLength": 1
             }
           },
+          "rejects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."
+          },
           "rounds": {
             "type": "integer",
             "minimum": 1
@@ -1493,11 +1697,67 @@
             },
             "description": "The tools the role is given: keys of `tools.TOOLS`."
           },
+          "result_schema": {
+            "type": "object",
+            "description": "The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
+          },
           "tail_lines": {
             "type": "integer",
             "minimum": 1,
             "description": "A role with a check that shows a command's output: how many of its last lines the prompt holds."
           }
+        }
+      }
+    },
+    "provider_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtime": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: how many runs may use the model server at once."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Local: the port a managed runtime serves on; 0: a free one."
+        },
+        "idle_unload": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Local: seconds without a run after which a managed runtime unloads the model; 0: never."
+        },
+        "start_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds a managed runtime may take to bring the model up."
+        },
+        "retry_after": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds after a failed start before the next try."
+        },
+        "orphan_after": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds after which a model server whose engine process is gone is stopped."
+        },
+        "check_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Local: seconds a runtime's check may take."
+        },
+        "min_memory": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
         }
       }
     },
@@ -1524,9 +1784,9 @@
             "type": "string",
             "minLength": 1,
             "enum": [
-              "hermes",
               "claude",
-              "codex"
+              "codex",
+              "hermes"
             ]
           },
           "models": {
@@ -1564,6 +1824,73 @@
           "timeout": {
             "type": "integer",
             "minimum": 1
+          },
+          "runtime": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: the context window (tokens) a managed runtime starts the model with."
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "slots": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: how many runs may use the model server at once."
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "Local: the port a managed runtime serves on; 0: a free one."
+          },
+          "idle_unload": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Local: seconds without a run after which a managed runtime unloads the model; 0: never."
+          },
+          "start_timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds a managed runtime may take to bring the model up."
+          },
+          "retry_after": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds after a failed start before the next try."
+          },
+          "orphan_after": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds after which a model server whose engine process is gone is stopped."
+          },
+          "check_timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local: seconds a runtime's check may take."
+          },
+          "min_memory": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
+          },
+          "paused_until": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The owner's pause: `\"always\"` or an ISO 8601 time with offset; the provider is closed for new choices until then (a time that has passed is no pause)."
           },
           "budget": {
             "type": "integer",
@@ -1889,6 +2216,16 @@
         "restart_on_update": {
           "type": "boolean"
         },
+        "stop_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a stopping daemon waits for steps in flight."
+        },
+        "update_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."
+        },
         "code_repository": {
           "type": "string",
           "minLength": 1
@@ -1990,18 +2327,28 @@
           "type": "string",
           "minLength": 1
         },
-        "workflows": {
+        "enabled_workflows": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "string",
             "minLength": 1
           },
-          "description": "The workflows the daemon runs for a repository: keys of `[workflows]`, each finds its references through its `starts_from`."
+          "description": "The workflows the daemon runs for a repository, in order: keys of `[workflows]`; each finds its references through its `starts_from`. `repositories.<r>.enabled_workflows` wins."
         },
         "branch": {
           "type": "string",
           "minLength": 1
+        },
+        "branch_fallback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."
+        },
+        "branch_restart": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
         },
         "folder": {
           "type": "string",
@@ -2049,6 +2396,11 @@
           "type": "string",
           "minLength": 1,
           "description": "The name of an epic's branch: {number} and {slug} (of the title) of the epic."
+        },
+        "epic_branch_fallback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."
         },
         "epic_folder": {
           "type": "string",
@@ -2180,6 +2532,114 @@
             }
           }
         },
+        "tests": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "config": {
+              "type": "string",
+              "description": "The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."
+            },
+            "forbid": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "program": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The program name; `{tool}` is the test tool (`tests.tool`)."
+                  },
+                  "forms": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Positional word sequences (`run test`) that are a whole run."
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Repository paths whose run is a whole run."
+                  },
+                  "bare": {
+                    "type": "boolean",
+                    "description": "true: the program with no positional word is a whole run."
+                  },
+                  "value_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options that take a value."
+                  },
+                  "pass_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options that make the command no run."
+                  },
+                  "refuse_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options that make the command a whole run."
+                  },
+                  "need_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Options the command must have."
+                  },
+                  "instead": {
+                    "type": "string",
+                    "description": "What to run instead, shown in the refusal."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "hooks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "event": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The hook event: `before_tool`, `after_tool` or `prompt`."
+              },
+              "matcher": {
+                "type": "string",
+                "description": "The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The words after `vataga hook`: a hook of `client.hooks.HOOKS` and its arguments."
+              },
+              "timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds the hook may take."
+              }
+            }
+          }
+        },
         "questions": {
           "type": "object",
           "additionalProperties": false,
@@ -2208,6 +2668,35 @@
                 ],
                 "description": "The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision."
               }
+            }
+          }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+            },
+            "task_tag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The tag that names a task's examples; `{number}` is the task's number."
+            },
+            "target_tag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The tag that keeps an example that is not built yet out of the run."
+            },
+            "question_kind": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
             }
           }
         },
@@ -2274,6 +2763,10 @@
                 "none"
               ],
               "description": "`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."
+            },
+            "size_labels": {
+              "type": "object",
+              "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."
             }
           }
         },
@@ -2527,6 +3020,11 @@
             "minLength": 1,
             "description": "The name of an epic's branch: {number} and {slug} (of the title) of the epic."
           },
+          "epic_branch_fallback": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."
+          },
           "epic_folder": {
             "type": "string",
             "minLength": 1,
@@ -2667,6 +3165,114 @@
               }
             }
           },
+          "tests": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "config": {
+                "type": "string",
+                "description": "The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."
+              },
+              "forbid": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "program": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The program name; `{tool}` is the test tool (`tests.tool`)."
+                    },
+                    "forms": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Positional word sequences (`run test`) that are a whole run."
+                    },
+                    "paths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Repository paths whose run is a whole run."
+                    },
+                    "bare": {
+                      "type": "boolean",
+                      "description": "true: the program with no positional word is a whole run."
+                    },
+                    "value_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options that take a value."
+                    },
+                    "pass_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options that make the command no run."
+                    },
+                    "refuse_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options that make the command a whole run."
+                    },
+                    "need_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Options the command must have."
+                    },
+                    "instead": {
+                      "type": "string",
+                      "description": "What to run instead, shown in the refusal."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "hooks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The hook event: `before_tool`, `after_tool` or `prompt`."
+                },
+                "matcher": {
+                  "type": "string",
+                  "description": "The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The words after `vataga hook`: a hook of `client.hooks.HOOKS` and its arguments."
+                },
+                "timeout": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Seconds the hook may take."
+                }
+              }
+            }
+          },
           "questions": {
             "type": "object",
             "additionalProperties": false,
@@ -2695,6 +3301,35 @@
                   ],
                   "description": "The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision."
                 }
+              }
+            }
+          },
+          "rules": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+              },
+              "task_tag": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tag that names a task's examples; `{number}` is the task's number."
+              },
+              "target_tag": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tag that keeps an example that is not built yet out of the run."
+              },
+              "question_kind": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
               }
             }
           },
@@ -2749,6 +3384,10 @@
                   "none"
                 ],
                 "description": "`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."
+              },
+              "size_labels": {
+                "type": "object",
+                "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."
               }
             }
           },
@@ -2871,6 +3510,16 @@
             "type": "string",
             "minLength": 1
           },
+          "branch_fallback": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."
+          },
+          "branch_restart": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
+          },
           "folder": {
             "type": "string",
             "minLength": 1
@@ -2889,6 +3538,15 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "enabled_workflows": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The workflows the daemon runs for this repository, in order: keys of `[workflows]` or of its own `workflows` tables; unset: `repository_defaults.enabled_workflows`."
           },
           "workflows": {
             "type": "object",

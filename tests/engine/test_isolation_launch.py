@@ -13,8 +13,8 @@ import pytest
 from tests.engine import test_command_node, test_run
 from tests.engine.test_isolation import available
 from tests.engine.test_isolation_check import load, program, world   # noqa: F401  (fixture)
-from vataga.engine import agents, chat, isolation, processes, run
-from vataga.engine.adapters import claude_agent, codex_agent, hermes_agent
+from vataga.engine import adapter_agent, agents, chat, isolation, processes, run
+from vataga.engine.journal import state_root
 from vataga.engine.adapters import command_check
 
 SECRET = "synthetic-hidden-value-0004"
@@ -34,8 +34,7 @@ def read(path):
 
 found = {"hidden": read(sys.argv[1]), "outside": read(sys.argv[2]), "token": os.environ.get("GH_TOKEN"),
          "given": os.environ.get("LIVE_VALUE"), "own": os.environ.get("OWN_TOKEN"), "prompt": sys.argv[3]}
-os.makedirs(".vataga", exist_ok=True)
-with open(".vataga/result.json", "w") as file:
+with open(os.path.join(os.environ["TMPDIR"], "result.json"), "w") as file:
     json.dump({"verdict": "done", "data": found}, file)
 print("given is", os.environ.get("LIVE_VALUE"))
 """
@@ -85,6 +84,22 @@ def test_a_role_outside_the_boundary_sees_them(secrets_of):
 
 
 @needs_boundary
+def test_tmpdir_writable_inside_boundary(secrets_of):
+    work = str(secrets_of / "work")
+    tmp = adapter_agent.tmp_of(state_root(), work)
+    check = command_check.CommandCheck(state=secrets_of / "runs" / "checks", loaded=load(secrets_of, ADAPTER))
+    check.start("c", work, 'echo hi > "$TMPDIR/check"', isolate=True)
+    finished(check, "c")
+    assert (tmp / "check").read_text() == "hi\n"
+    (secrets_of / "tools" / "agent").write_text('#!/bin/sh\necho hi > "$TMPDIR/role"\n')
+    agent = processes.ProcessAgent(f"{secrets_of}/tools/agent", lambda lines: None, state=secrets_of / "runs" / "agents",
+                                   loaded=load(secrets_of, ADAPTER))
+    handle = agent.start("worker", "p:m", work, "go", isolate=True)
+    finished(agent, handle)
+    assert (tmp / "role").read_text() == "hi\n"
+
+
+@needs_boundary
 def test_the_capture_runs_inside_and_gives_the_values(secrets_of):
     home, seen = run_agent(secrets_of, ADAPTER, True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own"})
     assert seen["given"] == "synthetic-live-value"
@@ -95,15 +110,86 @@ def test_the_capture_runs_inside_and_gives_the_values(secrets_of):
 
 
 @needs_boundary
-def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of):
-    (secrets_of / "tools" / "agent").write_text('#!/bin/sh\ncat "$1" > seen\n')
-    agent = processes.ProcessAgent(f"{secrets_of}/tools/agent {{tool_args}}", lambda lines: None, state=secrets_of / "runs" / "agents",
-                                   loaded=load(secrets_of, ADAPTER), tool_args=lambda tools: ["{secrets_file}"])
-    handle = agent.start("worker", "p:m", str(secrets_of / "work"), "go", tools=("browser",), isolate=True,
-                         env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
+def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of, monkeypatch):
+    from tests.agents.specs import spec as base_spec
+    from tests.engine.test_adapter_agent import FAKE
+    from tests.engine.test_isolation_check import SYSTEM, REPOSITORY
+    from vataga.agents.protocol import McpServer
+    from vataga.engine import adapter_agent
+    monkeypatch.setenv("FAKE_MCP", "1")
+
+    def outside(path):
+        return not any(str(path).startswith(folder + "/") for folder in SYSTEM)
+
+    def chain_of(interpreter):
+        """The interpreter and every symlink it resolves through, plus the base installation it runs from."""
+        chain, target = [interpreter], interpreter
+        while target.is_symlink():
+            target = Path(os.readlink(target)) if os.path.isabs(os.readlink(target)) else target.parent / os.readlink(target)
+            chain.append(target)
+        base_prefix = subprocess.run([str(interpreter), "-c", "import sys; print(sys.base_prefix)"], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+        return chain, base_prefix
+
+    # The old test ran the adapter with `{python}`, which the engine substitutes with its own interpreter (the
+    # project's virtualenv here). Keep that substitution when the engine interpreter is an outside-SYSTEM path; a
+    # system engine has no outside interpreter, so make a virtualenv outside SYSTEM and run it directly instead.
+    interpreter = Path(sys.executable)
+    if outside(interpreter):
+        program = f'[agents.claude]\nprogram = ["{{python}}", {json.dumps(str(FAKE))}]\n'
+        chain, base_prefix = chain_of(interpreter)
+        runtime = [*(str(path) for path in chain), *isolation.program_paths()]
+        dependencies = None
+    else:
+        venv = secrets_of / "python-env"
+        if any(str(venv).startswith(folder + "/") for folder in SYSTEM):
+            pytest.skip("the temporary folder is inside SYSTEM")
+        # Use the base installation's own interpreter when it is outside SYSTEM (a uv setup, for one), so the
+        # virtualenv's interpreter is the one the boundary has to see; otherwise the runner's interpreter still
+        # gives a virtualenv outside SYSTEM, with the base installation as its symlink target.
+        version = f"{sys.version_info.major}.{sys.version_info.minor}"
+        base = Path(sys.base_prefix)
+        base_interpreter = base / "bin" / f"python{version}"
+        if not base_interpreter.exists() or not outside(base_interpreter):
+            base_interpreter = Path(sys.executable)
+        # `--without-pip`: the test only needs the interpreter and a .pth, not pip; a clean environment keeps the
+        # inherited PYTHONHOME/VIRTUAL_ENV out of the virtualenv it creates.
+        subprocess.run([str(base_interpreter), "-m", "venv", "--without-pip", str(venv)], check=True,
+                       env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(secrets_of), "TMPDIR": str(secrets_of)})
+        interpreter = venv / "bin" / "python"
+        # The adapter runs this outside-SYSTEM path. It may be a symlink chain to a system interpreter (a virtualenv
+        # over a system base); the boundary exposes the chain and the base installation below, so the path itself is
+        # what the old exposure list omitted.
+        site = next((venv / "lib").glob("python*/site-packages"))
+        dependencies = next((path for path in sys.path if (Path(path) / "jsonschema").is_dir()), None)
+        assert dependencies, "jsonschema is not on sys.path"
+        (site / "test-dependencies.pth").write_text(dependencies + "\n")
+        chain, base_prefix = chain_of(interpreter)
+        # The adapter program uses the virtualenv interpreter directly: the test's subject is that interpreter and its
+        # runtime paths. The `{python}` substitution of `program_of` (the engine interpreter) is covered by the
+        # AdapterAgent tests, which start the fake adapter with the substitution.
+        program = f'[agents.claude]\nprogram = [{json.dumps(str(interpreter))}, {json.dumps(str(FAKE))}]\n'
+        runtime = [str(venv), *(str(path) for path in chain), base_prefix, *isolation.program_paths(), dependencies]
+    # The adapter runs an outside-SYSTEM interpreter path; its symlink chain and base installation are exposed
+    # below, so a virtualenv over a system base (whose binary sits in SYSTEM) is covered too.
+    assert outside(interpreter), "the test must run an interpreter path outside SYSTEM"
+    loaded = load(secrets_of, ADAPTER, REPOSITORY + program,
+                  expose=[*SYSTEM, *runtime, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
+    agent = adapter_agent.AdapterAgent(loaded, "claude", secrets_of / "runs" / "agents")
+    spec = base_spec(folder=str(secrets_of / "work"), prompt="mcp", hooks=(), endpoint=None, tools=("browser",),
+                     tool_env={"OUTSIDE": str(secrets_of / "outside")},
+                     mcp_servers={"vataga_browser": McpServer("srv", ("{secrets_file}",))})
+    handle = agent.start(spec, isolate=True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own-token"})
     finished(agent, handle)
-    seen = (secrets_of / "work" / "seen").read_text()
-    assert "LIVE_VALUE" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
+    done = agent.result(handle)
+    assert done["verdict"] == "done", done
+    seen_path = agent.state / handle / "seen.json"
+    assert seen_path.is_file(), "the fake adapter did not run inside the boundary"
+    seen_data = json.loads(seen_path.read_text())
+    seen = seen_data["secrets_file"]
+    # The fake adapter saw the world's absent `outside` file only if it ran outside the boundary.
+    assert seen_data["outside"] is False
+    assert "LIVE_VALUE" in seen and "synthetic-live-value" in seen and "OWN_TOKEN" not in seen and "synthetic-own-token" not in seen
 
 
 @needs_boundary
@@ -148,15 +234,6 @@ def test_an_isolated_program_gets_only_its_own_variables(secrets_of):
     assert runner.result("argv")["tail"] == "x [] []\n"
 
 
-@needs_boundary
-def test_an_isolated_chat(secrets_of, monkeypatch):
-    monkeypatch.setattr(chat.agents, "chat_argv", lambda *args: ["/bin/sh", "-c", 'echo "reply [$GH_TOKEN]"; ls ' + str(secrets_of)])
-    monkeypatch.setattr(chat.agents, "agent_env", lambda *args: {})
-    engine = SimpleNamespace(loaded=load(secrets_of, ADAPTER))
-    reply, error = chat.run_command(engine, "p:m", "s", str(secrets_of / "work"), "hi", isolate=True)
-    assert error is None and reply.startswith("reply []") and "private" not in reply
-
-
 @pytest.fixture
 def launched(monkeypatch, tmp_path):
     """Every command and environment `Popen` and `run` get, instead of starting it."""
@@ -195,14 +272,11 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
     runner = command_check.CommandCheck(state=tmp_path / "checks")
     runner.start("check", str(tmp_path), "true")
     runner.start_argv("argv", str(tmp_path), ["prog", "a"], {"OWN": "x"})
-    monkeypatch.setattr(chat.agents, "chat_argv", lambda *args: ["chat", "a"])
-    monkeypatch.setattr(chat.agents, "agent_env", lambda *args: {"CHAT": "y"})
-    chat.run_command(SimpleNamespace(loaded=None), "p:m", "s", None, "hi")
 
     def token(path):
         return json.loads(path.read_text())["run_token"]
 
-    tmp = str(tmp_path / ".vataga" / "tmp")
+    tmp = str(adapter_agent.tmp_of(state_root(), str(tmp_path)))
     plain, captured, checked = tmp_path / "agents" / "plain", tmp_path / "agents" / "captured", tmp_path / "checks" / "check"
     root = str(Path(processes.__file__).resolve().parents[2])
     assert [argv for argv, _ in launched] == [
@@ -210,25 +284,24 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
         ["sh", "-c", waits("AGENT_DIR") + 'exec "$@"', "sh", sys.executable, "-m", "vataga.engine.capture",
          "--dir", str(captured), "--values-fd", launched[1][0][10], "--", "agent", "go"],
         ["sh", "-c", exits("RUN_DIR", 'sh -c "$1"'), "sh", "true"],
-        ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"],
-        ["chat", "a"]]
+        ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"]]
     assert [env for _, env in launched] == [
         {**os.environ, "TMPDIR": tmp, "AGENT_DIR": str(plain), "VATAGA_RUN": token(plain / "agent.json")},
         {**os.environ, "TMPDIR": tmp, "PYTHONPATH": root, "AGENT_DIR": str(captured), "VATAGA_RUN": token(captured / "agent.json")},
         {**os.environ, "TMPDIR": tmp, "RUN_DIR": str(checked), "VATAGA_RUN": token(checked / "run.json")},
-        {"OWN": "x", "RUN_DIR": str(tmp_path / "checks" / "argv")},
-        {**os.environ, "CHAT": "y"}]
+        {"OWN": "x", "RUN_DIR": str(tmp_path / "checks" / "argv")}]
 
 
 def test_the_routing_agent_passes_isolate(monkeypatch, tmp_path):
     seen = []
-    adapter = SimpleNamespace(start=lambda *args, **keys: seen.append(keys))
+    adapter = SimpleNamespace(start_spec=lambda spec, handle, env, isolate: seen.append(isolate))
     monkeypatch.setattr(agents, "adapter_name", lambda *args: "a")
-    routed = agents.RoutedAgent(None)
+    routed = agents.RoutedAgent(SimpleNamespace(value=lambda path, default=None: default))      # no adapter has a program
     routed.built["a"] = adapter
-    routed.start("worker", "p:m", "/f", "go")
-    routed.start("worker", "p:m", "/f", "go", isolate=True)
-    assert seen == [{}, {"isolate": True}]
+    spec = SimpleNamespace(model="p:m")
+    routed.start(spec)
+    routed.start(spec, isolate=True)
+    assert seen == [False, True]
 
 
 # ---- the steps and the chat of a repository that needs the boundary
@@ -298,8 +371,7 @@ class Runner:
 def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, action, require, reason):
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: reason)
     monkeypatch.setattr(run, "workspace", lambda ctx: str(tmp_path))
-    for name in ("keep_result_out_of_git", "unbound"):
-        monkeypatch.setattr(run, name, lambda *args: None)
+    monkeypatch.setattr(run, "unbound", lambda *args: None)
     monkeypatch.setattr(run, "checks_from", lambda *args: "command")
     monkeypatch.setattr(run, "repository_value", lambda ctx, key: "true")
     monkeypatch.setattr(run, "marks", lambda *args: {})
@@ -325,20 +397,20 @@ def test_chat_of_a_required_repository_fails_without_an_adapter(tmp_path, monkey
     test_run.drive(engine, 5)
     engine.loaded.values["isolation.require"] = ("all", "test")
     ran = []
-    monkeypatch.setattr(chat, "run_command", lambda *args, **keys: ran.append(keys) or ("hi", None))
+    monkeypatch.setattr(chat, "turn", lambda *args, **keys: ran.append(args[5]) or ("hi", None))      # `turn(engine, model, session, folder, text, isolate, handle)`
     found = chat.send(engine, test_run.TASK, "hello")
     assert found["state"] == "failed" and found["error"] == "isolation required for demo: isolation.adapter is none"
     assert ran == []
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: None)
     assert chat.send(engine, test_run.TASK, "again")["state"] == "replied"
-    assert ran == [{"isolate": True}]
+    assert ran == [True]
 
 
-@pytest.mark.parametrize("module", [claude_agent, codex_agent, hermes_agent])
-def test_an_adapter_built_from_the_settings_starts_isolated(launched, tmp_path, module):
+@pytest.mark.parametrize("name", agents.NAMES)
+def test_an_adapter_built_from_the_settings_starts_isolated(launched, tmp_path, name):
     loaded = copy.copy(test_run.LOADED)
     loaded.values = {**loaded.values, "isolation.adapter": ("none", "test")}
-    agent = module.connect(loaded, state=tmp_path / "agents")
+    agent = agents.build(loaded, name, state=tmp_path / "agents")
     agent.start("worker", "p:m", str(tmp_path), "go", handle="plain", isolate=True)
     agent.start("worker", "p:m", str(tmp_path), "go", handle="captured", isolate=True, env={"LIVE_VALUE": "synthetic-live-value"})
     assert len(launched) == 2

@@ -144,6 +144,17 @@
     "nullable": true
    }
   },
+  "parent_of": {
+   "params": {
+    "number": {
+     "type": "integer"
+    }
+   },
+   "result": {
+    "type": "integer",
+    "nullable": true
+   }
+  },
   "set_epic_status": {
    "params": {
     "id": {
@@ -191,6 +202,12 @@
        },
        "body": {
         "type": "string"
+       },
+       "labels": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        }
       }
      }

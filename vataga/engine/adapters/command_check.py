@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .. import isolation, processes
+from .. import isolation, processes, test_runs
 from ..processes import LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, launching, new_launch, stop_run, wrapper, write_json
 
 FINISHED, RUNNING, UNKNOWN = "finished", "running", "unknown"
@@ -37,8 +37,10 @@ HEAD, TAIL = 500, 3000         # characters of the output a result keeps: the st
 
 
 class CommandCheck:
-    def __init__(self, state=None, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE, clock=time.time, loaded=None):
+    def __init__(self, state=None, launch_wait=LAUNCH_WAIT, launch_grace=LAUNCH_GRACE, clock=time.time, loaded=None,
+                 env=None):
         self.loaded = loaded          # the settings an isolated start reads its boundary from
+        self.env = env or {}          # variables every `start` adds to its own (the machine's test queue, vataga/engine/test_runs.py)
         self.state = Path(state) if state else STATE
         self.launch_wait, self.launch_grace, self.clock = launch_wait, launch_grace, clock
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
@@ -56,7 +58,7 @@ class CommandCheck:
         write_json(home / "run.json", info)
         script, environment = argv_command_for(self.launch_wait, env), {**env, "RUN_DIR": str(home)}
         if isolate:        # what the outer shell would take out of the environment is not there: the boundary sets it
-            argv, environment = isolation.launch(self.loaded, ["/usr/bin/nice", "-n", "0", "--", *argv], environment, [folder, home], daemon={})
+            argv, environment = isolation.launch(self.loaded, ["/usr/bin/nice", "-n", "0", "--", *argv], environment, [folder, home, processes.tmp_in_state(folder)], daemon={})
             script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:
             process = subprocess.Popen(["sh", "-c", script, "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,
@@ -71,10 +73,12 @@ class CommandCheck:
         info = {"pid": None, "started": None, "folder": str(folder), "command": command,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "run.json", info)
-        own = {**processes.task_tmpdir(folder), "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]}
-        script, words, environment = command_for(self.launch_wait), [command], {**os.environ, **own}
+        tmp = processes.tmp_in_state(folder)
+        own = {**self.env, "TMPDIR": str(tmp), "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]}
+        script, words, environment = command_for(self.launch_wait), [command], {**test_runs.inherited(os.environ), **own}
         if isolate:
-            words, environment = isolation.launch(self.loaded, ["sh", "-c", command], own, [folder, home])
+            words, environment = isolation.launch(self.loaded, ["sh", "-c", command], own, [folder, home, tmp],
+                                                  daemon=test_runs.inherited(os.environ))
             script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:
             process = subprocess.Popen(["sh", "-c", script, "sh", *words], cwd=folder, stdin=subprocess.DEVNULL,

@@ -117,9 +117,10 @@ def test_no_adapter_changes_nothing(tmp_path):
 
 
 def test_bwrap_argv(tmp_path):
+    """The adapter's program is the path `shutil.which` finds: the one the availability check saw (`isolation._resolved`)."""
     argv, env = isolation.wrap(golden(tmp_path, "bwrap"), ARGV, ENV, ["/var/tmp"])
     assert env == {"PATH": "/usr/bin", "VATAGA_RUN": "a b"}
-    assert argv == ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--dev", "/dev", "--proc", "/proc",
+    assert argv == [shutil.which("bwrap") or "bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--dev", "/dev", "--proc", "/proc",
                     "--tmpfs", "/tmp",
                     "--ro-bind", "/etc", "/etc", "--ro-bind", "/usr", "/usr",
                     "--dir", "/var", "--bind", "/var/tmp", "/var/tmp",
@@ -135,7 +136,7 @@ def test_unshare_argv(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "getgid", lambda: 1002)
     argv, env = isolation.wrap(golden(tmp_path, "unshare"), ARGV, ENV, ["/var/tmp"])
     assert env == {"PATH": "/usr/bin", "VATAGA_RUN": "a b"}
-    assert argv[:11] == ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--mount-proc", "--propagation",
+    assert argv[:11] == [shutil.which("unshare") or "unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--mount-proc", "--propagation",
                          "private", "--kill-child", "sh"]
     assert argv[11] == "-c" and argv[13:] == ["sh", *ARGV]
     assert argv[12].splitlines() == [
@@ -255,3 +256,36 @@ def test_real_environment_folder_and_exit(boundary, tmp_path):
     done = boundary('echo "$VATAGA_RUN ${GH_TOKEN-unset} $PWD"; id -u; exit 7')
     assert done.returncode == 7, done.stderr
     assert done.stdout.split() == ["r", "unset", str(tmp_path / "work" / "sub"), str(os.getuid())]
+
+
+def test_program_paths_show_the_base_interpreter(tmp_path, monkeypatch):
+    """The interpreter that runs an adapter program or the output capture is visible inside, wherever it is installed
+    (CI's `/opt/hostedtoolcache`, uv's `~/.local/share/uv`), with or without a venv over it."""
+    base = tmp_path / "python"
+    venv = tmp_path / "venv"
+    base.mkdir()
+    venv.mkdir()
+    monkeypatch.setattr(isolation.sys, "base_prefix", str(base))
+    monkeypatch.setattr(isolation.sys, "prefix", str(base))
+    assert str(base) in isolation.program_paths()
+    monkeypatch.setattr(isolation.sys, "prefix", str(venv))
+    assert {str(base), str(venv)} <= set(isolation.program_paths())
+
+
+def test_program_paths_follow_interpreter_parent_symlinks_without_exposing_siblings(tmp_path, monkeypatch):
+    real = tmp_path / 'real'
+    real.mkdir()
+    interpreter = real / 'python'
+    interpreter.write_text('interpreter')
+    alias = tmp_path / 'alias'
+    alias.symlink_to(real, target_is_directory=True)
+    venv = tmp_path / 'venv'
+    venv.mkdir()
+    executable = venv / 'python'
+    executable.symlink_to(alias / 'python')
+    monkeypatch.setattr(isolation.sys, 'executable', str(executable))
+    monkeypatch.setattr(isolation.sys, 'prefix', str(venv))
+    monkeypatch.setattr(isolation.sys, 'base_prefix', str(venv))
+    paths = isolation.program_paths()
+    assert str(interpreter) in paths
+    assert str(real) not in paths and str(tmp_path) not in paths

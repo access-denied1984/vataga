@@ -56,5 +56,12 @@ def set_generation_source(fn: Callable[[str], tuple[int, str, int]] | None) -> N
     _source = fn
 
 
+def fallback_generation_source(fn: Callable[[str], tuple[int, str, int]]) -> None:
+    """Use a saved-state source only when no live fleet source is installed."""
+    global _source
+    if _source is None:
+        _source = fn
+
+
 def generation_of(reference: str) -> tuple[int, str, int]:
     return NO_GENERATION if _source is None else tuple(_source(reference))

@@ -13,13 +13,14 @@ import socket
 import string
 import tomllib
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
 from . import machine_file
 from . import scheme as schemes
-from .agents import AGENTS
+from .agents import NAMES
 from .checks import CHECKS
 from .inputs import INPUTS
 from .skills import SKILL_SETS
@@ -68,7 +69,7 @@ class NotHandedOver(SettingsError, ValueError):
 
 @dataclass(frozen=True)
 class Leaf:
-    kind: str                    # str | int | bool | list | table | authors | on | text_or_list
+    kind: str                    # str | int | number | bool | list | table | authors | on | text_or_list | text_or_table
     machine: bool = False        # allowed only in the machine layer
     enum: tuple = ()
     minimum: int | None = None
@@ -81,6 +82,8 @@ class Leaf:
     own: bool | None = None
     pattern: str = ""
     max_words: int | None = None    # list of str: each entry has at most this many words
+    unique: bool = False            # list: entries must be distinct
+    above: bool = False             # number: the value must be greater than `minimum`, not only at least
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,7 @@ PR_COMMENTS_ON = ("engine", "mine")
 BASE_FROM = ("remote", "local")
 CARDS_CONFIRM = ("owner", "none")
 LISTENERS = ("local", "public")
+PLACEMENT_RANKS = ("models", "prefer", "slots")      # the keys of `placement.RANKS` (vataga/engine/fleet/placement.py)
 CAUSE_RULES = ({"step", "result"}, {"aborted"}, {"waiting_prefix"})      # the shapes of a `report.causes` rule
 
 BASE_ORDER = Leaf("list", items="list", description="Alternatives, each a list of sort keys (`name date`, `name version`, `commit date`): the first alternative that applies to every branch the glob `base` matches sorts them, the highest wins.")
@@ -136,6 +140,14 @@ QUESTIONS = Table({
     "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
 })
 
+# `repository_defaults.rules` and `repositories.<r>.rules`: the rules a task may not change (docs/engine-settings.md, "rules").
+RULES = Table({
+    "paths": Leaf("list", empty=True, description="The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."),
+    "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
+    "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
+    "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
+})
+
 # `repository_defaults.languages` and `repositories.<r>.languages`: the language each kind of writing is in (docs/engine-settings.md,
 # "repository_defaults.languages"); every value is "" or a tag of `languages.names()`.
 LANGUAGES = Table({
@@ -157,6 +169,7 @@ CHECK_TABLES = {name: _declared(entry.SETTINGS) for name, entry in CHECKS.items(
 # `repository_defaults.cards` and `repositories.<r>.cards`: how the cards a role proposes are filed (docs/engine-settings.md, "cards").
 CARDS = Table({
     "confirm": Leaf("str", enum=CARDS_CONFIRM, description="`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."),
+    "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."),
 })
 
 # `repository_defaults.qa` and `repositories.<r>.qa`: the walk of the scenarios by the role `qa` (docs/engine-settings.md, "qa").
@@ -179,20 +192,48 @@ FINDINGS = Table({
 
 # `[agents.<adapter>]`: how an adapter starts a role, as data. A command line is a machine setting (it runs on the machine).
 ADAPTER = Table({
+    "program": Leaf("list", description="The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."),
     "command": Leaf("str", machine=True),       # the command that runs one role; the words {model} {effort} {folder} {prompt} {role} {provider} ...
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
-    "chat_send": Leaf("str", machine=True),     # sends text to a session without opening it: {session} {text}
     "write_args": Leaf("str", machine=True),    # {permission_mode} / {sandbox_args} of a role that writes code
     "read_args": Leaf("str", machine=True),     # the same for a role that does not
     "env": Each(Leaf("str", machine=True)),     # environment variables the command gets; {config_dir} is the provider's
     "tools": Each(Table({
-        "args": Leaf("list", machine=True, own=True, empty=True, description="The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."),
+        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."),
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),
+    "client": Each(Leaf("text_or_table", machine=True)),  # what the adapter program needs of its client (`binary`, `write_mode`, `read_mode`, ...): RunSpec.client
     "models": Each(_text()),                    # the settings' model name -> the CLI's name, where they differ
     "profiles": Each(_text()),                  # Hermes: provider -> the profile that runs it
 })
+
+# `repository_defaults.hooks.<name>`: a client hook every agent run of the repository gets (docs/engine-settings.md, "`hooks` and `tests.forbid`").
+HOOK = Table({
+    "event": Leaf("str", own=True, description="The hook event: `before_tool`, `after_tool` or `prompt`."),
+    "matcher": Leaf("str", own=True, empty=True, description="The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."),
+    "command": Leaf("str", own=True, description="The words after `vataga hook`: a hook of `client.hooks.HOOKS` and its arguments."),
+    "timeout": Leaf("int", own=True, minimum=1, description="Seconds the hook may take."),
+})
+
+# `tests.forbid.<name>`: one program whose whole-suite run an agent may not make (the `test-run` rule of the command gate).
+FORBID = Table({
+    "program": Leaf("str", own=True, description="The program name; `{tool}` is the test tool (`tests.tool`)."),
+    "forms": Leaf("list", own=True, empty=True, description="Positional word sequences (`run test`) that are a whole run."),
+    "paths": Leaf("list", own=True, empty=True, description="Repository paths whose run is a whole run."),
+    "bare": Leaf("bool", own=True, description="true: the program with no positional word is a whole run."),
+    "value_options": Leaf("list", own=True, empty=True, description="Options that take a value."),
+    "pass_options": Leaf("list", own=True, empty=True, description="Options that make the command no run."),
+    "refuse_options": Leaf("list", own=True, empty=True, description="Options that make the command a whole run."),
+    "need_options": Leaf("list", own=True, empty=True, description="Options the command must have."),
+    "instead": Leaf("str", own=True, empty=True, description="What to run instead, shown in the refusal."),
+})
+
+REPOSITORY_TESTS = Table({
+    "config": Leaf("str", own=True, empty=True, description="The suites config of the repository (`TEST_AFFECTED_CONFIG`): a path, relative to the machine settings folder; empty: the repository's own `tools/test-affected.json` of the checked commit."),
+    "forbid": Each(FORBID),
+})
+
 
 # The knobs of an adapter run as a process, shipped (`[adapter_defaults]`) and per adapter (`[adapters.<name>]`, which wins).
 PROCESS_KNOBS = {
@@ -279,9 +320,8 @@ WORKFLOW = Table({
     "interrupts": Each(INTERRUPT),
 })
 
-# `[skills.superpowers.<agent>]`: where an agent keeps the skills of the set, and how the set is installed for it.
+# `[skills.superpowers.<agent>]`: how the set is installed for an agent (what is available is the client's own listing; `dirs` is refused).
 SKILL_PLACES = Table({
-    "dirs": Leaf("list", machine=True),         # folders (globs, `~` allowed) holding `<skill>/SKILL.md`
     "install": Leaf("str", machine=True),       # the command the owner runs to install the set for this agent
 })
 
@@ -289,6 +329,18 @@ TAKE = ("status", "order")        # `queue.take`
 QUEUE_MODES = ("always", "schedule", "pause")     # `queue.mode`
 BUDGET_PAGES = ("inbox", "tasks", "queue", "report", "settings", "providers")      # the pages `web.budget_kb` names
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
+
+PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` holds a shipped value of (`Settings.provider_value`)
+    "slots": Leaf("int", minimum=1, description="Local: how many runs may use the model server at once."),
+    "port": Leaf("int", minimum=0, maximum=65535, description="Local: the port a managed runtime serves on; 0: a free one."),
+    "idle_unload": Leaf("int", minimum=0, description="Local: seconds without a run after which a managed runtime unloads the model; 0: never."),
+    "start_timeout": Leaf("int", minimum=1, description="Local: seconds a managed runtime may take to bring the model up."),
+    "retry_after": Leaf("int", minimum=1, description="Local: seconds after a failed start before the next try."),
+    "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server whose engine process is gone is stopped."),
+    "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
+    "min_memory": Leaf("int", minimum=0, description="Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."),
+}
+PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime": Leaf("str", description="The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."), **PROVIDER_VALUES}.items()}
 
 SPEC = Table({
     "tiers": Leaf("list", description="The model tiers, the strongest first; the last one is the tier of every model of a `local` provider."),
@@ -306,6 +358,7 @@ SPEC = Table({
     "hub": Table({
         "url": Leaf("str", machine=True, empty=True, own=True),
         "port": Leaf("int", minimum=0, maximum=65535, own=True),
+        "listen_url": Leaf("str", machine=True, empty=True, own=True, description="The URL runners reach this hub at; `vataga hub promote` needs it."),
         "token_file": Leaf("str", own=True),
         "poll_wait": Leaf("int", minimum=1, own=True),
         "retry_wait": Leaf("int", minimum=1, own=True),
@@ -320,16 +373,32 @@ SPEC = Table({
         "relay_wait": Leaf("int", minimum=1, machine=True, own=True),
         "replica_batch": Leaf("int", minimum=4096),
     }),
+    "placement": Table({
+        "rank": Leaf("list", enum=PLACEMENT_RANKS, unique=True, description="How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."),
+    }),
     "writes": Table({
         "recheck_after": Leaf("int", minimum=60, description="Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."),
         "notice_after": Leaf("int", minimum=60, description="Seconds a held write operation waits before one inbox notice tells the owner."),
     }),
     "skills": Table({
         "adapter": Leaf("str", enum=tuple(SKILL_SETS), description="The skill set the roles use: one of the registry's (vataga/engine/skills.py); none = no practices."),
-        "superpowers": Table({name: SKILL_PLACES for name in AGENTS}),
+        "superpowers": Table({name: SKILL_PLACES for name in NAMES}),
     }),
-    "agent": Table({"adapter": Leaf("str", enum=tuple(AGENTS), own=True, description="The agent adapter that runs the roles: one of the registry's (vataga/engine/agents.py).")}),
-    "agents": Table({name: ADAPTER for name in AGENTS}),
+    "agent": Table({"adapter": Leaf("str", enum=tuple(NAMES), own=True, description="The agent adapter that runs the roles: one of the registry's (vataga/engine/agents.py).")}),
+    "agents": Table({
+        **{name: ADAPTER for name in NAMES},
+        "stop_grace": Leaf("int", minimum=0, description="Seconds after the first Stop of an adapter run before every process of the run gets a signal; until then only the adapter itself is asked to stop."),
+        "result_retries": Leaf("int", minimum=0, description="How many more turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors."),
+        "describe_ttl": Leaf("int", minimum=0, description="Seconds an adapter's `describe` answer is kept before the program is asked again."),
+        "hook_wait": Leaf("int", minimum=1, description="Seconds a Hermes gate hook waits for the adapter's answer about a tool call (the socket timeout); it must stay under the profile's `plugins.hook_callback_timeout`, which `engine setup` checks."),
+        "describe_timeout": Leaf("int", minimum=1, description="Seconds an adapter's `describe` may take before it counts as failed."),
+        "limits_timeout": Leaf("int", minimum=1, description="Seconds an adapter's `limits` may take before the reading fails."),
+        "question_reply": Leaf("str", description="What a client's question during a run is answered with (nobody answers during a run)."),
+    }),
+    "chat": Table({
+        "permission": Leaf("str", enum=("read", "write"), description="What the agent may do in a chat turn: `read` (it reads the task's folder) or `write` (it may change it too)."),
+        "poll_interval": Leaf("int", minimum=0, description="Seconds between the engine's looks at a chat turn's run while it waits for the reply."),
+    }),
     "stands": Each(Table({
         "up": Leaf("str", machine=True, own=True, empty=True, description="The command that brings the stand up; empty: nothing to start."),
         "down": Leaf("str", machine=True, own=True, empty=True, description="The command that takes the stand down; empty: nothing to stop."),
@@ -341,9 +410,25 @@ SPEC = Table({
         "slots": Leaf("int", machine=True, own=True, minimum=1, description="`stands.<s>.slots` of a stand that sets none."),
         "timeout": Leaf("int", machine=True, own=True, minimum=1, description="`stands.<s>.timeout` of a stand that sets none."),
     }),
+    "runtimes": Table({
+        "watch_interval": Leaf("int", machine=True, own=True, minimum=1, description="Seconds between two looks of the daemon at the model servers its runtimes keep."),
+        "health_interval": Leaf("number", machine=True, own=True, minimum=0, above=True, description="Seconds between two `/health` polls while a runtime waits for a model server."),
+        "system": Table({
+            "command": Leaf("str", machine=True, own=True, description="The server command of the `system` runtime, split into arguments (no shell); {port}, {model_path}, {model_id}, {context}, {slots} are replaced."),
+            "guard": Table({
+                "programs": Leaf("list", machine=True, own=True, empty=True, description="Program names (`comm`) of which a running process refuses a start: another model server."),
+                "gtt_max": Leaf("number", machine=True, own=True, minimum=0, maximum=1, description="A start is refused when a GPU's GTT memory is used at or above this share; unset: not checked."),
+            }),
+        }),
+    }),
     "tools": Table({
         "check_ttl": Leaf("int", machine=True, own=True, minimum=0, description="Seconds a tool's readiness answer is reused."),
         "check_timeout": Leaf("int", machine=True, own=True, minimum=1, description="Seconds a tool's `check` may take."),
+    }),
+    "tests": Table({
+        "queue": Leaf("str", machine=True, empty=True, description="The lock the test tool of every run on this machine queues on (`TEST_AFFECTED_QUEUE`); `~` expanded, then absolute. Empty: no machine queue, each repository keeps the tool's own default."),
+        "reserve_mib": Leaf("int", machine=True, minimum=0, description="The memory reserve in MiB of the machine queue (`TEST_AFFECTED_RESERVE_MIB`); used only with a set `tests.queue`."),
+        "tool": Leaf("str", machine=True, empty=True, description="The test tool (`VATAGA_TEST_AFFECTED`): an executable file of any name; empty: `tools/test-affected` beside the running vataga package."),
     }),
     "adapter_defaults": Table(PROCESS_KNOBS),
     "adapters": Each(PROCESS),
@@ -363,6 +448,9 @@ SPEC = Table({
         "reading_reuse": Leaf("int", minimum=0),                             # seconds: a recorded reading this young is used for a choice instead of running the reader; 0 reads every time
         "readings_keep": Leaf("int", minimum=1),                             # days of providers.jsonl kept
         "review_steps": Leaf("list", description="The role steps whose first result in a round counts as the first review (accepted when it is one of the role's `passes`)."),
+        "models": Table({
+            "producers": Leaf("list", description="The roles whose runs are judged by the review of the commit they produced (`accepted` / `rejected` in the models block)."),
+        }),
         "fix_labels": Leaf("list", empty=True, description="The tracker labels that mark a task as a fix; the report counts the ones opened in its period."),
         "calibration_days": Leaf("int", minimum=1, description="Days of provider readings (ending at the report's end) a tokens-per-1% rate is measured from."),
         "causes": Each(Leaf("table", description="`{step, result}`, `{aborted}` or `{waiting_prefix}`: the journal entries the report counts under this name.")),
@@ -414,17 +502,20 @@ SPEC = Table({
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
         "passes": Leaf("list"),
+        "rejects": Leaf("list", empty=True, description="The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."),
         "rounds": Leaf("int", minimum=1),
         "inputs": Leaf("list", empty=True, description="The input blocks the role is told at its start: keys of the registry `INPUTS` (inputs.py), in this order."),
         "skills": Leaf("list", empty=True),             # the practices the role is told to load (names in the skill set)
         "check": Leaf("str", description="The result check of the role: a key of the registry `CHECKS` (checks.py); unset: none."),
         "tools": Leaf("list", machine=True, own=True, empty=True, description="The tools the role is given: keys of `tools.TOOLS`."),
+        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
+    "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
         "kind": _text(enum=("subscription", "api_key", "local")),
-        "agent": _text(enum=tuple(AGENTS)),             # the adapter that runs this provider's models; unset: `[agent] adapter`
+        "agent": _text(enum=tuple(NAMES)),             # the adapter that runs this provider's models; unset: `[agent] adapter`
         "models": Leaf("list", empty=True, description="The models the settings page offers for this provider; not checked against the roles."),
         "token_file": Leaf("str", machine=True),
         "client": _text(enum=("claude", "codex")),      # subscription: which provider's limit windows are read
@@ -432,6 +523,13 @@ SPEC = Table({
         "url": _text(),                                 # local: the OpenAI-compatible base URL that must answer
         "key_file": Leaf("str", machine=True),          # local: file with the bearer key of the check
         "timeout": Leaf("int", minimum=1),              # local: seconds the check may take
+        "runtime": _text(),                             # local: the key of `runtimes.RUNTIMES` that keeps the model server; unset: `provider_defaults.runtime`
+        "model_path": _text(),                          # local: the model file a managed runtime loads
+        "model_id": _text(),                            # local: the model name a managed runtime serves
+        "window": Leaf("int", minimum=1, description="Local: the context window (tokens) a managed runtime starts the model with."),
+        "command": _text(),                             # local, runtime `system`: the server command; unset: `runtimes.system.command`
+        **PROVIDER_VALUES,
+        "paused_until": Leaf("str", description='The owner\'s pause: `"always"` or an ISO 8601 time with offset; the provider is closed for new choices until then (a time that has passed is no pause).'),
         "budget": Leaf("int", minimum=1),               # api_key: the spend that closes it
         "spent": Leaf("int", machine=True, minimum=0,   # api_key: the spend so far
                       description="Entered by hand until a spend reader exists: nothing measures or writes it."),
@@ -490,6 +588,8 @@ SPEC = Table({
         "setup_timeout": Leaf("int", minimum=1, description="Seconds the step `setup` may run; after that its process group is killed and the step fails."),
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
+        "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
+        "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
         "runtime_path": Leaf("str", machine=True, empty=True, description="The clone the daemon runs from and updates, created by `engine install`; empty: the checkout the package is in."),
@@ -502,8 +602,10 @@ SPEC = Table({
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "code_host": Leaf("str", description="Which code host serves the repository: `github`, `forgejo` (the Forgejo at `host_url`), or `process:<name>` (an adapter of `[adapters.<name>]`)."),
         "tracker": _text(),
-        "workflows": Leaf("list", description="The workflows the daemon runs for a repository: keys of `[workflows]`, each finds its references through its `starts_from`."),
+        "enabled_workflows": Leaf("list", description="The workflows the daemon runs for a repository, in order: keys of `[workflows]`; each finds its references through its `starts_from`. `repositories.<r>.enabled_workflows` wins."),
         "branch": _text(),              # the task's branch name, with {number} and {slug}
+        "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
+        "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -513,6 +615,7 @@ SPEC = Table({
         "merge_message": Leaf("str", description="The message of a local merge commit and of a merge the engine pushes: {number} and {title} of the task."),
         "epic_branch": Leaf("bool", description="true: the tasks of an epic that is in the queue are delivered into the epic's own branch, and the epic into the target."),
         "epic_branch_name": Leaf("str", description="The name of an epic's branch: {number} and {slug} (of the title) of the epic."),
+        "epic_branch_fallback": Leaf("str", description="The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."),
         "epic_folder": Leaf("str", description="The worktree folder of an epic's branch: a template ending with {number}, its literal start unlike any other folder's."),
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
@@ -521,7 +624,10 @@ SPEC = Table({
         "languages": LANGUAGES,
         "setup": Leaf("str", machine=True, empty=True, description="A shell command run in the new worktree before any role (step `setup`); unset or empty: no step."),
         "live_check": LIVE_CHECK,
+        "tests": REPOSITORY_TESTS,
+        "hooks": Each(HOOK),
         "questions": QUESTIONS,
+        "rules": RULES,
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
@@ -567,6 +673,7 @@ SPEC = Table({
         "merge_message": Leaf("str", description="The message of a local merge commit and of a merge the engine pushes: {number} and {title} of the task."),
         "epic_branch": Leaf("bool", description="true: the tasks of an epic that is in the queue are delivered into the epic's own branch, and the epic into the target."),
         "epic_branch_name": Leaf("str", description="The name of an epic's branch: {number} and {slug} (of the title) of the epic."),
+        "epic_branch_fallback": Leaf("str", description="The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."),
         "epic_folder": Leaf("str", description="The worktree folder of an epic's branch: a template ending with {number}, its literal start unlike any other folder's."),
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
@@ -578,7 +685,10 @@ SPEC = Table({
         "languages": LANGUAGES,
         "setup": Leaf("str", machine=True, empty=True, description="A shell command run in the new worktree before any role (step `setup`); unset or empty: no step."),
         "live_check": LIVE_CHECK,
+        "tests": REPOSITORY_TESTS,
+        "hooks": Each(HOOK),
         "questions": QUESTIONS,
+        "rules": RULES,
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
@@ -593,10 +703,13 @@ SPEC = Table({
         "reply_template": Leaf("str", description="The text of a reply in a comment thread: {text} of the role, {commit} the short sha it was pushed as."),
         "status_prefix": _text(),
         "branch": _text(),
+        "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
+        "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
         "statuses": Each(_text()),      # workflow event (queue, taken, done, ...) -> the tracker's status name
+        "enabled_workflows": Leaf("list", description="The workflows the daemon runs for this repository, in order: keys of `[workflows]` or of its own `workflows` tables; unset: `repository_defaults.enabled_workflows`."),
         "workflows": Each(Table({**WORKFLOW.keys, "machines": Leaf("list", empty=True, pattern=NAME_PATTERN)})),    # the repository's own value of any key of `[workflows.<name>]`, leaf by leaf
     })),
 })
@@ -611,6 +724,7 @@ def _mark_own(node):
 
 
 SPEC.keys["providers"] = _mark_own(SPEC.keys["providers"])
+SPEC.keys["provider_defaults"] = _mark_own(SPEC.keys["provider_defaults"])
 
 
 def toml_key(segments):
@@ -624,6 +738,33 @@ def parse_key(text):
     if found is None or text[found[1]:].strip() or not text.strip():
         raise ValueError(f"not a TOML key: {text!r}")
     return found[0]
+
+
+def pause_until(value):
+    """`"always"`, the `datetime` of an ISO 8601 time with an offset, or None when `value` is neither."""
+    if value == "always":
+        return value
+    try:
+        found = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return found if found.utcoffset() is not None else None
+
+
+def check_pause_write(set_, now_=None):
+    """The message naming the key of a `providers.<p>.paused_until` an owner's write sets to a time that has passed, else None. A write
+    only: a pause that expires in the file is "not paused" (`Settings.check` does not call this)."""
+    now_ = now_ or datetime.now(timezone.utc)
+    for key, value in set_.items():
+        try:
+            parts = parse_key(key)
+        except (ValueError, TypeError):
+            continue
+        if len(parts) == 3 and parts[0] == "providers" and parts[2] == "paused_until":
+            until = pause_until(value)
+            if isinstance(until, datetime) and until <= now_:
+                return f"{key} {value} is not in the future"
+    return None
 
 
 def leaf_of(segments):
@@ -696,6 +837,13 @@ def _leaf_problem(leaf, value):
             return f"must be at least {leaf.minimum}"
         if leaf.maximum is not None and value > leaf.maximum:
             return f"must be at most {leaf.maximum}"
+    elif leaf.kind == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return "must be a number"
+        if leaf.minimum is not None and (value <= leaf.minimum if leaf.above else value < leaf.minimum):
+            return f"must be {'above' if leaf.above else 'at least'} {leaf.minimum}"
+        if leaf.maximum is not None and value > leaf.maximum:
+            return f"must be at most {leaf.maximum}"
     elif leaf.kind == "bool":
         if not isinstance(value, bool):
             return "must be true or false"
@@ -703,6 +851,10 @@ def _leaf_problem(leaf, value):
         if leaf.enum:
             if not isinstance(value, list) or not all(item in leaf.enum for item in value):
                 return f"must be a list of: {', '.join(leaf.enum)}"
+            if not value and not leaf.empty:
+                return f"must be a non-empty list of: {', '.join(leaf.enum)}"
+            if leaf.unique and len(set(value)) != len(value):
+                return "must not name a key twice"
         elif leaf.items == "list":
             if not isinstance(value, list) or not value or not all(
                     isinstance(row, list) and row and all(isinstance(key, str) and key for key in row) for row in value):
@@ -720,6 +872,9 @@ def _leaf_problem(leaf, value):
     elif leaf.kind == "table":
         if not isinstance(value, dict):
             return "must be a table"
+    elif leaf.kind == "text_or_table":
+        if not (isinstance(value, str) and value) and not (isinstance(value, dict) and value):
+            return "must be a non-empty string or a non-empty table"
     elif leaf.kind == "text_or_list":
         if not (isinstance(value, str) and value) and not (isinstance(value, list) and value and all(isinstance(item, str) and item for item in value)):
             return "must be a name or a non-empty list of names"
@@ -742,7 +897,24 @@ def _leaf_problem(leaf, value):
     return None
 
 
-def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
+def fleet_repository_file(machine_folder, repository):
+    """Keep repository settings separate from former hub archives."""
+    folder = ".fleet-repositories" if "/" not in repository and repository.startswith("former-hub-") else "fleet"
+    return Path(machine_folder) / folder / f"{repository}.toml"
+
+
+def former_hub_archive(name):
+    """Whether a filename could be a former hub archive, including a collision suffix."""
+    return re.fullmatch(r"former-hub-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?\.toml", name) is not None
+
+
+def fleet_repository_to_read(machine_folder, repository):
+    file = fleet_repository_file(machine_folder, repository)
+    legacy = Path(machine_folder) / "fleet" / f"{repository}.toml"
+    return legacy if not former_hub_archive(legacy.name) and not file.is_file() and legacy.is_file() else file
+
+
+def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), renamed=None):
     """The `{path: value}` leaves of one layer's table, checked against `spec`. `segments`, when given, collects `{path: segments}`
     and refuses two different segment tuples with one dotted string (C0)."""
     out = {} if out is None else out
@@ -751,12 +923,27 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
         raise SettingsError(f"{file}: {path} must be a table", path or None, toml_key(at) if at else None)
     for key, value in table.items():
         here, found = join(path, key), (*at, key)
+        if path == "repository_defaults" and key == "workflows":     # the old list key is read as the new one, once per load
+            if "enabled_workflows" in table:
+                raise SettingsError(f"{file}: repository_defaults.workflows and repository_defaults.enabled_workflows are both set; keep enabled_workflows",
+                                    here, toml_key(found))
+            if renamed is not None:
+                renamed.append((file, here))
+            key, here, found = "enabled_workflows", join(path, "enabled_workflows"), (*at, "enabled_workflows")
         if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
             raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
             sub = spec.value
         elif key in spec.keys:
             sub = spec.keys[key]
+        elif key == "args" and re.fullmatch(r"agents\.[^.]+\.tools\.[^.]+", path):
+            raise SettingsError(f"{file}: {here} is gone: the tool's MCP server is `{path}.server`, the argv of the server", here, toml_key(found))
+        elif key == "hooks_args" and path.startswith("agents."):
+            raise SettingsError(f"{file}: {here} is gone: an adapter hands the hooks to its client itself; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif key == "dirs" and path.startswith("skills.superpowers."):
+            raise SettingsError(f"{file}: {here} is gone: whether a skill is available is the client's own listing (`describe`), not a folder; remove it", here, toml_key(found))
+        elif key == "chat_send" and path.startswith("agents."):
+            raise SettingsError(f"{file}: {here} is gone: a chat message is a turn of the adapter's own run; name the adapter in `agents.<a>.program`", here, toml_key(found))
         elif moved(here):
             raise SettingsError(f"{file}: {here} moved to {moved(here)}", here, toml_key(found))
         elif here.endswith("findings.queue_at_once"):
@@ -784,7 +971,7 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
                 raise SettingsError(f"{file}: ambiguous key: {toml_key(segments[here])} and {toml_key(found)} are both {here}", here, toml_key(found))
             out[here] = value
         else:
-            flatten(value, sub, layer, file, here, out, segments, found)
+            flatten(value, sub, layer, file, here, out, segments, found, renamed=renamed)
     return out
 
 
@@ -807,15 +994,21 @@ def schema():
         if item.kind == "int":
             return {"type": "integer", **({"minimum": item.minimum} if item.minimum is not None else {}),
                                      **({"maximum": item.maximum} if item.maximum is not None else {})}
+        if item.kind == "number":
+            return {"type": "number", **({("exclusiveMinimum" if item.above else "minimum"): item.minimum} if item.minimum is not None else {}),
+                                    **({"maximum": item.maximum} if item.maximum is not None else {})}
         if item.kind == "bool":
             return {"type": "boolean"}
         if item.kind == "list":
             inner = {"int": {"type": "integer"}, "list": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}}
             members = {"type": "string", "enum": list(item.enum)} if item.enum else inner.get(item.items, {"type": "string", "minLength": 1, **({"pattern": whole(item.pattern)} if item.pattern else {})})
             return {"type": "array", **({} if item.empty else {"minItems": 1}),
-                    **({"maxItems": item.max_items} if item.max_items is not None else {}), "items": members}
+                    **({"maxItems": item.max_items} if item.max_items is not None else {}),
+                    **({"uniqueItems": True} if item.unique else {}), "items": members}
         if item.kind == "table":
             return {"type": "object"}
+        if item.kind == "text_or_table":
+            return {"oneOf": [{"type": "string", "minLength": 1}, {"type": "object", "minProperties": 1}]}
         if item.kind == "text_or_list":
             return {"oneOf": [{"type": "string", "minLength": 1}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}]}
         if item.kind == "authors":
@@ -888,8 +1081,9 @@ class _Values(dict):
 
 
 class Settings:
-    def __init__(self, values, files, repo, segments=None, history=None, shipped=None, *, machine_file=None):
+    def __init__(self, values, files, repo, segments=None, history=None, shipped=None, *, machine_file=None, known_providers=None, renamed=None):
         self.machine_file = machine_file
+        self.known_providers = known_providers or {}        # C16: {provider: {kind, models, machines}} the fleet reported; empty without a fleet
         self.shipped = shipped      # the shipped data directory this was loaded from
         self.values = _Values(values)      # {path: (value, layer)}
         self.history = history if history is not None else {path: [(layer, value)] for path, (value, layer) in values.items()}
@@ -897,6 +1091,7 @@ class Settings:
         self.files = files          # {layer: the file}
         self.repo = repo
         self.segments = segments if segments is not None else {path: tuple(path.split(".")) for path in values}
+        self.renamed = renamed if renamed is not None else []      # (file, old key) read as the new key; the daemon logs each once per load
         self.problems = []          # the errors of a scheme workflow after the first (which `check` raises)
         self.warnings = []          # the warnings of the scheme check: `scheme_check.Problem`s
 
@@ -918,6 +1113,10 @@ class Settings:
     def repository_value(self, repository, key):
         """`repositories.<name>.<key>`, else the shipped `repository_defaults.<key>`."""
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
+
+    def provider_value(self, provider, key):
+        """`providers.<p>.<key>`, else the shipped `provider_defaults.<key>`, else None."""
+        return self.value(f"providers.{provider}.{key}", self.value(f"provider_defaults.{key}"))
 
     def workflow_value(self, repository, workflow, key, default=None):
         """`repositories.<repository>.workflows.<workflow>.<key>`, else `workflows.<workflow>.<key>` (C5). A leaf is replaced
@@ -982,6 +1181,10 @@ class Settings:
     def layer(self, path):
         return self.values[path][1]
 
+    def provider_names(self):
+        """The providers a role, a model rule or a choice fact may name: those declared here, then those another machine of the fleet reported."""
+        return list(dict.fromkeys([*self.names("providers"), *self.known_providers]))
+
     def names(self, table):
         """The names under `[<table>]` (roles, providers, workflows, repositories), in first-seen order."""
         def find():
@@ -1002,6 +1205,13 @@ class Settings:
 
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
+
+    def check_approval_answer(self):
+        """`agents.<a>.client.approval_answer` (what the adapter answers when the client asks to approve a command) is `deny` or `allow`."""
+        for adapter in self.names("agents"):
+            path = f"agents.{adapter}.client.approval_answer"
+            if path in self.values and self.value(path) not in ("deny", "allow"):
+                self.fail(path, f"is {self.value(path)!r}, which is not one of: deny, allow")
 
     def check_check_templates(self):
         """The templates of a check's table hold only the fields its registry entry fills; a role names a check that exists."""
@@ -1031,15 +1241,17 @@ class Settings:
         return names
 
     def check_templates(self):
-        """The branch and folder templates: each needs `{number}` (else tasks collide) and only its own placeholders."""
-        allowed = {"branch": {"number", "slug"}, "folder": {"number"}}
+        """The branch and folder templates: each needs `{number}`, `branch_restart` `{name}` (else tasks collide) and only its own placeholders."""
+        allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"},
+                   "branch_restart": {"name", "n"}}
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
             if key not in allowed or head not in ("repositories", "repository_defaults"):
                 continue
-            if "number" not in self.check_fields(path, allowed[key]):
-                self.fail(path, f"must contain {{number}}: {self.values[path][0]!r}")
+            needed = "name" if key == "branch_restart" else "number"        # a task's first name holds its number
+            if needed not in self.check_fields(path, allowed[key]):
+                self.fail(path, f"must contain {{{needed}}}: {self.values[path][0]!r}")
 
     def check_stack_in_epic(self):
         """`stack_in_epic` needs `merge_method = "merge"`: squash and rebase rewrite the blocker's commits."""
@@ -1122,15 +1334,22 @@ class Settings:
                     self.fail(f"repositories.{repository}.code_host", f"is {self.repository_value(repository, 'code_host')!r}, whose host lacks {method!r}, "
                               f"which the workflow {workflow!r} needs ({why})", repository)
 
+    def enabled_list_key(self, repository):
+        """The key the list of the workflows a repository runs is read from, and the one an error names: `repositories.<r>.enabled_workflows` when a layer
+        sets it, else `repository_defaults.enabled_workflows`."""
+        own = f"repositories.{repository}.enabled_workflows" if repository else None
+        return own if own is not None and own in self.values else "repository_defaults.enabled_workflows"
+
     def check_enabled(self, repository):
         """Among a repository's enabled workflows at most one works on epics, at most one finds its references in each source, and its task and epic workflows read
         their base from the same place (`base_from`)."""
         from . import refs
+        key = self.enabled_list_key(repository)
         sources, bases = {}, {}
         on_epics = [w for w in refs.enabled(self, repository) if self.workflow_value(repository, w, "works_on") == "epic"]
         if len(on_epics) > 1:
             own = f"repositories.{repository}.workflows.{on_epics[1]}.works_on"
-            self.fail(own if own in self.values else "repository_defaults.workflows",
+            self.fail(own if own in self.values else key,
                       f"enables {' and '.join(on_epics)} {f'for {repository}' if repository else 'by default'}, each with works_on = 'epic': "
                       "a repository runs at most one such workflow", repository or None)
         for workflow in refs.enabled(self, repository):
@@ -1186,27 +1405,22 @@ class Settings:
                     if value and value not in known:
                         self.fail(path, f"is {value!r}, which is no language tag (known: {', '.join(known)})", layer=layer)
 
+    def check_pauses(self):
+        """`providers.<p>.paused_until` is `"always"` or an ISO 8601 time with an offset."""
+        for path in self.values:
+            parts = self.segments[path]
+            if len(parts) == 3 and parts[0] == "providers" and parts[2] == "paused_until" and pause_until(self.values[path][0]) is None:
+                self.fail(path, f"is {self.values[path][0]!r}; it must be \"always\" or an ISO 8601 time with an offset")
+
     def check_ports(self):
         if self.value("api.port") == self.value("api.public_port"):
             self.fail("api.public_port", f"must differ from api.port ({self.value('api.port')})")
-
-    def check_chat_send(self):
-        for adapter in AGENTS:
-            path = f"agents.{adapter}.chat_send"
-            template = self.value(path)
-            if template is None:
-                continue
-            try:
-                names = {name for _, name, _, _ in string.Formatter().parse(template) if name is not None}
-            except ValueError as error:
-                self.fail(path, f"is not a valid template ({error}): {template!r}")
-            if not {"session", "text"} <= names:
-                self.fail(path, f"must hold the placeholders ['session', 'text']; it has {sorted(names)}")
 
     def check(self):
         """What refers to something else: a workflow's steps and `on`, a role's models; the templates, the schedule."""
         self.check_templates()
         self.check_check_templates()
+        self.check_approval_answer()
         self.check_base_order()
         self.check_works_on()
         self.check_stack_in_epic()
@@ -1216,18 +1430,23 @@ class Settings:
         self.check_look()
         self.check_languages()
         self.check_ports()
-        self.check_chat_send()
+        self.check_pauses()
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_rules()
         self.check_role_effort()
         self.check_live_check()
         self.check_surfaces()
         self.check_tools()
-        from . import refs      # refs reads settings
+        from . import test_runs
+        test_runs.check(self)
+        from . import agent_hooks
+        agent_hooks.check(self)
+        from . import refs, runtimes        # both read settings      # refs reads settings
         for repository in ["", *self.names("repositories")]:
             refs.prefixes(self, repository)
-        providers = self.names("providers")
+        providers = self.provider_names()
         for role in self.names("roles"):
             path = f"roles.{role}.models"
             for model in self.value(path, []):
@@ -1240,6 +1459,7 @@ class Settings:
         from . import model_rules
         model_rules.check(self)
         self.check_tiers()
+        runtimes.check_settings(self)
         for step in self.value("report.review_steps", []):
             if step not in roles:
                 self.fail("report.review_steps", f"names {step!r}, which is not a role")
@@ -1251,6 +1471,13 @@ class Settings:
             for result in self.value(path, []):
                 if result not in self.value(f"roles.{role}.verdicts", []):
                     self.fail(path, f"names {result!r}, which is not one of the role's verdicts")
+            path = f"roles.{role}.rejects"
+            for result in self.value(path, []):
+                if result not in self.value(f"roles.{role}.verdicts", []):
+                    self.fail(path, f"names {result!r}, which is not one of the role's verdicts")
+        for role in self.value("report.models.producers", []):
+            if role not in roles:
+                self.fail("report.models.producers", f"names {role!r}, which is not a role")
         for workflow in self.names("workflows"):
             self.check_workflow(workflow, "")
         for repository in self.names("repositories"):
@@ -1340,6 +1567,19 @@ class Settings:
                     if name != OWNER and name not in roles:
                         self.fail(path, f"names {name!r}, which is `{OWNER}` or a role of roles.* (known: {', '.join(roles)})", repository or None)
                     break
+
+    def check_rules(self):
+        """A repository with rules whose questions go to an answering role marks a question about a wrong rule with a kind that always reaches the owner."""
+        from .vocabulary import OWNER
+        for repository in self.names("repositories"):
+            if not self.repository_value(repository, "rules.paths"):
+                continue
+            kind = self.repository_value(repository, "rules.question_kind")
+            if self.repository_value(repository, "questions.answered_by") != OWNER and kind not in (self.repository_value(repository, "questions.always_owner") or []):
+                path = f"repositories.{repository}.rules.question_kind"
+                held = next(one for one in (path, f"repositories.{repository}.rules.paths", "repository_defaults.rules.question_kind") if one in self.values)
+                self.fail(path, f"is {kind!r}, which is not in questions.always_owner: a question about a wrong rule would not reach the owner "
+                                f"while questions.answered_by is not `{OWNER}`", repository, self.layer(held))
 
     def check_role_effort(self):
         """Every role of `roles.*` has an `effort` in some layer: there is no default the engine would fill in."""
@@ -1445,6 +1685,10 @@ class Settings:
     def lines(self):
         return [f"{path} = {json.dumps(value)}  ({layer})" for path, (value, layer) in self.values.items()]
 
+    def elsewhere_lines(self):
+        """A line for each provider other machines reported (C16): where it is, `on no machine` when none holds it."""
+        return [f"provider {name} ({one['kind']}): on {', '.join(one['machines']) or 'no machine'}" for name, one in self.known_providers.items()]
+
 
 def is_scheme(loaded, repository, workflow):
     """Whether the workflow is a scheme (has `nodes`) as `repository` sees it."""
@@ -1537,14 +1781,19 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     hub_url = machine_values.get("hub.url", "")
     repo = None if hub_url else settings_repo(machine_file)
     layers = [(SHIPPED, shipped / "defaults.toml")]
+    fleet_repository = False
     if repository and hub_url:
-        layers.append((REPOSITORY, machine_file.parent / "fleet" / f"{repository}.toml"))
+        layers.append((REPOSITORY, fleet_repository_to_read(machine_file.parent, repository)))
+        fleet_repository = True
     elif repository and repo is not None:
         layers.append((REPOSITORY, repo / REPOSITORY_FOLDER / f"{repository}.toml"))
+    elif repository and (promoted := fleet_repository_to_read(machine_file.parent, repository)).is_file():
+        layers.append((REPOSITORY, promoted))       # `hub promote`: the keys the hub sent this machine stay its repository layer
+        fleet_repository = True
     if hub_url:
         layers.append((FLEET, machine_file.parent / "fleet.toml"))
     layers.append((MACHINE, machine_path))
-    values, files, segments, history = {}, {}, {}, {}
+    values, files, segments, history, renamed = {}, {}, {}, {}, []
     for layer, file in layers:
         files[layer] = file
         if layer == MACHINE:
@@ -1554,7 +1803,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
         else:
             continue
         # Hub-sent repository files use fleet ownership rules, not the solo repository restriction.
-        flat = flatten(table, SPEC, FLEET if hub_url and layer == REPOSITORY else layer, file, segments=segments)
+        flat = flatten(table, SPEC, FLEET if fleet_repository and layer == REPOSITORY else layer, file, segments=segments, renamed=renamed)
         for path, value in flat.items():
             own = _is_own(segments[path])
             key = toml_key(segments[path])
@@ -1564,7 +1813,10 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
                 raise SettingsError(f"{file}: {path} is this machine's own key; the hub may not send it", path, key)
             values[path] = (value, layer)
             history.setdefault(path, []).append((layer, value))
-    found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file)
+    from .fleet import known        # the fleet package imports settings
+    fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
+    found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,
+                     known_providers=known.read(machine_file.parent) if fleet_on else None, renamed=renamed)
     found.check()
     return found
 

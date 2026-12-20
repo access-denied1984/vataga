@@ -43,7 +43,7 @@ def run_script(tmp_path, script, env, adapter=None):
 
 def write_result(value):
     """A script that writes `value` (a JSON text) as the role's result."""
-    return f"mkdir -p .vataga && cat > .vataga/result.json <<'EOF'\n{json.dumps(value)}\nEOF\n"
+    return f"cat > $TMPDIR/result.json <<'EOF'\n{json.dumps(value)}\nEOF\n"
 
 
 # redact_all
@@ -179,8 +179,9 @@ class HidingAgent(live.EnvAgent):
     def home(self, handle):
         return self.state / handle
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None):
-        super().start(role, model, folder, prompt, effort, handle, env)
+    def start(self, spec, handle=None, env=None):
+        role = spec.role
+        super().start(spec, handle, env)
         self.home(handle).mkdir(parents=True)
         if env:
             processes.write_hidden(self.home(handle), env)
@@ -265,7 +266,7 @@ def noisy(value):
 def test_result_file_scrubbed_before_read(tmp_path):
     adapter, handle, work = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
     assert adapter.scrub(handle, [SECRET]) is True
-    assert SECRET not in (work / ".vataga" / "result.json").read_text()
+    assert SECRET not in processes.result_file(work).read_text()
     assert (tmp_path / "agents" / handle / "scrubbed").exists()
     assert adapter.result(handle, hidden=[SECRET])["data"] == {"note": "***"}          # what is read afterwards is the redacted file
 
@@ -273,9 +274,9 @@ def test_result_file_scrubbed_before_read(tmp_path):
 def test_raw_files_scrubbed_after_read(tmp_path):
     adapter, handle, work = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
     adapter.result(handle, hidden=[SECRET])
-    assert SECRET in (work / ".vataga" / "result.json").read_text()          # reading redacts the answer, not the role's own file
+    assert SECRET in processes.result_file(work).read_text()          # reading redacts the answer, not the role's own file
     assert adapter.scrub(handle, [SECRET])
-    assert SECRET not in folder_text(tmp_path, handle) and SECRET not in (work / ".vataga" / "result.json").read_text()
+    assert SECRET not in folder_text(tmp_path, handle) and SECRET not in processes.result_file(work).read_text()
     assert (tmp_path / "agents" / handle / "result.json").exists() and (tmp_path / "agents" / handle / "scrubbed").exists()
 
 
@@ -283,7 +284,7 @@ def test_scrub_deletes_what_cannot_be_verified(tmp_path):
     adapter, handle, work = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
     assert adapter.scrub(handle, ["another-value"])                     # the values given are not the ones the role got
     home = tmp_path / "agents" / handle
-    assert not (home / "out.jsonl").exists() and not (home / "err.txt").exists() and not (work / ".vataga" / "result.json").exists()
+    assert not (home / "out.jsonl").exists() and not (home / "err.txt").exists() and not processes.result_file(work).exists()
     assert (home / "scrubbed").exists()
 
 

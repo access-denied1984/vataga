@@ -133,7 +133,7 @@ def test_commit_is_atomic_in_the_folder(tmp_path, monkeypatch):
 
 # --- the start in run.py -------------------------------------------------------------------------------------------------------
 
-def hold_pick(role, loaded, now):
+def hold_pick(role, loaded, now, **_):
     return providers.Pick("claude:sonnet", ("r",), (("r", "text"),))
 
 

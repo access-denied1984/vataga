@@ -360,6 +360,34 @@ def run_engine_chat(args):
     return subprocess.run(argv, env={**os.environ, **env}, cwd=folder if folder and os.path.isdir(folder) else None).returncode
 
 
+def run_engine_runtime(args):
+    """`engine runtime check|ensure|unload <provider>`: the runtime of a `local` provider, by hand."""
+    from datetime import datetime, timedelta, timezone
+    from .engine import runtimes, settings
+    from .engine.journal import state_root
+    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+    if args.provider not in loaded.names("providers") or loaded.value(f"providers.{args.provider}.kind") != "local":
+        print(f"engine: {args.provider!r} is not a local provider of the settings", file=sys.stderr)
+        return 2
+    runtime, state = runtimes.of(loaded, args.provider), state_root()
+    if args.runtime_action == "check":
+        found = runtime.check(loaded, args.provider, state)
+        print(" ".join(filter(None, [found.state, found.url, found.reason])))
+        return 0 if found.state in ("ready", "stopped") else 1
+    if args.runtime_action == "ensure":
+        deadline = datetime.now(timezone.utc) + timedelta(seconds=loaded.provider_value(args.provider, "start_timeout"))
+        found = runtime.ensure(loaded, args.provider, state, deadline)
+        print(f"ready {found.url}" if isinstance(found, runtimes.Ready) else f"failed: {found.reason}")
+        return 0 if isinstance(found, runtimes.Ready) else 1
+    try:
+        runtime.unload(loaded, args.provider, state)
+    except RuntimeError as error:
+        print(f"engine: {error}", file=sys.stderr)
+        return 1
+    print("stopped")
+    return 0
+
+
 def engines_of(args):
     """`(loaded settings, state folder, {repository: engine})` of the machine's served repositories."""
     from .engine import daemon, journal
@@ -388,19 +416,19 @@ def running_refs(loaded, state, engines):
     return found
 
 
-def owner_action(engine, ref, path, direct, doing):
+def owner_action(engine, ref, path, direct, doing, **given):
     """An owner's action on a task: `POST path` to the running daemon's local listener, else `direct(engine, ref)` on the state.
     Whether it only went to the task's machine, which has not answered yet."""
     from .engine import api, daemon
     if daemon.running(engine.state):
         try:
-            answer = api.ask_local(engine.loaded, path, {"ref": ref.text()})
+            answer = api.ask_local(engine.loaded, path, {"ref": ref.text(), **given})
             return bool(answer) and answer.get("state") == "sent"
         except api.LocalRefused:
             raise
         except OSError as error:
             print(f"engine: the daemon is running but does not answer ({error}): {doing} {ref.text()} on the state", file=sys.stderr)
-    direct(engine, ref)
+    direct(engine, ref, **given)
     return False
 
 
@@ -418,7 +446,8 @@ def run_engine_restart(args):
         if engine is None:
             return 2
         try:
-            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting")
+            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting",
+                                **({"keep_branch": True} if args.keep_branch else {}))
         except (inbox.AnswerError, api.LocalRefused) as error:
             print(f"engine: {ref.text()}: {error}", file=sys.stderr)
             return 1
@@ -622,6 +651,38 @@ def run_machine_join(args):
     return 0
 
 
+def run_hub_promote(args):
+    """`hub promote`: this runner becomes the hub with a higher term (the local daemon does it, then restarts)."""
+    from .engine import api, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        answer = api.ask_local(loaded, "/api/hub/promote", {})
+    except (settings.SettingsError, api.LocalRefused, OSError) as error:
+        print(f"hub: {error}", file=sys.stderr)
+        return 1
+    print(f"promoted: this machine is the hub at term {answer['term'][0]} ({answer['term'][1]}); the daemon restarts as the hub at {answer['hub_url']}")
+    return 0
+
+
+def run_hub_status(args):
+    """`hub status`: the role of this machine, the term it last saw (or holds) and the hub's URL; read from its files, no daemon needed."""
+    from .engine import journal, settings
+    from .engine.fleet import kind, runner, store
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        state = journal.state_root()
+    except (settings.SettingsError, OSError) as error:
+        print(f"hub: {error}", file=sys.stderr)
+        return 1
+    role = kind(loaded)
+    term = runner.promotion(state)[0] if role == "runner" else store.term(state) if role == "hub" else None
+    url = loaded.value("hub.url") if role == "runner" else loaded.value("hub.listen_url")
+    print(f"role: {role}")
+    print(f"term: {f'{term[0]} ({term[1]})' if term else 'none'}")
+    print(f"hub url: {url or 'none'}")
+    return 0
+
+
 def run_machine_list(args):
     """`machine list`: the machines the local daemon (a hub) knows, from its local API."""
     from .engine import api, settings
@@ -651,6 +712,66 @@ def run_machine_switch(args):
         print(f"machine: {error}", file=sys.stderr)
         return 1
     print(f"{args.repository} is {args.state} on {args.name}")
+    return 0
+
+
+def run_machine_update(args):
+    """`machine update <m>`: have the machine install the hub's commit (the local daemon, a hub, answers; it refuses a commit whose
+    checks have not passed)."""
+    from urllib.parse import quote
+    from .engine import api, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        answer = api.ask_local(loaded, f"/api/machines/{quote(args.name, safe='')}/update", {})
+    except (settings.SettingsError, OSError) as error:
+        print(f"machine: {error}", file=sys.stderr)
+        return 1
+    print(f"update of {args.name} sent (command {answer['command']})")
+    return 0
+
+
+def run_machine_settings(args):
+    """`machine settings <m> show [key] | set <key>=<value> ... | reset <key> ...`: the machine's own settings, read and written through the
+    local daemon (a hub, which asks the machine). A refusal (`<m> offline`, a stale version, an unknown key) is printed as the hub gave it."""
+    from .engine import api, machine_settings, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        ask = lambda path, body=None, method=None: api.ask_local(loaded, path, body, method)
+        if args.settings_action == "show":
+            print("\n".join(machine_settings.show(ask, args.name, args.key)))
+            return 0
+        if args.settings_action == "set":
+            changes = machine_settings.parse_assignments(args.assignments)
+            machine_settings.write(ask, args.name, set_=changes)
+            print(f"{args.name}: set {len(changes)} key(s)")
+        else:
+            machine_settings.write(ask, args.name, reset=args.keys)
+            print(f"{args.name}: reset {len(args.keys)} key(s)")
+    except (settings.SettingsError, ValueError, OSError) as error:
+        print(f"machine: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def run_machine_move(args):
+    """`machine move <ref> <machine> [--yes]`: move a leased task to another machine, which starts it at once (the local daemon, a
+    hub, answers). It prints the commits the task's worktree holds that the remote has not (they stay on the old machine) and
+    moves only with `--yes`, naming that count to the hub, which refuses when it changed."""
+    from urllib.parse import quote
+    from .engine import api, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        ahead = api.ask_local(loaded, f"/api/task?ref={quote(args.ref, safe='')}").get("ahead")
+        count = 0 if ahead is None else ahead["count"]
+        print(f"{args.ref} has {count} commit(s) not on the remote{'' if ahead is None else ' as of ' + ahead['as_of']}; they stay on the old machine.")
+        if not args.yes:
+            print("machine: nothing moved; run again with --yes to move it", file=sys.stderr)
+            return 1
+        answer = api.ask_local(loaded, "/api/task/move", {"ref": args.ref, "machine": args.name, "ahead_seen": count})
+    except (settings.SettingsError, OSError) as error:
+        print(f"machine: {error}", file=sys.stderr)
+        return 1
+    print(f"{args.ref} moved to {answer['lease']['machine']} (lease {answer['lease']['seq']})")
     return 0
 
 
@@ -698,13 +819,43 @@ def run_engine_install(args):
     return 0
 
 
+HERMES_HOOK_TIMEOUT = 30.0              # Hermes' own default of plugins.hook_callback_timeout (recorded)
+
+
+def hermes_profiles(host, loaded):
+    """Prepare each Hermes profile of `agents.hermes.profiles` for the vataga plugin's gate: the plugin is enabled in it, and
+    `agents.hook_wait` must stay under the profile's `plugins.hook_callback_timeout`. The refusals as text (empty: all fine)."""
+    wait, refused = loaded.value("agents.hook_wait"), []
+    for profile in dict.fromkeys(loaded.table("agents.hermes.profiles").values()):
+        enabled = subprocess.run([host, "-p", profile, "plugins", "enable", "vataga"], capture_output=True, text=True)
+        if enabled.returncode != 0:
+            raise OSError(f"{host} -p {profile} plugins enable vataga failed: {(enabled.stderr or enabled.stdout).strip()[-300:]}")
+        read = subprocess.run([host, "-p", profile, "config", "get", "plugins.hook_callback_timeout"], capture_output=True, text=True)
+        text = read.stdout.strip()
+        if read.returncode != 0 and "not set" in (read.stdout + read.stderr).lower():
+            limit, text = HERMES_HOOK_TIMEOUT, f"{HERMES_HOOK_TIMEOUT:g} (Hermes' default)"
+        else:
+            try:
+                limit = float(text)
+            except ValueError:
+                raise OSError(f"{host} -p {profile} config get plugins.hook_callback_timeout gave no number: {(read.stdout or read.stderr).strip()[-300:]}")
+        if 0 < limit <= wait:          # a value <= 0 disables Hermes' timeout
+            refused.append(f"profile {profile}: agents.hook_wait = {wait} is not under its plugins.hook_callback_timeout = {text}; "
+                           "set agents.hook_wait lower or raise the profile's timeout")
+    return refused
+
+
 def run_engine_setup(args):
-    """`engine setup --host hermes`: `telegram.via = "hermes"` into the machine's engine.toml, only when the file does not set
-    `telegram.via` yet; an explicit value is never overwritten."""
+    """`engine setup --host hermes`: the vataga plugin enabled in each profile of `agents.hermes.profiles` (and `agents.hook_wait`
+    checked against each profile's hook timeout), then `telegram.via = "hermes"` into the machine's engine.toml, only when the
+    file does not set `telegram.via` yet; an explicit value is never overwritten."""
     import tomllib
     from .engine import machine_file, settings
     try:
         loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        if refused := hermes_profiles(args.host, loaded):
+            print("engine: " + "\nengine: ".join(refused), file=sys.stderr)
+            return 1
         file = settings.engine_file(args.config)
         try:
             present = "via" in tomllib.loads(file.read_text()).get("telegram", {})
@@ -891,10 +1042,12 @@ def run_engine_command(args):
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
             from .engine.journal import state_root
             return providers.report([args.role] if args.role else loaded.names("roles"), loaded, state=state_root())
+        if args.action == "runtime":
+            return run_engine_runtime(args)
         if args.action == "settings":
             from .engine import scheme_cli
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
-            print("\n".join([*loaded.lines(), *scheme_cli.asks(loaded, args.repository)]))
+            print("\n".join([*loaded.lines(), *loaded.elsewhere_lines(), *scheme_cli.asks(loaded, args.repository)]))
             return 0
         if args.action == "scheme":
             from .engine import scheme_cli
@@ -997,6 +1150,7 @@ def run(argv=None):
     eng_stop.add_argument("--all", action="store_true", help="every reference with a running agent or check")
     eng_restart = eng_actions.add_parser("restart", help="start a task that ended by the owner's stop again, from its first node")
     eng_restart.add_argument("reference", metavar="REPOSITORY#TASK")
+    eng_restart.add_argument("--keep-branch", action="store_true", help="work on the old branch (its pull request stays), not on a fresh one")
     eng_finding = eng_actions.add_parser("finding", help="findings: add one (`finding add`), entered once; the workflow of the settings starts on it")
     eng_finding.add_argument("finding_action", choices=["add"])
     eng_finding.add_argument("repository")
@@ -1011,6 +1165,10 @@ def run(argv=None):
     eng_settings = eng_actions.add_parser("settings", help="the engine's settings")
     eng_settings.add_argument("settings_action", choices=["show"], help="show: every value with its layer")
     eng_settings.add_argument("repository")
+    eng_runtime = eng_actions.add_parser("runtime", help="a local provider's model server: check, ensure (start and wait) or unload it")
+    eng_runtime.add_argument("runtime_action", choices=["check", "ensure", "unload"])
+    eng_runtime.add_argument("provider")
+    eng_runtime.add_argument("--repository", default=None, help="the settings repository's layer to read too")
     eng_scheme = eng_actions.add_parser("scheme", help="the schemes of a repository's workflows: check (counts, facts, host needs, warnings) or show (edges with their layer)")
     eng_scheme.add_argument("scheme_action", choices=["check", "show"])
     eng_scheme.add_argument("repository")
@@ -1037,13 +1195,31 @@ def run(argv=None):
     machine_switch.add_argument("name", help="the machine")
     machine_switch.add_argument("repository")
     machine_switch.add_argument("state", choices=["on", "off"])
+    machine_move = machine_actions.add_parser("move", help="move a leased task to another machine, which starts it at once (the local daemon, a hub, answers)")
+    machine_move.add_argument("ref", help="<repository>#<task>")
+    machine_move.add_argument("name", metavar="machine", help="the machine to take the task")
+    machine_move.add_argument("--yes", action="store_true", help="move after seeing the commits that stay behind")
+    machine_update = machine_actions.add_parser("update", help="have a machine install the hub's commit, when its checks passed (the local daemon, a hub, answers)")
+    machine_update.add_argument("name", metavar="machine")
+    machine_settings = machine_actions.add_parser("settings", help="a machine's own settings: show, set <key>=<value> ..., reset <key> ... (the local daemon, a hub, answers)")
+    machine_settings.add_argument("name", metavar="machine")
+    settings_actions = machine_settings.add_subparsers(dest="settings_action", required=True)
+    settings_actions.add_parser("show", help="the keys of a section (default providers), with their layer").add_argument("key", nargs="?", default=None, help="a section or a key prefix")
+    settings_actions.add_parser("set", help="set keys; a value is a TOML value (3, true, \"a b\", [\"x\"]), else a string").add_argument("assignments", nargs="*", metavar="key=value")
+    settings_actions.add_parser("reset", help="drop the machine's own value of keys").add_argument("keys", nargs="+", metavar="key")
+    hub = commands.add_parser("hub", help="this machine's place in the fleet: promote it to the hub, show its role")
+    hub_actions = hub.add_subparsers(dest="hub_action", required=True)
+    hub_actions.add_parser("promote", help="make this machine the hub with a higher term (needs hub.port and hub.listen_url; the daemon restarts)")
+    hub_actions.add_parser("status", help="role, term and hub URL of this machine")
     update = commands.add_parser("update", help="install the clone's HEAD as a version of vataga beside the running ones and switch to it")
     update.add_argument("--clone", default=None, help="the clone to install from (default: the one the installed versions came from)")
     args = parser.parse_args(argv)
     if args.command == "engine":
         return run_engine_command(args)
     if args.command == "machine":
-        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch}[args.machine_action](args)
+        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update, "settings": run_machine_settings}[args.machine_action](args)
+    if args.command == "hub":
+        return {"promote": run_hub_promote, "status": run_hub_status}[args.hub_action](args)
     if args.command == "hook":
         return run_hook(args)
     if args.command == "path":

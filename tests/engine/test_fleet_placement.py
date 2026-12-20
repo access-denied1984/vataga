@@ -99,3 +99,54 @@ def test_the_models_a_machine_must_offer_are_those_at_or_above_the_floor(tmp_pat
     found.state = tmp_path / "state"
     assert found.roles_models(at(12), None) == {"worker": ["claude:sonnet"]}
     assert found.roles_models(at(3), None) == {"worker": ["box:q"]}
+
+
+def test_rank_default_is_prefer_then_slots(tmp_path):
+    loaded = load(tmp_path)
+    assert loaded.value("placement.rank") == ["prefer", "slots"]
+    body = repo('machines=["alpha","beta","gamma"]\non=["alpha","beta","gamma"]\nprefer=["gamma"]')
+    candidates = [cand("alpha", free=1), cand("beta", free=5), cand("gamma", free=1)]
+    assert choose(load(tmp_path, body), "alpha", REF, {}, candidates) == Elsewhere("gamma")
+
+
+def test_rank_models_prefers_laptop_for_worker(tmp_path, monkeypatch):
+    """Through `Hub.place`: the model that comes first in the role's list wins over the machine with more slots."""
+    from vataga.engine.fleet import admission, claims
+    text = ('[placement]\nrank = ["models", "prefer", "slots"]\n'
+            + repo('machines=["hub","laptop"]\non=["hub","laptop"]'))
+    loaded = load(tmp_path, text)
+    found = Hub.__new__(Hub)
+    found.name = "hub"
+    found.state = tmp_path / "state"
+    found.holder = lambda reference: None
+    found.term = lambda: 1
+    found.roles_models = lambda engine, ref, daemon=None: {"worker": ["local:big", "claude:sonnet"]}
+    found.runners = lambda: [cand("laptop", free=1, models=("local:big", "claude:sonnet"))]
+    daemon = SimpleNamespace(known={"owner/app#task-12": SimpleNamespace(ref=REF)}, served=lambda: ["owner/app"],
+                             takes_slot=lambda reference: True, engine=lambda repository: SimpleNamespace(loaded=loaded))
+    monkeypatch.setattr(claims, "admission", lambda state: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(admission, "grant_if_clear", lambda state, reference, machine, term: None)
+    # the hub has no `local` provider: it offers only `claude:sonnet`, the laptop also `local:big`
+    assert found.place(daemon, "owner/app#task-12", False, 3) == Elsewhere("laptop")
+    plain = load(tmp_path, repo('machines=["hub","laptop"]\non=["hub","laptop"]'))
+    daemon.engine = lambda repository: SimpleNamespace(loaded=plain)
+    assert found.place(daemon, "owner/app#task-12", False, 3) == Here()
+
+
+def test_rank_unknown_key_refused(tmp_path):
+    import pytest
+    for bad in ('["nope"]', '[]', '["slots","slots"]'):
+        with pytest.raises(settings.SettingsError):
+            load(tmp_path, f"[placement]\nrank = {bad}\n")
+
+
+def test_slots_rank_ignores_prefer(tmp_path):
+    text = '[placement]\nrank=["slots"]\n' + repo('machines=["alpha","beta"]\non=["alpha","beta"]\nprefer=["alpha"]')
+    assert choose(load(tmp_path, text), "alpha", REF, {}, [cand("alpha", free=10), cand("beta", free=1)]) == Here()
+
+
+def test_duplicate_list_validation_and_schema(tmp_path):
+    loaded = load(tmp_path, '[web]\nsettings_edit=["local", "local"]\n')
+    assert loaded.value("web.settings_edit") == ["local", "local"]
+    rank = settings.schema()["properties"]["placement"]["properties"]["rank"]
+    assert rank["uniqueItems"] is True

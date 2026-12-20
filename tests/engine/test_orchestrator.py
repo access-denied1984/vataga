@@ -18,6 +18,7 @@ from tests.engine.test_run import REPOSITORY, TASK, build, journal
 QUESTION = {"question": "Cache the result?", "options": [{"id": "cache", "label": "Cache it", "recommended": True}, {"id": "plain", "label": "Do not"}]}
 ANSWER = {"option": "cache", "reason": "the spec says repeated calls are common (task body)", "text": "Cache it, keyed by the arguments."}
 ANALYSIS = {"reason": "the choice changes the price of the plan; I would take the cheaper one"}
+ESCALATION_OUTPUT = 'orchestrator: escalate {"reason": "the choice changes the price of the plan; I would take the cheaper one"}'
 NO_GO = ("no_go", {"findings": ["power(0, 0) is not defined"]})
 
 
@@ -147,7 +148,7 @@ def test_an_escalation_opens_one_inbox_item_for_the_owner_with_the_analysis(tmp_
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
     found = asked(tmp_path)
     assert [a["asked"] for a in found] == ["worker"] and roles(agent) == ["worker", "orchestrator"]
-    assert found[0]["shows"] == ANALYSIS["reason"]
+    assert found[0]["shows"] == ESCALATION_OUTPUT
 
 
 def test_the_owners_answer_to_an_escalation_reaches_the_worker(tmp_path):
@@ -301,7 +302,7 @@ def at_the_limit(*answers):
     return {"worker": [("done", {})] * 4, "reviewer": [NO_GO] * 3 + [("go", {})], "orchestrator": list(answers)}
 
 
-def closed_model(role, loaded, now):
+def closed_model(role, loaded, now, **_):
     return providers.Wait(None, ["closed"]) if role == "orchestrator" else providers.Pick("claude:sonnet")
 
 
@@ -361,7 +362,7 @@ def test_escalation_shows_question_options_and_reason(tmp_path):
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
     item = inbox.items_of(engine, TASK, entries(tmp_path))[0]
     assert item.question.text == QUESTION["question"] and [o.id for o in item.question.options] == ["cache", "plain"]
-    assert item.output == ANALYSIS["reason"] and item.step == "worker"
+    assert item.output == ESCALATION_OUTPUT and item.step == "worker"
 
 
 def test_money_subject_reaches_owner(tmp_path):
@@ -387,7 +388,7 @@ def test_answering_role_without_open_model_puts_question_to_owner(tmp_path):
     assert [a["asked"] for a in asked(tmp_path)] == [LIMIT] and asked(tmp_path)[0]["options"] == LIMIT_OPTIONS
     assert len([e for e in entries(tmp_path) if e.get("asked")]) == 1
     inbox.record(engine, TASK, "accept", asked=asked(tmp_path)[0])
-    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    engine.choose = lambda role, loaded, now, **_: providers.Pick("claude:sonnet")
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
     assert "orchestrator" not in roles(agent)
 
@@ -398,7 +399,7 @@ def test_second_answer_refused_as_stale(tmp_path):
     until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
     old = qid(tmp_path)
     agent.running = 1
-    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    engine.choose = lambda role, loaded, now, **_: providers.Pick("claude:sonnet")
     run.step(engine, TASK)                  # the orchestrator starts: the owner's question stays open
     assert qid(tmp_path) == old
     run.step(engine, TASK)
@@ -412,7 +413,7 @@ def test_the_owners_answer_given_while_the_role_runs_discards_the_roles(tmp_path
     engine.choose = closed_model
     until(engine, tmp_path, lambda d: type(d).__name__ == "Wait" and d.step == "orchestrator")
     agent.running = 1
-    engine.choose = lambda role, loaded, now: providers.Pick("claude:sonnet")
+    engine.choose = lambda role, loaded, now, **_: providers.Pick("claude:sonnet")
     run.step(engine, TASK)
     inbox.answer_qid(engine, qid(tmp_path), "accept")
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
@@ -431,9 +432,9 @@ def test_a_second_run_of_the_answering_role_keeps_the_path_walked_since_the_firs
     script = at_the_limit(("answer", ANSWER), ("answer", {"option": "accept"}))
     script["worker"] = [("ask_owner", QUESTION)] + [("done", {})] * 3
     world, agent, engine = orchestrated(tmp_path, script)
-    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "rules")
     walked = replay(engine.loaded.scheme(REPOSITORY, "task"), entries(tmp_path), settings.SettingsLive(engine.loaded, REPOSITORY)).path_nodes()
-    assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "checks"]
+    assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "rules"]
 
 
 def members_limit(tmp_path, monkeypatch, members):

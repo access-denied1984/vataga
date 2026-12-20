@@ -1,7 +1,7 @@
 {
   "route": "GET /api/queue",
   "status": 200,
-  "schema": "509d5c65a2fa9629809937adb63807c076ef01fa98ee4bbeb74c2765064c7e78",
+  "schema": "f8d76c76fd89095286d351bf9e56ac0f2ae2a1903e82609a32678236a957c144",
   "body": {
     "mode": "always",
     "parallel": 4,
@@ -50,7 +50,8 @@
         },
         "position": 1,
         "kind": "now",
-        "machine": "alpha"
+        "machine": "alpha",
+        "hold": ""
       },
       {
         "ref": "demo/app#18",
@@ -72,7 +73,8 @@
         },
         "position": 2,
         "kind": "queued",
-        "machine": ""
+        "machine": "",
+        "hold": ""
       },
       {
         "ref": "demo/app#19",
@@ -91,7 +93,8 @@
         },
         "position": null,
         "kind": "now",
-        "machine": "alpha"
+        "machine": "alpha",
+        "hold": ""
       },
       {
         "ref": "demo/app#20",
@@ -107,7 +110,8 @@
         "epic": null,
         "position": null,
         "kind": "now",
-        "machine": "alpha"
+        "machine": "alpha",
+        "hold": ""
       }
     ],
     "take": {

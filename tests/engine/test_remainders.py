@@ -17,9 +17,9 @@ WITH_REMAINDER = {**ANSWER, "remainder": TEXT}
 
 
 def orchestrated(tmp_path, script, enabled=True):
-    """The shipped `task` answered by the orchestrator; `enabled`: the workflow `remainder` runs for the repository."""
+    """The shipped `task` answered by the orchestrator; `enabled`: the workflow `remainder` runs for the repository (it does by default)."""
     world, agent, engine = base.build(tmp_path, script)
-    workflows = '[repository_defaults]\nworkflows = ["task", "remainder"]\n' if enabled else ""
+    workflows = "" if enabled else '[repository_defaults]\nworkflows = ["task"]\n'      # shipped: `remainder` is enabled
     (tmp_path / "engine.toml").write_text(f'{workflows}[skills]\nadapter = "none"\n[repositories.demo]\npath = "/x"\n[repositories.demo.questions]\nanswered_by = "orchestrator"\n')
     engine.loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
     return world, agent, engine

@@ -1,0 +1,95 @@
+"""The repository itself keeps the import rules of `docs/adr/0002-new-code-by-context.md`; the normal run and CI run this."""
+from pathlib import Path
+
+from tests.product import boundaries
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_contexts_file_lists_modules_and_legacy():
+    modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
+    assert "vataga.plan" in modules
+    assert {"vataga.engine", "vataga.cli"} <= set(legacy)
+
+
+def test_the_repository_keeps_the_import_rules(tmp_path):
+    passed, output = boundaries.check(ROOT, ROOT / "product" / "contexts.md", tmp_path)
+    assert passed, output
+
+
+def test_every_legacy_path_and_the_parent_of_every_module_exist():
+    modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
+    assert [name for name in legacy if not boundaries.exists(ROOT, name)] == []
+    assert [m for m in modules if not boundaries.exists(ROOT, m.rsplit(".", 1)[0])] == []
+
+
+def test_real_contexts_file_runs_against_a_tree_with_a_plan_domain(tmp_path):
+    tree = tmp_path / "tree"
+    modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
+    for name in legacy:
+        base = tree.joinpath(*name.split("."))
+        if ROOT.joinpath(*name.split(".")).is_dir():
+            base.mkdir(parents=True, exist_ok=True)
+            (base / "__init__.py").touch()
+        else:
+            base.parent.mkdir(parents=True, exist_ok=True)
+            base.with_suffix(".py").touch()
+    (tree / "vataga" / "__init__.py").touch()
+    for layer in ("domain", "application"):
+        (tree / "vataga" / "plan" / layer).mkdir(parents=True)
+        (tree / "vataga" / "plan" / layer / "__init__.py").touch()
+    (tree / "vataga" / "plan" / "__init__.py").touch()
+    work = tmp_path / "work"
+    work.mkdir()
+    passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+    assert passed, output
+
+
+def test_a_domain_importing_its_own_sibling_module_is_not_a_legacy_import(tmp_path):
+    tree = tmp_path / "tree"
+    modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
+    (tree / "vataga" / "engine").mkdir(parents=True)
+    (tree / "vataga" / "engine" / "__init__.py").touch()
+    (tree / "vataga" / "__init__.py").touch()
+    domain = tree / "vataga" / "plan" / "domain"
+    domain.mkdir(parents=True)
+    (tree / "vataga" / "plan" / "__init__.py").touch()
+    (domain / "__init__.py").touch()
+    (tree / "vataga" / "plan" / "shared.py").touch()
+    (domain / "goal.py").write_text("from vataga.plan.domain import horizon\nfrom vataga.plan import shared\n", "utf-8")
+    (domain / "horizon.py").touch()
+    work = tmp_path / "work"
+    work.mkdir()
+    passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+    assert passed, output
+
+
+def test_domain_import_of_legacy_root_is_reported(tmp_path):
+    tree = tmp_path / "tree"
+    domain = tree / "vataga" / "plan" / "domain"
+    domain.mkdir(parents=True)
+    for package in (tree / "vataga", tree / "vataga" / "plan", domain):
+        (package / "__init__.py").touch()
+    (domain / "goal.py").write_text("import vataga\n", "utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+    assert not passed
+    assert "the domain layer of plan does not import legacy code" in output
+    assert "vataga.plan.domain.goal -> vataga" in output
+
+
+def test_layer_initializer_import_of_legacy_root_is_reported(tmp_path):
+    for layer in ("domain", "application"):
+        tree = tmp_path / layer / "tree"
+        source = tree / "vataga" / "plan" / layer
+        source.mkdir(parents=True)
+        for package in (tree / "vataga", tree / "vataga" / "plan"):
+            (package / "__init__.py").touch()
+        (source / "__init__.py").write_text("import vataga\n", "utf-8")
+        work = tmp_path / layer / "work"
+        work.mkdir()
+        passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
+        assert not passed, output
+        assert f"the {layer} layer of plan does not import legacy code" in output
+        assert f"vataga.plan.{layer} -> vataga" in output

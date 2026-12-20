@@ -1,5 +1,6 @@
 """`stands up` running the stands' `up` commands: outputs, failures, recovery (real processes)."""
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -18,6 +19,20 @@ from tests.engine.test_settings import home  # noqa: F401
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "stand" / "stand.sh"
 OWNER = ("owner/app", "owner/app#12", 0)
+
+
+def test_fixture_starts_without_a_separate_port_probe(tmp_path):
+    wrapper = tmp_path / "python3"
+    wrapper.write_text(f'#!/bin/sh\ncase "$*" in *"s.bind"*) exit 1;; esac\nexec {shlex.quote(sys.executable)} "$@"\n')
+    wrapper.chmod(0o755)
+    env = {**os.environ, "TMPDIR": str(tmp_path), "PATH": f'{tmp_path}:{os.environ["PATH"]}'}
+    try:
+        result = subprocess.run(["sh", str(FIXTURE), "up", "app", "1"], env=env, capture_output=True, text=True, timeout=20)
+        assert result.returncode == 0, result.stderr
+        with urllib.request.urlopen(result.stdout.strip().removeprefix("url="), timeout=5) as answer:
+            assert answer.status == 200
+    finally:
+        subprocess.run(["sh", str(FIXTURE), "down", "app", "1"], env=env, check=True)
 
 
 class Journal:
@@ -300,13 +315,6 @@ def test_command_that_cannot_be_formed_fails_the_stand(context, up):
     assert claims(ctx) == {}
 
 
-def test_up_timeout_of_a_handle(context):
-    ctx = context(config(python("pass"), extra="[stand_defaults]\ntimeout = 7\n"))
-    start(ctx)
-    assert stand_actions.up_timeout(ctx.loaded, handles(ctx)[0]) == 7
-    assert stand_actions.up_timeout(ctx.loaded, "other") is None
-
-
 def test_engine_runs_up_and_hands_outputs_to_the_role(tmp_path, monkeypatch):
     from tests.engine.test_qa_prompt import feature
     from tests.engine.test_scheme_run import PROBE, REF, journal, probe
@@ -344,13 +352,10 @@ next = "reviewer"
     assert len([e for e in journal(engine) if e.get("started") == "bring up" and e.get("handle")]) == 1
 
 
-def test_daemon_kills_an_overdue_up_while_an_update_waits(context):
-    from vataga.engine.daemon import Daemon
-
+def test_recover_kills_an_overdue_up(context):
     ctx = context(config(python("import time; time.sleep(60)"), extra="[stand_defaults]\ntimeout = 1\n"))
     start(ctx)
     [handle] = handles(ctx)
     time.sleep(1.2)
-    Daemon.kill_overdue(SimpleNamespace(log=lambda text: None), ctx.engine, "7", ctx.journal.entries, "bring up", handle)
     result = drive(ctx, recover(ctx), between=reconcile)
     assert result.result == "failed"

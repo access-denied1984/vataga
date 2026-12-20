@@ -1,18 +1,18 @@
 """Engine settings: the three layers, what each layer may hold, and `vataga engine settings show`."""
 from vataga import shipped
 import json
-import os
 import re
+import shutil
+import tempfile
 import tomllib
 from pathlib import Path
 
 import pytest
 
 from vataga import cli
-from vataga.engine import settings
-from tests.engine import schemes
+from vataga.engine import refs, settings
+from tests.engine import hermes_client, schemes
 
-FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class Home:
@@ -54,10 +54,10 @@ on_limit = "worker: round limit"
 kind = "ask"
 options = ["one more round", "stop"]
 recommended = "one more round"
-[workflows.own.edges."worker: split"]
+[workflows.own.edges."worker: asks"]
 from = "worker"
 to = "worker"
-when = "result == 'split'"
+when = "result == 'ask_owner'"
 return = true
 [workflows.own.edges."worker: round limit: one more round"]
 from = "worker: round limit"
@@ -118,11 +118,11 @@ def test_a_layer_replaces_a_list_and_keeps_the_other_keys(home):
 
 def test_edge_leaves_merge_one_by_one(home):
     home.repository_layer(OWN)
-    home.machine_layer('[workflows.own.edges."worker: split"]\nto = "done"\n')
+    home.machine_layer('[workflows.own.edges."worker: asks"]\nto = "done"\n')
     loaded = home.load()
-    assert loaded.value('workflows.own.edges.worker: split.to') == "done"
-    assert loaded.layer('workflows.own.edges.worker: split.to') == "machine"
-    assert loaded.layer("workflows.own.edges.worker: split.when") == "repository"
+    assert loaded.value('workflows.own.edges.worker: asks.to') == "done"
+    assert loaded.layer('workflows.own.edges.worker: asks.to') == "machine"
+    assert loaded.layer("workflows.own.edges.worker: asks.when") == "repository"
 
 
 def test_shipped_workflow_task_follows_the_epic(home):
@@ -133,7 +133,7 @@ def test_shipped_workflow_task_follows_the_epic(home):
     assert loaded.value("workflows.task.starts_from") == "tracker queue"
     ask = scheme.nodes["reviewer: round limit"]
     assert ask.kind == "ask" and list(ask.options) == ["one more round", "accept", "stop"]
-    assert {e.to for e in scheme.edges_from("reviewer: round limit")} >= {"worker", "checks gate", "stop"}
+    assert {e.to for e in scheme.edges_from("reviewer: round limit")} >= {"worker", "rules", "stop"}
 
 
 def test_no_repository_file_and_no_machine_file_is_shipped_only(tmp_path, monkeypatch):
@@ -186,11 +186,11 @@ def test_the_machine_layer_is_checked_the_same_way(home):
 
 def test_on_naming_a_missing_step_is_refused(home):
     home.repository_layer(OWN)
-    file = home.machine_layer('[workflows.own.edges."worker: split"]\nto = "nowhere"\n')
+    file = home.machine_layer('[workflows.own.edges."worker: asks"]\nto = "nowhere"\n')
     with pytest.raises(settings.SettingsError) as error:
         home.load()
     message = str(error.value)
-    assert 'workflows.own.edges.worker: split' in message and "nowhere" in message and str(file) in message
+    assert 'workflows.own.edges.worker: asks' in message and "nowhere" in message and str(file) in message
 
 
 def test_an_ask_option_naming_a_missing_step_is_refused(home):
@@ -259,33 +259,39 @@ def test_a_repository_instruction_file_wins_over_the_shipped_one(home):
 
 # role-probe reads the role and the provider from the settings
 
-def probe(home, tmp_path, monkeypatch, *args):
-    monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_RESULT", '{"verdict": "go", "data": {}}')
-    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "log"))
-    monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
+@pytest.fixture
+def gateway(monkeypatch):
+    short = Path(tempfile.mkdtemp(prefix="s", dir="/tmp"))        # the run's unix socket lives in its state folder
+    monkeypatch.setattr("vataga.engine.processes.STATE", short)
+    yield
+    hermes_client.stop()
+    shutil.rmtree(short, ignore_errors=True)
+
+
+def probe(home, tmp_path, monkeypatch, *args, layer=""):
+    home.machine_layer(layer + hermes_client.install(tmp_path, monkeypatch, {"verdict": "go", "data": {}}))
     folder = tmp_path / "f"
     folder.mkdir(exist_ok=True)
     code = cli.run(["--config", str(home.machine), "engine", "role-probe", "--model", "claude:sonnet",
                     "--folder", str(folder), *args])
-    log = tmp_path / "log"
-    return code, (log.read_text().split() if log.exists() else [])
+    return code, hermes_client.sent("session.create")
 
 
-def test_probe_takes_effort_and_profile_from_the_settings(home, tmp_path, monkeypatch):
-    home.machine_layer('[roles.reviewer]\neffort = "high"\n[agent]\nadapter = "hermes"\n[agents.hermes.profiles]\nclaude = "alt"\n')
-    code, argv = probe(home, tmp_path, monkeypatch, "--role", "reviewer")
+@hermes_client.needs_gateway
+def test_probe_takes_effort_and_profile_from_the_settings(home, tmp_path, monkeypatch, gateway):
+    layer = '[roles.reviewer]\neffort = "high"\n[agent]\nadapter = "hermes"\n[agents.hermes.profiles]\nclaude = "alt"\n'
+    code, [created] = probe(home, tmp_path, monkeypatch, "--role", "reviewer", layer=layer)
     assert code == 0
-    assert argv[argv.index("--reasoning") + 1] == "high" and argv[argv.index("-p") + 1] == "alt"
+    assert created["reasoning"] == "high" and created["profile"] == "alt"
 
 
-def test_probe_of_a_role_the_settings_lack_is_refused(home, tmp_path, monkeypatch, capsys):
-    code, argv = probe(home, tmp_path, monkeypatch, "--role", "nobody")
-    assert code == 2 and argv == [] and "nobody" in capsys.readouterr().err
+@hermes_client.needs_gateway
+def test_probe_of_a_role_the_settings_lack_is_refused(home, tmp_path, monkeypatch, capsys, gateway):
+    code, created = probe(home, tmp_path, monkeypatch, "--role", "nobody")
+    assert code == 2 and created == [] and "nobody" in capsys.readouterr().err
 
 
 def test_probe_of_a_provider_the_settings_lack_is_refused(home, tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
     code = cli.run(["--config", str(home.machine), "engine", "role-probe", "--role", "reviewer",
                     "--model", "ghost:big", "--folder", str(tmp_path)])
     assert code == 2 and "ghost" in capsys.readouterr().err
@@ -349,7 +355,7 @@ def test_again_when_starts_when_and_waits_name_what_exists(home):
 
 def test_the_shipped_task_workflow_has_per_head_and_per_commit_and_the_push_node(home):
     scheme = home.load().scheme(None, "task")
-    assert {n for n, node in scheme.nodes.items() if "head" in getattr(node, "per")} == {"reviewer", "checks", "stands up", "stands up again", "qa", "qa again", "owner yes on merge"}
+    assert {n for n, node in scheme.nodes.items() if "head" in getattr(node, "per")} == {"reviewer", "rules", "checks", "stands up", "stands up again", "qa", "qa again", "owner yes on merge"}
     assert {n for n, node in scheme.nodes.items() if "commit" in getattr(node, "per")} == {"push"}
     assert [e.to for e in scheme.edges_from("push") if e.when == "result == 'moved'"] == ["worker"]
 
@@ -380,7 +386,7 @@ def test_stack_on_blockers_is_shipped_on_and_a_repository_may_turn_it_off(home):
 
 def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_disabled(home):
     loaded = home.load()
-    assert loaded.repository_value("o/r", "workflows") == ["task", "pr comments", "pr review", "mention"]
+    assert refs.enabled(loaded, "o/r") == ["task", "pr comments", "pr review", "mention", "remainder", "finding"]
     assert loaded.workflow_value("o/r", "task local", "prefix") == "" == loaded.workflow_value("o/r", "task", "prefix")
     assert loaded.workflow_value("o/r", "task local", "base_from") == "local"
     assert loaded.workflow_value("o/r", "task local", "fetch") is False
@@ -391,14 +397,14 @@ def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_
     while scheme.nodes[node].kind != "end":      # the road of the usual run, node by node
         walked.append(node)
         node = next(e.to for e in scheme.edges_from(node) if e.id == f"{node}: next")
-    assert walked == ["take task", "branch", "merge base", "worker", "reviewer", "checks", "qa gate", "owner yes on merge", "merge gate", "checkout gate",
+    assert walked == ["take task", "branch", "merge base", "worker", "reviewer", "rules", "checks", "qa gate", "owner yes on merge", "merge gate", "checkout gate",
                       "merge locally", "task status: done", "close task"] and node == "done"
 
 
 def test_task_local_can_replace_task(home):
     home.machine_layer('[repository_defaults]\nworkflows = ["task local", "pr comments", "pr review", "mention"]\n')
     loaded = home.load()
-    assert loaded.repository_value("vataga", "workflows")[0] == "task local"
+    assert refs.enabled(loaded, "vataga")[0] == "task local"
 
 
 def test_enabling_task_and_task_local_together_is_refused_naming_both(home):
@@ -707,8 +713,8 @@ def test_an_unknown_input_stops_loading_with_the_key(tmp_path):
 def test_the_splitter_role_is_shipped_with_its_check_and_inputs():
     loaded = settings.load(None, Path("/nonexistent/machine.toml"), shipped=shipped.DIR)
     assert loaded.value("roles.splitter.instruction") == "roles/splitter.md"
-    assert loaded.value("roles.splitter.verdicts") == ["split", "remainder", "refuse", "invalid result"]
-    assert loaded.value("roles.splitter.passes") == ["split", "remainder", "refuse"]
+    assert loaded.value("roles.splitter.verdicts") == ["remainder", "refuse", "invalid result"]
+    assert loaded.value("roles.splitter.passes") == ["remainder", "refuse"]
     assert (loaded.value("roles.splitter.check"), loaded.value("roles.splitter.inputs"), loaded.value("roles.splitter.rounds")) == ("cards", ["open_cards"], 3)
     assert loaded.value("roles.splitter.writes_code") is False
 

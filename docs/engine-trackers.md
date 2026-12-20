@@ -54,6 +54,9 @@ The returned object has these methods (`ports.Task`, `ports.Epic` and `ports.Que
   parent line and the dependency edge).
 - `epic_of(number) -> str | None`: the id of the epic the task is a sub-task of (GitHub: GraphQL `issue.parent`, as text), `None` for a
   task in no epic; `TrackerError` when the read fails (never `None` for "unknown").
+- `parent_of(number) -> int | None` (optional read, `trackers.OPTIONAL`): the task this one is a part of (GitHub: the sub-issue parent; Forgejo: the
+  parent line; a tracker whose epics are not tasks: the card the part hangs under), `None` for none; `TrackerError` when the read fails. The
+  `rules` step walks it up to find the examples a part may turn on (`docs/engine-settings.md`, "rules"). A tracker without it has no parts.
 - `set_epic_status(id, event) -> bool` and `close_epic(id, reason) -> bool`: `set_status` and `close` for an epic. The shipped steps
   `task status: done` and `close task` call them (or the task methods) by what the reference's workflow works on; no step names epics.
 
@@ -61,8 +64,9 @@ An epic's id is the id of a reference (`<repository>#epic-<id>`) and names journ
 `epic` and `epic local` workflows (shipped `[1-9][0-9]*`) is what a tracker with other ids changes, e.g. `[A-Za-z0-9][A-Za-z0-9_-]*`.
 The settings check refuses an `id_pattern` that can match `/`, start with `.` or be `..`. An epic's branch and folder are named by the id
 (`{number}` of `epic_branch_name` and `epic_folder`); its PR and its prompt carry its title and body.
-- `split(number, tasks) -> list[int]`: create `tasks` (`{title, body}`) as sub-tasks of `number` and return their numbers; a sub-task
-  with the same title is not made again. Look before writing.
+- `split(number, tasks) -> list[int]`: create `tasks` (`{title, body}` and, only when set, `labels`: names) as sub-tasks of `number` and return their numbers; a sub-task
+  with the same title is not made again. Look before writing. Read the repository's labels once, and when a wanted label is absent raise
+  `MissingLabels(names)` before making anything; a label is never created.
 
 Two further reads are optional (`trackers.OPTIONAL`); a plugin without them loads as before, and its open comment and issue
 writes are not settled by `engine writes recheck` or the daemon:
@@ -90,6 +94,14 @@ A task whose blocker has an open PR is stacked on it (setting `stack_on_blockers
 branch from the code host, so the plugin holds nothing for it. A task whose open blocker has no PR yet waits (`wait blocked by #N`; setting
 `wait_for_blockers`, shipped true); `blockers` raises when a blocker is not readable or is in another repository, and the task then
 waits with that reason.
+
+**The name of a task's branch** is made once, by the round's step `branch` (`branch`, shipped `feat/sp-{number}/{slug}`), and journalled in its
+result (`data.name`, with `data.base` the branch the round starts on); every later read takes it from the journal, so a title renamed in the tracker
+does not move the branch, its PR or its worktree. A title has a slug only when it has at least one letter and every letter in it is one of `a-z` and
+`A-Z`; any other title gives `branch_fallback` (shipped `feat/sp-{number}`). A task begun before names were journalled keeps the branch its first
+`started` entry names. An owner's restart starts on a fresh branch
+(`branch_restart`) in a folder of its own, unless `--keep-branch` (or the page's keep choice) is given. The blocker of a task is looked for by the name its journal gives, on this machine or, on a hub, in the replica of the machine
+that works on it; a runner has no journal of a blocker another machine works on and looks for the name its title gives.
 
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
 `merge_method = "merge"`) a member whose one undelivered member blocker has an open PR is stacked on it and retargeted onto the epic branch when
@@ -126,7 +138,7 @@ A workflow is a table `[workflows.<name>]` in the settings (shipped values: `vat
 `settings.schema.json`). The engine knows no workflow or step by name: the steps, their order and what happens after each result
 are settings. A repository changes one key with `[repositories.<r>.workflows.<name>]`; a list or table value (`steps`,
 `per.head`, `on."<key>"`) replaces the whole value, an empty list is a value. The workflows a repository runs are
-`workflows` in `[repository_defaults]` or `[repositories.<r>]`.
+`enabled_workflows` in `[repository_defaults]` or `[repositories.<r>]`.
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
@@ -153,10 +165,10 @@ the task goes back to `merge base` and is checked again. Enable it in place of `
 
 ```toml
 [repository_defaults]
-workflows = ["task local", "pr comments", "pr review", "mention"]
+enabled_workflows = ["task local", "pr comments", "pr review", "mention"]
 ```
 
-(The list of enabled workflows is the `workflows` of `[repository_defaults]`; under `[repositories."owner/name"]` the name `workflows`
+(The list of enabled workflows is the `enabled_workflows` of `[repository_defaults]`; under `[repositories."owner/name"]` the name `workflows`
 holds the tables that change one workflow, as below.)
 
 Both share the empty prefix: a journal begun by one is continued by the other. A journal of a workflow that is no longer enabled
@@ -236,14 +248,15 @@ a crash inside `merge locally` is settled from the `{old, new}` pair its `starte
 
 **Epic branches.** With `epic_branch = true` (shipped `false`), a task whose epic is in the queue is started from and delivered
 into the epic's branch (`epic_branch_name`, shipped `epic/{number}-{slug}`, rendered once and journalled in the epic's journal
-together with the target, so a newer `release-*` or a renamed epic changes nothing for it). Its PR targets the epic branch and has
+together with the target, so a newer `release-*` or a renamed epic changes nothing for it; an epic whose title has a letter outside a-z, or none,
+gets `epic_branch_fallback`, shipped `epic/{number}`, with the epic's id). Its PR targets the epic branch and has
 no closing reference; with `task local` the merge goes into the epic's worktree (`epic_folder`, shipped `epic-{number}`). Members
 may be worked on in parallel but are delivered in the epic's order, one at a time; their task statuses and closing wait for the
 epic. The epic is delivered whole through the workflow `epic` (a PR) or `epic local`; enable it beside the task workflow:
 
 ```toml
 [repository_defaults]
-workflows = ["task", "epic", "pr comments", "pr review", "mention"]
+enabled_workflows = ["task", "epic", "pr comments", "pr review", "mention"]
 
 [repositories."owner/name"]
 epic_branch = true
@@ -300,7 +313,7 @@ removed only when the last reference that keeps it ends its round.
 
 | Setting | Shipped | Meaning |
 |---|---|---|
-| `workflows` | all four | the workflows run for a repository |
+| `enabled_workflows` | all five, including `remainder` | the workflows run for a repository |
 | `pr_comments_on` | `engine` | `engine`: PRs of branches the engine works on; `mine`: every open PR by me |
 | `reply_template` | `{text}\n\n(commit {commit})` | the reply in a thread |
 | `merge_waits_for_threads` | true | the task's merge waits for threads that need work |
@@ -371,6 +384,6 @@ rounds, skills, prompt file).
 ### Replace a workflow
 
 Copy its table into your settings under a new name or the same name, change `steps`, `passes`, `on` and `per` together
-(each step listed in `per` or `on` must be in `steps`), and add the name to `workflows`. Each workflow needs a unique
+(each step listed in `per` or `on` must be in `steps`), and add the name to `enabled_workflows`. Each workflow needs a unique
 `prefix` and `id_pattern`. The settings loader refuses an invalid workflow with a message naming the key.
 A file that still has `per_head` is refused with a message naming `per.head`.

@@ -7,10 +7,10 @@ name = "vataga"
 version = "0.1.0"
 description = "Runs tracker cards with separate agent role sessions under the subscription limits."
 requires-python = ">=3.11"
-dependencies = ["gherkin-official>=43.1"]
+dependencies = ["gherkin-official>=43.1", "jsonschema>=4", "websockets>=12"]
 
 [project.optional-dependencies]
-test = ["pytest", "pytest-xdist", "pytest-timeout", "jsonschema>=4", "pytest-bdd==9.0.1", "pyyaml"]
+test = ["pytest", "pytest-xdist", "pytest-timeout", "jsonschema>=4", "pytest-bdd==9.0.1", "pyyaml", "import-linter>=2.0"]
 
 [project.scripts]
 vataga = "vataga.cli:main"

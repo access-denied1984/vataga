@@ -245,12 +245,26 @@ def _readonly(key, value, listener, edit, public_readonly):
             or (listener == "public" and any(matches(pattern, key) for pattern in public_readonly)))
 
 
+NEW_DEFAULT_WORKFLOWS = "repository_defaults.enabled_workflows"
+
+
+def _shown(loaded, path):
+    """`(value, layer)` the settings page shows for `path`: for the new list key, the old key's value when the new key holds only the shipped one,
+    so the page shows the old key under the new name and the move from one to the other is one edit. `flatten` renames the old key into the new
+    one's history, so the new key already carries the old value and there is no separate old history to fall back to."""
+    if path == NEW_DEFAULT_WORKFLOWS:
+        held = loaded.history.get(path, [])
+        if not held or held[-1][0] != settings.SHIPPED:
+            return loaded.value(path), held[-1][0] if held else None
+    return loaded.values.get(path, (None, None))
+
+
 def _sections(loaded, leaves, schema, listener):
     edit, patterns = loaded.value("web.settings_edit"), loaded.value("web.public_readonly")
     found = []
     for segments in leaves:
         path, leaf = ".".join(segments), settings.leaf_of(segments)
-        value, layer = loaded.values.get(path, (None, None))
+        value, layer = _shown(loaded, path)
         shown = settings.toml_key(segments)
         lower = loaded.history.get(path, [])[:-1]
         below = {"value": mask(segments, lower[-1][1]), "layer": lower[-1][0]} if lower else None
@@ -277,7 +291,13 @@ def _providers(loaded, merges, now_, stored):
         found.append({"name": name, "kind": loaded.value(f"providers.{name}.kind"),
                       "models": loaded.value(f"providers.{name}.models", []), "layers": layers,
                       "state": "open" if verdict.open else "closed", "reason": verdict.reason, "reopens": _iso(verdict.reopens),
-                      "used_by": used.get(name, []), "removable": layers == [settings.MACHINE] and not used.get(name)})
+                      "used_by": used.get(name, []), "removable": layers == [settings.MACHINE] and not used.get(name),
+                      "machines": list(loaded.known_providers.get(name, {}).get("machines", []))})
+    for name, reported in loaded.known_providers.items():       # C16: a provider only other machines declare is closed here
+        if name not in loaded.names("providers"):
+            found.append({"name": name, "kind": reported["kind"], "models": list(reported["models"]), "layers": [], "state": "closed",
+                          "reason": f"provider {name} is not on this machine", "reopens": None, "used_by": used.get(name, []),
+                          "removable": False, "machines": list(reported["machines"])})
     return found
 
 
@@ -305,10 +325,13 @@ def _roles(loaded, now_, stored, state=None):
 def _merges(base, names, machine_path, text):
     """`{repository: its merge}`; a repository without a file of its own in the settings repository has the layers of `base`,
     which is not merged again for it."""
-    own = (machine_path.parent / "fleet" if base.value("hub.url") else
-           None if base.repo is None else base.repo / settings.REPOSITORY_FOLDER)
-    return {name: settings.load(name, machine_path, text, shipped=shipped.DIR) if own is not None and (own / f"{name}.toml").is_file() else base
-            for name in names}
+    if base.value("hub.url"):
+        has = lambda name: settings.fleet_repository_to_read(machine_path.parent, name).is_file()
+    elif base.repo is None:
+        has = lambda name: False
+    else:
+        has = lambda name: (base.repo / settings.REPOSITORY_FOLDER / f"{name}.toml").is_file()
+    return {name: settings.load(name, machine_path, text, shipped=shipped.DIR) if has(name) else base for name in names}
 
 
 def index(machine_path):

@@ -70,6 +70,10 @@ def running_of(root, providers):
             elif isinstance(entry.get("aborted"), list):
                 for key in [key for key in open_ if key[0] in entry["aborted"]]:
                     del open_[key]
+            elif isinstance(entry.get("released"), str):
+                key = (entry["released"], token)
+                if key in open_ and open_[key].get("handle") == entry.get("handle"):
+                    del open_[key]
             elif entry.get("step") or entry.get("aborted"):
                 open_.pop((entry.get("step") or entry.get("aborted"), token), None)
         for entry in open_.values():

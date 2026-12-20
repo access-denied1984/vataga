@@ -16,6 +16,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlsplit
 
@@ -78,12 +79,36 @@ def _under(path, folder):
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
-def _mounts(loaded, writable):
+def program_paths():
+    """What an adapter program needs to run inside: the engine's package (every program is given the root that holds it as `PYTHONPATH`) and the
+    environment of the interpreter that runs it (`jsonschema`, `websockets`) and the installation of that interpreter itself, wherever
+    it is (a base under `/opt/hostedtoolcache` or uv's `~/.local/share/uv` is not among `isolation.expose` by itself), read-only."""
+    from .adapter_agent import pythonpath      # it imports this module's neighbours
+    found = {os.path.normpath(os.path.join(pythonpath(), "vataga")),      # the package, not the clone around it
+             os.path.normpath(sys.prefix), os.path.normpath(sys.base_prefix)}
+    path = os.path.abspath(sys.executable)
+    seen = set()
+    while path not in seen:
+        seen.add(path)
+        parts = path.strip(os.sep).split(os.sep)
+        for index in range(len(parts)):
+            component = os.sep + os.path.join(*parts[:index + 1])
+            if os.path.islink(component):
+                target = os.readlink(component)
+                path = os.path.normpath(os.path.join(os.path.dirname(component), target, *parts[index + 1:]))
+                found.add(path)
+                break
+        else:
+            break
+    return sorted(path for path in found if os.path.exists(path))
+
+
+def _mounts(loaded, writable, readable=()):
     """`(read_only, writable)`: the paths to mount, parents before children. A hidden path is not exposed, and an exposed
     path inside a writable one is not mounted over it."""
     writable = sorted({os.path.abspath(path) for path in writable})
     hide = [os.path.realpath(path) for path in hidden(loaded)]
-    read_only = [path for path in exposed(loaded)
+    read_only = [path for path in sorted({*exposed(loaded), *readable})
                  if not any(_under(path, folder) for folder in writable)
                  and not any(_under(os.path.realpath(path), mask) for mask in hide)]
     return read_only, writable
@@ -103,8 +128,8 @@ def _masks(loaded, mounts):
     return sorted(path for path in found if not any(other != path and _under(path, other) for other in found))
 
 
-def _bwrap(loaded, argv, env, writable):
-    read_only, writable = _mounts(loaded, writable)
+def _bwrap(loaded, argv, env, writable, readable=()):
+    read_only, writable = _mounts(loaded, writable, readable)
     command = ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     there = ["/dev", "/proc"]           # mounted folders: what they hold needs no `--dir`
     made = {"/", "/tmp"}
@@ -144,8 +169,8 @@ def _bind(path):
     return [*make, f"mount --rbind {shlex.quote(path)} {target}"]
 
 
-def _unshare(loaded, argv, env, writable):
-    read_only, writable = _mounts(loaded, writable)
+def _unshare(loaded, argv, env, writable, readable=()):
+    read_only, writable = _mounts(loaded, writable, readable)
     # One mount namespace per launch: the launches of one daemon share the folder, never what is mounted on it.
     root = str(state_root() / "isolation" / f"root-{os.getpid()}")
     lines = ["set -eu",
@@ -180,21 +205,21 @@ def _unshare(loaded, argv, env, writable):
 ADAPTERS = {"bwrap": _bwrap, "unshare": _unshare}
 
 
-def wrap(loaded, argv: list[str], env: dict[str, str], writable: list[str]) -> tuple[list[str], dict[str, str]]:
+def wrap(loaded, argv: list[str], env: dict[str, str], writable: list[str], readable=()) -> tuple[list[str], dict[str, str]]:
     """The command and environment that run `argv` inside the boundary; with the adapter `none`, what was given. `env` is
     the kept environment (`kept_env`); a protected name in it is dropped here as well."""
     adapter = loaded.value("isolation.adapter")
     if adapter == "none":
         return list(argv), dict(env)
     env = kept_env(loaded, {}, env)
-    return ADAPTERS[adapter](loaded, argv, env, writable), env
+    return _resolved(ADAPTERS[adapter](loaded, argv, env, writable, readable)), env
 
 
-def launch(loaded, argv, own, writable, daemon=None):
+def launch(loaded, argv, own, writable, daemon=None, readable=()):
     """`(argv, env)` of a launch inside the boundary: `own` are the launch's variables; of the daemon's (`daemon`, this
-    process's by default) only the ones `isolation.env` names get in."""
+    process's by default) only the ones `isolation.env` names get in; `readable`: paths visible besides `isolation.expose`."""
     env = kept_env(loaded, os.environ if daemon is None else daemon, own)
-    return wrap(loaded, argv, env, [str(path) for path in writable])
+    return wrap(loaded, argv, env, [str(path) for path in writable], readable)
 
 
 def _timeout(loaded):
@@ -223,10 +248,17 @@ def _password(output):
     return next((line[len("password="):] for line in output.splitlines() if line.startswith("password=")), None)
 
 
+def _resolved(argv):
+    """`argv` with its program as the path `shutil.which` finds, so that the program the availability check saw is the one
+    run: given a bare name, `subprocess` passes over a found file it cannot execute and runs the next one on `PATH`."""
+    found = shutil.which(argv[0]) if argv and os.sep not in argv[0] else None
+    return [found, *argv[1:]] if found else list(argv)
+
+
 def _outside(loaded, argv, text=""):
     """The output of `argv` run outside the boundary when it exits 0; else None."""
     try:
-        done = subprocess.run(argv, input=text, capture_output=True, encoding="utf-8", errors="surrogateescape", cwd="/",
+        done = subprocess.run(_resolved(argv), input=text, capture_output=True, encoding="utf-8", errors="surrogateescape", cwd="/",
                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=_timeout(loaded))
     except FileNotFoundError:
         return None
@@ -400,7 +432,7 @@ def _home_paths(loaded):
             yield real_home
 
 
-def _environments(loaded, worktree):
+def _environments(loaded, worktree, repository=None):
     """The kept environment of each kind of launch: one without an agent and one for the agent of each provider. An agent's
     variables are formatted with the words of a role launch in `worktree` (`role`, `effort` and `prompt` empty), and
     `{env:}` and `{file:}` are resolved as a chat launch resolves them, which a role launch does not. Kept apart, so that
@@ -422,11 +454,13 @@ def _environments(loaded, worktree):
             except Exception:       # an unknown word or stray braces; the error could hold the value
                 raise IsolationUnavailable(f"agents.{adapter}.env.{key}: cannot be formatted") from None
         launches.append({key: value for key, value in launch.items() if value})
+    from . import test_runs
+    queue = test_runs.run_env(loaded, repository)        # what every adapter run is given besides its own variables
     for launch in launches:
-        yield kept_env(loaded, os.environ, {**launch, **capture})
+        yield kept_env(loaded, os.environ, {**launch, **capture, **queue})
 
 
-def check(loaded, worktree: str | None = None) -> str | None:
+def check(loaded, worktree: str | None = None, repository: str | None = None) -> str | None:
     """None when the boundary may be used for a launch in `worktree`, else the reason."""
     from .adapters import command_check      # it imports what imports this module
     adapter = loaded.value("isolation.adapter")
@@ -440,7 +474,7 @@ def check(loaded, worktree: str | None = None) -> str | None:
             return next(iter(done.stderr.strip().splitlines()), f"{adapter} exited {done.returncode}")
         _self_test(loaded, adapter)
         values = credential_values(loaded)
-        for env in _environments(loaded, worktree):
+        for env in _environments(loaded, worktree, repository):
             for name, content in env.items():
                 if any(value in content for value in values):
                     return f"credential value in variable {name}"

@@ -1,33 +1,39 @@
 """Skill sets: roles are told to load working practices through the `Skills` port (vataga/engine/skills.py), chosen by settings."""
 from vataga import shipped
 import json
-import os
-from pathlib import Path
 
 import pytest
 
 from vataga import cli
-from vataga.engine import settings, skills
+from vataga.engine import describe, settings, skills
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 
+from tests.engine import claude_client
 from tests.engine.test_run import NUMBER, REPOSITORY, SCRIPT, build, drive, engine_step
 
-FIXTURES = Path(__file__).parent / "fixtures"
 WORKER = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
 
 
-def install(folder, names):
-    for name in names:
-        (folder / name).mkdir(parents=True, exist_ok=True)
-        (folder / name / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
-    return folder
+LISTED = {}         # adapter -> what its `describe` lists (a str: the reason it failed)
+
+
+@pytest.fixture(autouse=True)
+def client_listing(monkeypatch):
+    """The client's own listing (`describe.of`) replaced by `LISTED`; no client is started."""
+    LISTED.clear()
+    monkeypatch.setattr(describe, "of", lambda loaded, adapter, client, now: LISTED[adapter] if isinstance(LISTED.get(adapter), str)
+                        else {"protocol": 1, "capabilities": {}, "skills": LISTED.get(adapter, [])})
+
+
+def install(adapter, names):
+    LISTED[adapter] = list(names)
 
 
 def settings_with(tmp_path, extra="", installed=("test-driven-development", "systematic-debugging", "receiving-code-review",
                                                  "verification-before-completion")):
-    folder = install(tmp_path / "skills", installed)
-    (tmp_path / "engine.toml").write_text(f'[skills.superpowers.claude]\ndirs = ["{folder}"]\n{extra}')
+    install("claude", installed)
+    (tmp_path / "engine.toml").write_text(extra)
     return settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
 
 
@@ -94,27 +100,67 @@ def test_the_step_starts_once_the_skills_are_installed(tmp_path):
     engine.loaded = loaded
     drive(engine, 3)
     assert engine_step(engine).decision == Wait("worker")
-    install(tmp_path / "skills", WORKER)
+    install("claude", WORKER)
     engine_step(engine)
     assert len(agent.started) == 1
 
 
-def test_where_an_agent_keeps_its_skills_is_data_of_the_adapter(tmp_path):
-    hermes = install(tmp_path / "hermes" / "software-development", ["systematic-debugging"])
-    codex = install(tmp_path / "codex", ["test-driven-development"])
-    (tmp_path / "engine.toml").write_text(f'[skills.superpowers.hermes]\ndirs = ["{tmp_path}/hermes/*"]\n'
-                                          f'[skills.superpowers.codex]\ndirs = ["{codex}"]\n')
+def ready(tmp_path, adapter, names, **listed):
+    (tmp_path / "engine.toml").write_text("")
     port = skills.connect(settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR))
-    assert port.ready("hermes", ["systematic-debugging", "test-driven-development"]) == ["test-driven-development"]
-    assert port.ready("codex", ["systematic-debugging", "test-driven-development"]) == ["systematic-debugging"]
-    assert hermes.is_dir()
+    return port.ready(adapter, names, {})
 
 
-def test_the_shipped_places_hold_every_agent_of_the_registry():
+def test_skill_found_by_suffix(tmp_path):
+    install("claude", ["superpowers:test-driven-development", "systematic-debugging", "other:verification-before-completion-x"])
+    assert ready(tmp_path, "claude", ["test-driven-development", "systematic-debugging", "verification-before-completion"]) \
+        == ["verification-before-completion"]
+
+
+def test_each_agent_is_asked_for_its_own_listing(tmp_path):
+    install("hermes", ["systematic-debugging"])
+    install("codex", ["test-driven-development"])
+    names = ["systematic-debugging", "test-driven-development"]
+    assert ready(tmp_path, "hermes", names) == ["test-driven-development"]
+    assert ready(tmp_path, "codex", names) == ["systematic-debugging"]
+
+
+def test_skill_missing_named_with_install_hint(tmp_path):
+    loaded = settings_with(tmp_path, installed=("test-driven-development",))
+    world, agent, engine = build(tmp_path, SCRIPT)
+    engine.loaded = loaded
+    drive(engine, 3)
+    engine_step(engine)
+    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
+    assert "systematic-debugging" in asked[0]["reason"] and "Install: claude plugin install" in asked[0]["reason"]
+
+
+def test_describe_failure_reason_shown(tmp_path):
+    LISTED["claude"] = "the client printed no system/init"
+    loaded = settings_with(tmp_path)
+    LISTED["claude"] = "the client printed no system/init"
+    port = skills.connect(loaded)
+    assert port.ready("claude", WORKER, {}) == WORKER
+    world, agent, engine = build(tmp_path, SCRIPT)
+    engine.loaded = loaded
+    drive(engine, 3)
+    engine_step(engine)
+    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
+    assert agent.started == [] and "the client printed no system/init" in asked[0]["reason"]
+
+
+def test_dirs_key_refused(tmp_path):
+    (tmp_path / "engine.toml").write_text('[skills.superpowers.claude]\ndirs = ["/x"]\n')
+    with pytest.raises(settings.SettingsError) as error:
+        settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
+    assert "skills.superpowers.claude.dirs" in str(error.value) and "listing" in str(error.value)
+
+
+def test_the_shipped_settings_keep_install_and_no_dirs():
     loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
-    from vataga.engine.agents import AGENTS
-    for agent in AGENTS:
-        assert loaded.value(f"skills.superpowers.{agent}.dirs")
+    from vataga.engine.agents import NAMES
+    for agent in NAMES:
+        assert loaded.value(f"skills.superpowers.{agent}.install")
 
 
 def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
@@ -124,12 +170,12 @@ def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
     assert "superpowers" in str(error.value) and "none" in str(error.value)
 
 
-def test_role_probe_shows_the_skills_each_role_gets_and_whether_they_are_installed(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("PATH", f"{FIXTURES}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_RESULT", '{"verdict": "disproved", "data": {}}')
+def test_role_probe_reports_from_describe(tmp_path, monkeypatch, capsys):
+    client = claude_client.install(tmp_path, monkeypatch, {"verdict": "disproved", "data": {}})
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
-    install(tmp_path / "skills", ["systematic-debugging"])
-    (tmp_path / "engine.toml").write_text(f'[skills.superpowers.claude]\ndirs = ["{tmp_path}/skills"]\n')
+    install("claude", ["superpowers:systematic-debugging"])
+    (tmp_path / "engine.toml").write_text(client)
     folder = tmp_path / "f"
     folder.mkdir()
     code = cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "role-probe", "--role", "triage",
@@ -137,3 +183,37 @@ def test_role_probe_shows_the_skills_each_role_gets_and_whether_they_are_install
     out = capsys.readouterr().out
     assert code == 0
     assert "skills triage (superpowers, claude): systematic-debugging installed, verification-before-completion MISSING" in out
+
+
+def test_transient_listing_failure_is_reported_once(tmp_path, monkeypatch):
+    loaded = settings_with(tmp_path)
+    answers = iter(["temporary listing failure", {"skills": WORKER}])
+    monkeypatch.setattr(describe, "of", lambda *args: next(answers))
+    world, agent, engine = build(tmp_path, SCRIPT)
+    engine.loaded = loaded
+    drive(engine, 3)
+    engine_step(engine)
+    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
+    assert "temporary listing failure" in asked[0]["reason"]
+
+
+def test_empty_skills_do_not_query_client(tmp_path, monkeypatch):
+    from vataga.engine import probe
+    loaded = settings_with(tmp_path, '[roles.worker]\nskills = []\n')
+    def forbidden(*args):
+        raise AssertionError("client listing was queried")
+    monkeypatch.setattr(describe, "of", forbidden)
+    assert probe.report_skills("worker", "claude:sonnet", loaded)[0].endswith("none")
+    world, agent, engine = build(tmp_path, SCRIPT)
+    engine.loaded = loaded
+    drive(engine, 4)
+    assert agent.started
+
+
+def test_probe_reports_original_listing_failure(tmp_path, monkeypatch):
+    from vataga.engine import probe
+    loaded = settings_with(tmp_path)
+    answers = iter(["temporary listing failure", {"skills": WORKER}])
+    monkeypatch.setattr(describe, "of", lambda *args: next(answers))
+    line, _ = probe.report_skills("worker", "claude:sonnet", loaded)
+    assert "temporary listing failure" in line

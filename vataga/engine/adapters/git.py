@@ -1,17 +1,18 @@
 """The engine's `Git` port on real git: one branch and one worktree per task, the base merged in by git, a push that
 never forces, and cleanup after the task ends.
 
-Names follow the repository's: branch `feat/sp-<number>/<slug of the title>`, folder `<root>/sp-<number>`. Every
+Names follow the repository's: folder `<root>/sp-<number>`; the branch's name is made by the step `branch` (`branches.py`). Every
 action first looks whether it is already done, so a repeated call after a crash changes nothing.
 """
 import fcntl
 import re
+import shutil
 import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from ...adapters.github.git_tools import git as run_git, slug
+from ...adapters.github.git_tools import git as run_git
 from .. import targets
 from ..ports import LockTimeout, MergePlan, PushRefused, PushUnknown, RemoteMoved
 
@@ -22,14 +23,14 @@ REJECTIONS = ("! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(sta
 
 
 def connect(settings, repository, host=None):
-    """The `Git` port of `repository`: its path, base (else the code host's default branch), worktree directory, branch
-    and folder templates and remote, all from the settings (the shipped values are `repository_defaults` in defaults.toml)."""
+    """The `Git` port of `repository`: its path, base (else the code host's default branch), worktree directory, folder
+    template and remote, all from the settings (the shipped values are `repository_defaults` in defaults.toml)."""
     key = lambda name: f"repositories.{repository}.{name}"
     path = Path(settings.value(key("path"), ".")).expanduser()
     base = settings.value(key("base"))      # a name, a glob or unset: the target of a task is resolved by `targets` and journalled
     root = settings.value(key("worktrees")) or path.resolve().parent / f"{path.resolve().name}-worktrees"
     return GitAdapter(path, base, Path(root).expanduser(), settings.repository_value(repository, "remote"),
-                      settings.repository_value(repository, "branch"), settings.repository_value(repository, "folder"))
+                      settings.repository_value(repository, "folder"))
 
 
 def status_outside(folder, keep):
@@ -56,15 +57,17 @@ def rejection(name, error):
 
 
 class GitAdapter:
-    def __init__(self, repo, base, root, remote, branch, folder):
+    def __init__(self, repo, base, root, remote, folder):
         self.repo, self.base, self.root, self.remote = Path(repo), base, Path(root), remote
-        self.branch_template, self.folder_template = branch, folder
+        self.folder_template = folder
 
-    def branch(self, task):
-        return self.branch_template.format(number=task.number, slug=slug(task.title))
+    def folder(self, number, n=1):
+        """The folder of a task's worktree: the template for the first round, with `-r{n}` after it for a fresh round `n` (2 and up)."""
+        return str(self.root / (self.folder_template.format(number=number) + (f"-r{n}" if n > 1 else "")))
 
-    def folder(self, task):
-        return self.root / self.folder_template.format(number=task.number)
+    def exists(self, branch):
+        """Whether the remote holds the branch `branch` now (`ls-remote`)."""
+        return bool(run_git(self.repo, "ls-remote", self.remote, f"refs/heads/{branch}").strip())
 
     def _worktrees(self):
         found, current = {}, None
@@ -197,8 +200,8 @@ class GitAdapter:
             run_git(self.repo, "worktree", "add", "--detach", str(target), commit)
         return str(target), commit
 
-    def prepare(self, task, base=None, base_from="remote", fetch=True):
-        return self.worktree(self.branch(task), str(self.folder(task)), self.ref_of(base or self.base, base_from), fetch)
+    def prepare(self, branch, folder, base=None, base_from="remote", fetch=True):
+        return self.worktree(branch, folder, self.ref_of(base or self.base, base_from), fetch)
 
     def commit(self, branch):
         folder = self._worktrees().get(branch)
@@ -398,8 +401,15 @@ class GitAdapter:
             run_git(self.repo, "fetch", self.remote)
         return self._ancestor(ancestor, head)
 
-    def changed_paths(self, base, head):
-        return run_git(self.repo, "diff", "--name-only", f"{base}...{head}").splitlines()
+    def changed_paths(self, base, head, renames=True):
+        return run_git(self.repo, "diff", "--name-only", "-z", *(() if renames else ("--no-renames",)), f"{base}...{head}").split("\0")[:-1]
+
+    def text_at(self, rev, path):
+        found = subprocess.run(["git", "-C", str(self.repo), "show", f"{rev}:{path}"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return found.stdout if found.returncode == 0 else None
+
+    def fork_point(self, base, head):
+        return run_git(self.repo, "merge-base", base, head).strip()
 
     def changed_lines(self, base, head, path):
         found = []
@@ -446,12 +456,12 @@ class GitAdapter:
             raise RemoteMoved(f"{name}: the push was refused: {text[-200:]}") from error
         return True
 
-    def cleanup(self, task):
-        self.remove(self.branch(task), str(self.folder(task)))
-
     def remove(self, branch, folder):
         """Remove the worktree of `branch` (else at `folder`) and the local `branch`; a detached worktree has `branch` None."""
         found = (self._worktrees().get(branch) if branch else None) or str(self._folder_of(folder))
+        from .. import adapter_agent, journal      # the agents import this module's neighbours
+        shutil.rmtree(adapter_agent.tmp_of(journal.state_root(), found), ignore_errors=True)    # the task's adapter runs' TMPDIR
+        adapter_agent.setup_marker_of(journal.state_root(), found).unlink(missing_ok=True)    # and its setup marker
         if Path(found).exists() or (branch and branch in self._worktrees()):
             run_git(self.repo, "worktree", "remove", "--force", found)
         run_git(self.repo, "worktree", "prune")

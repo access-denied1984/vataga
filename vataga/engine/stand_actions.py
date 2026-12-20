@@ -71,14 +71,6 @@ def stand_timeout(loaded, stand):
     return loaded.value(f"stands.{stand}.timeout", loaded.value("stand_defaults.timeout"))
 
 
-def up_timeout(loaded, handle):
-    """The timeout of the stand whose `up` runs under `handle`, None when no claim holds it (the daemon's kill of an overdue run)."""
-    where = stands.folder(loaded)
-    if not (where / stands.FILE).exists():
-        return None
-    return next((stand_timeout(loaded, claim.stand) for claim in stands.read(where) if claim.up == handle), None)
-
-
 def _command(loaded, claim, kind):
     """`(folder, argv, given)` of the `up` or `down` of `claim` (C7); `given` are the values its words hold that must not be shown.
     `down` is the command recorded at `take`, run in the worktree while it exists, else in the main checkout."""
@@ -317,14 +309,16 @@ def up_run(ctx, step):
     needed = tools.needed(ctx.loaded, role, names_chosen, repository)
     now = ctx.engine.now()
     stamp = now.timestamp() if hasattr(now, "timestamp") else now
-    choice = tools.pick(ctx.engine, role, needed, stamp)
+    task = run.task_facts(ctx, role)
+    choice = tools.pick(ctx.engine, role, needed, stamp, task)
     if choice == 'no tool':
         how = sorted({tools.install(ctx.loaded, adapter, tool) for adapter, tool in tools.configured(ctx.loaded) if tool in needed} - {''})
         return done('no tool', {'tools': needed, 'install': [hide(h) for h in how]})
     if choice == 'closed':
         if hasattr(ctx.engine, 'choose'):
             state = Path(ctx.engine.state) if ctx.engine.state is not None else journal.state_root()
-            picked = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), lacks=tools.lacking(ctx.loaded, needed, stamp, state))
+            picked = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), lacks=tools.lacking(ctx.loaded, needed, stamp, state),
+                                       **({'task': task} if task is not None else {}))
             if isinstance(picked, providers.Wait):
                 return run.model_wait(ctx, role, step, picked, hide)
         return run.Pending('no model is open')

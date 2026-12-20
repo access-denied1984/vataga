@@ -1,16 +1,17 @@
 // The Tasks screen in each of its states: the page's own code, answered by the fixtures of `states.json`.
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { render as screen } from "./harness.js";
-import { handlersFor } from "./mocks/handlers.js";
+import { fixtureOf, handlerOf, handlersFor } from "./mocks/handlers.js";
 
 export default { title: "Tasks" };
 
 const rows = (canvas) => [...canvas.querySelectorAll("ion-item[data-ref]")].map((row) => row.dataset.ref);
 const shown = async (canvasElement) => { await canvasElement.querySelector("main").ready; return canvasElement; };
 
-const story = (fixtures, play) => ({
-  render: () => screen("tasks", "tasks"),
-  parameters: { msw: { handlers: handlersFor(...[fixtures].flat()) } },
+// `page`: the render of another page than the list; `first`: handlers that answer before the fixtures' own.
+const story = (fixtures, play, { page = () => screen("tasks", "tasks"), first = [] } = {}) => ({
+  render: page,
+  parameters: { msw: { handlers: [...first, ...handlersFor(...[fixtures].flat())] } },
   play: async ({ canvasElement }) => play(within(await shown(canvasElement)), canvasElement),
 });
 
@@ -56,6 +57,24 @@ export const TwoRepositories = story(["tasks/grouped_by_epic.json", "tasks/queue
   await expect(within(site).getByText("Schedule")).toBeInTheDocument();
   expect(site.querySelector("[data-repository-schedule]").value).toBe("22:00-07:00");
 });
+
+// The page of a task the owner stopped: "Start again" offers a fresh branch (first) or the old branch with its open pull
+// request, and posts the choice.
+const restarts = [];
+export const StoppedTaskRestart = story(["task/stopped.json", "task/restart_ok.json"], async (canvas, root) => {
+  restarts.length = 0;
+  await userEvent.click(await within(document.getElementById("footer")).findByText("Start again"));
+  const offered = await waitFor(() => {
+    const found = document.querySelector("ion-action-sheet");
+    expect(found).not.toBeNull();
+    return found;
+  });
+  expect(offered.buttons.map((one) => one.text)).toEqual(["On a fresh branch", "On the old branch, the pull request stays", "Cancel"]);
+  await offered.buttons[1].handler();
+  await waitFor(() => expect(restarts).toEqual([{ ref: "demo/app#21", keep_branch: true }]));
+  await offered.buttons[0].handler();
+  await waitFor(() => expect(restarts[1]).toEqual({ ref: "demo/app#21" }));
+}, { page: () => screen("tasks", "task", "demo/app#21"), first: [handlerOf(fixtureOf("task/restart_ok.json"), (body) => restarts.push(body))] });
 
 // A call no handler answers is an error of the story, not a request to a daemon.
 export const UnhandledRoute = {

@@ -28,7 +28,9 @@ the result line names the killed and the not started ones. A red result whose lo
 not a single failed name is not recorded: the suite fell before its tests, and the next run runs it again.
 
 Suites, the "path → suites" rules and what needs no tests are in tools/test-affected.json
-(--config overrides). A rule with diff_matches fires on a path only if its diff has an
+(--config overrides; without it the environment variable TEST_AFFECTED_CONFIG, an absolute
+path to a config file outside the commit, is read when set and not empty: a relative path is refused,
+so is an unreadable file). A rule with diff_matches fires on a path only if its diff has an
 added or removed line matching this regular expression (git diff -G); a rule with except does not
 fire on a path matching any of its patterns. A rule with a files field names test files of the
 suite (relative to its partial.relative_to) to which the matching path narrows the run: if by
@@ -59,7 +61,8 @@ with the commit the suites ran on.
 
 Suites run not in the working tree but in a fresh copy of the checked commit (git worktree add
 --detach) in <main worktree>/<snapshot_dir>, by default .worktrees/.test-affected — the directory
-ignores itself. The config (without --config) and the choice of container/ modules are read from the same commit.
+ignores itself. The config (without --config and TEST_AFFECTED_CONFIG) and the choice of container/ modules are read from the
+same commit.
 Editing the working tree during a run does not affect the result; uncommitted work is not checked — a line in
 the result says so. A suite works in its own process group; on SIGTERM and SIGINT (even if
 the launcher ignored them, as sh does for a background job) and on SIGHUP, unless it is ignored
@@ -68,6 +71,10 @@ the launcher ignored them, as sh does for a background job) and on SIGHUP, unles
 links and does not touch a worktree on a branch. Preparing the copy is the prepare registry of the config, a suite
 names the steps it needs in its prepare field: a step runs once per copy, its time is in the result. Files outside
 git are the suite's untracked field: the copy takes them from the working tree of the run, else from the main one.
+Its linked field is a list of paths inside the tree (files or directories, e.g. installed dependencies): after untracked
+and before prepare the copy gets a symlink to each, to the same path in the working tree of the run, else in the main
+one; neither has it — a FAIL of the suite, not recorded. Removing the copy does not follow the links. The list is in
+the fingerprint, what a linked folder holds is not. Environments have no linked.
 A failed step or a missing file is a FAIL of the suite with the reason.
 
 The environment of a suite is the env field, a name from the environments registry of the config: var (variable with the
@@ -96,7 +103,9 @@ on the same commit tree. No mode reruns a ready result, it takes it: the suite l
 run <id>, log <path>", for a result of another commit — "at ancestor <sha12>" or "from commit <sha12> outside
 this line". With no result for these inputs, a green result of the same fingerprint on an ancestor commit is taken if
 the diff from the ancestor to the checked commit does not select this suite by the rules (like --dry-run --range
-<ancestor>..<commit>) and the result ran the same tool blob; the suite line names the ancestor — "at ancestor
+<ancestor>..<commit>) and the result ran the same tool — the identity of the tool is the git blob id of the running file itself (what
+`git hash-object` prints; a file of the checked repository named like the tool changes nothing, and results recorded with
+another tool version are not taken); the suite line names the ancestor — "at ancestor
 <sha12>". A green result of all container modules or of their superset serves a smaller selection too,
 a red one only the same modules.
 
@@ -109,6 +118,20 @@ the other files, relative to relative_to, are appended to the suite's command af
 in place of its {files} element (the command runs in cwd, by default in the suite's directory); the suite line says
 how many files of how many ran. All ready — the suite does not start, the line names the runs. A green run writes
 the results of the files it ran. --rerun runs the whole suite.
+
+A suite with partial may also have a related field ({"cmd": [...], "output": "lines" | "json"}; refused with split,
+container_modules, or without partial): a command that prints the test files related to the change. When a rule without
+files selects the suite, the suite is narrowed at run time: after it has its queue seats (and its untracked, linked and
+prepare steps are done) the command runs in partial.cwd, else the suite's cwd, else the root, with the suite's variables
+(the cores variable among them) and the log <suite>-related.log. In cmd the element {paths} becomes the changed paths that
+selected the suite, relative to the command's directory; {base} in any element becomes the sha of the range start (the
+merge base for A...B and --merge, A for A..B). Output "lines" — one path per non-empty line; "json" — an array of strings
+or of objects with a string file key; paths are relative to the command's directory or absolute inside the copy. The
+names, united with the files that rules with files named for the suite, are filtered once by the suite's test files
+(partial.files without partial.except); the rest are dropped, one line says how many. No file left: the suite does not run
+("no related test files"), it never falls back to a whole run. A failed command or an unreadable output fails the suite,
+nothing recorded. A narrowed run (this or a rule with files) takes a whole-suite result only if it is green and saves only
+file results. --all and --rerun run the whole suite without the command.
 
 A suite with partial and a coverage field ({"collector": a collector from coverage.collectors of the config, "whole":
 [path patterns], "inert": {program: why its child process runs no code of the tree}}) also stores a map with a green
@@ -189,7 +212,12 @@ up to a GiB, more than the capacity — the whole queue; a peak with margin belo
 measurement — unmeasured_mib. Cores are seats too: a suite with a core measurement takes their share of the machine,
 cores × capacity / cores of the process (TEST_AFFECTED_CORES overrides) rounded up, below free_below_cores — 0; it takes
 the larger of its seats by memory and by cores, and a sum of seats within the capacity holds both memory and cores.
-Defaults of the queue section: reserve_mib 0, margin 0, unmeasured_mib 1024, free_below_mib 0, free_below_cores 0; the
+TEST_AFFECTED_RESERVE_MIB=<integer MiB> replaces reserve_mib of the config, so that every process on one queue
+counts the same capacity (TEST_AFFECTED_CAPACITY still wins over both). A suite with cores {"env": NAME, "share": s}
+(0 < s <= 1) takes CPU seats ceil(s × capacity) instead of seats from its measured cores, and runs with NAME set to the cores
+of the seats it holds, max(1, min(cores, floor(seats × cores / capacity))) — seats by memory above the share give more
+cores; a value inherited in NAME is replaced, {NAME} in the command is filled with it; the field is not in the result
+fingerprint. Defaults of the queue section: reserve_mib 0, margin 0, unmeasured_mib 1024, free_below_mib 0, free_below_cores 0; the
 fields queue_capacity, parallel and a suite's weight are refused. --dry-run names the capacity and the seats of the
 planned suites. A suite with 0 seats and one skipped without needs_env do not wait for the queue. A run
 takes seats before a suite and holds them while its remaining suites need them; a waiting one names everyone
@@ -255,7 +283,19 @@ LANGUAGES = {
 }
 COVERAGE_VARS = ("TEST_AFFECTED_COVERAGE", "TEST_AFFECTED_COVERAGE_ROOT", "TEST_AFFECTED_COVERAGE_INERT",
                  "TEST_AFFECTED_COVERAGE_FILE")
-TOOL_PATH = "tools/test-affected"
+TOOL_FILE = os.path.realpath(__file__)
+_TOOL_BLOB: list[str] = []
+
+
+def tool_blob():
+    """The git blob id of the running file (what `git hash-object` prints), computed once."""
+    if not _TOOL_BLOB:
+        with open(TOOL_FILE, "rb") as handle:
+            body = handle.read()
+        _TOOL_BLOB.append(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest())
+    return _TOOL_BLOB[0]
+
+
 LIMIT_FACTOR = 2
 MEASURE_RUNS = 5
 LINE_PEAK = re.compile(r", peak (\d+) MiB")
@@ -263,7 +303,8 @@ LINE_CORES = re.compile(r", cores (\d+(?:\.\d+)?)")
 SEAT_MIB = 1024
 QUEUE_DEFAULTS = {"reserve_mib": 0, "margin": 0, "unmeasured_mib": SEAT_MIB, "free_below_mib": 0, "free_below_cores": 0}
 LINE_SECONDS = re.compile(r"^(?:OK|FAIL) +\S+ .*?(\d+) s(?![a-z])")
-SCHEDULING = ("shares", "concurrency")
+SCHEDULING = ("shares", "concurrency", "cores", "related")
+CORES_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_DIR = "environments"
 ENV_ENTRY = re.compile(r"^[0-7][0-9a-hjkmnp-tv-z]{25}$")
 ENV_SCOPES = ("run", "suite")
@@ -407,9 +448,16 @@ class CommitTree:
 
 
 def load_config(root, sha, override):
+    if not override:
+        override = os.environ.get("TEST_AFFECTED_CONFIG", "")
+        if override and not os.path.isabs(override):
+            raise Refusal("TEST_AFFECTED_CONFIG: an absolute path is needed, not %s" % override)
     if override:
-        with open(override, encoding="utf-8") as handle:
-            return json.load(handle)
+        try:
+            with open(override, encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, ValueError) as error:
+            raise Refusal("config %s: %s" % (override, getattr(error, "strerror", None) or error))
     shown = subprocess.run(["git", "-C", root, "show", "%s:tools/test-affected.json" % sha],
                            capture_output=True, text=True)
     if shown.returncode != 0:
@@ -430,6 +478,18 @@ def range_end(root, rng):
                 resolved[name] = found.stdout.strip()
             return resolved["end"]
     raise Refusal("--range %s: a commit range A..B or A...B is needed — uncommitted work is not checked" % rng)
+
+
+def range_base(root, rng):
+    """The sha of the start of a range: the merge base for A...B, A for A..B."""
+    for separator in ("...", ".."):
+        if separator in rng:
+            start, tip = rng.split(separator, 1)
+            start = git(root, "rev-parse", "--verify", (start or "HEAD") + "^{commit}").strip()
+            if separator == "...":
+                return git(root, "merge-base", start, git(root, "rev-parse", (tip or "HEAD") + "^{commit}").strip()).strip()
+            return start
+    raise Refusal("--range %s: a commit range A..B or A...B is needed" % rng)
 
 
 def changed_files(root, rng, *options):
@@ -920,7 +980,7 @@ class Inputs:
         key = (name, tuple(without), tuple(keep))
         if key not in self.digests:
             listed = "".join("%s\0%s\n" % item for item in sorted(self.common(name, without, keep).items()))
-            listed += "tool\0%s\n" % self.blobs.get(TOOL_PATH, "")
+            listed += "tool\0%s\n" % tool_blob()
             self.digests[key] = hashlib.sha256(listed.encode("utf-8", errors="surrogateescape")).hexdigest()
         return self.digests[key]
 
@@ -1007,20 +1067,62 @@ def plan(tree, config, paths, everything, matching=None, comments=None):
     return order, (None if whole_container else sorted(modules)), restrict
 
 
-def merge_plan(root, tree, config):
+def related_selection(config, paths, matching, comments):
+    """{suite: {"changed": the changed paths that selected the suite through rules without files, "named": the files that
+    rules with files named for it}} for the suites with a related field that a rule without files selected. A suite selected
+    only by rules with files is not in the result: it runs narrowed by their files."""
+    related = [name for name, suite in config["suites"].items() if suite.get("related")]
+    if not related:
+        return {}
+    rule_restrict = [rule_file_paths(rule, config) for rule in config["rules"]]
+    readers_of = {name: comment_readers(name, config["suites"][name]) for name in related}
+    changed, named = {}, {}
+    for path in paths:
+        seen = not ignored(path, config.get("ignore", []))
+        quiet = comments is not None and comments(path)
+        for index, rule in enumerate(config["rules"]):
+            if not ((seen or rule.get("despite_ignore")) and rule_hits(rule, path, matching)):
+                continue
+            for name in rule["suites"]:
+                if name not in readers_of:
+                    continue
+                if quiet and readers_of[name] is not None:
+                    named.setdefault(name, set()).update(
+                        reader for reader, globs in readers_of[name]["readers"].items() if ignored(path, globs))
+                    continue
+                if rule_restrict[index] is None:
+                    if path not in changed.setdefault(name, []):
+                        changed[name].append(path)
+                else:
+                    named.setdefault(name, set()).update(rule_restrict[index][name])
+    return {name: {"changed": changed[name], "named": sorted(named.get(name, ()))} for name in changed}
+
+
+def merge_plan(root, tree, config, related=None):
     parents = git(root, "rev-list", "--parents", "-n", "1", tree.sha).split()[1:]
     if len(parents) != 2:
         return None
     base = git(root, "merge-base", *parents).strip()
     ranges = ["%s..%s" % (base, parent) for parent in parents]
-    sides = [plan(tree, config, changed_files(root, rng), False, diff_matching(root, rng),
-                  comment_lines(root, rng, config)) for rng in ranges]
+    sides, selections = [], []
+    for rng in ranges:
+        paths, matching, comments = changed_files(root, rng), diff_matching(root, rng), comment_lines(root, rng, config)
+        sides.append(plan(tree, config, paths, False, matching, comments))
+        selections.append(related_selection(config, paths, matching, comments))
     order = [name for name in sides[0][0] if name in sides[1][0]]
     modules = None if None in (sides[0][1], sides[1][1]) else sorted(set(sides[0][1]) | set(sides[1][1]))
     restrict = {}
     for name in order:
         a, b = sides[0][2].get(name), sides[1][2].get(name)
         restrict[name] = None if a is None or b is None else sorted(set(a) | set(b))
+        have = [selection[name] for selection in selections if name in selection]
+        if related is not None and have:
+            named = {path for item in have for path in item["named"]}
+            for side, selection in zip(sides, selections):
+                if name not in selection:
+                    named.update(side[2].get(name) or ())
+            related[name] = {"changed": sorted({path for item in have for path in item["changed"]}),
+                             "named": sorted(named)}
     return order, modules, restrict, base
 
 
@@ -1230,8 +1332,9 @@ def wait_usage(child):
     return child.returncode, usage.ru_utime + usage.ru_stime
 
 
-def run_logged(cmd, cwd, env, log, scoped=False, children=None):
-    """Ran(exit code, peak memory in bytes or None, CPU time in seconds); scoped — the command is in its own cgroup, the peak
+def run_logged(cmd, cwd, env, log, scoped=False, children=None, out=None):
+    """Ran(exit code, peak memory in bytes or None, CPU time in seconds); out — a file for the command's standard output, the
+    log then holds only its error output; scoped — the command is in its own cgroup, the peak
     is its memory.peak, else the peak of its process tree (Trees); children — the registry holding the command's group while it runs."""
     peak_file = log + ".peak"
     if scoped:
@@ -1241,8 +1344,9 @@ def run_logged(cmd, cwd, env, log, scoped=False, children=None):
         env = user_bus_env(env)
     sampled = None
     try:
-        with open(log, "wb") as out:
-            child = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT,
+        with open(log, "wb") as logged, contextlib.ExitStack() as files:
+            stdout = files.enter_context(open(out, "wb")) if out else logged
+            child = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=stdout, stderr=logged if out else subprocess.STDOUT,
                                      start_new_session=True)
             if not scoped:
                 TREES.watch(child.pid)
@@ -1535,6 +1639,10 @@ class Copy:
             problem = self.once(("untracked", rel), lambda: self.bring(rel))
             if problem:
                 return problem
+        for rel in suite.get("linked", []):
+            problem = self.once(("linked", rel), lambda: self.link(rel))
+            if problem:
+                return problem
         for step in suite.get("prepare", []):
             problem = self.once(("prepare", step), lambda: self.prepare(step))
             if problem:
@@ -1559,6 +1667,23 @@ class Copy:
                 return None
         return "no %s outside git in %s" % (rel, ", nor in ".join(sources))
 
+    def link(self, rel):
+        """A symlink in the copy to the same path in the run's working tree, else in the main one (a file or a directory)."""
+        target = os.path.join(self.path, rel)
+        if os.path.lexists(target):
+            return None
+        sources = list(dict.fromkeys([self.root, main_worktree(self.root)]))
+        for source in sources:
+            found = os.path.join(source, rel)
+            if os.path.exists(found):
+                try:
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    os.symlink(found, target)
+                except OSError as exc:
+                    return "linked %s: %s" % (rel, exc.strerror or exc)
+                return None
+        return "no %s outside git in %s" % (rel, ", nor in ".join(sources))
+
     def prepare(self, step):
         spec = self.config.get("prepare", {}).get(step)
         if spec is None:
@@ -1578,7 +1703,69 @@ class Copy:
         return None
 
 
-def run_suite(copy, name, suite, modules, only=None, results=None, files=()):
+def related_names(copy, job, selection, base, values):
+    """The names the suite's related command prints, as paths from the root; raises ValueError with the reason, OSError when
+    the command did not start, RuntimeError(exit code) when it failed."""
+    spec = suite_related(copy.config, job.name)
+    cwd_rel = related_cwd(job.suite)
+    cwd = os.path.join(copy.path, cwd_rel)
+    paths = [os.path.relpath(path, cwd_rel) for path in selection["changed"]]
+    cmd = []
+    for item in spec["cmd"]:
+        cmd.extend(paths if item == "{paths}" else [item.replace("{base}", base or "")])
+    log = os.path.join(copy.log_dir, job.name + "-related.log")
+    out = os.path.join(copy.log_dir, job.name + "-related.out")
+    done = run_logged(cmd, cwd, dict(child_env(copy.others_env), **values), log, copy.scoped(), copy.children, out)
+    if done.code != 0:
+        raise RuntimeError(done.code)
+    with open(out, encoding="utf-8") as handle:
+        listed = RELATED_OUTPUTS[spec["output"]](handle.read())
+    homes = [os.path.abspath(copy.path), os.path.realpath(copy.path)]
+    names = []
+    for item in listed:
+        if os.path.isabs(item):
+            for home in homes:
+                rel = os.path.relpath(item, home)
+                if rel != ".." and not rel.startswith("../"):
+                    item = rel
+                    break
+            else:
+                names.append(item)
+                continue
+        else:
+            item = os.path.join(cwd_rel, item)
+        names.append(os.path.normpath(item))
+    return names
+
+
+def narrow_by_related(copy, results, job, selection, base, values):
+    """(outcome, files to run, test files of the suite): run the suite's related command and narrow the job to its test files
+    united with the files rules named; outcome — (line, passed, ran) when the suite is not to run, else None."""
+    name = job.name
+    log = os.path.join(copy.log_dir, name + "-related.log")
+    try:
+        names = related_names(copy, job, selection, base, values)
+    except RuntimeError as exc:
+        return ("FAIL %-14s related: exit %s; log %s — suite not run" % (name, exc, log), False, False), None, ()
+    except OSError as exc:
+        return ("FAIL %-14s related: the command did not start: %s — suite not run" % (name, exc.strerror or exc),
+                False, False), None, ()
+    except ValueError as exc:
+        return ("FAIL %-14s related: output not readable (%s); log %s — suite not run" % (name, exc, log),
+                False, False), None, ()
+    union = set(names) | set(selection["named"])
+    wanted = {path for path, _ in results.test_files(name, job.suite)}
+    kept = sorted(union & wanted)
+    if len(union) > len(kept):
+        copy.note("%s: related named %d files that are not its test files" % (name, len(union) - len(kept)))
+    if not kept:
+        return ("OK   %-14s no related test files — suite not run" % name, True, False), None, ()
+    job.restrict_paths = kept
+    outcome = narrow_job(results, job)
+    return outcome, job.partial["ran"], [path for path, _ in job.files]
+
+
+def run_suite(copy, name, suite, modules, only=None, results=None, files=(), related=None):
     needed = suite.get("needs_env")
     if missing_env(suite):
         return "SKIP %-14s no %s — suite not run" % (name, needed), None, False
@@ -1586,15 +1773,21 @@ def run_suite(copy, name, suite, modules, only=None, results=None, files=()):
     if problem:
         return "FAIL %-14s %s — suite not run" % (name, problem), False, False
     values = {needed: os.environ.get(needed, "")} if needed else {}
+    values.update(copy.slots.cores_values(name, copy.slots.weight(name)))
     environment = suite_environment(copy.config, name)
-    if environment is None:
-        return run_command(copy, name, suite, modules, only, values, results, files)
-    env_name, spec = environment
-    ident, problem, drop = copy.environment(name, env_name, spec)
-    try:
+    ident, drop = None, False
+    if environment:
+        env_name, spec = environment
+        ident, problem, drop = copy.environment(name, env_name, spec)
         if problem:
             return "FAIL %-14s %s — suite not run" % (name, problem), False, False
-        return run_command(copy, name, suite, modules, only, dict(values, **{spec["var"]: ident}), results, files)
+        values[spec["var"]] = ident
+    try:
+        if related is not None:
+            early, only, files = related(values)
+            if early:
+                return early
+        return run_command(copy, name, suite, modules, only, values, results, files)
     finally:
         if drop and ident:
             copy.finish_environment(ident)
@@ -1770,9 +1963,42 @@ def machine_mib():
 
 def queue_capacity(config):
     given = env_count("TEST_AFFECTED_CAPACITY")
+    reserve = reserve_mib_env()
+    settings = queue_settings(config)
     if given is not None:
         return given
-    return max(1, int((machine_mib() - queue_settings(config)["reserve_mib"]) // SEAT_MIB))
+    return max(1, int((machine_mib() - (settings["reserve_mib"] if reserve is None else reserve)) // SEAT_MIB))
+
+
+def reserve_mib_env():
+    """TEST_AFFECTED_RESERVE_MIB: the memory reserve as machine data, it replaces queue.reserve_mib of the config."""
+    raw = os.environ.get("TEST_AFFECTED_RESERVE_MIB", "").strip()
+    if not raw:
+        return None
+    if not (raw.isascii() and raw.isdigit()):
+        raise Refusal("TEST_AFFECTED_RESERVE_MIB: an integer not below 0 is needed, not %r" % raw)
+    return int(raw)
+
+
+def suite_cores(config, name):
+    """The validated cores field of a suite {"env": variable name, "share": 0 < share <= 1}, or None."""
+    value = config["suites"][name].get("cores")
+    if value is None:
+        return None
+    share = value.get("share") if isinstance(value, dict) else None
+    env = value.get("env") if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) != {"env", "share"} or not isinstance(env, str)
+            or not CORES_NAME.match(env) or env.startswith("TEST_AFFECTED")
+            or isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1):
+        raise Refusal('suite %s: cores is {"env": a variable name, "share": a number above 0 up to 1}, not %r'
+                      % (name, value))
+    return value
+
+
+def granted_cores(seats, capacity, cpus):
+    """The cores of the seats a suite holds; seats above the capacity count as the capacity."""
+    seats = min(seats, capacity)
+    return max(1, min(cpus, math.floor(round(seats * cpus / capacity, 6))))
 
 
 def parallel_width(config):
@@ -1828,14 +2054,18 @@ def machine_cores():
     return given if given is not None else len(os.sched_getaffinity(0))
 
 
-def seats_for(settings, load, capacity, cpus):
+def seats_for(settings, load, capacity, cpus, share=None):
     """Seats by memory — the peak with margin in GiB; by CPU — the share of the machine's cores in the same seats:
-    cores × capacity / machine cores, rounded up. A suite takes the larger: a sum of seats within the capacity holds both memory and cores."""
+    cores × capacity / machine cores, rounded up. A suite takes the larger: a sum of seats within the capacity holds both memory and cores.
+    With share (the cores field of a suite) the CPU seats are share × capacity rounded up, the measured cores are not used."""
     peak, cores = (load or {}).get("peak"), (load or {}).get("cores")
     need = settings["unmeasured_mib"] if peak is None else peak * (1 + settings["margin"])
     memory = 0 if peak is not None and need < settings["free_below_mib"] else math.ceil(need / SEAT_MIB)
-    processor = 0 if cores is None or cores < settings["free_below_cores"] else \
-        math.ceil(round(cores * capacity / cpus, 6))
+    if share is not None:
+        processor = math.ceil(round(share * capacity, 6))
+    else:
+        processor = 0 if cores is None or cores < settings["free_below_cores"] else \
+            math.ceil(round(cores * capacity / cpus, 6))
     return max(memory, processor)
 
 
@@ -1847,7 +2077,13 @@ def load_text(load):
 
 def suite_seats(config, loads, capacity, cpus):
     settings = queue_settings(config)
-    return {name: (seats_for(settings, loads.get(name), capacity, cpus), loads.get(name)) for name in config["suites"]}
+    return {name: (seats_for(settings, loads.get(name), capacity, cpus, suite_share(config, name)), loads.get(name))
+            for name in config["suites"]}
+
+
+def suite_share(config, name):
+    cores = suite_cores(config, name)
+    return None if cores is None else cores["share"]
 
 
 def part_peak(name, step, part_loads, loads):
@@ -1863,13 +2099,21 @@ def queue_lines(root, config, order):
 
     def seat_text(name):
         split = suite_split(config, name)
+        cores = suite_cores(config, name)
+        share = None if cores is None else cores["share"]
+
+        def said(held, load):
+            text = load_text(load)
+            if cores is not None:
+                text += ", cores %d via %s" % (granted_cores(held, capacity, cpus), cores["env"])
+            return text
         if split is None:
-            return "%s %d (%s)" % (name, min(seats[name][0], capacity), load_text(seats[name][1]))
+            return "%s %d (%s)" % (name, min(seats[name][0], capacity), said(seats[name][0], seats[name][1]))
         texts = []
         for step in [item["name"] for item in split["first"]] + [None]:
             load = part_peak(name, step, part_loads, loads)
-            texts.append("%s %d (%s)" % (step or "file part", min(seats_for(settings, load, capacity, cpus), capacity),
-                                         load_text(load)))
+            held = min(seats_for(settings, load, capacity, cpus, share), capacity)
+            texts.append("%s %d (%s)" % (step or "file part", held, said(held, load)))
         return "%s: %s" % (name, ", ".join(texts))
     parts = [seat_text(name) for name in order if not missing_env(config["suites"][name])]
     if not parts:
@@ -2045,6 +2289,8 @@ class Queue:
         self.suites = config["suites"]
         self.settings = queue_settings(config)
         self.cpus = machine_cores()
+        self.shares = {name: suite_share(config, name) for name in self.suites}
+        self.cores = {name: suite_cores(config, name) for name in self.suites}
         self.loads, self.part_loads = measured_peaks(root), measured_part_peaks(root)
         self.weights = {name: seats for name, (seats, _) in suite_seats(config, self.loads, self.capacity,
                                                                        self.cpus).items()}
@@ -2061,8 +2307,13 @@ class Queue:
         return 0 if missing_env(self.suites[name]) else min(self.weights[name], self.capacity)
 
     def part_weight(self, name, step):
-        return min(seats_for(self.settings, part_peak(name, step, self.part_loads, self.loads), self.capacity, self.cpus),
-                   self.capacity)
+        return min(seats_for(self.settings, part_peak(name, step, self.part_loads, self.loads), self.capacity, self.cpus,
+                             self.shares[name]), self.capacity)
+
+    def cores_values(self, name, seats):
+        """{variable: cores of the seats} of a suite with the cores field, else {}."""
+        spec = self.cores[name]
+        return {} if spec is None else {spec["env"]: str(granted_cores(seats, self.capacity, self.cpus))}
 
     def waiting(self, gate_fd=None, legacy_first=False):
         holders = [name for name in [legacy_holder(self.path)] if name] + slot_holders(self.path)
@@ -2824,6 +3075,65 @@ def suite_coverage(config, name):
             "prepend": dict(collector.get("prepend", {})), "whole": whole, "inert": sorted(inert)}
 
 
+def suite_linked(config, name):
+    """The linked field of a suite: relative paths inside the tree that the copy links to the working tree."""
+    linked = config["suites"][name].get("linked", [])
+    if (not isinstance(linked, list)
+            or not all(isinstance(rel, str) and rel and not os.path.isabs(rel) and ".." not in rel.split("/")
+                       for rel in linked)):
+        raise Refusal("suite %s: linked is a list of paths inside the tree, not %r" % (name, linked))
+    return linked
+
+
+RELATED_OUTPUTS = {}
+
+
+def related_lines(text):
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def related_json(text):
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError("not JSON: %s" % exc)
+    if not isinstance(data, list):
+        raise ValueError("not a JSON array")
+    names = []
+    for item in data:
+        if isinstance(item, dict):
+            item = item.get("file")
+        if not isinstance(item, str):
+            raise ValueError("an element is neither a string nor an object with a string file")
+        names.append(item)
+    return names
+
+
+RELATED_OUTPUTS.update({"lines": related_lines, "json": related_json})
+
+
+def suite_related(config, name):
+    """The validated related field of a suite {"cmd": [...], "output": "lines" | "json"}, or None."""
+    suite = config["suites"][name]
+    value = suite.get("related")
+    if value is None:
+        return None
+    cmd = value.get("cmd") if isinstance(value, dict) else None
+    output = value.get("output", "lines") if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) - {"cmd", "output"} or not isinstance(cmd, list) or not cmd
+            or not all(isinstance(item, str) for item in cmd) or output not in RELATED_OUTPUTS):
+        raise Refusal('suite %s: related is {"cmd": a non-empty list of strings, "output": %s}, not %r'
+                      % (name, " or ".join(repr(kind) for kind in RELATED_OUTPUTS), value))
+    if (not isinstance(suite.get("partial"), dict) or suite.get("container_modules")
+            or suite.get("split") is not None):
+        raise Refusal("suite %s: related needs partial, no split and no container_modules" % name)
+    return {"cmd": cmd, "output": output}
+
+
+def related_cwd(suite):
+    return suite["partial"].get("cwd", suite.get("cwd", "."))
+
+
 def suite_split(config, name):
     """The parts of a suite: part_seconds — the duration of a part by which their number is counted; times — an expression with
     the groups item and seconds: the time of a file (module) in a part's log; first — steps {name, cmd, cwd} before the file parts.
@@ -3049,7 +3359,7 @@ class MapJudge:
         self.results, self.name, self.spec = results, name, spec
         patterns, self.kept = partial_patterns(name, suite["partial"])
         self.listing = results.inputs.common(name, patterns, self.kept)
-        self.tool = results.inputs.blobs.get(TOOL_PATH, "")
+        self.tool = tool_blob()
         self.readers = (comment_readers(name, suite) or {}).get("readers", {})
         self.version = results.units.versions_of(spec["languages"])
         self.diffs = {}
@@ -3062,7 +3372,7 @@ class MapJudge:
         if old is None:
             found = ("no input snapshot of the former run", {})
         elif old.get("tool") != self.tool:
-            found = ("changed %s" % TOOL_PATH, {})
+            found = ("changed the tool", {})
         else:
             found = self.compare(old["inputs"])
         self.diffs[digest] = found
@@ -3235,13 +3545,13 @@ class Results:
         digest = hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
         return os.path.join(self.base, "%s-%s" % (self.inputs.digest(name), digest[:16]))
 
-    def found(self, entry, name, modules):
+    def found(self, entry, name, modules, green_only=False):
         """A good result for these inputs: a green one of the same modules, of all modules or their superset, a red one of
         the same modules on the same tree; without it — a green result of the same fingerprint and tool blob on an ancestor
         commit whose diff does not select the suite."""
         records = [record for record in entry_records(entry) if live(record)]
         exact = [record for record in records if record.get("modules") == modules
-                 and (record.get("ok") is True or record.get("tree") == self.tree)]
+                 and (record.get("ok") is True or (record.get("tree") == self.tree and not green_only))]
         if exact:
             return exact[0]
         same_tree = next((record for record in records if record.get("ok") is True
@@ -3269,7 +3579,7 @@ class Results:
         return sorted(candidates, key=lambda record: record.get("at") or 0, reverse=True)
 
     def from_ancestor(self, entry, name, modules):
-        tool = self.inputs.blobs.get(TOOL_PATH, "")
+        tool = tool_blob()
         for record in self.green_elsewhere(entry, modules):
             if record.get("tool") != tool:
                 continue
@@ -3277,6 +3587,11 @@ class Results:
             if touched is not None and name not in touched:
                 return dict(record, ancestor=record["sha"])
         return None
+
+    def test_files(self, name, suite):
+        """[(path, blob)]: the suite's test files on the commit — inputs under partial.files, not under partial.except."""
+        patterns, kept = partial_patterns(name, suite["partial"])
+        return [(path, blob) for path, blob in self.inputs.of(name) if ignored(path, patterns) and not ignored(path, kept)]
 
     def by_files(self, entry, name, suite, restrict_paths=None):
         """(files, ready, why they run): for a suite with partial — its test files on the commit and the green results of those
@@ -3286,9 +3601,7 @@ class Results:
         spec = suite.get("partial")
         if not spec or suite.get("container_modules"):
             return None
-        patterns, kept = partial_patterns(name, spec)
-        files = [(path, blob) for path, blob in self.inputs.of(name)
-                 if ignored(path, patterns) and not ignored(path, kept)]
+        files = self.test_files(name, suite)
         if restrict_paths is not None:
             allowed = set(restrict_paths)
             files = [(path, blob) for path, blob in files if path in allowed]
@@ -3357,7 +3670,7 @@ class Results:
             os.utime(target)
             return digest
         with open("%s.%d.tmp" % (target, os.getpid()), "w", encoding="utf-8") as handle:
-            json.dump({"inputs": self.inputs.common(name, patterns, kept), "tool": self.inputs.blobs.get(TOOL_PATH, "")},
+            json.dump({"inputs": self.inputs.common(name, patterns, kept), "tool": tool_blob()},
                       handle, ensure_ascii=False)
         os.replace("%s.%d.tmp" % (target, os.getpid()), target)
         return digest
@@ -3464,18 +3777,19 @@ class Results:
                 self.planned_since[sha] = set(order)
         return self.planned_since[sha]
 
-    def settle(self, name, suite, modules, before_wait):
+    def settle(self, name, suite, modules, before_wait, green_only=False):
         """(result, lock, entry): result — take it; lock — hold it while the suite runs; lock DEFER — the entry
         is taken by another run and before_wait None says not to wait. With retry_red the first run's red result on the
-        same tree is not taken but rerun (retrying)."""
+        same tree is not taken but rerun (retrying). green_only — a red record is never taken: a narrowed run."""
         entry = self.entry(name, suite)
-        record = None if self.rerun else self.retried(name, self.found(entry, name, modules))
+        record = None if self.rerun else self.retried(name, self.found(entry, name, modules, green_only))
         if record:
             return record, None, entry
         handle = self.claim(entry, name, before_wait)
         if handle is DEFER:
             return None, DEFER, entry
-        record = None if self.rerun or handle is None else self.retried(name, self.found(entry, name, modules))
+        record = (None if self.rerun or handle is None
+                  else self.retried(name, self.found(entry, name, modules, green_only)))
         if record:
             with signals_blocked():
                 release_entry(entry, handle)
@@ -3528,7 +3842,7 @@ class Results:
                   "run": os.path.basename(log_dir), "log": os.path.join(log_dir, name + ".log"), "log_dir": log_dir,
                   "modules": modules, "at": time.time(),
                   "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        record["tool"] = self.inputs.blobs.get(TOOL_PATH, "")
+        record["tool"] = tool_blob()
         if partial:
             record["partial"] = partial
         if seconds is not None:
@@ -3549,22 +3863,26 @@ class Results:
         return None
 
 
-def run(root, tree, config, label, planned, rerun=False, fail_fast=False, retry_red=False):
+def run(root, tree, config, label, planned, rerun=False, fail_fast=False, retry_red=False,
+        related: dict[str, dict] | None = None, base: str | None = None):
     head = tree.sha
     order, modules, restrict = planned
+    if rerun:
+        restrict = {name: None if config["suites"][name].get("related") else paths
+                    for name, paths in restrict.items()}
     if not order:
         return finish(root, ["nothing to run: the changes touch no tests"], True, order, head, None)
     slots = Queue(root, config, label)
-    base = logs_base(root)
-    os.makedirs(base, exist_ok=True)
-    log_dir = os.path.join(base, "%s-%s-%d" % (head[:12], time.strftime("%Y%m%dT%H%M%S"), os.getpid()))
+    logs = logs_base(root)
+    os.makedirs(logs, exist_ok=True)
+    log_dir = os.path.join(logs, "%s-%s-%d" % (head[:12], time.strftime("%Y%m%dT%H%M%S"), os.getpid()))
     lock = claim_entry(log_dir)
     try:
         os.makedirs(log_dir, exist_ok=True)
         try:
             with slots:
                 lines, ok = run_suites(root, config, order, modules, restrict, label, head, log_dir, slots, rerun,
-                                       fail_fast, retry_red)
+                                       fail_fast, retry_red, related, base)
         except Exception as exc:
             crash = os.path.join(log_dir, "test-affected-error.log")
             with open(crash, "w", encoding="utf-8") as handle:
@@ -3579,7 +3897,8 @@ def run(root, tree, config, label, planned, rerun=False, fail_fast=False, retry_
             release_entry(log_dir, lock)
 
 
-def run_suites(root, config, order, modules, restrict, label, head, log_dir, slots, rerun, fail_fast, retry_red=False):
+def run_suites(root, config, order, modules, restrict, label, head, log_dir, slots, rerun, fail_fast, retry_red=False,
+               related=None, base=None):
     lines = ["%s: %s; logs %s" % (label, ", ".join(order), log_dir)]
     if modules is not None and any(config["suites"][name].get("container_modules") for name in order):
         lines.append("container: %s" % " ".join(modules))
@@ -3601,7 +3920,7 @@ def run_suites(root, config, order, modules, restrict, label, head, log_dir, slo
                 lines.append(line)
                 return copy
             return run_in_copy(Copy(root, make, config, log_dir, lines, gated, slots), order, modules, restrict,
-                               results, fail_fast)
+                               results, fail_fast, related, base)
     except SnapshotError as exc:
         line = "FAIL copy %s not created: %s" % (head[:12], exc)
         print(line, flush=True)
@@ -3626,15 +3945,31 @@ class Job:
             self.claim = None
 
 
-def open_job(copy, name, modules, restrict, results, before_wait):
+def narrow_job(results, job):
+    """Takes the test files of a narrowed or partial job and the green results of them; (line, passed, ran) when all are
+    ready, else None."""
+    files, done, job.why = results.by_files(job.entry, job.name, job.suite, job.restrict_paths) or ([], {}, {})
+    job.files = files
+    job.todo = [(path, blob) for path, blob in files if path not in done]
+    if done or (job.restrict_paths is not None and files):
+        job.partial = {"ran": [path for path, _ in job.todo], "taken": sorted(done)}
+    if files and not job.todo:
+        runs = sorted({str(record.get("run")) for record in done.values()})
+        return ("OK   %-14s all %d test files taken ready from runs %s" % (job.name, len(files), ", ".join(runs)),
+                True, True)
+    return None
+
+
+def open_job(copy, name, modules, restrict, results, before_wait, related=None):
     """(job, outcome): outcome — (line, passed, ran) if the suite need not be started; else None. Job None —
     the result entry is taken by another run and before_wait None: the suite is put off."""
     suite = copy.config["suites"][name]
     job = Job(name, suite, sorted(modules) if suite.get("container_modules") and modules else None,
-              (restrict or {}).get(name))
+              None if name in (related or {}) else (restrict or {}).get(name))
     if missing_env(suite):
         return job, None
-    record, job.claim, job.entry = results.settle(name, suite, job.own, before_wait)
+    record, job.claim, job.entry = results.settle(name, suite, job.own, before_wait,
+                                                  green_only=name in (related or {}) or job.restrict_paths is not None)
     if job.claim is DEFER:
         return None, None
     if record:
@@ -3643,20 +3978,14 @@ def open_job(copy, name, modules, restrict, results, before_wait):
         copy.note("%s; taken from run %s%s%s" % (line, record.get("run"), ancestor,
                                                  "" if log in line else ", log " + log))
         return job, (None, record.get("ok") is True, False)
+    if name in (related or {}):
+        return job, None
     try:
-        files, done, job.why = results.by_files(job.entry, name, suite, job.restrict_paths) or ([], {}, {})
+        outcome = narrow_job(results, job)
     except BaseException:
         job.release()
         raise
-    job.files = files
-    job.todo = [(path, blob) for path, blob in files if path not in done]
-    if done or (job.restrict_paths is not None and files):
-        job.partial = {"ran": [path for path, _ in job.todo], "taken": sorted(done)}
-    if files and not job.todo:
-        runs = sorted({str(record.get("run")) for record in done.values()})
-        return job, ("OK   %-14s all %d test files taken ready from runs %s" % (name, len(files), ", ".join(runs)),
-                     True, True)
-    return job, None
+    return job, outcome
 
 
 def why_line(why, limit=3):
@@ -3796,6 +4125,7 @@ def run_part(copy, job, part):
             return {"problem": problem, "log": log}
         needed = suite.get("needs_env")
         values = {needed: os.environ.get(needed, "")} if needed else {}
+        values.update(copy.slots.cores_values(name, copy.slots.part_weight(name, part.step and part.step["name"])))
         environment = suite_environment(copy.config, name)
         ident, drop = None, False
         if environment:
@@ -3949,19 +4279,19 @@ def reserve(slots, weights, name, pending, running):
     return need <= slots.capacity and slots.try_take(need)
 
 
-def run_in_copy(copy, order, modules, restrict, results, fail_fast=False):
+def run_in_copy(copy, order, modules, restrict, results, fail_fast=False, related=None, base=None):
     """The gates of the plan (gates of the config) go before the other suites; with red gates the others do not
     start, a line names the red gates and the suites not started."""
     gates = [name for name in order if name in gate_names(copy.config)]
     rest = [name for name in order if name not in gates]
     try:
         if gates and rest:
-            _, ok, red = run_phase(copy, gates, modules, restrict, results, fail_fast)
+            _, ok, red = run_phase(copy, gates, modules, restrict, results, fail_fast, related, base)
             if not ok:
                 copy.note("gates red — %s: not run — %s" % (", ".join(red), ", ".join(rest)))
                 return copy.lines, False
             order = rest
-        lines, ok, _ = run_phase(copy, order, modules, restrict, results, fail_fast)
+        lines, ok, _ = run_phase(copy, order, modules, restrict, results, fail_fast, related, base)
         return lines, ok
     finally:
         with signals_blocked():
@@ -3971,7 +4301,7 @@ def run_in_copy(copy, order, modules, restrict, results, fail_fast=False):
             copy.note("memory by processes: sampling failed (%s) — the peaks of this run are incomplete" % TREES.failure)
 
 
-def run_phase(copy, order, modules, restrict, results, fail_fast=False):
+def run_phase(copy, order, modules, restrict, results, fail_fast=False, related=None, base=None):
     """Suites go in the order of order, no more than parallel_width at once; a suite does not start next to a running
     suite it shares a resource of shares with. A suite short of seats is not overtaken by later suites with queue seats.
     A run waits for a result another run is running only when it holds neither running suites nor entry locks and a pass
@@ -4005,8 +4335,11 @@ def run_phase(copy, order, modules, restrict, results, fail_fast=False):
             if key in units:
                 outcome = run_part(copy, job, units[key])
             else:
+                selection = (related or {}).get(key)
+                narrow = None if selection is None else (
+                    lambda values: narrow_by_related(copy, results, job, selection, base, values))
                 outcome = run_suite(copy, key, job.suite, modules, job.partial and job.partial["ran"], results,
-                                    [path for path, _ in job.files])
+                                    [path for path, _ in job.files], narrow)
         except BaseException as exc:
             outcome = exc
         finished.put((key, outcome))
@@ -4088,7 +4421,7 @@ def run_phase(copy, order, modules, restrict, results, fail_fast=False):
                 if key not in opened and key not in units:
                     idle = (stalled or width == 1) and not running and not opened
                     job, outcome = open_job(copy, key, modules, restrict, results,
-                                            (lambda: copy.slots.keep(0)) if idle else None)
+                                            (lambda: copy.slots.keep(0)) if idle else None, related)
                     if job is None:
                         continue
                     if outcome:
@@ -4150,7 +4483,7 @@ def run_phase(copy, order, modules, restrict, results, fail_fast=False):
     return copy.lines, ok, reds
 
 
-def file_lines(root, tree, config, order, restrict, modules=None):
+def file_lines(root, tree, config, order, restrict, modules=None, related=None):
     """How many test files a partial suite would run on this code and why, by ready file results and maps; into
     how many parts a split suite will be divided."""
     results = Results(root, tree.sha, config, "", False, False)
@@ -4168,8 +4501,13 @@ def file_lines(root, tree, config, order, restrict, modules=None):
         if not isinstance(suite.get("partial"), dict) or suite.get("container_modules"):
             continue
         entry = results.entry(name, suite)
-        if results.found(entry, name, None):
+        if results.found(entry, name, None,
+                         green_only=name in (related or {}) or (restrict or {}).get(name) is not None):
             lines.append("files %s: the suite already has a result for these inputs — it does not run" % name)
+            continue
+        if name in (related or {}):
+            lines.append("files %s: by the related command at run time, from %d changed paths"
+                         % (name, len(related[name]["changed"])))
             continue
         found = results.by_files(entry, name, suite, (restrict or {}).get(name))
         if not found:
@@ -4287,8 +4625,12 @@ def dispatch(root, args):
         suite_environment(config, name)
         suite_coverage(config, name)
         suite_split(config, name)
+        suite_linked(config, name)
+        suite_cores(config, name)
+        suite_related(config, name)
+    related = {}
     if args.merge:
-        merged = merge_plan(root, tree, config)
+        merged = merge_plan(root, tree, config, related)
         if merged is None:
             print("--merge: HEAD is not a merge of two parents", file=sys.stderr)
             return 2
@@ -4298,22 +4640,25 @@ def dispatch(root, args):
         if args.dry_run:
             print("\n".join(plan_lines(root, config, order, modules, restrict, seconds)
                              + queue_lines(root, config, order)
-                             + file_lines(root, tree, config, order, restrict, modules)))
+                             + file_lines(root, tree, config, order, restrict, modules, related)))
             return 0
         return run(root, tree, config, "merge from base %s, common suites" % base[:12],
-                   planned=(order, modules, restrict), rerun=args.rerun, fail_fast=True, retry_red=args.retry_red)
+                   planned=(order, modules, restrict), rerun=args.rerun, fail_fast=True, retry_red=args.retry_red,
+                   related={} if args.rerun else related, base=base)
     paths = [] if args.all else changed_files(root, rng)
     matching = None if args.all else diff_matching(root, rng)
     comments = None if args.all else comment_lines(root, rng, config)
     order, modules, restrict = plan(tree, config, paths, args.all, matching, comments)
+    related = {} if args.all else related_selection(config, paths, matching, comments)
     seconds = measured(root)
     order = gates_first(config, by_measure(order, seconds))
     if args.dry_run:
         print("\n".join(plan_lines(root, config, order, modules, restrict, seconds) + queue_lines(root, config, order)
-                         + file_lines(root, tree, config, order, restrict, modules)))
+                         + file_lines(root, tree, config, order, restrict, modules, related)))
         return 0
     return run(root, tree, config, "all suites" if args.all else rng,
-               planned=(order, modules, restrict), rerun=args.rerun, retry_red=args.retry_red)
+               planned=(order, modules, restrict), rerun=args.rerun, retry_red=args.retry_red,
+               related={} if args.rerun else related, base=None if args.all else range_base(root, rng))
 
 
 if __name__ == "__main__":

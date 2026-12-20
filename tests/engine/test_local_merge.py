@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import inbox, run, settings, works_on
+from vataga.engine import adapter_agent, inbox, run, settings, works_on
+from vataga.engine.journal import state_root
 from vataga.engine.adapters import git as git_module
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
@@ -56,7 +57,7 @@ def build(tmp_path, monkeypatch, world, repository="", daemon="", standing="merg
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     (tmp_path / "engine.toml").write_text(TEXT.format(repository=repository, daemon=daemon, standing=standing))
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
-    folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "local", False))
+    folder = Path(git.prepare("feat/sp-7/calc-add-power", git.folder(7), "master", "local", False))
     commit(folder, "feature.txt", "feature\n")
     engine = run.Engine(loaded, base.REPOSITORY, base.Tracker(base.World(tmp_path)), Host(git), git, base.Agent(base.World(tmp_path), {}),
                         state=tmp_path / "state", choose=base.PICK, workflow=workflow())
@@ -381,7 +382,7 @@ def build_push(tmp_path, monkeypatch, world, repository="merge_via = \"push\"\n"
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\nmerge_without_owner = true\n{repository}')
     loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
-    folder = Path(git.prepare(base.Task(7, "calc: add power", "open", "ready"), "master", "remote", False))
+    folder = Path(git.prepare("feat/sp-7/calc-add-power", git.folder(7), "master", "remote", False))
     commit(folder, "feature.txt", "feature\n")
     sh(folder, "push", "origin", BRANCH)
     host = PushHost(origin)
@@ -560,12 +561,13 @@ class Writer(base.Agent):
     """The worker commits a file into its worktree, as an agent does; `leave` leaves one more file uncommitted."""
     leave = None
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, folder = spec.role, spec.folder
         if role == "worker":
             commit(folder, f"work{len(self.started)}.txt")
             if self.leave:
                 (Path(folder) / self.leave).write_text("uncommitted\n")
-        return super().start(role, model, folder, prompt, effort, handle)
+        return super().start(spec, handle)
 
 
 LOCAL = ('[skills]\nadapter = "none"\n[repository_defaults]\nworkflows = ["task local", "pr comments", "pr review", "mention"]\n'
@@ -729,7 +731,7 @@ def runs(tmp_path):
 
 
 def marker(engine):
-    return Path(engine.git.folder(run.read(engine, refs_of(engine, "7")).task)) / ".vataga" / "setup"
+    return adapter_agent.setup_marker_of(state_root(), engine.git.folder(7))
 
 
 def named(seen):

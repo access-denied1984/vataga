@@ -161,6 +161,23 @@ def test_an_adapter_that_never_answers_hello_is_killed_after_the_timeout(setup):
     assert time.time() - started < 4 and caught.value.kind == "transient"
 
 
+def test_stop_all_does_not_wait_for_a_call_in_flight_and_ends_the_process(setup):
+    setup.adapter["timeout"] = 30
+    setup.wrapper(before='if (request.method.startsWith("tracker.")) return true;')
+    process = bridge.process_for(setup.load(), "file", "demo")
+    proc = process.proc
+    caller = threading.Thread(target=lambda: pytest.raises(Exception, process.call, "tracker", "queue", {}), daemon=True)
+    caller.start()
+    time.sleep(0.5)
+    assert process.lock.locked()
+    started = time.time()
+    bridge.stop_all()
+    assert time.time() - started < 1
+    assert proc.wait(timeout=5) is not None
+    caller.join(5)
+    assert not caller.is_alive()
+
+
 def test_a_failed_hello_keeps_the_restart_wait_for_the_next_start(setup):
     setup.adapter["restart_wait"] = 6
     setup.wrapper(before='if (request.method === "hello") { process.exit(1); }')
@@ -395,7 +412,7 @@ def test_the_task_workflow_reaches_open_pr_over_a_process_tracker(setup, tmp_pat
     engine = run.Engine(loaded, "demo", trackers.connect_tracker(loaded, "demo"), test_run.Host(world), test_run.Git(world), agent,
                         state=tmp_path / "state", choose=test_run.PICK)
     ref = test_run.Ref("demo", "task", "7", "")
-    seen = [test_run.label(run.step(engine, ref)) for _ in range(15)]
+    seen = [test_run.label(run.step(engine, ref)) for _ in range(16)]
     assert seen[0] == ("take task", "ok") and seen[-1] == ("open PR", "ok")
     assert world.created == 1 and world.opened[0] == "calc: add power"
     assert setup.tasks()[7]["status"] == "taken"
@@ -553,3 +570,37 @@ def test_the_read_only_probe_writes_neither():
         probe.create_task("a", "b")
     with pytest.raises(trackers.TrackerPluginError, match="read-only"):
         probe.attach(1, 2)
+
+
+def test_bridge_split_sends_labels_and_decodes_missing_labels(setup):
+    setup.wrapper(before='''if (request.method === "tracker.split") {
+  const wanted = request.params.tasks.flatMap((t) => t.labels || []);
+  if (wanted.includes("size/xl")) { out({jsonrpc: "2.0", id: request.id, error: {code: 1, message: "no label", data: {kind: "missing_labels", labels: ["size/xl"]}}}); return true; }
+}''')
+    data = json.loads(setup.data.read_text())
+    data["tasks"][0]["labels"] = ["size/s"]       # the example adapter reads the repository's labels off its tasks
+    setup.data.write_text(json.dumps(data))
+    tracker = tracker_of(setup)
+    from vataga.engine.ports import MissingLabels
+    with pytest.raises(MissingLabels) as raised:
+        tracker.split(7, [{"title": "a", "body": "", "labels": ["size/xl"]}])
+    assert raised.value.names == ["size/xl"]
+    assert len(tracker.split(7, [{"title": "b", "body": "", "labels": ["size/s"]}, {"title": "c"}])) == 2
+
+
+# ---- parent_of: an optional read
+
+def test_a_plugin_that_does_not_list_parent_of_is_accepted_and_the_proxy_gives_none_without_a_call(setup):
+    tracker = tracker_of(setup)
+    assert "parent_of" not in bridge.process_for(setup.load(), "file", "demo").methods["tracker"]
+    calls = []
+    real = tracker.process.call
+    tracker.process.call = lambda port, method, params: (calls.append(method), real(port, method, params))[1]
+    assert tracker.parent_of(1) is None and calls == []
+
+
+def test_a_plugin_that_lists_parent_of_is_called_for_it(setup):
+    setup.wrapper(methods="methods.tracker.parent_of = ({number}) => (number === 2 ? 1 : null);")
+    tracker = tracker_of(setup)
+    assert tracker.parent_of(2) == 1 and tracker.parent_of(1) is None
+    assert trackers.parents(tracker, 2) == [1]

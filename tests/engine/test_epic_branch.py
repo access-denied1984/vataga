@@ -211,7 +211,7 @@ class Harness:
 
     def work(self, number):
         """The worker's commit in the task's worktree."""
-        folder = self.git.folder(Task(number, f"task {number}", "open", None))
+        folder = self.git.folder(number)
         commit(folder, f"t{number}.txt", f"task {number}\n")
         return folder
 
@@ -261,7 +261,7 @@ def test_a_blocked_member_waits_while_the_blockers_pr_is_open_and_starts_from_th
     assert remote.git.branch_head("feat/sp-12/task-12", "local") is None
     assert remote.until(11, ("merge", "ok"))[-1] == ("merge", "ok")
     assert remote.step(12) == ("branch", "ok")
-    folder = remote.git.folder(Task(12, "task 12", "open", None))
+    folder = remote.git.folder(12)
     assert (Path(folder) / "t11.txt").exists()
 
 
@@ -273,7 +273,7 @@ def test_a_member_starts_from_the_remote_epic_head_and_the_local_epic_branch_and
     remote.until(11, ("merge", "ok"))
     assert sh(stale, "rev-parse", "HEAD") == before == sh(remote.repo, "rev-parse", EPIC_BRANCH)
     assert remote.step(12) == ("branch", "ok")
-    folder = remote.git.folder(Task(12, "task 12", "open", None))
+    folder = remote.git.folder(12)
     assert (Path(folder) / "t11.txt").exists()
     assert sh(stale, "rev-parse", "HEAD") == before and not (Path(stale) / "t11.txt").exists()
 
@@ -463,7 +463,7 @@ def test_a_changed_delivery_in_the_shipped_tables_goes_back_through_merge_base_r
     assert flow.decisions(facts(), entries)[0] == Step("merge base")
     entries += _entries(("merge base", "ok"), head="h2")
     again = [flow.decisions(facts(head="h2"), entries)[0]]
-    again_steps = (("worker", "done"), ("push", "ok"), ("reviewer", "go"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the open PR is not run again
+    again_steps = (("worker", "done"), ("push", "ok"), ("reviewer", "go"), ("rules", "ok"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the open PR is not run again
     for step, result in (again_steps if name == "task" else [x for x in again_steps if x[0] != "push"]):
         assert again[-1] == (Wait(step) if step == "owner yes on merge" else Step(step))   # the yes is an ask: the owner is waited for
         entries += _entries((step, result), head="h2")
@@ -497,7 +497,7 @@ def test_with_stack_in_epic_a_member_starts_on_its_blockers_open_pr(stacked):
     h = stacked()
     h.deliver(11, ("open PR", "ok"))
     assert h.step(12)[0] != "blocked"
-    assert (Path(h.git.folder(Task(12, "task 12", "open", None))) / "t11.txt").exists()
+    assert (Path(h.git.folder(12)) / "t11.txt").exists()
 
 
 def test_with_stack_in_epic_two_undelivered_blockers_wait(stacked):
@@ -513,7 +513,7 @@ def test_with_stack_in_epic_a_delivered_member_blocker_is_not_counted(stacked):
     h.deliver(11, ("open PR", "ok"))
     h.w.states[13] = "closed"
     assert h.step(12)[0] != "blocked"
-    assert (Path(h.git.folder(Task(12, "task 12", "open", None))) / "t11.txt").exists()
+    assert (Path(h.git.folder(12)) / "t11.txt").exists()
 
 
 def test_with_stack_in_epic_a_blocker_without_a_pr_is_waited_for(stacked):
@@ -577,3 +577,15 @@ def test_with_stack_in_epic_a_member_blocker_and_an_outside_blocker_without_a_pr
     h.deliver(11, ("open PR", "ok"))
     found = works_on.task_facts(h.engine, h.ref(12), h.journal(12).read())
     assert found.blocked == (11, 20) and found.wanted == EPIC_BRANCH, found
+
+
+def test_a_restarted_member_starts_a_fresh_branch_from_the_epic_branch_and_journals_it(remote):
+    remote.deliver(11, ("open PR", "ok"))
+    for entry in ({"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"}, {"restart": True, "source": "owner"}):
+        remote.journal(11).append(entry)
+    assert remote.step(11) == ("branch", "ok")
+    data = [e for e in remote.journal(11).read() if e.get("step") == "branch" and e.get("result") == "ok"][-1]["data"]
+    assert (data["name"], data["base"], data["n"]) == ("feat/sp-11/task-11-r2", EPIC_BRANCH, 2)
+    folder = Path(remote.git.folder(11, 2))
+    assert sh(folder, "branch", "--show-current") == data["name"]
+    assert sh(folder, "rev-parse", "HEAD") == sh(remote.origin, "rev-parse", f"refs/heads/{EPIC_BRANCH}") and not (folder / "t11.txt").exists()
