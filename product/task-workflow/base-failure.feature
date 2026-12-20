@@ -89,3 +89,13 @@ Feature: A test that fails on the base
       Then task 2 waits at its checks for the branch of task 1
       And the repository has no finding
       And the worker of task 2 was run 1 time
+
+    @target @task-plan-2
+    Scenario: A stacked task that waits for its blocker is checked against the target once the blocker is delivered
+      Given the checks of the repository run its check command, and its rerun command
+      And task 2 is stacked on task 1
+      And the test "tests/a.py::t2" fails on the branch of task 1 and in the check command of task 2
+      And the engine stepped task 2 until it waits at its checks for the branch of task 1
+      When the pull request of task 1 is merged and the test passes on the target
+      And the engine steps task 2 until it waits
+      Then the checks of task 2 passed
