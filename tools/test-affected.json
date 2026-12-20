@@ -183,7 +183,8 @@
       "partial": {
         "files": [
           "tests/test_*.py",
-          "tests/live/test_*.py"
+          "tests/live/test_*.py",
+          "tests/questions/test_*.py"
         ],
         "cmd": [
           "python3",
@@ -323,6 +324,7 @@
     {"glob": "tests/test_*.py", "suites": ["core"], "except": ["tests/test_deny_terms.py"]},
     {"glob": "tests/test_deny_terms.py", "suites": ["deny-terms"]},
     {"glob": "tests/live/*", "suites": ["core"]},
+    {"glob": "tests/questions/*", "suites": ["core"]},
     {"glob": "tests/product/*", "suites": ["product"]},
     {"glob": "tests/product/world.py", "suites": ["engine"]},
     {"glob": "stories/*", "suites": ["stories"]},
