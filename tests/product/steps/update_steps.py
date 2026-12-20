@@ -1,0 +1,242 @@
+"""Steps of the four `@task-1121` scenarios of `product/queue/update.feature`.
+
+They run a real `Daemon` (in a thread) over the shared fake world and move the code ref, so the rules about what
+holds an update are exercised against the engine: a running agent, an in-flight step, the `daemon.update_wait`
+deadline and the new daemon taking over the chat run.
+"""
+import time
+
+from pytest_bdd import given, then, when
+
+from vataga.engine.agent import FINISHED, RUNNING
+from vataga.engine.chat import hold_sends, outbox
+from vataga.engine.daemon import RESTART_CODE
+from tests.product.update_world import UpdateWorld
+
+
+def world_of(scene, repositories=("alpha",)):
+    if getattr(scene, "update", None) is None:
+        scene.update = UpdateWorld(scene.tmp, repositories=repositories)
+    return scene.update
+
+
+def drive(world, predicate, what, timeout=10):
+    """Tick the daemon until the predicate holds (the daemon's own turns are the clock)."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if world.running.exit_code is not None:
+            raise AssertionError(f"the daemon exited while waiting for {what}")
+        world.tick()
+        if predicate():
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+def recorded(world, repository, number, step="worker", result="done"):
+    entries = world.daemon.journal(world.engine(repository), world.ref(repository, number)).read()
+    return any(e.get("step") == step and e.get("result") == result for e in entries)
+
+
+def worker_runs(world, repository, number):
+    handle = world.worker(repository, number)
+    return handle is not None and world.agent.poll(handle) == RUNNING
+
+
+def worker_starts(world, number):
+    return sum(1 for role, task, _ in world.agent.starts if role == "worker" and task == number)
+
+
+def last_handle(world, repository, number, role):
+    for found_role, found_number, handle in reversed(world.agent.starts):
+        if found_role == role and found_number == number:
+            return handle
+    return None
+
+
+# Rule: An update does not wait for a run
+
+
+@given("task 1 is in work and its worker runs")
+def _task_1_worker_runs(scene):
+    world = world_of(scene, ("alpha",))
+    drive(world, lambda: worker_runs(world, "alpha", 1) and "alpha#1" not in world.daemon.busy,
+          "task 1's worker to run with its step harvested")
+    assert world.running.exit_code is None
+
+
+@when("the code of the daemon moves")
+def _code_moves(scene):
+    world = scene.update
+    scene.worker_starts = {1: worker_starts(world, 1), 2: worker_starts(world, 2)}
+    world.move_code(tick=False)
+    if world.daemon.busy:
+        # a step is in flight: the daemon sees the move but holds the update; it does not exit yet
+        world.tick()
+        assert world.running.exit_code is None, world.running.exit_code
+
+
+@when("the daemon takes a tick")
+def _takes_a_tick(scene):
+    world = scene.update
+    world.tick()
+
+
+@then("the daemon exits to start again on the new code")
+def _exited(scene):
+    world = scene.update
+    assert world.running.exit_code == RESTART_CODE, world.running.exit_code
+    assert world.remote.head() == world.new_commit
+
+
+@then("the worker of task 1 still runs")
+def _worker_still_runs(scene):
+    world = scene.update
+    assert worker_runs(world, "alpha", 1)
+
+
+@given("the owner's message to task 1 is being answered by a chat turn")
+def _chat_turn(scene):
+    world = world_of(scene, ("alpha",))
+    drive(world, lambda: worker_runs(world, "alpha", 1), "task 1's worker to run")
+    world.agent.finish(world.worker("alpha", 1))
+    world.tick()
+    world.wait_until(lambda: recorded(world, "alpha", 1), what="the worker result to be recorded")
+    # let task 1 finish its reviewer so the only run in flight is the chat turn
+    for _ in range(200):
+        world.tick()
+        reviewer = last_handle(world, "alpha", 1, "reviewer")
+        if reviewer is not None and world.agent.poll(reviewer) == RUNNING:
+            world.agent.finish(reviewer)
+        if (reviewer is not None and world.agent.poll(reviewer) == FINISHED
+                and recorded(world, "alpha", 1, "open PR", "ok")
+                and "alpha#1" not in world.daemon.busy):
+            world.tick()
+            if "alpha#1" not in world.daemon.busy:
+                break
+    else:
+        raise AssertionError("task 1 did not settle to a waiting state")
+    world.send_chat("alpha", 1, "hello there", flush=True)
+    world.wait_until(lambda: (world.chat_turn() is not None
+                             and world.agent.poll(world.chat_turn()["handle"]) == RUNNING),
+                     what="the chat turn to run")
+    def chat_start_finished():
+        gate = hold_sends(world.state)
+        if gate is None:
+            return False
+        gate.close()
+        return True
+
+    world.wait_until(chat_start_finished, what="the chat start gate to be released")
+    # the task is idle (its reviewer is done); the only run in flight is the chat turn
+    assert "alpha#1" not in world.daemon.busy
+    assert world.running.exit_code is None
+
+
+@when("the chat turn ends and a new daemon starts")
+def _chat_ends_new_daemon(scene):
+    world = scene.update
+    world.interrupt_old_chat_flush()
+    assert not any(e.get("state") == "replied" for e in outbox(world.engine("alpha"), world.ref("alpha", 1)).read())
+    world.finish_chat()
+    world.restart()
+    world.wait_until(lambda: any(message["state"] == "replied" for message in world.outbox("alpha", 1).values()),
+                     what="the reply to be recorded")
+
+
+@then("the reply of the turn is recorded once")
+def _reply_recorded_once(scene):
+    world = scene.update
+    messages = world.outbox("alpha", 1)
+    assert len(messages) == 1, messages
+    message = next(iter(messages.values()))
+    assert message["state"] == "replied", message
+    assert message["reply"] == "echo: " + world.chat_turn()["spec"].prompt, message
+    entries = outbox(world.engine("alpha"), world.ref("alpha", 1)).read()
+    assert sum(1 for e in entries if e.get("state") == "replied") == 1, entries
+
+
+@then("the message was sent once")
+def _sent_once(scene):
+    world = scene.update
+    assert len(world.agent.chat_turns) == 1, world.agent.chat_turns
+
+
+# Rule: An update holds the repositories only while a step is in flight
+
+
+@given("the repositories alpha and beta each have a task whose next step starts a worker")
+def _two_repositories_at_their_worker(scene):
+    world = world_of(scene, ("alpha", "beta"))
+    world.block_worker_step("alpha", 1)
+    world.block_worker_step("beta", 2)
+    drive(world, lambda: ("alpha#1" in world.daemon.busy and "beta#2" in world.daemon.busy
+                         and recorded(world, "alpha", 1, "merge base", "ok")
+                         and recorded(world, "beta", 2, "merge base", "ok")),
+          "both worker steps to be in flight and both tasks at their merge base")
+    assert world.running.exit_code is None
+
+
+@given("the worker of task 2 of beta has finished")
+def _beta_worker_finished(scene):
+    world = scene.update
+    world.release("beta", 2)                    # let beta's blocked worker step start the worker
+    drive(world, lambda: worker_runs(world, "beta", 2) and "beta#2" not in world.daemon.busy,
+          "beta's worker to run with its step harvested")
+    world.agent.finish(world.worker("beta", 2))  # finished; the daemon has not ticked to record it
+    assert world.running.exit_code is None
+
+
+@given("a step of task 1 of alpha is in flight")
+def _alpha_step_in_flight(scene):
+    world = scene.update
+    assert "alpha#1" in world.daemon.busy
+    assert world.worker("alpha", 1) is None
+    assert world.running.exit_code is None
+
+
+@then("no worker is started in alpha or in beta")
+def _no_new_worker(scene):
+    world = scene.update
+    assert worker_starts(world, 1) == scene.worker_starts[1], worker_starts(world, 1)
+    assert worker_starts(world, 2) == scene.worker_starts[2], worker_starts(world, 2)
+
+
+@then("the result of the worker of task 2 of beta is recorded")
+def _beta_result_recorded(scene):
+    world = scene.update
+    # the move's tick submitted the harvest of the finished worker; give the daemon its turns to record it
+    drive(world, lambda: recorded(world, "beta", 2), "beta's finished worker to be recorded")
+    _no_new_worker(scene)
+
+
+@when("the step of task 1 of alpha ends")
+def _alpha_step_ends(scene):
+    world = scene.update
+    world.release("alpha", 1)
+    world.wait_exit(RESTART_CODE)
+    assert world.remote.head() == world.new_commit
+
+
+# Rule: A step that does not end in time does not hold the update
+
+
+@given("a step of task 1 is in flight and does not end")
+def _step_in_flight_and_never_ends(scene):
+    world = world_of(scene, ("alpha",))
+    world.block("alpha", 1)
+    drive(world, lambda: "alpha#1" in world.daemon.busy, "task 1's step to be in flight")
+    assert world.running.exit_code is None
+
+
+@when("daemon.update_wait seconds pass")
+def _update_wait_passes(scene):
+    world = scene.update
+    wait = world.daemon.value("daemon.update_wait")
+    # just before the deadline the step is still in flight: the update holds the repositories
+    world.advance(wait - 1)
+    world.tick()
+    assert world.running.exit_code is None, world.running.exit_code
+    # past the deadline the update no longer waits for the step: it exits on the new code
+    world.advance(2)
+    world.tick()

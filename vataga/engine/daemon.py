@@ -71,7 +71,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import (api, api_json, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
+from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                model_use, runtimes, store, take, watch, webhooks)
 from .agent import FAILED, RUNNING
 from .decisions import Ask, End, Step, Wait
@@ -1563,7 +1563,7 @@ class Daemon:
                 continue                    # stays woken: starting is held
             if not entries[reference] and self.passed_over(known):
                 continue                    # stays woken: a later pick may take it
-            if not entries[reference] and self.blocked(known):
+            if not branches.begun_since_restart(entries[reference], run.workflow_of(self.engine(known.repository), known.ref).on_end()) and self.blocked(known):
                 del self.woken[reference]   # held back by its blockers: no slot; the poll wakes it when they change
                 continue
             slots = self.free_for(known.repository)
