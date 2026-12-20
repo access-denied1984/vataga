@@ -637,6 +637,17 @@ def _until_worker_started(scene, number, worker):
     step_until_worker_started(scene, "task", int(worker))
 
 
+@when(parsers.parse('the engine steps task {number:d} until the reviewer of task {reviewed:d} answered "go"'))
+def _until_reviewer_go(scene, number, reviewed):
+    assert number == reviewed
+    ctx, ref = world_of(scene), reference("task", number)
+    for _ in range(80):
+        application.step_task(ctx, ref)
+        if any(entry.get("step") == "reviewer" and entry.get("result") == "go" for entry in entries_of(scene, "task", number)):
+            return
+    pytest.fail(f"the reviewer of {ref} did not answer go")
+
+
 @then(parsers.parse("the worker of task {number:d} was not started"))
 def _not_started(scene, number):
     assert len(worker_prompts(scene, number)) == 0
