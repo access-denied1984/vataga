@@ -14,7 +14,7 @@ from vataga.engine import api, daemon, queue_tree, refs, run, settings, works_on
 
 OLD = "repository_defaults.workflows"
 NEW = "repository_defaults.enabled_workflows"
-SHIPPED_LIST = ["task", "pr comments", "pr review", "mention", "remainder"]
+SHIPPED_LIST = ["task", "pr comments", "pr review", "mention", "remainder", "finding"]
 
 
 class Machine:
