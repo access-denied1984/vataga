@@ -103,8 +103,8 @@ does not move the branch, its PR or its worktree. A title has a slug only when i
 that works on it; a runner has no journal of a blocker another machine works on and looks for the name its title gives.
 
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
-`merge_method = "merge"`) a member whose one undelivered member blocker has an open PR is stacked on it and retargeted onto the epic branch when
-the blocker merges. With two such blockers, or another blocker beside it, it waits.
+`merge_method = "merge"`) a member is stacked on the blocker whose open PR holds the heads of the PRs of its other open blockers and
+retargeted onto the epic branch when the blocker merges. It waits when no blocker holds the others or a blocker has no PR.
 
 A failure is raised as a subclass of `vataga.ports.tracker.TrackerError`, so the commands report it instead of
 failing with a traceback.
