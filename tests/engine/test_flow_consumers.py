@@ -51,7 +51,7 @@ def engine_for(flow, threads):
     loaded = staged.shipped()
     host = SimpleNamespace(threads=threads, me=lambda: "me")
     return SimpleNamespace(
-        loaded=loaded, repository="demo", workflow=flow, host=host, git=SimpleNamespace(branch=lambda task: "b", main_checkout=lambda: "",
+        loaded=loaded, repository="demo", workflow=flow, host=host, git=SimpleNamespace(folder=lambda number, n=1: "/f", main_checkout=lambda: "",
                                                                                         checkout_busy=lambda *a: False),
         tracker=SimpleNamespace(task=lambda n: Task(n, "t", "open", None)), state=None)
 

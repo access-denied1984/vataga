@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import api_json, daemon, epics, inbox, ports, refs, run, settings
+from vataga.engine import api_json, daemon, epics, inbox, ports, refs, run, settings, works_on
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 from vataga.engine import works_on
@@ -87,8 +87,26 @@ def test_the_task_entry_reads_todays_facts_plus_title_and_url(tmp_path):
     world, agent, engine = base.build(tmp_path, SCRIPT)
     found = WORKS_ON["task"].facts(engine, TASK, [])
     today = ports.read_facts(engine.tracker, engine.host, NUMBER, world.branch, None, engine.git, True, True, True)
-    assert found == replace(today, title="calc: add power", url="https://t/7")
+    assert found == replace(today, title="calc: add power", url="https://t/7", branch=world.branch, folder=engine.git.folder(NUMBER))
     assert WORKS_ON["task"].branch(engine, found) == world.branch
+
+
+def test_a_task_works_on_the_branch_its_journal_names_whatever_its_title_says_now(tmp_path):
+    world, agent, engine = base.build(tmp_path, SCRIPT)
+    entries = [{"step": "branch", "result": "ok", "data": {"target": "main", "name": "feat/sp-7/old-title", "base": "main"}, "source": "engine"}]
+    assert WORKS_ON["task"].facts(engine, TASK, []).branch == world.branch                 # no name journalled yet: the title's
+    found = WORKS_ON["task"].facts(engine, TASK, entries)
+    assert found.branch == WORKS_ON["task"].branch(engine, found) == "feat/sp-7/old-title"
+    assert found.folder == engine.git.folder(NUMBER)
+
+
+def test_the_branches_of_the_journals_are_the_names_they_hold_else_the_names_of_the_titles(tmp_path):
+    world, agent, engine = base.build(tmp_path, SCRIPT)
+    assert works_on.task_branches(engine) == set()
+    base.journal(tmp_path).append({"step": "branch", "result": "ok", "data": {"target": "main", "name": "feat/sp-7/old-title", "base": "main"}})
+    assert works_on.task_branches(engine) == {"feat/sp-7/old-title"}
+    Journal(REPOSITORY, 8, tmp_path / "state").append({"step": "take task", "result": "ok"})
+    assert works_on.task_branches(engine) == {"feat/sp-7/old-title", "feat/sp-8/calc-add-power"}
 
 
 def test_the_prompt_of_a_task_is_todays_text_without_format_notes(tmp_path):
