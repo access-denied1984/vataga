@@ -227,3 +227,5 @@ git
 chooses
 spending
 body
+count
+spends

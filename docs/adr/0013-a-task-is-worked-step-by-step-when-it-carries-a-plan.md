@@ -2,7 +2,8 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It amends decision 3 of
 `0001-a-design-is-a-pull-request.md` (the `Tasks` table) and decision 4 of `0006-a-task-is-cut-by-whoever-files-it.md`
-(whoever files a task also writes its plan and its size).
+(whoever files a task also writes its plan and its size), and decision 1 of ADR 0006 ("the worker does the task it is
+given, whole": a planned task is given to it one step at a time).
 
 ## Context
 
@@ -40,6 +41,9 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    action **`step tests`**. Its `passed` goes back to `worker` while a step is left, and to `push` after the last one; its
    `failed` goes back to `worker` for the same step while the step has tries left (`steps.tries`, shipped 2). These two
    edges back to `worker` are **uncounted**: the visit they make is on the path, but does not count toward the node's
+   limit. The loop has a hard bound: at most `N × steps.tries` uncounted visits of `worker` per round (N the plan's steps);
+   past it, `step tests: next step` and `step tests: again` do not hold and the counted `step tests: failed` (or, for a
+   `passed`, the counted `step tests: bound`) is taken, so a step whose commit keeps vanishing still ends at the round
    limit. When the step's tries are spent, `step tests: failed` goes back to `worker` as a counted return (`limit_of =
    "worker"`), like `worker: failed`. So a planned task spends a round only on a step that failed its tries, on a review's
    changes, and as today otherwise; the review sees the whole change after the last step.
@@ -47,9 +51,12 @@ Status: accepted when the owner merges the pull request that adds this file. It 
    `Green:` ids with the repository's rerun command (`repositories.<r>.rerun`, ADR 0012), as a command run of the step
    under the same isolation, timeout and output rules as the reruns of ADR 0012: each id must be reported `PASSED`
    (`checks.outcome_from`); an id reported nowhere failed. Without a rerun command the result is `passed` with the note
-   "no rerun command". The steps done are the `step tests` results `passed` of the round for this plan (the plan's key)
-   whose `commit` the head still holds (`Git.contains`). So a restart, a fresh round's branch (none done) and a later round
-   (all done) read the same journal. A plan changed in the body has another key: its steps start again.
+   "no rerun command". The steps done are the `step tests` results `passed` of the task's **whole journal** (every round)
+   for this plan (the plan's key) whose `commit` the **local HEAD** of the task's worktree still holds (`Git.contains`;
+   step commits stay local until `push`, so the remote head `facts.head` would hold none). So a restarted daemon, a kept
+   branch after the owner's restart, a fresh branch (none held) and a later round (all held) give the right steps. A plan
+   changed in the body has another key: its steps start again. One function decides the done steps and the next step;
+   the facts, the step a run is given and the choice's `size` all call it.
 4. **The trailer is for the reader.** Each step's commit carries `Step: <n>/<N>`; the reviewer and the owner see the steps
    in the history. The engine does not count steps by it.
 5. **Each step chooses its model.** A step is an ordinary role run, so it is chosen, readied, started and recorded as any
@@ -116,32 +123,51 @@ The section, as the filers write it:
   `uncounted`; the start and result entries of that visit carry `"uncounted": true` (`record` copies it from the start
   entry, as it copies `via` and `answers`, `run.py:2449-2450`); `Replay` puts the visit on the path and in the history but
   does not add it to `visits`.
-- Facts of the task workflow (`journal_facts`): `steps_left: int` (steps of the plan not done; 0 without a plan) and
-  `step_tries: int` (worker runs given the current step since its last `step tests` result `passed`, in this round), and
-  `steps_tries` (the setting).
+- Facts of the task (fields of `ports.Facts`, filled in `works_on.task_facts`, registered in `fact_registry` with the
+  cost of `git.contains`), all from `plan.progress(plan, passed_entries, contains)`:
+  - `steps_left: int`: steps of the plan not done (0 without a plan);
+  - `step_tries: int`: worker runs given the current step in this round since its last `passed` (a worker `failed`
+    counts, a lost run does not);
+  - `steps_bound: bool`: the round's uncounted visits of `worker` are below `N × steps.tries`;
+  - `steps_tries: int`: the setting.
+- `plan.progress(plan: Plan, passed: list[tuple[int, str]], holds: Callable[[str], bool]) -> Progress` with
+  `Progress(done: tuple[int, ...], next: Step | None)`: `passed` is `(step, commit)` of the journal's `step tests`
+  results `passed` for `plan.key`; `holds(commit)` is `Git.contains(commit, <local HEAD>)`.
 - `[workflows."task"]` and `[workflows."task local"]`:
   - node `step tests`: `kind = "action"`, `do = "step tests"`, `passes = ["passed"]`, `next = "push"`;
   - edge `worker: step`: `from = "worker"`, `to = "step tests"`, `when = "result == 'step'"`, `order = 0`;
-  - edge `step tests: next step`: `to = "worker"`, `when = "result == 'passed' && steps_left > 0"`, `counts = false`;
-  - edge `step tests: again`: `to = "worker"`, `when = "result == 'failed' && step_tries < steps_tries"`, `counts = false`;
+  - edge `step tests: next step`: `to = "worker"`, `when = "result == 'passed' && steps_left > 0 && steps_bound"`,
+    `counts = false`;
+  - edge `step tests: bound`: `to = "worker"`, `when = "result == 'passed' && steps_left > 0"`, `order = 1`, `return =
+    true`, `limit_of = "worker"`;
+  - edge `step tests: again`: `to = "worker"`, `when = "result == 'failed' && step_tries < steps_tries && steps_bound"`,
+    `counts = false`;
+  - `step tests` results `none` (no step to check) and `changed` (the worktree moved under the run, as `checks`) go to
+    `worker` as a counted return (`limit_of = "worker"`);
   - edge `step tests: failed`: `to = "worker"`, `when = "result == 'failed'"`, `order = 1`, `return = true`,
     `limit_of = "worker"`;
   - the guard of `worker: ask orchestrator` adds `&& result != 'step'`.
-- `scheme_check.engine_results` gives `step` for the worker.
 
 ### Engine
 
-- `run.role_recover`: for the worker given a step (`"step": n` in its start entry), the verdict `done` with a commit since
-  the start's `commit` becomes `step`, data `{"step": n, "steps": N, "plan": key, "commit": <head>}` plus the role's data;
+- `run.role_recover`: for the worker given a step (`"plan_step": n` in its start entry), the verdict `done` with a commit since
+  the start's `commit` becomes `step`, data `{"plan_step": n, "steps": N, "plan": key, "commit": <local HEAD>}` plus the role's data;
   without one, `failed`.
-- `ACTIONS["step tests"]`: start entry `{"started": "step tests", "runs": "command", "step": n, "plan": key, "tests":
-  [...], "commit": <head>, "folder": ...}`; result `passed` / `failed` with `data` `{"step", "plan", "commit", "tests":
+- `ACTIONS["step tests"]`: start entry `{"started": "step tests", "runs": "command", "plan_step": n, "plan": key,
+  "tests": [...], "commit": <local HEAD>, "folder": ...}`; result `passed` / `failed` with `data` `{"plan_step", "plan", "commit", "tests":
   {id: outcome}, "tail"}`, or `none` (no step to check).
 - `run.task_facts` gives `TaskFacts.size` for the worker whenever the subject has a plan, and whenever a model rule reads
   `size`. `choice_facts`: the fact `size` (`"string"`, values `SIZES` and `""`, `tasked=True`).
-- The worker's start entry carries `"step": n, "steps": N, "plan": key` when it is given a step.
+- The worker's start entry carries `"plan_step": n, "steps": N, "plan": key` when it is given a step (`plan_step`, not
+  `step`, which names a node in the journal).
+- `scheme_check.engine_results` gives `step` to a role node that has an edge on `result == 'step'`.
+- `outcomes`: a `step` result is no verdict on a model; `_judge` judges only the run with the round's last commit, so
+  the choice facts `tries` count every step run and `failures` only the judged one.
 - `pr_body.summary_of` joins the summaries of the round's `step` results and its last `done` in order.
-- `add tasks`: a card may carry `size` (one of `SIZES`); its label is `cards.size_labels[size]`, beside `args.labels`.
+- `add tasks`: a card may carry `size` (one of `SIZES`; another value is a problem of the card, as today's card checks);
+  its label is `cards.size_labels[size]`, beside `args.labels`; a label the repository lacks is handled as `split task`
+  handles it (made without it, with a notice, `run.py:312`). The texts of `cards.size_labels` (`settings.py:172`,
+  `defaults.toml:5296`) say both actions read it.
 - Settings: `steps.tries` (repository, int ≥ 1, shipped 2), in `settings.SPEC`, the schema and `defaults.toml`. A lost
   run of a step (ADR 0004) is no try.
 - Role texts: `worker.md` ("When you are given a step, do that step only, commit it with its trailer, and take the
