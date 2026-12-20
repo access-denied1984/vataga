@@ -1,60 +1,96 @@
 # 12. A test that fails on the base is not the task's
 
-Status: accepted when the owner merges the pull request that adds this file.
+Status: accepted when the owner merges the pull request that adds this file. It narrows decision 3 of
+`0003-a-question-reaches-whoever-can-answer-it.md` (`checks: failed` goes back to the worker) to the task's own failures.
 
 ## Context
 
-Where the checks run the repository's command (`checks_from = "command"` or `"both"`), the step `checks` runs it in the
-task's worktree and its exit decides: `passed`, or `failed` with the tail of the output (`run.host_checks`,
-`run.command_recover`). `checks: failed` goes back to the worker (`limit_of = "worker"`, ADR 0003 decision 3).
+Where the checks run the repository's command (`checks_from = "command"`), the step `checks` runs
+`repositories.<r>.check` with `sh -c` in the task's worktree (`adapters/command_check.py:64-84`), and its exit decides:
+`passed`, or `failed` with the first 500 and the last 3000 characters of the output (`command_check.py:36`).
+`checks: failed` goes back to the worker (`limit_of = "worker"`, ADR 0003 decision 3).
 
-The worker is told not to run the whole suite and not to fix a test that fails in a file it did not change
-(`roles/worker.md`, "Work" 3). So a test that fails without the task's change sends the task back to a worker that may
-not fix it. On the owner's machine 191 checks failed from 14 to 20 December; from 18 December 97 of 142 runs (68%)
-failed. The tests that failed most were not the tasks': `tests/test_deny_terms.py::DenyTermsTest` (67),
-`tests/live/test_browser_secrets.py::test_browser_secret_masked` (61), `test_features.py::test_the_former_hub_returns`
-(34, a flake since fixed), `tests/engine/test_api_schema.py::test_schemas_closed` (31, a time limit under `-n 6`). Each
-cost a worker round and often a question to the owner.
+The worker runs "the tests of the files you changed and of what uses them" (`vataga/shipped/roles/worker.md:21`), not
+the whole suite. A test that fails without the task's change still sends the task back to the worker, which then fixes
+code it did not touch or asks the owner. On the owner's machine 191 checks failed from 14 to 20 December; from 18
+December 97 of 142 (68%). The tests that failed most were not the tasks': `tests/test_deny_terms.py::DenyTermsTest`
+(67), `tests/live/test_browser_secrets.py::test_browser_secret_masked` (61), `test_features.py::test_the_former_hub_returns`
+(34, a flake since fixed), `tests/engine/test_api_schema.py::test_schemas_closed` (31, a time limit under `-n 6`).
 
 ## Decision
 
-1. **A failed command is looked at test by test.** When the check command exits non-zero, the engine reads the ids of
-   the failed tests from its output (`checks.failures_from`, a regular expression with one group; shipped for pytest:
-   `^(?:FAILED|ERROR) (\S+)`). When it finds none, the result is `failed` as today.
-2. **Each failed test is run once more on the head and once on the base**, alone, with `checks.rerun` (a template with
-   `{tests}`, shipped `"{python} -m pytest -q -p no:randomly {tests}"`, `{python}` as in `check`):
-   - on the head, in the task's worktree;
-   - on the base, `git merge-base <head> <the task's base>` (the commit of the base the head holds last), in a worktree of
-     its own that the engine makes and removes (`checks.base_folder`, under the state root).
-
-   A test that passes on the head the second time is **flaky**. A test that fails on the head again and fails on the
-   base is a **base failure**. A test that fails on the head again and passes on the base is the task's.
-3. **Only the task's failures go back to the worker.** When at least one failed test is the task's, the result is
-   `failed`, its data lists the task's tests first and names the others as flaky or base failures. When none is the
-   task's, the result is `passed` with `data.base_failures` and `data.flaky`; the workflow goes on as for a green check
-   (pull request, review, merge), and the pull request body lists both (`pr_body` template field `{check_notes}`).
-4. **A flaky test and a base failure are findings.** Each one is entered once as a finding of the repository
-   (`findings.enter`, ADR 0008): location the test id, seen "fails on <base> without this task" or "passed when run
-   again", why "a test that fails without a change sends every task back". The workflow `finding` looks into it as any
-   other finding; a second task that meets the same test does not enter it again (the finding's marker).
-5. **The reruns are bounded.** At most `checks.rerun_max` tests (shipped 20) are run again; with more failed tests the
-   result is `failed` as today, with a note in its data. The reruns share `daemon.setup_timeout` per run.
+1. **A failed check is looked at test by test** when the repository has a rerun command (`repositories.<r>.rerun`, below);
+   without one nothing changes. The engine reads the ids of the failed tests from the **whole** output (`out.txt`, not
+   the kept tail) with `checks.failures_from`, and the count of failed tests with `checks.failed_count_from`. When it
+   finds no id, when the ids it found are fewer than the count, or when they are more than `checks.rerun_max`, the result
+   is `failed` as today.
+2. **The failed tests are run again on the head and on the base**, each set in one process, with the rerun command
+   (`{tests}`: the ids, each quoted for the shell). The command runs as the check does: `sh -c`, in the same folder kind,
+   under the same isolation (ADR on isolation, `isolated(ctx)` and the boundary wait), with the same environment the
+   owner's `check` sets in its own text. Its output reports one outcome per test (`checks.outcome_from`; for pytest the
+   rerun command carries `-rA`).
+   - **The head**: the task's worktree.
+   - **The base**: the commit the task's round started on and merged last (the `data.commit` of the round's last
+     `merge base`, else of `branch`), in a detached worktree (`Git.checkout_detached`) at `Git.folder(number) + "-base"`,
+     beside the task's worktree, after the repository's `setup` there. It is removed after the reruns.
+   Each rerun has `checks.rerun_timeout`; a rerun that times out leaves its tests as the task's.
+3. **A test is the task's unless the reruns show otherwise.** For each failed test:
+   - **flaky**: it is reported passed on the head rerun and is in no file the task changed (`git diff --name-only
+     <base>..<head>`);
+   - **base failure**: it is reported failed (or error) on the head rerun and reported failed (or error) on the base;
+   - otherwise **the task's**: reported failed on the head and passed on the base, reported nowhere (a test the task
+     added or renamed is not on the base), skipped, or passed on the head in a file the task changed.
+4. **Only the task's failures go back to the worker.** With at least one test of the task's the result is `failed`; its
+   data lists them first, and names the others as flaky or base failures (the worker's prompt shows both lists). With
+   none, the result is `passed` with the flaky tests and base failures in its data; the workflow goes on as after a green
+   check (pull request, merge), and the pull request body names them (`{check_notes}` in the shipped `pr_body`).
+5. **A failure on the target is a finding; a failure on a blocker's branch is the blocker's.** When the base is the
+   target branch, each flaky test and base failure is entered once as a finding of the repository (`findings.enter`,
+   ADR 0008). When the task is stacked (its base is a blocker's branch, ADR 0005 decision 2) and a test is a base
+   failure, no finding is entered: the step waits (`Pending`, note "the base <branch> fails <tests>") and runs the check
+   again when the head of that branch moves. A flaky test of a stacked task is entered as on the target.
 
 ## Contract
 
-- Settings, repository layer, declared in `settings.SPEC`, `settings.schema.json`, `shipped/defaults.toml`:
-  `checks.failures_from` (str, regex), `checks.rerun` (str, template, `{tests}` required), `checks.rerun_max` (int, ≥ 0;
-  0 turns this ADR off), `checks.base_folder` (str, path under the state root).
-- The step `checks` keeps its results `passed`, `failed`, `changed`, `none`. Its data gains `tests` (`{"task": [...],
-  "flaky": [...], "base": [...]}`) and, on `passed`, `base_failures` and `flaky`.
-- The command runner runs the reruns as further command runs of the same step (`runs: "command"`, `purpose: "rerun
-  head"` / `"rerun base"`); `command_recover` reads them in order. A daemon restart in the middle resumes at the first
-  rerun without a result.
-- `codehost` checks are out of scope: the host's result has no test ids.
+### Settings
+
+| Key | Layer | Type | Shipped |
+|---|---|---|---|
+| `repositories.<r>.rerun` | machine (as `check`) | str, a shell command with `{tests}` | none: decision 1 is off |
+| `checks.failures_from` | repository | str, regex, one group: a test id, matched per line | `^(?:FAILED\|ERROR) (\S+?)(?: - .*)?$` |
+| `checks.failed_count_from` | repository | str, regex, groups: counts summed | `(\d+) failed` and `(\d+) errors?` on the last line |
+| `checks.outcome_from` | repository | str, regex, groups: outcome, id | `^(PASSED\|FAILED\|ERROR\|SKIPPED) (\S+?)(?: - .*)?$` |
+| `checks.rerun_max` | repository | int ≥ 0 (0 turns the decision off) | 20 |
+| `checks.rerun_timeout` | repository | int, seconds | 900 |
+
+The owner's `vataga` sets `rerun = "VATAGA_DENY_TERMS_REQUIRED=1 /home/dev/projects/vataga/.venv/bin/python -m pytest
+-q -rA -p no:randomly {tests}"`. A test id with a space (a parametrised id) is not matched; it stays the task's.
+
+### Engine
+
+- `checks.classify(failed: list[str], head: dict[str, str], base: dict[str, str], changed: set[str]) ->
+  dict[str, list[str]]` with keys `task`, `flaky`, `base`; `head`/`base` map an id to its reported outcome. Pure,
+  in the context of checks.
+- The step `checks` keeps its results `passed`, `failed`, `changed`, `none`. Its data gains `"tests": {"task": [...],
+  "flaky": [...], "base": [...]}` and `"base_commit"`.
+- The reruns are further command runs of the step: start entries `{"started": "checks", "runs": "command", "purpose":
+  "rerun head" | "rerun base", "tests": [...], "folder": ..., "commit": ..., "handle": ...}`. `command_recover` reads
+  the last start entry of the round: a check without a result is read as today; after a failed check it starts the
+  head rerun, after the head rerun the base rerun (when a test is left to tell apart), after the base rerun it
+  classifies. A daemon restart resumes at the start entry without a result.
+- A finding: location `<the test's file>:1`, seen "`<test id>` fails without the change of a task" or "`<test id>`
+  passed when run again", why "a check that fails without a change sends every task back to its worker". The base commit
+  is in the journal of the step, not in the finding, so the marker is the same for every task. With no finding workflow
+  enabled ADR 0008 applies (journalled, a notice).
+- `codehost` checks, and `checks_from = "both"` when the code host's result is red, are out of scope: the code host's
+  result has no test ids.
 
 ## Consequences
 
-- A red base stops costing worker rounds; it costs one finding, and the task that met it goes on.
-- A real regression of the task that also breaks on the base by chance (the same test, two causes) is let through. The
-  finding of that test names the base commit, so it is looked into.
-- The base worktree costs disk and one setup per check run; `checks.rerun_max = 0` turns the whole decision off.
+- A red target stops costing worker rounds; it costs one finding, and the task goes on.
+- A regression of the task that fails the same test as the target by chance is let through; the finding names the test,
+  so it is looked into. A failure that depends on the order of tests and is in a file the task did not change is let
+  through as flaky, likewise with a finding.
+- A stacked task on a red blocker waits instead of looping through its worker; the blocker's own checks and review
+  are where it is fixed.
+- One more worktree and one setup per failed check; `checks.rerun_max = 0` or no `rerun` turns it off.

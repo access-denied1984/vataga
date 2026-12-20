@@ -1,71 +1,106 @@
 # 11. A run that did no work is no question
 
-Status: accepted when the owner merges the pull request that adds this file.
+Status: accepted when the owner merges the pull request that adds this file. It amends decisions 4 and 9 of
+`0003-a-question-reaches-whoever-can-answer-it.md` and decision 1 of `0006-a-task-is-cut-by-whoever-files-it.md`.
 
 ## Context
 
-A worker may finish with `ask_owner` (`roles.worker.verdicts`, ADR 0006 decision 1). The engine takes any such result that
-passes the shape check of a question (ADR 0003 decision 4, `inbox.question_of`) as a question: it goes to the answering
-role, then to the owner.
+A worker may finish with `ask_owner` (`vataga/shipped/roles/worker.md:15`: "When it cannot be done as written, finish
+with `ask_owner`"; `:13`: "a verdict is the way out"). In the workflow `task` any verdict but `done` and `failed` of the
+worker goes to the answering role when there is one (`vataga/shipped/defaults.toml:809-813`, edge `worker: ask
+orchestrator`, `order = 0`), else to the owner.
 
 From 18 to 20 December the owner's machine logged 81 worker results `ask_owner`; 80 came from one model
-(`codex-work:terra`). In about 40 of them the worker read a few files, wrote nothing and asked how to go on: "How should
-the unfinished implementation proceed?", "Who should complete the implementation of task 1122?". Their options were one
-(`retry`, `continue-worker`, `reassign`) or one of them was "a worker continues". The orchestrator answered `retry` (or
-`continue`), the same model got the same prompt and asked the same question again: #1115 five times in a row, #1044 and
-#1122 twice each, all under a minute and with no commit. ADR 0003 decision 4 does not stop this: it refuses only an
-option id that is one of `inbox.actions` (`retry`, `stop`, `repin`), and `continue`, `reassign`, `retry-worker` pass.
+(`codex-work:terra`). In about 40 the worker read a few files, committed nothing and asked how to go on: "How should the
+unfinished implementation proceed?", "Who should complete the implementation of task 1122?". Their options were one
+(`retry`, `continue-worker`, `reassign`), or one of them was "a worker goes on". The orchestrator answered `retry` or
+`continue`, the same model got the same prompt and asked again: #1115 five times in a row, #1044 and #1122 twice each,
+each run under a minute. The shape rule of a question (ADR 0003 decision 4) does not stop it: it refuses only an option
+id of `inbox.actions` (`retry`, `stop`, `repin`, `defaults.toml:91`), and it sends a `retry` question back to the same
+model as `invalid question`: the same loop.
 
 On the same days the same model finished 259 of 303 later rounds (after a review) with `done`, and another model
-finished the tasks it had given up (99 `done` of the sonnet runs on those tasks). The work was doable; the run that
-asked did none and decided nothing.
+finished the tasks it had given up. The work was doable; the run that asked did none and decided nothing.
 
 ## Decision
 
-1. **A question of a role that writes code needs work or a decision.** A result `ask_owner` (a role's question that is
-   not a scheme's ask) is `no progress` when all of these hold:
-   - the run made no commit: the worktree's HEAD is the commit it had when the run started (`started.commit`);
-   - the question has no `kind` (a question of the owner's kinds or a claim, ADR 0003 decision 6, is never `no
-     progress`);
-   - it offers one option, or one of its option ids is in `questions.continue_ids`.
+1. **A question of a role that writes code needs work or a decision.** A result in `roles.<r>.asks` (the role's own
+   question, not a scheme's ask) of a role whose `writes_code` is true is **no progress** when all of these hold:
+   - the run made no commit: the HEAD of its worktree after the run is the `commit` of its start entry;
+   - the question has no `kind` (a question of the owner's kinds or a claim, ADR 0003 decision 6, is never no progress);
+   - it offers fewer than two options, or one of its option ids goes on with the task: the id is in
+     `questions.continue_ids` or starts with one of them followed by `-`.
 
-   `questions.continue_ids` is a list of ids that mean "a role goes on with the task" (shipped: `continue`, `resume`,
-   `proceed`, `retry`, `reassign`, `replan`, and an id that starts with one of them and `-`, such as `retry-worker`).
-   The rule is part of the context `questions` (ADR 0003 decision 9), beside the rule of a valid question.
-2. **`no progress` is not a question.** It never reaches the answering role or the owner. It is a result of the role
-   like `failed`: the node's edge `<node>: no progress` runs the role again, and the run counts toward the role's
-   `rounds`. At the limit the owner gets the round-limit ask of the role, as for `failed` (ADR 0003 decision 1).
-3. **The run again goes to another model.** When the role is started again on a task, a model whose last run of this
-   role on this task ended `no progress` is left out of the choice while another model of the role's list is open. When
-   no other model is open, the role waits for one as it waits for a pool today; it is not started on the same model.
-   A run with another result (any result but `no progress`) clears the mark of its model.
-4. **The role is told.** The next run's prompt says that the previous run ended `no progress` and why (the three facts of
-   decision 1), and that unfinished work is not a question: a question is a decision only the owner can make.
-5. **The worker's instructions** drop "a verdict is the way out" (`roles/worker.md`, "Boundaries") and say: finish with
-   `ask_owner` only for a decision you cannot make (the card's contract, scope or goal, a product meaning, a key, an
-   infrastructure fact); work you have not finished is done in this run, not asked about.
+   This is tested **before** the shape rule of ADR 0003 decision 4: a question that is no progress is no progress even
+   when its shape is invalid (an option `retry`).
+2. **No progress is a result, not a question.** It never reaches the answering role or the owner. The engine gives it a
+   run as it gives `failed`: the role's node has the edge `<node>: no progress` back to itself, bounded as its `failed`
+   edge, and the run counts toward the role's `rounds`. At the limit the owner gets the role's round-limit ask (ADR
+   0003 decision 1).
+3. **The run again prefers another model.** When a model is chosen for the role on a reference, a model whose last run
+   of that role on that reference ended no progress goes to the end of the role's list. A run on that model with another
+   result takes it back to its place. When no other model of the list is open the role runs on the same model again:
+   that run counts toward `rounds` too, so a model that never makes progress ends at the round-limit ask, not in a wait.
+4. **The role is told.** The prompt of the next run of the role on the reference says that the previous run ended no
+   progress, which facts of decision 1 held, and that unfinished work is done in the run, not asked about.
+5. **The worker's instructions** (`worker.md`): finish with `ask_owner` only for a decision you cannot make (the card's
+   contract, scope or goal, a product meaning, a key, a fact about infrastructure), with at least two options; work you
+   have not finished is not a question. "A verdict is the way out" goes. ADR 0006 decision 1 keeps "when it cannot be
+   done as written, finish with `ask_owner`" for a card that cannot be done as written.
+6. **The rule lives in the context `questions`** (ADR 0003 decision 9), beside the shape rule; it follows #1116, which
+   makes that context.
 
 ## Contract
 
-- `questions.continue_ids`: list of str, repository layer, shipped as in decision 1. Declared in `settings.SPEC`,
-  `settings.schema.json`, `shipped/defaults.toml`.
-- The verdict `no progress` of a role whose `writes_code` is true; the shipped workflows `task`, `task local`, `epic`
-  and every workflow with a `worker` or `fixer` node get the edge `<node>: no progress` back to the node (`return =
-  true`), bounded as the node's `failed` edge.
-- The start entry of a role run carries `commit` (the worktree's HEAD at the start); `role_recover` compares it with the
-  HEAD after the run.
-- `questions.domain`: `no_progress(question, commits_made, limits) -> list[str]` (the facts that hold, empty when the
-  result is a question). `run.role_recover` calls it after the shape check of decision 4 of ADR 0003.
-- The choice of a model (`providers.choose`) is given the task's runs (`TaskFacts.entries`, as for `tries` and
-  `failures`) and leaves out the models of decision 3. The journal entry of a start records the models left out
-  (`"skipped": {"<provider:model>": "no progress"}`).
+### Settings
+
+| Key | Layer | Type | Shipped |
+|---|---|---|---|
+| `questions.continue_ids` | repository | list of str (option ids, `inbox.option_id`) | `["continue", "resume", "proceed", "retry", "reassign", "replan"]` |
+
+Declared in `settings.SPEC`, `settings.schema.json`, `shipped/defaults.toml`.
+
+### Context `questions` (`vataga/questions/domain`)
+
+```python
+NO_PROGRESS = "no progress"
+
+@dataclass(frozen=True)
+class Progress:
+    committed: bool                 # the worktree's HEAD moved during the run
+    continue_ids: tuple[str, ...]   # questions.continue_ids
+
+def goes_on(option_id: str, continue_ids: tuple[str, ...]) -> bool:
+    """The id is one of `continue_ids`, or one of them followed by "-" and more."""
+
+def no_progress(data: dict, progress: Progress) -> tuple[str, ...]:
+    """The facts of decision 1 that hold, in this order: "no commit", "no kind", then "fewer than two options" or
+    "an option that goes on: <id>". Empty (the result is a question) unless all three kinds of fact hold."""
+```
+
+### Engine
+
+- The start entry of a role run carries `commit`: the HEAD of its worktree when the run starts (today it carries `head`
+  and `remote`, `run.py:1998-2002`).
+- `run.role_recover`, for a role that writes code and a verdict in `roles.<r>.asks`, calls `questions.no_progress`
+  before the result check. When it returns facts the result entry is `{"step": <node>, "result": "no progress",
+  "data": {"facts": [...], "question": <the role's data>}, ...}`.
+- `scheme_check.engine_results(live, role)` gives `no progress` beside `failed` for a role that writes code, so a guard
+  may name it.
+- In every shipped workflow with a `worker` or `fixer` node: the edge `<node>: no progress` (`to` the node, `order = 1`,
+  `limit_of` the node, as its `failed` edge), and `&& result != 'no progress'` in the guard of each edge from that node
+  to the answering role (`task` `worker: ask orchestrator`, `defaults.toml:809-813`; `epic` `:1777`; `task local`).
+- `providers.choose(..., demote: tuple[str, ...] = ())`: the models in `demote` go to the end of the list after the
+  model rules, before the open check. `run.demoted(ctx, role) -> tuple[str, ...]` reads the reference's journal for any
+  subject; every `choose` of a role for a reference passes it (`run.py:1869`, `:1993`, `stand_actions.py:320`,
+  `tools.py:106`), so every call sees the same choice.
+- The prompt field `{no_progress}` of the worker and fixer prompts: empty, or "Your previous run ended no progress:
+  <facts>. Finish the work in this run; ask only for a decision you cannot make, with two options or more."
 
 ## Consequences
 
-- A model that keeps giving up costs one run per task, not one per round: the next run is on another model.
-- A worker that has a real question and wrote nothing must give the question a `kind` or two options that are not "go
-  on"; the examples of this design hold such questions to the same path as today.
-- `questions.continue_ids` is a list of words and can miss a new wording ("keep-going"). The facts of decision 1 are
-  journalled, so a miss shows in the report and the list is widened in settings, without code.
-- The check of a red base (ADR 0012) and the bounded `checks: failed` edge (ADR 0003 decision 3) are separate: this ADR
-  is only about a role's question.
+- A model that keeps giving up costs one run per task before another model takes the task; the owner is asked only at
+  the round limit.
+- A worker with a real question and nothing written must give it a `kind` or two options that are not "go on".
+- `questions.continue_ids` can miss a new wording ("keep-going"). The facts are journalled, so a miss shows, and the
+  list is widened in the settings without code.
