@@ -5,6 +5,7 @@ guarantee named here. A read that does not find the effect proves nothing: the o
 the owner's: the id of the object the request made, read and held to the same proof. A method with no entry stays open.
 
 The guarantees:
+- a PR that is not open was closed after its note was posted (the close is the request's last write), and closing it again changes nothing;
 - a merged PR cannot be merged again (GitHub answers a second merge request with the first merge's commit and writes nothing);
 - a branch whose head is the pushed commit ignores a late push of it; once the head moved on (vataga only moves a branch
   forward) a plain push is not a fast-forward and a lease push finds its expected head gone;
@@ -33,6 +34,10 @@ EVENT_KINDS = {"set_status": frozenset({"labeled"}), "close": frozenset({"closed
 
 def _merged(engine, op, evidence):
     return (True, True) if engine.host.pr(op.detail["pr"]).state == "merged" else UNPROVEN
+
+
+def _closed(engine, op, evidence):
+    return (True, True) if engine.host.pr(op.detail["pr"]).state != "open" else UNPROVEN
 
 
 def _pushed(engine, op, evidence):
@@ -118,6 +123,7 @@ def _split(engine, op, evidence):
 
 VERIFY = {
     ("host", "merge"): _merged,
+    ("host", "close_pr"): _closed,
     ("git", "push"): _pushed,
     ("git", "push_branch"): _pushed,
     ("git", "ensure_branch"): _pushed,

@@ -2350,6 +2350,11 @@
           "minLength": 1,
           "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
         },
+        "restart_note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
+        },
         "folder": {
           "type": "string",
           "minLength": 1
@@ -3519,6 +3524,11 @@
             "type": "string",
             "minLength": 1,
             "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
+          },
+          "restart_note": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
           },
           "folder": {
             "type": "string",

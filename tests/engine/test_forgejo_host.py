@@ -328,7 +328,7 @@ def test_reviews_by_lists_my_reviews_only():
 
 
 # ---- what the host can do, and the settings check
-SIX_A = {"pr_for_branch", "open_pr", "pr", "open_prs", "edit_pr", "retarget", "merge", "checks", "branch_head", "default_branch", "me",
+SIX_A = {"close_pr", "pr_for_branch", "open_pr", "pr", "open_prs", "edit_pr", "retarget", "merge", "checks", "branch_head", "default_branch", "me",
          "first_parents", "threads", "reviews_by"}
 
 
@@ -362,3 +362,15 @@ def test_the_registry_connects_a_forgejo_host(tmp_path, monkeypatch):
     assert isinstance(host, forgejo.ForgejoCodeHost) and host.supports() == frozenset(SIX_A | {"post_review", "reply"})
     tracker, host = trackers.connect(loaded, "demo")
     assert isinstance(host, forgejo.ForgejoCodeHost)
+
+
+@pytest.mark.parametrize("posted, writes", [([], ["POST", "PATCH"]), ([{"id": 3, "user": {"login": "me"}, "body": "note"}], ["PATCH"])])
+def test_close_pr_comments_once_and_closes(posted, writes):
+    state = {"state": "open"}
+    host, replay = make()
+    host.me = lambda: "me"
+    host._pr = lambda number: SimpleNamespace(state=state["state"])
+    host.http.pages = lambda path, *a, **k: posted
+    host.http.send = lambda method, path, body: (replay.writes.append(method), method == "PATCH" and state.update(body))
+    assert host.close_pr(5, "note") is True and replay.writes == writes
+    assert host.close_pr(5, "note") is False and replay.writes == writes

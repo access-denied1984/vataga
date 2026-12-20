@@ -46,6 +46,7 @@ class World:
     rules_head: dict | None = None                  # the files at a head ({path: text}); None: those of the fork
     rules_at: dict = field(default_factory=dict)    # {head: files} for a head of its own
     pushes: dict = field(default_factory=dict)      # {task number or epic branch: pushes so far}
+    closed_prs: list = field(default_factory=list)  # (PR number, the comment) of each `close_pr`
 
 
 class Tracker(Numbered):
@@ -161,6 +162,14 @@ class Host:
         return self.w.prs[branch]
 
     def edit_pr(self, pr, body): return True
+
+    def close_pr(self, pr, note):
+        for branch, found in self.w.prs.items():
+            if found.number == pr and found.state == "open":
+                self.w.closed_prs.append((pr, note))
+                self.w.prs[branch] = Pr(pr, "closed", found.head, found.base, branch, found.url)
+                return True
+        return False
 
     def retarget(self, pr, base):
         for branch, found in self.w.prs.items():

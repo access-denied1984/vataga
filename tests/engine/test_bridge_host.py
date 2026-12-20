@@ -118,6 +118,14 @@ def test_retarget_and_edit_report_whether_they_changed_something(hosted):
     assert host.pr(pr.number).base == "dev"
 
 
+def test_close_pr_comments_once_and_reports_whether_it_closed(hosted):
+    setup, _ = hosted
+    host = host_of(setup)
+    pr = host.open_pr("feat/x", "main", "t", "b")
+    assert host.close_pr(pr.number, "bye") is True and host.close_pr(pr.number, "bye") is False
+    assert host.pr(pr.number).state == "closed"
+
+
 def test_the_host_says_which_methods_it_supports(hosted):
     setup, _ = hosted
     assert "post_review" in host_of(setup).supports()

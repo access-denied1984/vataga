@@ -332,7 +332,7 @@ def test_a_required_role_waits_without_an_adapter(tmp_path):
     chosen = []
     pick = engine.choose
     engine.choose = lambda *args, **keys: chosen.append(args) or pick(*args, **keys)
-    outcome = test_run.drive(engine, 4)[-1]
+    outcome = test_run.drive(engine, 5)[-1]
     assert outcome.note == "isolation required for demo: isolation.adapter is none"
     assert agent.started == [] and chosen == [] and starts(tmp_path) == []
 
@@ -341,7 +341,7 @@ def test_a_required_role_waits_without_an_adapter(tmp_path):
 def test_the_started_entry_of_a_role_names_the_boundary(tmp_path, monkeypatch, require, adapter, recorded, isolate):
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: None)
     world, agent, engine, seen = bounded(tmp_path, require, adapter)
-    test_run.drive(engine, 4)
+    test_run.drive(engine, 5)
     assert [entry["isolation"] for entry in starts(tmp_path)] == [recorded] and seen == [isolate]
 
 
@@ -350,7 +350,7 @@ def test_a_credential_in_the_worktree_stops_the_role(tmp_path, world):   # noqa:
     loaded = load(world, ADAPTER)
     values = {key: value for key, value in loaded.values.items() if key.startswith("isolation.")}
     world, agent, engine, _ = bounded(tmp_path / "engine", "all", ADAPTER, values)
-    test_run.drive(engine, 3)
+    test_run.drive(engine, 4)
     leaked = Path(engine.git.folder(None)) / "leak"
     leaked.write_text("synthetic-gh-token-0001\n")
     outcome = test_run.engine_step(engine)
@@ -394,7 +394,7 @@ def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, actio
 
 def test_chat_of_a_required_repository_fails_without_an_adapter(tmp_path, monkeypatch):
     world, agent, engine, _ = bounded(tmp_path, "shared")
-    test_run.drive(engine, 5)
+    test_run.drive(engine, 6)
     engine.loaded.values["isolation.require"] = ("all", "test")
     ran = []
     monkeypatch.setattr(chat, "turn", lambda *args, **keys: ran.append(args[5]) or ("hi", None))      # `turn(engine, model, session, folder, text, isolate, handle)`
@@ -432,7 +432,7 @@ def test_a_role_is_not_given_a_credential_inside_the_boundary(tmp_path, monkeypa
     monkeypatch.setattr(run, "live_check_env", lambda ctx, role: {"LIVE_VALUE": f"Bearer {CREDENTIAL}"})
     world, agent, engine, _ = bounded(tmp_path, require, "bwrap")
     agent.start = lambda *args, **keys: agent.started.append(args)
-    outcome = test_run.drive(engine, 4)[-1]
+    outcome = test_run.drive(engine, 5)[-1]
     if waits_for:
         assert outcome.note == "isolation required for demo: credential value in variable LIVE_VALUE"
         assert agent.started == [] and starts(tmp_path) == []

@@ -25,7 +25,7 @@ REVIEW_EVENTS = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "REQUEST_CHANGES", "C
 # timeline rows left out of the events: a comment, and what goes away with the comment or commit that made it
 NO_EVENT = frozenset({"comment", "issue_ref", "comment_ref", "commit_ref", "pull_ref"})
 CHECK_STATES = {"success": "passed", "pending": "pending", "failure": "failed", "error": "failed", "warning": "failed"}     # a warning is no pass
-HOST_METHODS = frozenset({"pr_for_branch", "open_pr", "pr", "open_prs", "edit_pr", "retarget", "merge", "checks", "branch_head", "default_branch",
+HOST_METHODS = frozenset({"close_pr", "pr_for_branch", "open_pr", "pr", "open_prs", "edit_pr", "retarget", "merge", "checks", "branch_head", "default_branch",
                           "me", "first_parents", "threads", "reviews_by", "post_review", "reply"})      # `resolve` is not here: Forgejo has no way to resolve a comment
 
 
@@ -493,6 +493,17 @@ class ForgejoCodeHost:
         if (self.http.get(self._path(f"/pulls/{pr}")).get("body") or "") == body:
             return False
         self.http.send("PATCH", self._path(f"/pulls/{pr}"), {"body": body})
+        return True
+
+    def close_pr(self, pr, note):
+        if self._pr(pr).state != "open":
+            return False
+        me, comments = self.me(), self._path(f"/issues/{pr}/comments")
+        if not any(row.get("body") == note and (row.get("user") or {}).get("login") == me for row in self.http.pages(comments, incomplete=IncompleteRead)):
+            self.http.send("POST", comments, {"body": note})        # a retry after a failed close posts no second note
+        self.http.send("PATCH", self._path(f"/pulls/{pr}"), {"state": "closed"})
+        if self._pr(pr).state == "open":
+            raise GitHubError(f"Forgejo: PR #{pr} is still open after it was closed", reason="conflict")
         return True
 
     def retarget(self, pr, base):

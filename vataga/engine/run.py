@@ -1302,6 +1302,20 @@ def pushed_merge(ctx, number, pull, target, new, approved):
                               "reason": f"{new} was pushed to {target}, but the PR is {now.state} at {now.head} and the approved head is {approved}"}, head=approved)
 
 
+def host_close_replaced_pr(ctx, step):
+    """The open PR of the branch a fresh round replaces is closed with the comment `restart_note`; in any other round nothing is done."""
+    old = branches.replaced_of(ctx.flow, ctx.entries)
+    if old is None or old == ctx.branch:
+        return Done("none")
+    pull = ctx.host.pr_for_branch(old)
+    if pull is None or pull.state != "open":
+        return Done("none")
+    note = repository_value(ctx, "restart_note").format(number=subject_id(ctx.subject), branch=ctx.branch)
+    if not ctx.host.close_pr(pull.number, note):
+        return Done("none")
+    return Done("ok", {"closed_pr": pull.number})
+
+
 def host_retarget(ctx, step):
     ctx.host.retarget(ctx.facts.pr, ctx.facts.wanted)
     return Done("ok", head=ctx.facts.head)
@@ -2279,6 +2293,7 @@ ACTIONS = {      # the actions a node's `do` names
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
+    "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
                           approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
     "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
