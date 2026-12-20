@@ -100,14 +100,15 @@ Feature: A task worked step by step
       Then the runs of the worker of task 1 were given the steps 1, 2 and 3
 
     @target @task-plan-3
-    Scenario: A task restarted on its kept branch goes on at the step after the held ones
+    Scenario: A task stopped and restarted starts its steps again
       Given the checks of the repository run its check command, and its rerun command
       And task 1 has a plan of 3 steps
       And the worker of task 1 commits each step it is given
       And the engine stepped task 1 until step 3 of its worker was started
-      When the owner restarts task 1 and keeps its branch
+      When the owner stops task 1
+      And the owner restarts task 1
       And the engine steps task 1 until it waits
-      Then the runs of the worker of task 1 after the restart were given the step 3
+      Then the runs of the worker of task 1 after the restart were given the steps 1, 2 and 3
 
     @target @task-plan-3
     Scenario: A changed plan starts its steps again

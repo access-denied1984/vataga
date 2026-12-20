@@ -53,8 +53,9 @@ given, whole": a planned task is given to it one step at a time).
    (`checks.outcome_from`); an id reported nowhere failed. Without a rerun command the result is `passed` with the note
    "no rerun command". The steps done are the `step tests` results `passed` of the task's **whole journal** (every round)
    for this plan (the plan's key) whose `commit` the **local HEAD** of the task's worktree still holds (`Git.contains`;
-   step commits stay local until `push`, so the remote head `facts.head` would hold none). So a restarted daemon, a kept
-   branch after the owner's restart, a fresh branch (none held) and a later round (all held) give the right steps. A plan
+   step commits stay local until `push`, so the remote head `facts.head` would hold none). So a restarted daemon and a later round (all held) give the right steps. A stop ends the round with the
+   cleanup that removes the worktree and its local branch (`run.py:835-848`), and the step commits are not pushed before
+   the last step: a task stopped and restarted starts its steps again, as a fresh branch does. A plan
    changed in the body has another key: its steps start again. One function decides the done steps and the next step;
    the facts, the step a run is given and the choice's `size` all call it.
 4. **The trailer is for the reader.** Each step's commit carries `Step: <n>/<N>`; the reviewer and the owner see the steps
@@ -134,7 +135,8 @@ The section, as the filers write it:
   `Progress(done: tuple[int, ...], next: Step | None)`: `passed` is `(step, commit)` of the journal's `step tests`
   results `passed` for `plan.key`; `holds(commit)` is `Git.contains(commit, <local HEAD>)`.
 - `[workflows."task"]` and `[workflows."task local"]`:
-  - node `step tests`: `kind = "action"`, `do = "step tests"`, `passes = ["passed"]`, `next = "push"`;
+  - node `step tests`: `kind = "action"`, `do = "step tests"`, `passes = ["passed"]`, `next` the worker node's own
+    `next` (`push` in `task`, `reviewer` in `task local`);
   - edge `worker: step`: `from = "worker"`, `to = "step tests"`, `when = "result == 'step'"`, `order = 0`;
   - edge `step tests: next step`: `to = "worker"`, `when = "result == 'passed' && steps_left > 0 && steps_bound"`,
     `counts = false`;
@@ -165,8 +167,10 @@ The section, as the filers write it:
   the choice facts `tries` count every step run and `failures` only the judged one.
 - `pr_body.summary_of` joins the summaries of the round's `step` results and its last `done` in order.
 - `add tasks`: a card may carry `size` (one of `SIZES`; another value is a problem of the card, as today's card checks);
-  its label is `cards.size_labels[size]`, beside `args.labels`; a label the repository lacks is handled as `split task`
-  handles it (made without it, with a notice, `run.py:312`). The texts of `cards.size_labels` (`settings.py:172`,
+  its label is `cards.size_labels[size]`, beside `args.labels`; a label the repository lacks is made without it, with a
+  notice, as `split task` does (`run.py:312`): `Tracker.create_task` raises `MissingLabels(names)` before making anything
+  when a wanted label is missing (as `Tracker.split` does, `ports.py:242`; today it raises a plain `TrackerError`,
+  `:243`), and `add tasks` then makes the card without that label and notes it. The texts of `cards.size_labels` (`settings.py:172`,
   `defaults.toml:5296`) say both actions read it.
 - Settings: `steps.tries` (repository, int ≥ 1, shipped 2), in `settings.SPEC`, the schema and `defaults.toml`. A lost
   run of a step (ADR 0004) is no try.
@@ -181,4 +185,4 @@ The section, as the filers write it:
 - A branch may hold commits of several models; the reviewer reviews the whole change.
 - A wrong plan fails at its step, and the worker's `failed` names it, so the plan is what gets fixed.
 - `uncounted` is a new kind of visit: a workflow that marks an edge `counts = false` must bound the loop itself (here by
-  `steps_left` and `step_tries`).
+  `steps_bound`).
