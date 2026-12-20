@@ -67,7 +67,7 @@ from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
-from . import ports
+from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON, round_of
@@ -611,7 +611,9 @@ def git_branch(ctx, step, journal=True):
 
 def branch_data(ctx, base):
     """What the step `branch` journals about the round's branch: its `name`, the `base` it starts on and, for a fresh round's branch, its `n`."""
-    n = round_of(ctx.engine, ctx.flow, ctx.entries, int(ctx.ref.id), lambda: ctx.facts.title, ctx.local())[1]
+    n = 1
+    if branches.cut_of(ctx.entries) is not None:        # only after a restart on a fresh branch is there a round number to tell
+        n = round_of(ctx.engine, ctx.flow, ctx.entries, int(ctx.ref.id), lambda: ctx.facts.title, ctx.local())[1]
     return {"name": ctx.branch, "base": base, **({"n": n} if n > 1 else {})}
 
 
@@ -824,7 +826,7 @@ def git_checkout_target(ctx, step):
         return Done("no target", note="the epic has a branch of its own: nothing to check out")
     base_from, fetch = ctx.source()
     folder, commit = ctx.git.checkout_detached(targets.ref_of(repository_value(ctx, "remote"), target, base_from), ctx.folder_name(), fetch)
-    return Done("ok", {"head": commit, "folder": folder, }, head=commit)
+    return Done("ok", {"head": commit, "folder": folder}, head=commit)
 
 
 def git_cleanup(ctx, step):
