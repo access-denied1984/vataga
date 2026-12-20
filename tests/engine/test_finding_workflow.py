@@ -134,6 +134,20 @@ def run_with(tmp_path, orchestrator, triage=(), text="", origin=7, epic="E1", la
     return engine, ref, settle(engine, ref, notices=notices)
 
 
+# ---- a role that keeps failing in a finding is asked about at its round limit
+
+def test_the_orchestrator_that_fails_in_every_run_asks_its_round_limit(tmp_path):
+    engine, agent = world_of(tmp_path, {"orchestrator": [("failed", {"reason": "no result"})] * 6, "triage": [("confirmed", {})]})
+    ref = enter(engine, task=7)
+    assert settle(engine, ref) == Ask("orchestrator: round limit", {"one more round": "", "stop": ""})
+
+
+def test_triage_that_fails_in_every_run_asks_its_round_limit(tmp_path):
+    engine, agent = world_of(tmp_path, {"orchestrator": [investigate("standalone", "x")], "triage": [("failed", {"reason": "no result"})] * 6})
+    ref = enter(engine, task=7)
+    assert settle(engine, ref) == Ask("triage: round limit", {"one more round": "", "stop": ""})
+
+
 # ---- each outcome as the orchestrator chose it
 
 def test_standalone_makes_a_task_in_no_epic_and_the_finding_is_closed_with_its_link(tmp_path):

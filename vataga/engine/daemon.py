@@ -1657,6 +1657,7 @@ class Daemon:
                 held = run.read(self.engine(known.repository), known.ref).blocked
             except Exception:
                 return False        # not read: the step reads it again and fails or waits on its own
+        known.held = held
         if held:
             self.log(f"{known.ref.text()}: wait {blocked_reason(held)}")
         return bool(held)

@@ -1,0 +1,67 @@
+"""The name of a task's branch: made once by the round's step `branch`, journalled in its result (`data.name`), read from the journal after.
+
+A title renamed in the tracker never moves a branch. The step is found by its tag `target_journal` (as the target is), not by the node's name;
+`flow` is the task's workflow. Pure: nothing here reads a port.
+"""
+import re
+
+from .flow import tagged
+from .rounds import last_ended, restarts
+
+TAG = "target_journal"
+PLAIN = re.compile(r"[A-Za-z]")
+
+
+def slug(text: str, limit: int = 40) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:limit].strip("-")
+
+
+def name_of(number: int | str, title: str, template: str, fallback: str) -> str:
+    """The branch name of `number` titled `title`: `template` with the slug of the title when the title has at least one letter and every
+    letter in it is one of a-z and A-Z, else `fallback`. An epic's id may be text (`id_pattern`)."""
+    letters = [char for char in title or "" if char.isalpha()]
+    if letters and all(PLAIN.fullmatch(char) for char in letters) and (found := slug(title)):
+        return template.format(number=number, slug=found)
+    return fallback.format(number=number)
+
+
+def kept(entry) -> bool:
+    """Whether `entry` is an owner's restart that keeps the branch."""
+    return restarts(entry) and entry.get("keep_branch") is True
+
+
+def cut_of(entries: list[dict]) -> int | None:
+    """The index after the last restart that did not keep the branch; None when there is none."""
+    found = max((i for i, e in enumerate(entries) if restarts(e) and not kept(e)), default=None)
+    return None if found is None else found + 1
+
+
+def _named(flow, entries: list[dict], key: str) -> list[dict]:
+    return [e for e in tagged(flow, entries, TAG, "ok") if (e.get("data") or {}).get(key)]
+
+
+def branch_of(flow, entries: list[dict]) -> str | None:
+    """The round's journalled name: the last `data.name` since the last restart that did not keep the branch; with no such restart, the last
+    `data.name`, else the `branch` of the first entry that names one (a task begun before the names were journalled); None when there is none."""
+    cut = cut_of(entries)
+    if cut is not None:
+        found = _named(flow, entries[cut:], "name")
+        return found[-1]["data"]["name"] if found else None
+    found = _named(flow, entries, "name")
+    if found:
+        return found[-1]["data"]["name"]
+    return next((e["branch"] for e in entries if isinstance(e.get("branch"), str) and e["branch"]), None)
+
+
+def base_of(flow, entries: list[dict]) -> str | None:
+    """`data.base` of the round's step `branch` (the branch it started on), else None."""
+    found = _named(flow, entries[last_ended(entries) + 1:], "base")
+    return found[-1]["data"]["base"] if found else None
+
+
+def n_of(flow, entries: list[dict]) -> int:
+    """`data.n` of the step `branch`, kept across a restart that keeps the branch; 1 when the step says none."""
+    cut = cut_of(entries)
+    found = tagged(flow, entries[cut or 0:], TAG, "ok")
+    n = (found[-1].get("data") or {}).get("n") if found else None
+    return n if isinstance(n, int) and n > 0 else 1

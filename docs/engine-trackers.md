@@ -95,6 +95,13 @@ branch from the code host, so the plugin holds nothing for it. A task whose open
 `wait_for_blockers`, shipped true); `blockers` raises when a blocker is not readable or is in another repository, and the task then
 waits with that reason.
 
+**The name of a task's branch** is made once, by the round's step `branch` (`branch`, shipped `feat/sp-{number}/{slug}`), and journalled in its
+result (`data.name`, with `data.base` the branch the round starts on); every later read takes it from the journal, so a title renamed in the tracker
+does not move the branch, its PR or its worktree. A title has a slug only when it has at least one letter and every letter in it is one of `a-z` and
+`A-Z`; any other title gives `branch_fallback` (shipped `feat/sp-{number}`). A task begun before names were journalled keeps the branch its first
+`started` entry names. The blocker of a task is looked for by the name its journal gives, on this machine or, on a hub, in the replica of the machine
+that works on it; a runner has no journal of a blocker another machine works on and looks for the name its title gives.
+
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
 `merge_method = "merge"`) a member whose one undelivered member blocker has an open PR is stacked on it and retargeted onto the epic branch when
 the blocker merges. With two such blockers, or another blocker beside it, it waits.
@@ -240,7 +247,8 @@ a crash inside `merge locally` is settled from the `{old, new}` pair its `starte
 
 **Epic branches.** With `epic_branch = true` (shipped `false`), a task whose epic is in the queue is started from and delivered
 into the epic's branch (`epic_branch_name`, shipped `epic/{number}-{slug}`, rendered once and journalled in the epic's journal
-together with the target, so a newer `release-*` or a renamed epic changes nothing for it). Its PR targets the epic branch and has
+together with the target, so a newer `release-*` or a renamed epic changes nothing for it; an epic whose title has a letter outside a-z, or none,
+gets `epic_branch_fallback`, shipped `epic/{number}`, with the epic's id). Its PR targets the epic branch and has
 no closing reference; with `task local` the merge goes into the epic's worktree (`epic_folder`, shipped `epic-{number}`). Members
 may be worked on in parallel but are delivered in the epic's order, one at a time; their task statuses and closing wait for the
 epic. The epic is delivered whole through the workflow `epic` (a PR) or `epic local`; enable it beside the task workflow:

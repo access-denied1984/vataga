@@ -113,7 +113,7 @@ Feature: A task does not change the rules
       Then task 12 was not merged
       And the worker of task 12 was started again with a problem that names the example of "@task-7"
 
-    @task-1145
+    @target @task-1146
     Scenario: A part whose parent cannot be read waits
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -121,7 +121,9 @@ Feature: A task does not change the rules
       And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
       When the engine steps task 13 until it waits
       Then task 13 was not merged
-      And the worker of task 13 was not started again
+      And the worker of task 13 was not started
+      And the journal has no start of the worker of task 13
+      And the journal has one wait of the worker of task 13 for the tracker
 
     @task-1145
     Scenario: A change of the rules is not offered to the owner
@@ -212,6 +214,67 @@ Feature: A task does not change the rules
       And the head of task 12 changes a step of an example tagged "@task-12"
       When the engine steps task 12 until it waits
       Then task 12 was not merged
+
+  Rule: A wait is a state
+
+    @target @task-1202
+    Scenario: A part whose parent cannot be read sends one notice and waits
+      Given the repository's rules are "product/" and "docs/adr/"
+      And task 13 is a part of task 12
+      And the tracker cannot read the parent of task 13 now
+      And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 13 until it waits
+      And the daemon ticks 599 seconds after the tracker wait of task 13 began
+      Then the inbox holds no tracker notice for task 13
+      When the daemon ticks 600 seconds after the tracker wait of task 13 began
+      Then the inbox holds one tracker notice for task 13 with only "seen"
+      And the worker of task 13 was not started
+      When the owner answers "seen" to the tracker notice for task 13
+      And the daemon ticks 660 seconds after the tracker wait of task 13 began
+      Then the inbox holds no tracker notice for task 13
+      And the worker of task 13 was not started
+
+    @target @task-1146
+    Scenario: A part whose parent becomes unreadable holds the rules action
+      Given the repository's rules are "product/" and "docs/adr/"
+      And task 13 is a part of task 12
+      And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 13 until the worker of task 13 was started once
+      Given the tracker cannot read the parent of task 13 now
+      When the engine steps task 13 until it waits
+      Then task 13 was not merged
+      And the worker of task 13 was started once
+      And the rules action of task 13 is waiting on the tracker
+
+    @task-1145
+    Scenario: A task whose parent_of returns None has no parent
+      Given the repository's rules are "product/" and "docs/adr/"
+      And the head of task 13 takes "@target" out of the tags "@target @task-13" of an example
+      When the engine steps task 13 until it waits
+      Then task 13 was merged
+
+    @target @task-1146
+    Scenario: A parent that raises in the middle of the chain holds the worker
+      Given the repository's rules are "product/" and "docs/adr/"
+      And task 13 is a part of task 12
+      And task 14 is a part of task 13
+      And the tracker cannot read the parent of task 13 now
+      And the head of task 14 takes "@target" out of the tags "@target @task-12" of an example
+      When the engine steps task 14 until it waits
+      Then task 14 was not merged
+      And the worker of task 14 was not started
+      And the journal has no start of the worker of task 14
+      And the journal has one wait of the worker of task 14 for the tracker
+
+    @task-1145
+    Scenario: A cycle of parents stops and uses the known tags
+      Given the repository's rules are "product/" and "docs/adr/"
+      And task 13 is a part of task 12
+      And task 12 is a part of task 13
+      And task 14 is a part of task 13
+      And the head of task 14 takes "@target" out of the tags "@target @task-13" of an example
+      When the engine steps task 14 until it waits
+      Then task 14 was merged
 
   Rule: The rules are a setting
 
