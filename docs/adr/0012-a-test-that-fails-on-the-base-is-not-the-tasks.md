@@ -53,11 +53,14 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
 5. **A failure on the target is a finding; a failure on a blocker's branch is the blocker's.** When the base is the
    target branch or the epic branch (an epic member's base: the integration of members already delivered), each flaky test and base failure is entered once as a finding of the repository (`findings.enter`,
    ADR 0008). When the task is stacked (its base is a blocker's branch, ADR 0005 decision 2) and a test is a base
-   failure, no finding is entered: the step waits (`Pending`, note "the base <branch> fails <tests>"). The wait is read again at
-   each poll: when the blocker is delivered `facts.base` is the target, the wait ends and the check runs again against
-   it. When the head of that
-   branch moves, the workflow's `redo` interrupt merges it into the task (`base_ahead`, `defaults.toml:1108-1114`) and the
-   check runs again on the new head. A flaky test of a stacked task is entered as on the target.
+   failure, no finding is entered: the step waits (`Pending`, note "the base <branch> fails <tests>"). A pending step holds
+   every decision (`run.py:2854-2855`), so the wait is ended by the step itself: at each poll `command_recover`
+   recomputes the base ref (`facts.base`), the head and `git merge-base <head> <base ref>`. When the base ref or that
+   commit differs from the `base_commit` of the base rerun, or the head moved, the step settles `changed` (data: why), and
+   the workflow goes on as after any `changed` check: `redo` merges the moved base (`base_ahead`,
+   `defaults.toml:1108-1114`) and the check runs again. When the blocker is delivered, `facts.base` is the target, so the
+   wait ends the same way and the next check is against the target. A flaky test of a stacked task is entered as on the
+   target.
 
 ## Contract
 
@@ -90,10 +93,12 @@ The owner's `vataga` sets `rerun` to its `check` with `-n 6 tests` replaced by `
 - A finding: location `<the test's file>:1`, seen "`<test id>` fails without the change of a task" or "`<test id>`
   passed when run again", why "a check that fails without a change sends every task back to its worker". The base commit
   is in the journal of the step, not in the finding, so the marker is the same for every task. A finding whose journal
-  has ended (its issue closed) does not hide the test later: `findings.enter(..., again=True)` appends a new `finding`
-  record to the ended journal (without `only_new`), and `findings.of_command` gives the reference the version
-  `str(<count of finding records>)`, so the daemon's "found again with a new version" wake (`daemon.py:898-900`) starts a
-  new round of the workflow `finding` on it. With no finding workflow
+  has ended (its issue closed) does not hide the test later: `findings.enter(..., again=True)`, for a journal of the marker
+  whose last round ended (an `ended` entry after the last `restart`, as `rounds.last_ended` reads it), appends
+  `{"restart": true}` and a new `finding` record (without `only_new`). `restart` is the round boundary
+  `rounds.restart_cut` already knows, so the next step starts a new round of the workflow `finding`; `findings.of_command`
+  gives the reference the version `str(<count of finding records>)`, so the daemon's "found again with a new version"
+  wake (`daemon.py:898-900`) steps it. With no finding workflow
   enabled ADR 0008 applies (journalled, a notice).
 - `codehost` checks, and `checks_from = "both"` when the code host's result is red, are out of scope: the code host's
   result has no test ids.
