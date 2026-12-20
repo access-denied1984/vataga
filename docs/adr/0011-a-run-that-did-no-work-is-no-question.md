@@ -25,7 +25,7 @@ finished the tasks it had given up. The work was doable; the run that asked did 
 ## Decision
 
 1. **A question of a role that writes code needs work or a decision.** A result in `roles.<r>.asks` (the role's own
-   question, not a scheme's ask) of a role whose `writes_code` is true is **no progress** when all of these hold:
+   question, not a scheme's ask) of a role in `questions.no_progress_roles` (shipped: `worker`) is **no progress** when all of these hold:
    - the run made no commit: the HEAD of its worktree after the run is the `commit` of its start entry;
    - the question has no `kind` (a question of the owner's kinds or a claim, ADR 0003 decision 6, is never no progress);
    - it offers fewer than two options, or one of its option ids goes on with the task: the id is in
@@ -34,16 +34,17 @@ finished the tasks it had given up. The work was doable; the run that asked did 
    This is tested **before** the shape rule of ADR 0003 decision 4: a question that is no progress is no progress even
    when its shape is invalid (an option `retry`).
 2. **No progress is a result, not a question.** It never reaches the answering role or the owner. The engine gives it a
-   run as it gives `failed`: the role's node has the edge `<node>: no progress` back to itself, bounded as its `failed`
-   edge, and the run counts toward the role's `rounds`. At the limit the owner gets the role's round-limit ask (ADR
-   0003 decision 1).
+   run as it gives `failed`: the role's node has the edge `<node>: no progress` back to itself (`return = true`, as its
+   `failed` edge), and the run counts toward the role's `rounds`. At the limit the role's round-limit ask goes where
+   every ask goes (ADR 0003 decision 1: the answering role first when there is one, else the owner).
 3. **The run again prefers another model.** When a model is chosen for the role on a reference, a model whose last run
    of that role on that reference ended no progress goes to the end of the role's list. A run on that model with another
    result takes it back to its place. When no other model of the list is open the role runs on the same model again:
    that run counts toward `rounds` too, so a model that never makes progress ends at the round-limit ask, not in a wait.
 4. **The role is told.** The prompt of the next run of the role on the reference says that the previous run ended no
    progress, which facts of decision 1 held, and that unfinished work is done in the run, not asked about.
-5. **The worker's instructions** (`worker.md`): finish with `ask_owner` only for a decision you cannot make (the card's
+5. **The worker's instructions** (`worker.md`; the fixer is not in the shipped `no_progress_roles`: its one-option
+   question about a comment it cannot read is a real question, `fixer.md:12-13`): finish with `ask_owner` only for a decision you cannot make (the card's
    contract, scope or goal, a product meaning, a key, a fact about infrastructure), with at least two options; work you
    have not finished is not a question. "A verdict is the way out" goes. ADR 0006 decision 1 keeps "when it cannot be
    done as written, finish with `ask_owner`" for a card that cannot be done as written.
@@ -56,9 +57,11 @@ finished the tasks it had given up. The work was doable; the run that asked did 
 
 | Key | Layer | Type | Shipped |
 |---|---|---|---|
-| `questions.continue_ids` | repository | list of str (option ids, `inbox.option_id`) | `["continue", "resume", "proceed", "retry", "reassign", "replan"]` |
+| `questions.continue_ids` | repository | list of str (option ids, `inbox.option_id`) | `["continue", "resume", "proceed", "retry", "reassign"]` |
+| `questions.no_progress_roles` | repository | list of role names, each with `writes_code` | `["worker"]` |
 
-Declared in `settings.SPEC`, `settings.schema.json`, `shipped/defaults.toml`.
+Declared in `settings.SPEC`, `settings.schema.json`, `shipped/defaults.toml`. `replan` is not shipped: a worker that
+asks whether a task is too big asks a real question (ADR 0006 decision 5).
 
 ### Context `questions` (`vataga/questions/domain`)
 
@@ -82,19 +85,19 @@ def no_progress(data: dict, progress: Progress) -> tuple[str, ...]:
 
 - The start entry of a role run carries `commit`: the HEAD of its worktree when the run starts (today it carries `head`
   and `remote`, `run.py:1998-2002`).
-- `run.role_recover`, for a role that writes code and a verdict in `roles.<r>.asks`, calls `questions.no_progress`
+- `run.role_recover`, for a role of `questions.no_progress_roles` and a verdict in `roles.<r>.asks`, calls `questions.no_progress`
   before the result check. When it returns facts the result entry is `{"step": <node>, "result": "no progress",
   "data": {"facts": [...], "question": <the role's data>}, ...}`.
-- `scheme_check.engine_results(live, role)` gives `no progress` beside `failed` for a role that writes code, so a guard
-  may name it.
-- In every shipped workflow with a `worker` or `fixer` node: the edge `<node>: no progress` (`to` the node, `order = 1`,
-  `limit_of` the node, as its `failed` edge), and `&& result != 'no progress'` in the guard of each edge from that node
-  to the answering role (`task` `worker: ask orchestrator`, `defaults.toml:809-813`; `epic` `:1777`; `task local`).
+- `scheme_check.engine_results(live, role)` gives `no progress` beside `failed` for a role of
+  `questions.no_progress_roles`, so a guard may name it.
+- In the shipped workflows with a `worker` node (`task`, `task local`): the edge `worker: no progress` (`to = "worker"`,
+  `return = true`, `order = 1`, as `worker: failed`, `defaults.toml:413-418`), and `&& result != 'no progress'` in the
+  guard of `worker: ask orchestrator` (`task` `defaults.toml:809-813`, `task local` `:1775-1778`).
 - `providers.choose(..., demote: tuple[str, ...] = ())`: the models in `demote` go to the end of the list after the
   model rules, before the open check. `run.demoted(ctx, role) -> tuple[str, ...]` reads the reference's journal for any
   subject; every `choose` of a role for a reference passes it (`run.py:1869`, `:1993`, `stand_actions.py:320`,
   `tools.py:106`), so every call sees the same choice.
-- The prompt field `{no_progress}` of the worker and fixer prompts: empty, or "Your previous run ended no progress:
+- The prompt field `{no_progress}` of the worker prompt: empty, or "Your previous run ended no progress:
   <facts>. Finish the work in this run; ask only for a decision you cannot make, with two options or more."
 
 ## Consequences

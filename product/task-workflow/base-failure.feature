@@ -61,6 +61,14 @@ Feature: A test that fails on the base
       Then the checks of task 1 failed
       And no test of task 1 was run again
 
+    @target @task-plan-2
+    Scenario: A base that cannot be set up leaves the failed tests the task's
+      Given the checks of the repository run its check command, and its rerun command
+      And the test "tests/a.py::t2" fails in the check command of task 1
+      And the setup of the base of task 1 fails
+      When the engine steps task 1 until it waits
+      Then the checks of task 1 failed with the test "tests/a.py::t2" as the task's
+
   Rule: A failure on the target is a finding; on a blocker's branch it is the blocker's
 
     @target @task-plan-2

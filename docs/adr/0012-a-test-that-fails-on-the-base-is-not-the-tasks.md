@@ -20,20 +20,24 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
 ## Decision
 
 1. **A failed check is looked at test by test** when the repository has a rerun command (`repositories.<r>.rerun`, below);
-   without one nothing changes. The engine reads the ids of the failed tests from the **whole** output (`out.txt`, not
+   without one nothing changes. The owner sets `rerun` only for a check that is one test command: a check with more
+   steps (`pytest && lint`, a coverage limit) fails in ways no test id names, and would pass on a flaky test. The engine reads the ids of the failed tests from the **whole** output (`out.txt`, not
    the kept tail) with `checks.failures_from`, and the count of failed tests with `checks.failed_count_from`. When it
    finds no id, when the ids it found are fewer than the count, or when they are more than `checks.rerun_max`, the result
    is `failed` as today.
 2. **The failed tests are run again on the head and on the base**, each set in one process, with the rerun command
    (`{tests}`: the ids, each quoted for the shell). The command runs as the check does: `sh -c`, in the same folder kind,
-   under the same isolation (ADR on isolation, `isolated(ctx)` and the boundary wait), with the same environment the
-   owner's `check` sets in its own text. Its output reports one outcome per test (`checks.outcome_from`; for pytest the
+   under the same isolation (ADR on isolation, `isolated(ctx)` and the boundary wait), with the environment assignments of the
+   owner's `check` repeated in its own text. Its output reports one outcome per test (`checks.outcome_from`; for pytest the
    rerun command carries `-rA`).
    - **The head**: the task's worktree.
-   - **The base**: the commit the task's round started on and merged last (the `data.commit` of the round's last
-     `merge base`, else of `branch`), in a detached worktree (`Git.checkout_detached`) at `Git.folder(number) + "-base"`,
-     beside the task's worktree, after the repository's `setup` there. It is removed after the reruns.
-   Each rerun has `checks.rerun_timeout`; a rerun that times out leaves its tests as the task's.
+   - **The base**: `git merge-base <head> <base ref>`, computed when the check runs: the last commit of the round's base
+     branch (`data.base` of the step `branch`: the target, a blocker's branch or the epic branch) that the head holds. It
+     never holds a commit of the task. It is checked out detached (`Git.checkout_detached`) at the task's folder for the
+     round (`Git.folder(number, n)`) with `-base` after it, the repository's `setup` is run there, and it is removed
+     after the reruns.
+   Each rerun and the base setup have `checks.rerun_timeout`. A rerun or a base setup that fails to run or times out
+   leaves every test it was for as the task's (the result is `failed`, with a note).
 3. **A test is the task's unless the reruns show otherwise.** For each failed test:
    - **flaky**: it is reported passed on the head rerun and is in no file the task changed (`git diff --name-only
      <base>..<head>`);
@@ -45,10 +49,11 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
    none, the result is `passed` with the flaky tests and base failures in its data; the workflow goes on as after a green
    check (pull request, merge), and the pull request body names them (`{check_notes}` in the shipped `pr_body`).
 5. **A failure on the target is a finding; a failure on a blocker's branch is the blocker's.** When the base is the
-   target branch, each flaky test and base failure is entered once as a finding of the repository (`findings.enter`,
+   target branch or the epic branch (an epic member's base: the integration of members already delivered), each flaky test and base failure is entered once as a finding of the repository (`findings.enter`,
    ADR 0008). When the task is stacked (its base is a blocker's branch, ADR 0005 decision 2) and a test is a base
-   failure, no finding is entered: the step waits (`Pending`, note "the base <branch> fails <tests>") and runs the check
-   again when the head of that branch moves. A flaky test of a stacked task is entered as on the target.
+   failure, no finding is entered: the step waits (`Pending`, note "the base <branch> fails <tests>"). When the head of that
+   branch moves, the workflow's `redo` interrupt merges it into the task (`base_ahead`, `defaults.toml:1108-1114`) and the
+   check runs again on the new head. A flaky test of a stacked task is entered as on the target.
 
 ## Contract
 
@@ -58,13 +63,13 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
 |---|---|---|---|
 | `repositories.<r>.rerun` | machine (as `check`) | str, a shell command with `{tests}` | none: decision 1 is off |
 | `checks.failures_from` | repository | str, regex, one group: a test id, matched per line | `^(?:FAILED\|ERROR) (\S+?)(?: - .*)?$` |
-| `checks.failed_count_from` | repository | str, regex, groups: counts summed | `(\d+) failed` and `(\d+) errors?` on the last line |
-| `checks.outcome_from` | repository | str, regex, groups: outcome, id | `^(PASSED\|FAILED\|ERROR\|SKIPPED) (\S+?)(?: - .*)?$` |
+| `checks.failed_count_from` | repository | list of str, regexes with one group each, every match summed | `["(\\d+) failed", "(\\d+) errors?"]` |
+| `checks.outcome_from` | repository | str, regex, groups: outcome, id | `^(PASSED\|FAILED\|ERROR) (\S+?)(?: - .*)?$` (a skipped test is reported with no id, so it stays the task's) |
 | `checks.rerun_max` | repository | int ≥ 0 (0 turns the decision off) | 20 |
 | `checks.rerun_timeout` | repository | int, seconds | 900 |
 
-The owner's `vataga` sets `rerun = "VATAGA_DENY_TERMS_REQUIRED=1 /home/dev/projects/vataga/.venv/bin/python -m pytest
--q -rA -p no:randomly {tests}"`. A test id with a space (a parametrised id) is not matched; it stays the task's.
+The owner's `vataga` sets `rerun` to its `check` with `-n 6 tests` replaced by `-rA -p no:randomly {tests}` (the same
+`GIT_AUTHOR_*`, `GIT_COMMITTER_*` and `VATAGA_DENY_TERMS_REQUIRED=1`). A test id with a space (a parametrised id) is not matched; it stays the task's.
 
 ### Engine
 
@@ -80,7 +85,9 @@ The owner's `vataga` sets `rerun = "VATAGA_DENY_TERMS_REQUIRED=1 /home/dev/proje
   classifies. A daemon restart resumes at the start entry without a result.
 - A finding: location `<the test's file>:1`, seen "`<test id>` fails without the change of a task" or "`<test id>`
   passed when run again", why "a check that fails without a change sends every task back to its worker". The base commit
-  is in the journal of the step, not in the finding, so the marker is the same for every task. With no finding workflow
+  is in the journal of the step, not in the finding, so the marker is the same for every task. A finding whose journal
+  has ended (its issue closed) does not hide the test later: `findings.enter(..., again=True)` enters it anew when the
+  journal of its marker is ended, so a test that goes red again after a fix is found again. With no finding workflow
   enabled ADR 0008 applies (journalled, a notice).
 - `codehost` checks, and `checks_from = "both"` when the code host's result is red, are out of scope: the code host's
   result has no test ids.
@@ -93,4 +100,5 @@ The owner's `vataga` sets `rerun = "VATAGA_DENY_TERMS_REQUIRED=1 /home/dev/proje
   through as flaky, likewise with a finding.
 - A stacked task on a red blocker waits instead of looping through its worker; the blocker's own checks and review
   are where it is fixed.
+- A check of more than one step keeps `rerun` unset and works as today.
 - One more worktree and one setup per failed check; `checks.rerun_max = 0` or no `rerun` turns it off.

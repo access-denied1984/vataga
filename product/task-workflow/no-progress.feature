@@ -1,5 +1,5 @@
 Feature: A run that did no work
-  A role that writes code and asks only how to go on, with nothing committed, made no progress. It is run again,
+  A worker that asks only how to go on, with nothing committed, made no progress. It is run again,
   preferably on another model, and nobody is asked until its round limit.
 
   Rule: A question with no work and no decision is no progress
