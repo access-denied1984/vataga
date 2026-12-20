@@ -578,3 +578,15 @@ def test_with_stack_in_epic_a_member_blocker_and_an_outside_blocker_without_a_pr
     h.deliver(11, ("open PR", "ok"))
     found = works_on.task_facts(h.engine, h.ref(12), h.journal(12).read())
     assert found.blocked == (20,) and found.wanted == BRANCH_11, found
+
+
+def test_a_restarted_member_starts_a_fresh_branch_from_the_epic_branch_and_journals_it(remote):
+    remote.deliver(11, ("open PR", "ok"))
+    for entry in ({"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"}, {"restart": True, "source": "owner"}):
+        remote.journal(11).append(entry)
+    assert remote.step(11) == ("branch", "ok")
+    data = [e for e in remote.journal(11).read() if e.get("step") == "branch" and e.get("result") == "ok"][-1]["data"]
+    assert (data["name"], data["base"], data["n"]) == ("feat/sp-11/task-11-r2", EPIC_BRANCH, 2)
+    folder = Path(remote.git.folder(11, 2))
+    assert sh(folder, "branch", "--show-current") == data["name"]
+    assert sh(folder, "rev-parse", "HEAD") == sh(remote.origin, "rev-parse", f"refs/heads/{EPIC_BRANCH}") and not (folder / "t11.txt").exists()

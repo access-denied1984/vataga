@@ -37,6 +37,7 @@ class World:
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
     removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
+    started_from: dict = field(default_factory=dict)  # {branch: what its worktree was made from: the remote branch of its name when there is one, else the base}
     filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
     parents: dict = field(default_factory=dict)     # {part: the task it is a part of}
     epic_ids: dict = field(default_factory=dict)    # {task: the id of its epic} where the tracker keeps epics apart from tasks
@@ -182,6 +183,7 @@ class Git:
     def __init__(self, w, tmp): self.w, self.tmp = w, tmp
 
     def folder(self, number, n=1): return str(self.tmp / f"sp-{number}") + (f"-r{n}" if n > 1 else "")
+    def exists(self, branch): return branch in self.w.remote
     def conflict(self, branch): return False
     def remove(self, branch, folder):
         self.w.removed.append((branch, folder))
@@ -203,6 +205,7 @@ class Git:
 
     def prepare(self, branch, folder, base=None, *_):
         self.w.prepared.append((number_of(folder), base))
+        self.w.started_from.setdefault(branch, branch if self.exists(branch) else base)
         self.w.worktrees[folder] = branch
         Path(folder).mkdir(exist_ok=True)
         import subprocess

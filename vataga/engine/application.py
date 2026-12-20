@@ -60,9 +60,9 @@ def answer_choice(ctx, qid: str, choice: str | None, text: str | None) -> dict:
     return _answer(ctx, qid, {"choice": choice, "text": text})
 
 
-def _task_action(ctx, handler, ref: str) -> dict:
+def _task_action(ctx, handler, ref: str, **given) -> dict:
     """The handler's own answer: a task another machine holds is relayed to it (`{command, state: sent}` when it has not answered)."""
-    status, found = handler(ctx, {}, {}, json.dumps({"ref": ref}).encode())
+    status, found = handler(ctx, {}, {}, json.dumps({"ref": ref, **given}).encode())
     return _raised(status, found)
 
 
@@ -71,9 +71,9 @@ def stop_task(ctx, ref: str) -> dict:
     return _task_action(ctx, api.post_stop, ref)
 
 
-def restart_task(ctx, ref: str) -> dict:
+def restart_task(ctx, ref: str, keep_branch: bool = False) -> dict:
     """`POST /api/task/restart`."""
-    return _task_action(ctx, api.post_restart, ref)
+    return _task_action(ctx, api.post_restart, ref, **({"keep_branch": True} if keep_branch else {}))
 
 
 def report(ctx, week: str | None = None, since: str | None = None, until: str | None = None) -> dict:

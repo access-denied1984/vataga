@@ -65,6 +65,10 @@ class GitAdapter:
         """The folder of a task's worktree: the template for the first round, with `-r{n}` after it for a fresh round `n` (2 and up)."""
         return str(self.root / (self.folder_template.format(number=number) + (f"-r{n}" if n > 1 else "")))
 
+    def exists(self, branch):
+        """Whether the remote holds the branch `branch` now (`ls-remote`)."""
+        return bool(run_git(self.repo, "ls-remote", self.remote, f"refs/heads/{branch}").strip())
+
     def _worktrees(self):
         found, current = {}, None
         for line in run_git(self.repo, "worktree", "list", "--porcelain").splitlines():
