@@ -115,17 +115,15 @@ def test_yes_on_the_merge_question_merges_on_the_same_head(tmp_path):
     assert owner["step"] == "owner yes on merge" and owner["result"] == "yes" and owner["head"] == world.remote[world.branch]
 
 
-def test_a_failed_worker_asks_the_owner_and_an_answer_is_the_steps_own_result(tmp_path):
-    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "x"}), ("done", {})], "reviewer": [("go", {})]})
-    for _ in range(6):
-        engine_step(engine)
+def test_a_worker_that_failed_in_every_round_asks_the_owner_and_an_answer_is_the_steps_own_result(tmp_path):
+    world, agent, engine = failed_worker(tmp_path)
     item = inbox.find(engine, TASK)
-    assert item.step == "worker" and item.options == ["retry", "stop"] and "failed" in item.output
+    assert item.step == "worker: round limit" and item.options == ["one more round", "stop", "retry"] and "failed" in item.output
     with pytest.raises(inbox.BadOption):                # the scheme's worker has no result `done` for the owner to give
         inbox.answer(engine, TASK, "done", "I fixed it by hand")
     outcome = inbox.answer(engine, TASK, "retry", "I fixed it by hand")
     entry = [e for e in journal(tmp_path).read() if e.get("source") == "owner"][0]
-    assert (entry["step"], entry["result"], entry["data"]) == ("worker", "retry", {"text": "I fixed it by hand"})
+    assert (entry["step"], entry["result"], entry["data"]) == ("worker: round limit", "retry", {"text": "I fixed it by hand"})
     assert label(outcome) == ("worker", "started")
 
 
@@ -145,17 +143,18 @@ def test_stop_on_the_merge_question_ends_the_task_and_cleans_up(tmp_path):
 
 
 def failed_worker(tmp_path):
-    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "x"}), ("done", {})], "reviewer": [("go", {})]})
-    for _ in range(6):
+    """A worker that leaves no result in the three rounds it has: the owner is asked at its round limit."""
+    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "x"}), ("failed", {"reason": "x"}), ("failed", {"reason": "x"}), ("done", {})], "reviewer": [("go", {})]})
+    for _ in range(14):
         engine_step(engine)
     return world, agent, engine
 
 
 def test_retry_runs_the_asked_step_again(tmp_path):
     world, agent, engine = failed_worker(tmp_path)
-    assert inbox.find(engine, TASK).step == "worker"
+    assert inbox.find(engine, TASK).step == "worker: round limit"
     outcome = inbox.answer(engine, TASK, "retry")
-    assert label(outcome) == ("worker", "started") and len(agent.started) == 2
+    assert label(outcome) == ("worker", "started") and len(agent.started) == 4
     assert inbox.find(engine, TASK) is None
 
 
@@ -178,7 +177,7 @@ def test_the_actions_every_entry_gets_are_a_setting(tmp_path):
     assert LOADED.value("inbox.actions") == ["retry", "stop", "repin"]
     engine.loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
     engine.loaded.values["inbox.actions"] = (["stop"], "machine")
-    assert inbox.find(engine, TASK).options == ["stop"]
+    assert inbox.find(engine, TASK).options == ["one more round", "stop"]
     with pytest.raises(inbox.AnswerError):
         inbox.answer(engine, TASK, "retry")
 

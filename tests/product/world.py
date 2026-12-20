@@ -33,6 +33,7 @@ class World:
     unreadable: str = ""            # the blockers cannot be read: why
     checks_result: str = "passed"
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
+    local: dict = field(default_factory=dict)       # {branch: the commit the worktree holds}; `local-<branch>` when absent
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
     removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
@@ -187,7 +188,7 @@ class Git:
         self.w.worktrees.pop(str(folder), None)
     def outgoing(self, folder, expected_remote_head): return []
     def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
-    def commit(self, branch): return f"local-{branch}"
+    def commit(self, branch): return self.w.local.get(branch, f"local-{branch}")
     def status_outside(self, folder, keep): return []
 
     def integration_lock(self, wait):
@@ -218,6 +219,8 @@ class Git:
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
         self.w.ahead = {key: 0 for key in self.w.ahead}
         return "merged"
+
+    def changed_lines(self, base_ref, head, path): return []
 
     def push(self, folder, expected_remote_head):
         branch = self.w.worktrees.get(str(folder))
@@ -273,22 +276,36 @@ def number_of(folder):
 
 
 class Agent:
+    """A role answers from `verdicts`: `{(role, subject): (verdict, data)}` for every run, or a list of them, one per run, the last one repeating.
+    The subject is the task number, or "finding" for a role that runs in a finding's folder. `effects` `{(role, subject, run): f(world)}` is what
+    a run changes in the world as it starts (run 0 is the first); `prompts` keeps what each run was told."""
+
     def __init__(self, w, verdicts=None):
         self.w, self.done, self.verdicts = w, {}, verdicts or {}
-        self.starts = []        # (role, task number, handle), one per start
-        self.prompts = []       # (role, task number, prompt), one per start
+        self.starts = []        # (role, subject, handle), one per start
+        self.prompts = []       # (role, subject, prompt), one per start
         self.prompts_by_handle = {}    # {handle: the prompt of that start}
+        self.effects = {}       # {(role, subject, run): f(world)} applied as the run starts, run 0 the first
+
+    def runs(self, role, subject):
+        return len([start for start in self.starts if start[:2] == (role, subject)])
+
+    def answer_of(self, role, subject, run):
+        given = self.verdicts.get((role, subject), ("done" if role == "worker" else "go", {}))
+        return given if isinstance(given, tuple) else given[min(run, len(given) - 1)]
 
     def start(self, spec, handle=None):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
-        number = number_of(folder)
-        self.starts.append((role, number, handle))
-        self.prompts.append((role, number, spec.prompt))
-        self.prompts_by_handle[handle] = prompt
-        found = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
-        if isinstance(found, list):             # a script: one verdict for each run, the last one for the runs after it
-            found = found.pop(0) if len(found) > 1 else found[0]
-        verdict, data = found
+        name = folder.rsplit("/", 1)[-1]
+        subject = number_of(folder)
+        if subject is None and name.startswith("finding-"):
+            subject = "finding"
+        run = self.runs(role, subject)
+        self.starts.append((role, subject, handle))
+        self.prompts.append((role, subject, prompt))
+        verdict, data = self.answer_of(role, subject, run)
+        if effect := self.effects.get((role, subject, run)):
+            effect(self.w)
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
         self.prompt = self.prompts_by_handle[handle] = prompt
 
