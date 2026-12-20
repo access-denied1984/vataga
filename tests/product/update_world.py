@@ -1,0 +1,410 @@
+"""The threaded fake world of the update scenarios.
+
+A daemon loop runs in a thread over a fake world of repositories; `Daemon.leave` is replaced so it records its exit instead of
+killing the test process. The world holds the code checkout the daemon updates (a real bare remote and clone), the tasks and
+their branches/PRs (the fakes of `tests/product/world.py`), and agents the test runs, finishes or vanishes on command.
+A step of one task can block until the test releases it, which is what "a step in flight" is. The clock is the test's: it
+advances the daemon's poll and update deadlines without waiting in real time.
+"""
+from __future__ import annotations
+
+import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import Event
+
+from vataga import shipped
+from vataga.agents import protocol
+from vataga.engine import providers, run, settings
+from vataga.engine import daemon as daemon_module
+from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
+from vataga.engine.journal import Journal
+from vataga.engine.ports import Task
+from tests.engine.numbered import Numbered
+from tests.product.world import Agent, Git, Host, World
+
+#: the task number each repository's card carries (the fake git names a worktree by it)
+TASK_OF = {"alpha": 1, "beta": 2}
+
+
+def git(*args, cwd=None):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+class Remote:
+    """A bare remote with `main` and `release`, and the clone the daemon's code runs from."""
+
+    def __init__(self, root):
+        self.bare, self.work, self.runtime = root / "origin.git", root / "work", root / "runtime"
+        git("init", "--bare", "-b", "main", str(self.bare))
+        git("clone", str(self.bare), str(self.work))
+        (self.work / "vataga").mkdir()
+        (self.work / "vataga" / "__init__.py").write_text("")
+        git("add", "vataga/__init__.py", cwd=self.work)
+        git("commit", "-m", "one", cwd=self.work)
+        git("push", "origin", "main", "main:release", cwd=self.work)
+        self.first = git("rev-parse", "HEAD", cwd=self.work)
+
+    def push(self, *refs):
+        """A new commit of `work`, pushed to `refs`; its hash."""
+        git("commit", "--allow-empty", "-m", "next", cwd=self.work)
+        git("push", "origin", *(f"HEAD:{ref}" for ref in refs), cwd=self.work)
+        return git("rev-parse", "HEAD", cwd=self.work)
+
+    def clone(self):
+        git("clone", "-b", "release", str(self.bare), str(self.runtime))
+
+    def head(self):
+        return git("rev-parse", "HEAD", cwd=self.runtime)
+
+
+class Clock:
+    """The daemon's clock: a frozen time the test advances."""
+
+    def __init__(self, start=datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)):
+        self._dt = start
+        self._lock = threading.Lock()
+
+    def __call__(self):
+        with self._lock:
+            return self._dt.timestamp()
+
+    def now(self):
+        with self._lock:
+            return self._dt
+
+    def advance(self, seconds):
+        with self._lock:
+            self._dt += timedelta(seconds=seconds)
+
+
+class RepoTracker(Numbered):
+    """One repository's tracker: its single card, its status, no epics."""
+
+    def __init__(self, world, number):
+        self.w, self.number = world, number
+
+    def task(self, number):
+        return Task(number, f"task {number}", self.w.states.get(number, "open"), self.w.labels.get(number, "queue"),
+                    f"https://t/{number}", "body")
+
+    def queue_candidates(self):
+        if self.w.states.get(self.number) == "open" and self.w.labels.get(self.number, "queue") == "queue":
+            return [self.task(self.number)]
+        return []
+
+    def blockers(self, number):
+        return []
+
+    def epic_tasks(self, number):
+        return []
+
+    def epic_of(self, number):
+        return None
+
+    def mentions(self, me, since):
+        return []
+
+    def set_status(self, number, event):
+        self.w.states.setdefault(number, "open")
+        self.w.labels[number] = event
+        return True
+
+    def closing_reference(self, number):
+        return f"Closes #{number}"
+
+    def close(self, number, reason):
+        self.w.states[number] = "closed"
+        return True
+
+
+class ControlledAgent(Agent):
+    """The fake agent whose runs the test runs, finishes or vanishes: a worker is RUNNING until told, a chat turn writes its events."""
+
+    def __init__(self, world, runs_root, verdicts=None):
+        super().__init__(world, verdicts)
+        self.runs_root = Path(runs_root)
+        self.runs_root.mkdir(parents=True, exist_ok=True)
+        self.state = {}        # handle -> RUNNING / FINISHED / UNKNOWN
+        self.results = {}      # handle -> the result of the run
+        self.chat_turns = []   # the chat turns started, with their spec and handle
+        self.interrupted_chat_thread = None
+        self.chat_thread = None
+
+    def start(self, spec, handle=None, env=None, isolate=False):
+        role, folder, prompt = spec.role, spec.folder, spec.prompt
+        number = int(folder.rsplit("/sp-", 1)[1]) if folder.rsplit("/", 1)[-1].startswith("sp-") else None
+        self.starts.append((role, number, handle))
+        self.prompts.append((role, number, prompt))
+        if role == "chat":
+            self.chat_thread = threading.current_thread()
+            home = self.runs_root / handle
+            home.mkdir(parents=True, exist_ok=True)
+            protocol.append_event(home, {"type": "message", "text": "thinking"})
+            protocol.append_event(home, {"type": "message", "text": "echo: " + prompt})
+            self.results[handle] = {"verdict": "replied", "data": {}, "session": spec.resume}
+            self.state[handle] = RUNNING
+            self.chat_turns.append({"spec": spec, "handle": handle})
+            return handle
+        verdict, data = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
+        self.results[handle] = {"verdict": verdict, "data": data, "session": "s"}
+        self.state[handle] = RUNNING
+        return handle
+
+    def poll(self, handle):
+        if threading.current_thread() is self.interrupted_chat_thread:
+            raise RuntimeError("old daemon stopped during chat flush")
+        return self.state.get(handle, UNKNOWN)
+
+    def result(self, handle):
+        return self.results[handle]
+
+    def home(self, handle):
+        return self.runs_root / handle
+
+    def finish(self, handle):
+        """Let the run end, with the result it was started with."""
+        self.state[handle] = FINISHED
+
+    def vanish(self, handle):
+        """Make the run vanish: the agent no longer knows it, so its poll answers UNKNOWN."""
+        self.state[handle] = UNKNOWN
+
+
+class Running:
+    """The daemon loop in a thread: it ticks when the test asks, records the exit `leave` is given, and never exits the process."""
+
+    def __init__(self, world, daemon):
+        self.world, self.daemon = world, daemon
+        self.kick = threading.Event()
+        self.ticked = threading.Event()
+        self.halted = threading.Event()
+        self.exit_code = None
+        self.error = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def _run(self):
+        while not self.halted.is_set():
+            self.kick.wait()
+            self.kick.clear()
+            if self.halted.is_set():
+                break
+            try:
+                self.daemon.tick()
+            except Exception as error:      # the test must see it, not a silent thread
+                self.error = error
+                self.ticked.set()
+                return
+            if self.daemon.exit_code is not None:
+                self.leave(self.daemon.exit_code)
+                return
+            self.ticked.set()
+
+    def leave(self, code):
+        """The replacement of `Daemon.leave`: record the exit and stop the loop, in this process."""
+        self.exit_code = code
+        self.halted.set()
+        self.ticked.set()
+
+    def tick(self, timeout=10):
+        self.ticked.clear()
+        self.kick.set()
+        if not self.ticked.wait(timeout):
+            raise AssertionError("the daemon did not tick")
+        if self.error is not None:
+            raise self.error
+
+    def stop(self):
+        self.halted.set()
+        self.kick.set()
+        self.thread.join(timeout=5)
+
+
+class UpdateWorld:
+    """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs."""
+
+    def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5):
+        self.tmp = Path(tmp_path)
+        self.state = self.tmp / "state"
+        self.remote = Remote(self.tmp)
+        self.remote.clone()
+        self.clock = Clock()
+        self.world = World(states={TASK_OF[name]: "open" for name in repositories},
+                           blockers={TASK_OF[name]: [] for name in repositories},
+                           members={}, labels={TASK_OF[name]: "queue" for name in repositories})
+        self.agent = ControlledAgent(self.world, self.tmp / "runs")
+        self.blocked = {}       # (repository, task number) -> the Event that ends the step
+        self.block_worker = {}  # (repository, task number) -> the Event that ends the worker step, once the task is at it
+        self.engines = {}
+        machine = self.tmp / "machine.toml"
+        machine.write_text("")
+        engine_file = self.tmp / "engine.toml"
+        engine_file.write_text(
+            '[skills]\nadapter = "none"\n'
+            + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n' for name in repositories)
+            + f'[daemon]\ncode_repository = "{repositories[0]}"\ncode_ref = "release"\n'
+              f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {update_wait}\n'
+              f'poll_interval = {poll_interval}\nsafety_interval = 100000000\n'
+              + '[queue]\nparallel = 4\n'
+        )
+        self.loaded = settings.load(None, machine, shipped=shipped.DIR)
+        for name in repositories:
+            self.engines[name] = run.Engine(
+                settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, TASK_OF[name]),
+                Host(self.world), Git(self.world, self.tmp), self.agent, state=self.state,
+                choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
+        self.daemon = self._daemon()
+        self.running = Running(self, self.daemon)
+        self.daemon.leave = self.running.leave
+        # as `Daemon.serve` does before its loop: look at the code, flush the chats that are waiting, then tick
+        self.daemon.look_at_code()
+        self.daemon.flush_chats()
+        self.running.start()
+
+    def _daemon(self):
+        def step(engine, ref):
+            """The real step, except the one the test blocks: that one waits for its Event before it runs."""
+            key = (engine.repository, ref.name())
+            event = self.blocked.get(key)
+            if event is not None:
+                event.wait()
+            elif key in self.block_worker:
+                # the worker step of a task that is at its merge base: blocked until the test lets it start
+                entries = Journal(engine.repository, ref.name(), self.state).read()
+                last = next((e.get("step") for e in reversed(entries) if e.get("step") and e.get("result")), None)
+                if last == "merge base":
+                    self.block_worker[key].wait()
+            return run.step(engine, ref)
+
+        return daemon_module.Daemon(
+            self.tmp / "machine.toml", state=self.state, connect=lambda loaded, repository: self.engines[repository],
+            step=step, clock=self.clock, now=self.clock.now, log=lambda text: None,
+            pool=ThreadPoolExecutor(max_workers=8))
+
+    # -- the world the steps drive
+
+    def engine(self, repository):
+        return self.engines[repository]
+
+    def ref(self, repository, number):
+        from vataga.engine.refs import Ref
+        return Ref(repository, "task", str(number), "")
+
+    def block(self, repository, number):
+        """Make the step of that task wait here until `release` is called; it is the step in flight."""
+        event = Event()
+        self.blocked[(repository, str(number))] = event
+        return event
+
+    def release(self, repository, number):
+        key = (repository, str(number))
+        if key in self.blocked:
+            self.blocked[key].set()
+        if key in self.block_worker:
+            self.block_worker[key].set()
+
+    def block_worker_step(self, repository, number):
+        """Block the worker step of a task that is at its merge base, until `release` is called."""
+        event = Event()
+        self.block_worker[(repository, str(number))] = event
+        return event
+
+    def tick(self):
+        self.running.tick()
+
+    def advance(self, seconds):
+        self.clock.advance(seconds)
+
+    def move_code(self, tick=True):
+        """Push a new commit to the code's ref; the daemon sees it at its next tick and, with nothing in flight, exits."""
+        self.new_commit = self.remote.push("release")
+        self.advance(1000)              # past the poll interval: the next tick reads the ref
+        if tick:
+            self.running.tick()
+
+    def worker(self, repository, number):
+        """The handle of the task's last worker, or None."""
+        for role, task, handle in reversed(self.agent.starts):
+            if role == "worker" and task == number:
+                return handle
+        return None
+
+    def chat_turn(self):
+        return self.agent.chat_turns[-1] if self.agent.chat_turns else None
+
+    def finish_chat(self):
+        """Let the running chat turn end; the daemon that flushed it records its reply."""
+        turn = self.chat_turn()
+        if turn is None:
+            raise AssertionError("no chat turn is running")
+        self.agent.finish(turn["handle"])
+
+    def outbox(self, repository, number):
+        from vataga.engine import chat
+        return chat.fold(chat.outbox(self.engine(repository), self.ref(repository, number)).read())
+
+    def send_chat(self, repository, number, text, flush=False):
+        """Admit the owner's message for the task; with `flush` the daemon is asked to send it (it does not send here)."""
+        from vataga.engine import chat
+        message = chat.send(self.engine(repository), self.ref(repository, number), text, flush_now=False)
+        if flush:
+            self.daemon.ask_chat(self.ref(repository, number))
+            self.tick()  # wait for the daemon turn that starts the chat flush to finish
+        return message
+
+    def wait_until(self, predicate, timeout=10, what="the condition"):
+        """Poll a condition of the fake world (real time: the daemon's own turns are quick) until it holds."""
+        import time
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if predicate():
+                return
+            time.sleep(0.01)
+        raise AssertionError(f"timed out waiting for {what}")
+
+    def wait_exit(self, code=None, timeout=10):
+        """Wait for the daemon's thread to record its exit, ticking as it goes (a released step may still be running)."""
+        import time
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.running.exit_code is not None and (code is None or self.running.exit_code == code):
+                return self.running.exit_code
+            try:
+                self.tick()
+            except AssertionError:
+                time.sleep(0.01)
+                continue
+            time.sleep(0.01)
+        raise AssertionError(f"timed out waiting for the exit {code}, got {self.running.exit_code}")
+
+    def interrupt_old_chat_flush(self):
+        """Simulate the old process ending without settling its in-flight chat."""
+        future = self.daemon.chatting["alpha#1"]
+        self.agent.interrupted_chat_thread = self.agent.chat_thread
+        self.wait_until(future.done, what="the old chat flush to stop")
+        assert isinstance(future.exception(), RuntimeError)
+
+    def restart(self):
+        """Start a new daemon over the same world, state and code checkout (the old one has exited)."""
+        self.running.stop()
+        self.daemon.pool.shutdown(wait=True)
+        if self.daemon.chat_gate is not None:
+            self.daemon.chat_gate.close()  # process exit releases the send gate
+        self.daemon = self._daemon()
+        self.running = Running(self, self.daemon)
+        self.daemon.leave = self.running.leave
+        self.daemon.look_at_code()
+        self.daemon.flush_chats()
+        self.running.start()
+
+    def stop(self):
+        self.running.stop()
+        for event in (*self.blocked.values(), *self.block_worker.values()):  # release every unfinished step
+            event.set()
+        self.daemon.pool.shutdown(wait=True)
