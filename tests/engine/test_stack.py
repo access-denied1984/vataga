@@ -211,7 +211,7 @@ def test_a_task_begun_on_the_default_keeps_its_base_when_a_blocker_holds_the_oth
     assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str, begun_on='main') == ('main', ())
 
 
-def test_read_facts_does_not_fetch_for_ancestry_checks():
+def test_read_facts_fetches_for_ancestry_checks():
     from types import SimpleNamespace
     from vataga.engine.ports import read_facts, Pr
     class Tracker:
@@ -222,7 +222,7 @@ def test_read_facts_does_not_fetch_for_ancestry_checks():
     class Git:
         def contains(self, ancestor, head, fetch): return fetch and head == 'head-2'
     facts = read_facts(Tracker(), Host(), 3, None, git=Git(), stack=True, target='main', branch_of=str, fetch=True)
-    assert facts.wanted == 'main' and facts.blocked == (1, 2)
+    assert facts.wanted == '2' and facts.blocked == ()
 
 
 def test_unreadable_begun_base_holds_task():
@@ -230,3 +230,19 @@ def test_unreadable_begun_base_holds_task():
     class Host:
         def pr_for_branch(self, branch): raise RuntimeError('host unavailable')
     assert stacking(None, Host(), None, 3, 'main', begun_on='blocker') == ('main', ('blockers unreadable: host unavailable',))
+
+
+def test_default_base_still_waits_for_new_blocker_without_pr():
+    from vataga.engine.ports import stacking
+    class Tracker:
+        def blockers(self, number): return [1]
+    class Host:
+        def pr_for_branch(self, branch): return None
+    assert stacking(Tracker(), Host(), None, 3, 'main', branch_of=str, begun_on='main') == ('main', (1,))
+
+
+def test_default_base_reports_unreadable_blockers():
+    from vataga.engine.ports import stacking
+    class Tracker:
+        def blockers(self, number): raise RuntimeError('tracker unavailable')
+    assert stacking(Tracker(), None, None, 3, 'main', begun_on='main') == ('main', ('blockers unreadable: tracker unavailable',))

@@ -322,9 +322,9 @@ class Git(Protocol):
 def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None):
     """Choose an open blocker whose current head contains all the other open blockers.
 
-    A round already begun on the target or on an open blocker keeps that base and the
-    other blockers are not read. When a base is chosen, unavailable blockers hold the
-    task, and an ancestry read failure never chooses a guessed base.
+    A round already begun on the target keeps that base while unavailable blockers
+    hold it. A round begun on an open blocker keeps that base without reading the
+    other blockers. An ancestry read failure never chooses a guessed base.
     """
     if epic is not None and epic.branch:
         default = epic.branch
@@ -332,11 +332,10 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
         return default, ()
     try:
         if stack and begun_on:
-            if begun_on == default:
-                return begun_on, ()          # the round began on the target/epic branch: it stays there
-            pr = host.pr_for_branch(begun_on)
-            if pr is not None and pr.state == "open":
-                return begun_on, ()
+            if begun_on != default:
+                pr = host.pr_for_branch(begun_on)
+                if pr is not None and pr.state == "open":
+                    return begun_on, ()
         blockers = sorted(tracker.blockers(number))
         branch_of = branch_of or (lambda blocker: None)
         offered, held = {}, []
@@ -362,10 +361,12 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
                     held.append(blocker)
     except Exception as error:      # an unreadable blocker (another repository, a failed read) is not "no blocker"
         return default, ((f"blockers unreadable: {error}",) if wait else ())
+    if stack and begun_on == default:
+        return default, (tuple(sorted(held)) if wait else ())
     if stack and offered:
         try:
             for candidate in offered.values():
-                if all(other is candidate or git.contains(other.head, candidate.head, False) for other in offered.values()):
+                if all(other is candidate or git.contains(other.head, candidate.head, True) for other in offered.values()):
                     return candidate.branch, (tuple(sorted(held)) if wait else ())
         except Exception as error:
             return default, ((f"blockers unreadable: {error}",) if wait else ())
