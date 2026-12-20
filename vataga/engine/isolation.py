@@ -88,12 +88,18 @@ def program_paths():
              os.path.normpath(sys.prefix), os.path.normpath(sys.base_prefix)}
     path = os.path.abspath(sys.executable)
     seen = set()
-    while os.path.islink(path) and path not in seen:
+    while path not in seen:
         seen.add(path)
-        target = os.readlink(path)
-        path = os.path.normpath(os.path.join(os.path.dirname(path), target))
-        found.add(path)
-        found.add(os.path.dirname(path))
+        parts = path.strip(os.sep).split(os.sep)
+        for index in range(len(parts)):
+            component = os.sep + os.path.join(*parts[:index + 1])
+            if os.path.islink(component):
+                target = os.readlink(component)
+                path = os.path.normpath(os.path.join(os.path.dirname(component), target, *parts[index + 1:]))
+                found.add(path)
+                break
+        else:
+            break
     return sorted(path for path in found if os.path.exists(path))
 
 

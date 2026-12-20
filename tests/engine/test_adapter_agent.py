@@ -322,8 +322,14 @@ def test_isolated_interpreter_with_external_symlink_chain(world, monkeypatch):
     from vataga.engine import isolation
     outside = tmp_path / "outside"
     outside.mkdir()
-    link = outside / "python"
+    real = outside / "real"
+    real.mkdir()
+    link = real / "python"
     link.symlink_to(sys.executable)
+    alias = outside / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    sibling = real / "private"
+    sibling.write_text("hidden")
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
     site = next((venv / "lib").glob("python*/site-packages"))
@@ -331,11 +337,28 @@ def test_isolated_interpreter_with_external_symlink_chain(world, monkeypatch):
     shutil.copytree(source, site, dirs_exist_ok=True)
     interpreter = venv / "bin" / "python"
     interpreter.unlink()
-    interpreter.symlink_to(link)
+    interpreter.symlink_to(alias / "python")
     monkeypatch.setattr(sys, "executable", str(interpreter))
     monkeypatch.setattr(sys, "prefix", str(venv))
-    assert str(link) in isolation.program_paths()
-    agent = adapter_agent.AdapterAgent(inside(tmp_path), "claude", tmp_path / "agents")
+    paths = isolation.program_paths()
+    assert str(link) in paths
+    hidden_file = venv / "hidden-secret"
+    hidden_file.write_text("secret")
+    loaded = inside(tmp_path)
+    loaded.values["isolation.hide"] = ([str(hidden_file)], "test")
+    tmp = adapter_agent.tmp_of(journal.state_root(), str(tmp_path / "work"))
+    tmp.mkdir(parents=True, exist_ok=True)
+    argv = [str(interpreter), "-P", "-m", "vataga.agents.protocol", "--selftest"]
+    command, env = isolation.launch(loaded, argv, {"PYTHONPATH": ROOT, "TMPDIR": str(tmp)},
+                                    [tmp_path / "work", tmp], readable=paths)
+    done = subprocess.run(command, env=env, capture_output=True, text=True, cwd="/", timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["imports"]["jsonschema"]
+    command, env = isolation.launch(loaded, ["/bin/sh", "-c", 'test ! -e "$1" && ! echo x >> "$2" && test ! -s "$3"',
+                                           "sh", str(sibling), str(link), str(hidden_file)], {}, [], readable=paths)
+    done = subprocess.run(command, env=env, capture_output=True, text=True, cwd="/", timeout=60)
+    assert done.returncode == 0, done.stderr
+    agent = adapter_agent.AdapterAgent(loaded, "claude", tmp_path / "agents")
     handle = agent.start(spec_for(tmp_path, "done"), isolate=True)
     finished(agent, handle)
     assert agent.result(handle)["verdict"] == "done"
