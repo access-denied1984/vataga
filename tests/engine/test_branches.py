@@ -140,6 +140,28 @@ def test_the_first_name_of_an_old_task_is_the_branch_its_entries_name():
     assert fresh([{"started": "worker", "branch": "a"}, RESTART]) == ("a-r2", 2)
 
 
+def test_a_template_without_the_number_still_finds_a_free_name():
+    asked = []
+
+    def taken(name):
+        asked.append(name)
+        assert len(asked) < 10, "the search for a free name does not end"
+        return name == "again/a"
+    assert branches.fresh_name(FLOW, [named("a"), RESTART], "again/{name}", 1, taken) == ("again/a-r2", 2)
+
+
+def test_a_keep_restart_of_a_fresh_round_that_never_named_a_branch_keeps_the_last_name():
+    assert branches.branch_of(FLOW, [named("a"), RESTART, KEEP]) == "a"
+    assert branches.branch_of(FLOW, [named("a"), RESTART, RESTART, KEEP]) == "a"
+    entries = [named("a"), RESTART, named("a-r2", n=2), RESTART, KEEP, KEEP]
+    assert (branches.branch_of(FLOW, entries), branches.n_of(FLOW, entries)) == ("a-r2", 2)
+
+
+def test_a_fresh_restart_leaves_the_round_without_a_name():
+    assert branches.branch_of(FLOW, [named("a"), KEEP, RESTART]) is None
+    assert branches.branch_of(FLOW, [named("a"), KEEP, RESTART, {"step": "take task", "result": "ok"}]) is None
+
+
 def test_a_task_that_never_had_a_branch_has_no_fresh_name():
     assert fresh([{"step": "take task", "result": "ok"}, RESTART]) is None
 

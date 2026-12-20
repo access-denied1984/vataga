@@ -42,9 +42,23 @@ def _named(flow, entries: list[dict], key: str) -> list[dict]:
     return [e for e in tagged(flow, entries, TAG, "ok") if (e.get("data") or {}).get(key)]
 
 
+def _read_from(flow, entries: list[dict]) -> list[dict]:
+    """The entries the round's name is read from. A restart that keeps the branch, after fresh rounds that stopped before they named one, keeps
+    the last name the journal holds: those restarts and what follows them are dropped."""
+    cut = cut_of(entries)
+    if cut is None or not any(kept(e) for e in entries[cut:]):
+        return entries
+    while cut is not None and not _named(flow, entries[cut:], "name"):
+        entries = entries[:cut - 1]
+        cut = cut_of(entries)
+    return entries
+
+
 def branch_of(flow, entries: list[dict]) -> str | None:
     """The round's journalled name: the last `data.name` since the last restart that did not keep the branch; with no such restart, the last
-    `data.name`, else the `branch` of the first entry that names one (a task begun before the names were journalled); None when there is none."""
+    `data.name`, else the `branch` of the first entry that names one (a task begun before the names were journalled); None when there is none.
+    See `_read_from` for a kept branch after a fresh round that named none."""
+    entries = _read_from(flow, entries)
     cut = cut_of(entries)
     if cut is not None:
         found = _named(flow, entries[cut:], "name")
@@ -63,6 +77,7 @@ def base_of(flow, entries: list[dict]) -> str | None:
 
 def n_of(flow, entries: list[dict]) -> int:
     """`data.n` of the step `branch`, kept across a restart that keeps the branch; 1 when the step says none."""
+    entries = _read_from(flow, entries)
     cut = cut_of(entries)
     found = tagged(flow, entries[cut or 0:], TAG, "ok")
     n = (found[-1].get("data") or {}).get("n") if found else None
@@ -79,6 +94,8 @@ def fresh_name(flow, entries: list[dict], template: str, number: int, exists: Ca
     if first is None:
         return None
     n = max([1, *((e.get("data") or {}).get("n") or 1 for e in steps)]) + 1
+    if "{n}" not in template and exists(template.format(name=first, number=number)):
+        template += "-r{n}"         # a template without the number names one branch only: the search for a free name must end
     while exists(name := template.format(name=first, n=n, number=number)):
         n += 1
     return name, n
