@@ -1029,9 +1029,9 @@ _NEWER_LOCK = threading.Lock()      # the steps of two tasks may add to one noti
 def newer_format(engine, handle):
     """Whether the run `handle`, an agent's or a command's, was started by a release newer than this one."""
     homes = []
-    if home := getattr(engine.agent, "home", None):
+    if home := getattr(getattr(engine, "agent", None), "home", None):
         homes.append(home(handle))
-    if state := getattr(command_runner(engine), "state", None):
+    if state := getattr(getattr(engine, "command", None) or command_runner(engine), "state", None):
         homes.append(Path(state) / handle)
     return any(processes.format_of(one) > processes.FORMAT for one in homes)
 
