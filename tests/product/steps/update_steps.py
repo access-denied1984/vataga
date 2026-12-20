@@ -147,6 +147,7 @@ def _reply_recorded_once(scene):
     assert len(messages) == 1, messages
     message = next(iter(messages.values()))
     assert message["state"] == "replied", message
+    assert message["reply"] == "echo: " + world.chat_turn()["spec"].prompt, message
     entries = outbox(world.engine("alpha"), world.ref("alpha", 1)).read()
     assert sum(1 for e in entries if e.get("state") == "replied") == 1, entries
 
