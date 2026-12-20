@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from vataga.engine import inputs, run
 
 
@@ -26,5 +28,24 @@ def test_waits_are_per_token_and_restart_after_progress():
     assert [e.get('token') for e in journal.entries if 'waiting' in e] == ['a', 'b', 'a']
 
 
-def test_git_input_failure_is_not_a_tracker_wait():
-    assert getattr(inputs.InputUnavailable('git failed'), 'waiting_for', None) != 'tracker_read'
+@pytest.mark.parametrize('closing', [{'ended': 'done'}, {'restart': True}, {'action': 'stop'}])
+def test_a_wait_of_a_closed_round_does_not_hide_a_new_one(closing):
+    entries = []
+    ctx = SimpleNamespace(journal=SimpleNamespace(read=lambda: entries, append=entries.append), token='', do='', args={})
+    run.journal_waiting(ctx, 'worker', 'offline', {'waiting_for': 'tracker_read'})
+    entries.append(closing)
+    run.journal_waiting(ctx, 'worker', 'offline', {'waiting_for': 'tracker_read'})
+    assert len([e for e in entries if 'waiting' in e]) == 2
+
+
+@pytest.mark.parametrize('error, wait', [(inputs.TrackerUnavailable('offline'), {'waiting_for': 'tracker_read'}),
+                                         (inputs.InputUnavailable('git failed'), {})])
+def test_only_a_failed_tracker_read_is_a_tracker_wait(monkeypatch, error, wait):
+    def fail(*args):
+        raise error
+    for name in ('workspace', 'remote_head', 'snapshot_of'):
+        monkeypatch.setattr(run, name, lambda *args: None)
+    monkeypatch.setattr(run, 'live_check_env', fail)
+    ctx = SimpleNamespace(flow=SimpleNamespace(role_of_node=lambda step: step), branch=None)
+    found = run.role_run(ctx, 'worker')
+    assert (found.note, found.wait) == (str(error), wait)

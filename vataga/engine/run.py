@@ -2567,8 +2567,9 @@ def journal_waiting(ctx, step, note, wait={}):
     entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine", **marks_token(ctx)})
     token = getattr(ctx, "token", "")
     last = None
-    for item in reversed(ctx.journal.read()):
-        if item.get("action") == "stop" or "end" in item:
+    entries = ctx.journal.read()
+    for item in reversed(entries[last_ended(entries) + 1:]):        # a wait of a closed round is not this round's
+        if item.get("action") == "stop":
             break
         if entries_module.token_of(item) != token:
             continue

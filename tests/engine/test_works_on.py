@@ -13,7 +13,6 @@ import pytest
 from vataga.engine import api_json, daemon, epics, inbox, ports, refs, run, settings, works_on
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
-from vataga.engine import works_on
 from vataga.engine.works_on import SOURCES, WORKS_ON, QueueRead, Source, WorksOn
 from tests.engine import schemes, test_run as base
 from tests.engine.numbered import read_queue
