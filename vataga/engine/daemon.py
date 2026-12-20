@@ -61,7 +61,7 @@ import tempfile
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -1973,6 +1973,10 @@ class Daemon:
         if done.returncode:
             self.log(f"engine: the Funnel is not reconciled: {(done.stderr or done.stdout or '').strip()[:200]}")
 
+    def wait_for_stop(self):
+        """Wait only for the steps already in flight, up to the stop deadline."""
+        wait(list(self.busy.values()), timeout=self.value("daemon.stop_wait"))
+
     def serve(self, stop):
         log = self.event_log = events.Log(self.state, self.value("api.events_keep"))
         stopped = threading.Event()
@@ -2005,6 +2009,8 @@ class Daemon:
                 delay = min(delay, max(0, since + self.value("daemon.update_wait") - self.clock()))
             self.kick.wait(delay)
             self.kick.clear()
+        if stop.is_set() and self.exit_code is None:
+            self.wait_for_stop()
         self.fleet.stop()
         self.stop_models()
         orphans.beat(folder(self.state), self.clock)        # the grace of `daemon.orphan_grace` counts from here
@@ -2012,18 +2018,19 @@ class Daemon:
             server.stop()
         stopped.set()
         watcher.join()
-        self.pool.shutdown(wait=self.exit_code != RESTART_CODE)     # an update does not wait for a step in flight (`leave`)
+        self.pool.shutdown(wait=False)     # an update does not wait for a step in flight (`leave`)
 
 
 # ---- the commands
 
-def unit_text(machine_file, python=None, path=None, clone=None):
+def unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
     """The user systemd unit: the daemon of this machine's settings, restarted on failure. Agents run in their own
     session and outlive a restart (`KillMode=process`): the new daemon finds them by their handles. `python` is the
     `daemon.python` setting (a name is looked up on the path outside virtual environments); `PYTHONPATH` names the clone,
     so any interpreter of the supported version imports the engine. The default clone is the source the install
     recorded: the running code may be a `versions/<commit>` directory that pruning removes."""
-    python = pathinstall.stable_python(python or "python3", path)
+    stop_wait = loaded.value("daemon.stop_wait") if loaded else 60
+    python = pathinstall.stable_python(python or (loaded.value("daemon.python") if loaded else None) or "python3", path)
     clone = Path(clone) if clone else versions.source_of() or Path(__file__).resolve().parents[2]
     path = (os.environ.get("PATH", "") if path is None else path).replace("%", "%%")
     command = " ".join(shlex.quote(word) for word in (python, "-m", "vataga", "--config", str(machine_file), "engine", "daemon"))
@@ -2031,7 +2038,7 @@ def unit_text(machine_file, python=None, path=None, clone=None):
         "[Unit]", "Description=vataga engine daemon: keeps the queue and moves workflows on", "After=network-online.target", "",
         "[Service]", "Type=simple", f"Environment=PATH={path}",
         f"Environment=PYTHONPATH={str(clone).replace('%', '%%')}", f"ExecStart={command.replace('%', '%%')}",
-        "Restart=on-failure", "RestartForceExitStatus=75", "RestartSec=10", "KillMode=process", "",
+        "Restart=on-failure", "RestartForceExitStatus=75", "RestartSec=10", "KillMode=process", f"TimeoutStopSec={stop_wait + 30}", "OOMPolicy=continue", "",
         "[Install]", "WantedBy=default.target", ""])
 
 
@@ -2075,7 +2082,7 @@ def install(machine_file, directory=None):
     machine_file = Path(machine_file).expanduser().resolve()
     loaded = settings.load(None, machine_file, shipped=shipped.DIR)
     clone_runtime(loaded)
-    file.write_text(unit_text(machine_file, loaded.value("daemon.python"), clone=runtime_path(loaded)))
+    file.write_text(unit_text(machine_file, loaded, clone=runtime_path(loaded)))
     return file
 
 
