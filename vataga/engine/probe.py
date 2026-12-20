@@ -47,4 +47,4 @@ def run(role, model, folder, loaded, effort=None, state=None, timeout=900, out=p
         time.sleep(1)
     result = adapter.result(handle)
     out(json.dumps(result, indent=2))
-    return 0 if result["verdict"] != "failed" else 1
+    return 0 if result["verdict"] not in ("failed", "lost") else 1

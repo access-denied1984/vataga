@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 
 from . import test_runs
-from .agent import FAILED, FINISHED, RESULT_FILE, RUNNING, UNKNOWN, AgentError, AgentResult
+from .agent import FAILED, FINISHED, LOST, RESULT_FILE, RUNNING, UNKNOWN, AgentError, AgentResult
 
 SELF_CGROUP, CGROUP_ROOT = Path("/proc/self/cgroup"), Path("/sys/fs/cgroup")
 LOG = logging.getLogger("vataga.processes")
@@ -34,7 +34,8 @@ WATCHER_ENV = "VATAGA_WATCHER"  # marks the orphan watcher: a process of the ser
 TOKEN_ENV = "VATAGA_RUN"        # the environment key that marks every process of one launch (`run_token`)
 LAUNCH_WAIT, LAUNCH_GRACE, STOP_GRACE = 30, 5, 10      # shipped `daemon.launch_wait`, `daemon.launch_grace` and `daemon.stop_grace`
 VALUES_MAX = 60000                  # bytes of live-check values the capture's pipe takes before it is read (a pipe holds 64 KiB)
-LOST_CAPTURE = "the output capture ended before the agent"
+KILLED = ("137", "143")            # the exit codes of a wrapper whose command was killed by SIGKILL or SIGTERM
+STOPPED_BY, WATCHER = "stopped_by", "watcher"      # the file of a run's folder that names who stopped it
 SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ before a process is called unreadable
 NOT_STARTED = 125                   # the exit code of a wrapper that saw no `go` file: the command never ran
 
@@ -44,6 +45,25 @@ def waiting(directory, launch_wait):
     seconds, then exits 125 without running anything."""
     return (f't=$(($(date +%s)+{int(launch_wait)})); until [ -e "${directory}/go" ]; do '
             f'[ "$(date +%s)" -lt "$t" ] || exit {NOT_STARTED}; sleep 0.05; done; ')
+
+
+class LeftoverUnknown(Exception):
+    """A lost run left a process whose owner cannot be told."""
+
+
+def lost_reason(home):
+    """Why the run of the folder `home` was lost: the orphan watcher stopped it (`daemon gone`), else `process gone`."""
+    try:
+        by = (Path(home) / STOPPED_BY).read_text().strip()
+    except OSError:
+        by = ""
+    return "daemon gone" if by == WATCHER else "process gone"
+
+
+def exit_code(home):
+    """What the wrapper wrote in `<home>/exit`, None when it wrote none."""
+    path = Path(home) / "exit"
+    return path.read_text().strip() if path.exists() else None
 
 
 def wrapper(directory, command, launch_wait=LAUNCH_WAIT):
@@ -604,6 +624,24 @@ class ProcessAgent:
             return "gone"
         return stop_run(info, force, self.clock())
 
+    def lost(self, handle):
+        """Why a finished run is lost, else None: its wrapper wrote no exit code, or a signal killed it and it left no result."""
+        home = self.state / handle
+        if self.poll(handle) != FINISHED:
+            return None
+        code = exit_code(home)
+        if code == "0":
+            return None
+        stored = home / "result.json"
+        if stored.exists():
+            done = json.loads(stored.read_text())
+            return done["data"]["reason"] if done["verdict"] == LOST else None
+        if code is None:
+            return lost_reason(home)
+        if code not in KILLED or run_result_file(json.loads((home / "agent.json").read_text())).exists():
+            return None
+        return lost_reason(home)
+
     def result(self, handle, hidden=()) -> AgentResult:
         """The result; `data` and `session` have every form of every `hidden` value masked before `result.json` is written (and
         again when it is read)."""
@@ -618,11 +656,12 @@ class ProcessAgent:
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
         verdict, data = read_verdict(run_result_file(info))
-        code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
-        if code != "0":
+        code = exit_code(home)
+        if why := self.lost(handle):
+            verdict, data = LOST, {"reason": why, "exit": None if code is None else int(code)}
+        elif code != "0":
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip()
-            reason = (LOST_CAPTURE if info.get("capture") else "agent was killed or lost") if code is None else f"agent exited with code {code}"
-            verdict, data = FAILED, {"reason": reason + (f": {tail}" if tail else "")}
+            verdict, data = FAILED, {"reason": f"agent exited with code {code}" + (f": {tail}" if tail else "")}
         done = self.hide({"verdict": verdict, "data": data, "session": session, "usage": usage}, hidden)
         with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as handle_out:
             json.dump(done, handle_out)

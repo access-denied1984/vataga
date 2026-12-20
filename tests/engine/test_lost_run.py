@@ -1,0 +1,130 @@
+"""A lost run (ADR 0004, decision 4): what `result()` says of it, how the recovers stop what is left, and how the daemon counts it."""
+import json
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from vataga.engine import processes, run
+from vataga.engine.adapter_agent import AdapterAgent
+from vataga.engine.adapters.command_check import CommandCheck
+from vataga.engine.daemon import failures, just_lost, lost_in_a_row
+from vataga.engine.processes import ProcessAgent
+
+RESULT = {"verdict": "done", "data": {}}
+
+
+def home_of(state, handle, exit=None, watcher=False, record="agent.json", folder="/x"):
+    """The folder of an ended run: its leader's pid is none of a live process."""
+    home = state / handle
+    home.mkdir(parents=True)
+    info = {"pid": 2 ** 22 + 1, "started": 1, "folder": str(folder), "run_token": handle, "created": 0, "result_in_state": False}
+    (home / record).write_text(json.dumps(info))
+    for name in ("out.jsonl", "err.txt"):
+        (home / name).write_text("")
+    if exit is not None:
+        (home / "exit").write_text(exit)
+    if watcher:
+        (home / "stopped_by").write_text("watcher")
+    return home
+
+
+@pytest.mark.parametrize("exit, watcher, result_file, verdict, reason", [
+    (None, False, False, "lost", "process gone"),
+    (None, False, True, "lost", "process gone"),        # no exit code: whatever it left
+    (None, True, False, "lost", "daemon gone"),
+    ("137", False, False, "lost", "process gone"),
+    ("143", True, False, "lost", "daemon gone"),
+    ("137", False, True, "failed", "agent exited with code 137"),
+    ("1", False, False, "failed", "agent exited with code 1"),
+])
+def test_the_result_of_a_process_agent(tmp_path, exit, watcher, result_file, verdict, reason):
+    agent = ProcessAgent("true", lambda lines: None, state=tmp_path / "agents")
+    folder = tmp_path / "work"
+    (folder / ".vataga").mkdir(parents=True)
+    if result_file:
+        (folder / ".vataga" / "result.json").write_text(json.dumps(RESULT))
+    home_of(agent.state, "h", exit, watcher, folder=folder)
+    done = agent.result("h")
+    assert (done["verdict"], done["data"]["reason"]) == (verdict, reason)
+    assert agent.result("h") == done and agent.lost("h") == (reason if verdict == "lost" else None)
+    if verdict == "lost":
+        assert done["data"]["exit"] == (None if exit is None else int(exit))
+
+
+@pytest.mark.parametrize("exit, outcome, verdict", [
+    (None, False, "lost"), ("137", False, "lost"), ("143", False, "lost"), ("1", False, "failed"), ("0", False, "failed"),
+    ("137", True, "done"), (None, True, "done"),
+])
+def test_the_result_of_an_adapter_agent(tmp_path, exit, outcome, verdict):
+    agent = AdapterAgent.__new__(AdapterAgent)
+    agent.state, agent.children, agent.clock = tmp_path, {}, time.time
+    home = home_of(tmp_path, "h", exit)
+    if outcome:
+        (home / "outcome.json").write_text(json.dumps(RESULT))
+    assert agent.result("h")["verdict"] == verdict
+    assert agent.lost("h") == ("process gone" if verdict == "lost" else None)
+
+
+@pytest.mark.parametrize("exit, watcher, timeout, lost", [
+    (None, False, False, "process gone"), (None, True, False, "daemon gone"), (None, False, True, None), ("137", False, False, None),
+])
+def test_the_result_of_a_command_run(tmp_path, exit, watcher, timeout, lost):
+    runner = CommandCheck(state=tmp_path)
+    home = home_of(tmp_path, "h", exit, watcher, record="run.json")
+    if timeout:
+        (home / "timeout").touch()
+    assert runner.result("h").get("lost") == lost
+
+
+def lost(step="worker", **more):
+    return {"aborted": step, "lost": "process gone", **more}
+
+
+def test_lost_runs_are_no_failures():
+    failed = {"step": "worker", "result": "failed"}
+    assert failures([failed, lost(), failed, lost()], "worker") == 2
+
+
+@pytest.mark.parametrize("between, found", [
+    ([], 2),
+    ([{"step": "reviewer", "result": "go"}], 2),
+    ([{"error": "worker"}], 2),                                     # a raise is no result of the step
+    ([{"step": "worker", "result": "failed"}], 1),
+    ([{"aborted": "worker", "reason": "refused"}], 1),
+    ([{"step": "worker", "result": "retry", "source": "owner"}], 1),
+])
+def test_the_row_of_lost_runs(between, found):
+    assert lost_in_a_row([lost(), *between, lost()], "worker") == found
+
+
+def test_just_lost_is_of_the_last_thing_of_the_step():
+    assert just_lost([lost(), {"started": "worker"}], "worker")
+    assert not just_lost([lost(), {"error": "worker"}], "worker")
+
+
+def passes(states):
+    """`lost_run` once per state the stop answers, over a journal that keeps the waits; what each pass gave and whether it forced."""
+    entries, found, forced = [], [], []
+    for state in states:
+        def stop(handle, force, state=state):
+            forced.append(force)
+            return state
+        try:
+            outcome = run.lost_run(SimpleNamespace(entries=entries), "worker", "h", "process gone", stop)
+        except processes.LeftoverUnknown:
+            found.append("unknown")
+            continue
+        if isinstance(outcome, run.Pending):
+            entries.append({"waiting": "worker", **outcome.wait})
+            found.append("wait")
+        else:
+            assert (outcome.lost, outcome.handle) == ("process gone", "h")
+            found.append("lost")
+    return found, forced
+
+
+def test_what_is_left_is_signalled_then_killed_then_given_up():
+    assert passes(["signalled", "gone"]) == (["wait", "lost"], [False, True])
+    assert passes(["signalled"] * 4) == (["wait", "wait", "unknown", "unknown"], [False, True, True, True])
+    assert passes(["unknown"]) == (["unknown"], [False])

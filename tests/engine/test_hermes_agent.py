@@ -78,7 +78,7 @@ def test_result_retry_then_failed(env):
     assert len(hermes_client.sent("prompt.submit")) == 2
 
 
-def test_adapter_killed_is_failed(env):
+def test_adapter_killed_is_lost(env):
     tmp_path, folder, monkeypatch = env
     loaded, agent = connect(tmp_path, monkeypatch, case="interrupt")      # the turn never ends by itself
     handle = start(loaded, agent, folder)
@@ -89,7 +89,7 @@ def test_adapter_killed_is_failed(env):
     pid = json.loads((processes.STATE / handle / "agent.json").read_text())["pid"]
     os.killpg(os.getpgid(pid), signal.SIGKILL)
     wait_finished(agent, handle)
-    assert agent.result(handle)["verdict"] == "failed"
+    assert agent.result(handle)["verdict"] == "lost"
 
 
 def test_stop_during_a_turn_is_stopped(env):

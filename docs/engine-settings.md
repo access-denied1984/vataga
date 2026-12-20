@@ -115,6 +115,16 @@ the running daemon sends it then. An agent or a command that outlives its step i
 it by its handle, and a command past its timeout is killed by the recover of its step. Turning
 `daemon.restart_on_update` off drops a due update.
 
+### A lost run
+
+A run is lost when its process is gone with no exit code, when a signal killed an agent (exit 137 or 143) and it left no
+result, or when a command (a check, `setup`, a command node, a stand's `up` or `down`) has no exit code and no timeout. What
+is left of it is stopped first (SIGTERM, SIGKILL at the next pass); the journal then records the step `aborted` with `lost`
+(`process gone`, or `daemon gone` when the orphan watcher stopped it) and the step runs again at once. It is no failure:
+`daemon.failures` does not count it, and `daemon.lost_limit` (shipped `5`) lost runs of one step in a row ask the owner
+`<step>: gave up`. When a process of the run cannot be told apart or outlives that, no second run is started: the step raises,
+and counts as a failure.
+
 `git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote`
 that fails or is cut off is logged, not put in the inbox, and tried again at the next poll. When it fails at the daemon's
 start, the daemon dispatches on the commit it has until the ref can be read. A `git fetch` that fails or is cut off while
@@ -441,7 +451,7 @@ read with the machine's login (`gh auth token` in the repository's `path`).
 journalled before it starts, found again after a daemon restart and never started twice. On exit 0 the engine writes
 `<state_root>/setup/<sha256(realpath(worktree))[:16]>` (outside the worktree, removed with it) with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
 command makes that entry stale, and `setup` runs again before the next role (also before the worker a base conflict
-routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0, a lost process
+routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0
 or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) record `failed` with the last
 `daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until it has failed `daemon.failures` times,
 then the inbox says `setup: gave up`. A Stop during `setup` stops its process group before anything is cleaned up. The
@@ -814,7 +824,7 @@ capture writes `out.jsonl` and `err.txt` line by line, each complete line with t
 under its token, so launch, ownership, Stop and recovery are those of any run. Such a run is finished when its leader is gone and
 `exit` exists, or no process of its token is left. A capture gone without `exit` while processes of the run remain: they get
 SIGTERM, SIGKILL after `daemon.stop_grace`; nothing is recorded and nothing is retried or cleaned up until none is left (the
-daemon's start does the same on its first look), then the step fails with "the output capture ended before the agent".
+daemon's start does the same on its first look), then the run is lost (see "A lost run").
 
 ## `stands` and `live_check.surfaces`: what the live check runs against
 

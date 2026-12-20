@@ -187,7 +187,7 @@ def test_lost_leader_kills_left_processes(world):
         agent.clock.now += 6                               # past the grace: SIGKILL
         time.sleep(0.1)
     done = agent.result(handle)
-    assert done["verdict"] == "failed" and done["data"]["reason"].startswith(processes.LOST_CAPTURE)
+    assert done["verdict"] == "lost" and done["data"] == {"reason": "process gone", "exit": None}
     assert processes.process_start(child) is None
 
 

@@ -88,7 +88,7 @@ def test_capture_redacts_while_running(setup):
         signal.pidfd_send_signal(fd, signal.SIGTERM)
     until(lambda: again.poll("h") == "finished")
     done = again.result("h")
-    assert done["usage"] == {"input": 3} and done["verdict"] == "failed"
+    assert done["usage"] == {"input": 3} and done["verdict"] == "lost"      # ended by a signal with no result file
     assert SECRET not in (out.read_text() + err.read_text()) and "partial-" in out.read_text()    # the end of the stream flushes the partial line, redacted
 
 
@@ -115,7 +115,7 @@ def finish(setup, adapter, info):
     until(lambda: adapter.poll("h") == "finished")
     assert not processes.owned(info["run_token"]).fds
     done = adapter.result("h")
-    assert done["verdict"] == "failed" and "the output capture ended before the agent" in done["data"]["reason"]
+    assert done["verdict"] == "lost" and done["data"] == {"reason": "process gone", "exit": None}
 
 
 def test_capture_death_setsid_child(setup):

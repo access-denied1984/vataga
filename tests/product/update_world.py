@@ -133,6 +133,13 @@ class ControlledAgent(Agent):
         self.chat_turns = []   # the chat turns started, with their spec and handle
         self.interrupted_chat_thread = None
         self.chat_thread = None
+        self.real = {}         # handle -> the ProcessAgent whose real processes are this run (a run the test kills)
+
+    def lost(self, handle):
+        return self.real[handle].lost(handle) if handle in self.real else None
+
+    def stop(self, handle, force=False):
+        return self.real[handle].stop(handle, force) if handle in self.real else "gone"
 
     def start(self, spec, handle=None, env=None, isolate=False):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
@@ -157,13 +164,15 @@ class ControlledAgent(Agent):
     def poll(self, handle):
         if threading.current_thread() is self.interrupted_chat_thread:
             raise RuntimeError("old daemon stopped during chat flush")
+        if handle in self.real:
+            return self.real[handle].poll(handle)
         return self.state.get(handle, UNKNOWN)
 
-    def result(self, handle):
-        return self.results[handle]
+    def result(self, handle, hidden=()):
+        return self.real[handle].result(handle, hidden) if handle in self.real else self.results[handle]
 
     def home(self, handle):
-        return self.runs_root / handle
+        return (self.real[handle].state if handle in self.real else self.runs_root) / handle
 
     def finish(self, handle):
         """Let the run end, with the result it was started with."""
@@ -229,7 +238,8 @@ class Running:
 class UpdateWorld:
     """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs."""
 
-    def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5):
+    def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5, repository_extra="", engine_extra="",
+                 command=None):
         self.tmp = Path(tmp_path)
         self.state = self.tmp / "state"
         self.remote = Remote(self.tmp)
@@ -247,11 +257,11 @@ class UpdateWorld:
         engine_file = self.tmp / "engine.toml"
         engine_file.write_text(
             '[skills]\nadapter = "none"\n'
-            + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n' for name in repositories)
+            + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n{repository_extra}' for name in repositories)
             + f'[daemon]\ncode_repository = "{repositories[0]}"\ncode_ref = "release"\n'
               f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {update_wait}\n'
               f'poll_interval = {poll_interval}\nsafety_interval = 100000000\n'
-              + '[queue]\nparallel = 4\n'
+              + '[queue]\nparallel = 4\n' + engine_extra
         )
         self.loaded = settings.load(None, machine, shipped=shipped.DIR)
         for name in repositories:
@@ -259,6 +269,7 @@ class UpdateWorld:
                 settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, TASK_OF[name]),
                 Host(self.world), Git(self.world, self.tmp), self.agent, state=self.state,
                 choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
+            self.engines[name].command = command
         self.daemon = self._daemon()
         self.running = Running(self, self.daemon)
         self.daemon.leave = self.running.leave

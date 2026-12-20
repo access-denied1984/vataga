@@ -382,6 +382,16 @@ def up_recover(ctx, step, started):
     failed = {item["stand"] for entry in started for item in entry.get("failed", [])}
     if expected is None or any((item["stand"], item["slot"]) not in actual and item["stand"] not in failed for item in expected):
         return run.Done("failed", hide({**data, "failed": [], "reason": TAKEN_BACK}))
+    mine = {entry.get("handle") for entry in started} - {None}
+    for claim in claims:
+        if claim.state != "starting" or claim.up not in mine or claim.stand in failed:
+            continue
+        runner = run.command_check(ctx)
+        if runner.poll(claim.up) == FINISHED and (why := runner.result(claim.up).get("lost")):
+            loss = run.lost_run(ctx, step, claim.up, why, runner.stop)
+            if isinstance(loss, run.Aborted):
+                _output(ctx, claim)         # scrubs what it printed
+            return loss
     base = {key: value for key, value in record.items() if key not in ("handle", "failed", "isolation")}
     return _advance(ctx, step, base, started, data)
 
@@ -406,8 +416,24 @@ def down_run(ctx, step):
 
 
 def down_recover(ctx, step, started):
+    from . import run
     record = next((entry for entry in reversed(started) if "stands" in entry), None)
-    return None if record is None else _down(ctx, record)
+    if record is None:
+        return None
+    where = stands.folder(ctx.loaded)
+    owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
+    wanted = {(item["stand"], item["slot"]) for item in record["stands"]}
+    for claim in stands.claims_of(where, owner):
+        if (claim.stand, claim.slot) not in wanted or not claim.down or claim.state not in ("stopping", "dirty"):
+            continue
+        runner = run.command_check(ctx)
+        if runner.poll(claim.down) == FINISHED and (why := runner.result(claim.down).get("lost")):
+            loss = run.lost_run(ctx, step, claim.down, why, runner.stop)
+            if isinstance(loss, run.Aborted):
+                tail_of(ctx.loaded, claim, "down", run_state(ctx))         # scrubs what it printed
+                stands.update(where, claim.stand, claim.slot, owner=owner, states=("stopping", "dirty"), down=None, state="stopping")
+            return loss
+    return _down(ctx, record)
 
 
 def _down(ctx, record):

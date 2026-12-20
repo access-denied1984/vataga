@@ -128,6 +128,8 @@ class Pending:
 @dataclass(frozen=True)
 class Aborted:
     reason: str                 # the action was refused, nothing happened
+    lost: str | None = None     # "process gone" | "daemon gone": a lost run, not a refusal
+    handle: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1050,6 +1052,21 @@ def values_wait(ctx, env, words=None):
     return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
 
 
+def lost_run(ctx, step, handle, why, stop):
+    """A lost run of `step`: what is left of it is stopped first (`stop(handle, force)`), then the loss is recorded (`Aborted`).
+    While it is being stopped: `Pending`, and `force` at the next pass. `LeftoverUnknown`, which leaves the start open so that no
+    second run is started beside what is left, when its owner cannot be told or it outlives that."""
+    waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
+    state = stop(handle, bool(waited))
+    if state == "gone":
+        return Aborted(f"the run was lost: {why}", why, handle)
+    if state == "unknown" or any(e.get("forced") for e in waited):
+        raise processes.LeftoverUnknown(f"a process of the lost run {handle} is left: it cannot be told apart or stopped")
+    if waited:
+        return Pending(f"run {handle} was lost: what is left of it is being killed", wait={"leftover": handle, "forced": True})
+    return Pending(f"run {handle} was lost: what is left of it is being stopped", wait={"leftover": handle})
+
+
 def host_checks(ctx, step):
     """`checks_from`: the code host's result (`codehost`); the repository's `check` command run in the task's worktree
     (`command`); both: the host first, a failed or pending host result ends the step, else the command decides."""
@@ -1106,9 +1123,11 @@ def command_recover(ctx, step, started):
     if state != "finished":
         return Pending(f"command {info['handle']} is running")
     found = runner.result(info["handle"])
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
     data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
     if found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
+        data["reason"] = "the command was killed"
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
     return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
@@ -2105,6 +2124,12 @@ def role_recover(ctx, step, started):
         values = live_check_env(ctx, role)        # read again on every read of the result, also after a restart
     except LiveCheckError:
         values = None
+    lost = getattr(ctx.agent, "lost", None)
+    if lost is not None and (why := lost(info["handle"])):     # before the scrub, which waits for every process of the run to end
+        found = lost_run(ctx, step, info["handle"], why, ctx.agent.stop)
+        if isinstance(found, Aborted) and not scrub_folder(ctx, info["handle"], values):
+            return Pending(f"agent {info['handle']} is being scrubbed")
+        return found
     home = getattr(ctx.agent, "home", None)
     if values is None or (home is not None and not processes.hidden_unchanged(home(info["handle"]), values)):
         if not scrub_folder(ctx, info["handle"], None):
@@ -2174,6 +2199,8 @@ def setup_recover(ctx, step, started):
     found = runner.result(info["handle"])
     if found.get("timeout") and runner.kill(info["handle"]) != "gone":
         return Pending(f"command {info['handle']} is being killed")      # no result while a process of its group runs
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
     if found["exit"] == 0:
         marker = adapter_agent.setup_marker_of(state_root(), info["folder"])
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -2183,8 +2210,6 @@ def setup_recover(ctx, step, started):
     data = {"tail": "\n".join(found["tail"].splitlines()[-lines:])}
     if found.get("timeout"):
         data["reason"] = f"timeout: the command ran longer than daemon.setup_timeout ({timeout} s) and was killed"
-    elif found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
     return Done("failed", data, info.get("head"))
 
 
@@ -2500,7 +2525,8 @@ def settle(ctx, step, found):
                 return Outcome(Wait(hide("configuration")), None, hide(str(error)))
         return record(ctx, step, found)
     if isinstance(found, Aborted):
-        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **marks_token(ctx)})
+        loss = {"lost": found.lost, "handle": found.handle} if found.lost else {}
+        ctx.journal.append({"aborted": step, **loss, "reason": found.reason, "source": "engine", **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
@@ -2620,7 +2646,7 @@ def recover(ctx):
             found = Pending(hide(str(error)))
             return Recovery(None, found, tuple([*running, (hide("configuration"), token)]))
         if isinstance(found, Pending):
-            journal_waiting(ctx, node, found.note)
+            journal_waiting(ctx, node, found.note, found.wait)
             pending = pending or found
             running.append((node, token))
         elif found is not None:

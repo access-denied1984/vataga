@@ -1,6 +1,7 @@
 """`stands down` and the reconcile: a slot is freed only after its `down` succeeded and no `up` can still run (real processes)."""
 import json
 import shlex
+import signal
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import pytest
 
 from vataga.engine import command_node, daemon, isolation, run, stands, tools, walk  # noqa: F401 - command_node binds `run.workspace` before it is patched
 from vataga.engine.adapters import command_check
+from vataga.engine import processes
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.journal import Journal
 from vataga.engine.walk.scenarios import Scenario, Selection, Step
@@ -483,3 +485,52 @@ next = "reviewer"
     [result] = [e for e in journal(engine) if e.get("step") == "take down" and "result" in e]
     assert result["result"] == "ok" and result["data"] == {"stopped": [{"stand": "app", "slot": 1}], "failed": []}
     assert stands.read(stands.folder(engine.loaded)) == []
+
+
+def kill_run(ctx, handle):
+    """Every process of the command run `handle` is killed: it writes no exit code."""
+    runner = ctx.engine.command
+    info = json.loads((runner.state / handle / "run.json").read_text())
+    until(lambda: processes.owned(info["run_token"], None, "RUN_DIR").fds)
+    for fd in processes.owned(info["run_token"], None, "RUN_DIR").fds:
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+    until(lambda: runner.poll(handle) == "finished" and not processes.owned(info["run_token"], None, "RUN_DIR").fds)
+
+
+def test_a_lost_up_is_recorded_as_lost_and_started_again(context):
+    ctx = context(up="sleep 300")
+    start(ctx)
+    handle = claim(ctx).up
+    kill_run(ctx, handle)
+    found = recover(ctx)
+    assert (found.lost, found.handle) == ("process gone", handle) and claims(ctx) == {"app": "starting"}
+    ctx.journal.append({"aborted": "bring up", "lost": found.lost, "handle": handle, "source": "engine"})
+    ctx.entries = ctx.journal.read()
+    assert isinstance(start(ctx), run.Pending) and claim(ctx).up != handle
+    ctx.engine.command.kill(claim(ctx).up)
+
+
+def test_a_lost_down_is_recorded_as_lost_and_asked_for_again(context, tmp_path):
+    ctx = context(down="sleep 300")
+    bring_up(ctx)
+    assert isinstance(start(ctx, "take down", "stands down"), run.Pending)
+    reconcile(ctx)
+    handle = claim(ctx).down
+    kill_run(ctx, handle)
+    assert reconcile(ctx) == [REF] and claims(ctx) == {"app": "stopping"}       # left for the step, not `dirty`
+    found = recover(ctx, "take down", "stands down")
+    assert (found.lost, found.handle) == ("process gone", handle)
+    assert claims(ctx) == {"app": "stopping"} and claim(ctx).down is None
+    reconcile(ctx)
+    assert claim(ctx).down not in (None, handle)
+    ctx.engine.command.kill(claim(ctx).down)
+
+
+def test_a_lost_down_of_an_ended_round_leaves_the_claim_dirty(context):
+    ctx = context(down="sleep 300")
+    bring_up(ctx)
+    end_round(ctx)
+    reconcile(ctx)
+    kill_run(ctx, claim(ctx).down)
+    reconcile(ctx)
+    assert claims(ctx) == {"app": "dirty"}

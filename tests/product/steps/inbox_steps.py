@@ -29,7 +29,7 @@ def _holds(scene, text):
     if not scene.items:
         scene.items = application.list_inbox(scene.ctx)
     # a role's question has its text in `question`; the engine's own (a round limit) has none and names its step
-    assert [(item["ref"], item["question"]["text"] if item["question"] else item["step"]) for item in scene.items] == [(f"{REPOSITORY}#1", text)]
+    assert [(item["ref"], item["question"]["text"] if item["question"] else item["step"]) for item in scene.items] == [(f"{getattr(scene.ctx, 'repository', REPOSITORY)}#1", text)]
 
 
 @then(parsers.parse('its options are "{first}" and "{second}"'))

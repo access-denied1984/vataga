@@ -20,8 +20,8 @@ import vataga
 
 from . import journal, processes, test_runs
 from ..agents import protocol
-from .agent import FAILED, FINISHED, AgentError, AgentResult
-from .processes import LOST_CAPTURE, TOKEN_ENV, VALUES_MAX, ProcessAgent
+from .agent import FAILED, FINISHED, LOST, AgentError, AgentResult
+from .processes import TOKEN_ENV, VALUES_MAX, ProcessAgent
 
 
 def pythonpath() -> str:
@@ -137,6 +137,22 @@ class AdapterAgent(ProcessAgent):
             os.close(fd)
         return "signalled"
 
+    def lost(self, handle):
+        """Why a finished run is lost, else None: it has no outcome, and no exit code or one of a killed process."""
+        home = self.state / handle
+        if self.poll(handle) != FINISHED:
+            return None
+        stored = home / "result.json"
+        if stored.exists():
+            done = json.loads(stored.read_text())
+            return done["data"]["reason"] if done["verdict"] == LOST else None
+        outcome, code = protocol.read_outcome(home), processes.exit_code(home)
+        if outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict):
+            return None
+        if code is None or (code in processes.KILLED and not (home / protocol.OUTCOME_FILE).exists()):
+            return processes.lost_reason(home)
+        return None
+
     def result(self, handle, hidden=()) -> AgentResult:
         hidden = [text for text in hidden if text]
         home = self.state / handle
@@ -146,12 +162,14 @@ class AdapterAgent(ProcessAgent):
         if self.poll(handle) != FINISHED:
             raise RuntimeError(f"agent {handle} is still running")
         outcome = protocol.read_outcome(home)
-        code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
+        code = processes.exit_code(home)
         if outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict):
             done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": outcome.get("session"), "usage": outcome.get("usage")}
+        elif why := self.lost(handle):
+            done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)}, "session": None, "usage": None}
         else:
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip() if (home / "err.txt").exists() else ""
-            reason = LOST_CAPTURE if code is None else f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"
+            reason = f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"
             done = {"verdict": FAILED, "data": {"reason": reason + (f": {tail}" if tail else "")}, "session": None, "usage": None}
         done = self.hide(done, hidden)
         with tempfile.NamedTemporaryFile("w", dir=home, delete=False) as out:
