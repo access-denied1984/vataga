@@ -120,7 +120,7 @@ it by its handle, and a command past its timeout is killed by the recover of its
 A run is lost when its process is gone with no exit code, when a signal killed an agent (exit 137 or 143) and it left no
 result, or when a command (a check, `setup`, a command node, a stand's `up` or `down`) has no exit code and no timeout. What
 is left of it is stopped first (SIGTERM, SIGKILL at the next pass); the journal then records the step `aborted` with `lost`
-(`process gone`, or `daemon gone` when the orphan watcher stopped it) and the step runs again at once. It is no failure:
+(the reason is `process gone`; `daemon gone` comes with the orphan watcher's marker, a later task) and the step runs again at once. It is no failure:
 `daemon.failures` does not count it, and `daemon.lost_limit` (shipped `5`) lost runs of one step in a row ask the owner
 `<step>: gave up`. When a process of the run cannot be told apart or outlives that, no second run is started: the step raises,
 and counts as a failure.
