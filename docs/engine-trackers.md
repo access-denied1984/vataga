@@ -95,6 +95,10 @@ branch from the code host, so the plugin holds nothing for it. A task whose open
 `wait_for_blockers`, shipped true); `blockers` raises when a blocker is not readable or is in another repository, and the task then
 waits with that reason.
 
+A task stacks on the one blocker whose open PR holds the heads of the PRs of its other open blockers; when none does, it waits. The heads are
+compared as they are fetched locally, so a head not fetched yet waits too. A begun task keeps the base it started on. It still reads its blockers and
+names in `blocked` those whose code that base does not hold, without stopping the round under way.
+
 **The name of a task's branch** is made once, by the round's step `branch` (`branch`, shipped `feat/sp-{number}/{slug}`), and journalled in its
 result (`data.name`, with `data.base` the branch the round starts on); every later read takes it from the journal, so a title renamed in the tracker
 does not move the branch, its PR or its worktree. A title has a slug only when it has at least one letter and every letter in it is one of `a-z` and

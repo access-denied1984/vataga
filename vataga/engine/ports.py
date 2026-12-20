@@ -320,23 +320,25 @@ class Git(Protocol):
     def merge_outgoing(self, target: str, new: str) -> list[str]: ...         # the texts `push_merge` would publish (branch, messages of the commits the remote lacks)
 
 
-def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None):
+def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None, fetch=False):
     """Choose an open blocker whose current head contains all the other open blockers.
 
-    A round already begun on the target keeps that base while unavailable blockers
-    hold it. A round begun on an open blocker keeps that base without reading the
-    other blockers. An ancestry read failure never chooses a guessed base.
+    A begun round keeps its base (`begun_on`: the target, or the branch of a blocker
+    while that PR is open) and still reads its blockers: it names as held each one
+    whose code that base does not hold. Ancestry is read from the local commits
+    unless `fetch`: a head not fetched yet is not held. A failed read never chooses
+    a guessed base.
     """
     if epic is not None and epic.branch:
         default = epic.branch
     if not stack and not wait and epic is None:
         return default, ()
+    base, base_head = default, None
     try:
-        if stack and begun_on:
-            if begun_on != default:
-                pr = host.pr_for_branch(begun_on)
-                if pr is not None and pr.state == "open":
-                    return begun_on, ()
+        if stack and begun_on and begun_on != default:
+            pr = host.pr_for_branch(begun_on)
+            if pr is not None and pr.state == "open":
+                base, base_head = begun_on, pr.head
         blockers = sorted(tracker.blockers(number))
         branch_of = branch_of or (lambda blocker: None)
         offered, held = {}, []
@@ -361,18 +363,24 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
                 else:
                     held.append(blocker)
     except Exception as error:      # an unreadable blocker (another repository, a failed read) is not "no blocker"
-        return default, ((f"blockers unreadable: {error}",) if wait else ())
-    if stack and begun_on == default:
-        return default, (tuple(sorted(held)) if wait else ())
+        return base, ((f"blockers unreadable: {error}",) if wait else ())
+    chosen = base
     if stack and offered:
         try:
-            for candidate in offered.values():
-                if all(other is candidate or git.contains(other.head, candidate.head, True) for other in offered.values()):
-                    return candidate.branch, (tuple(sorted(held)) if wait else ())
+            if base_head is not None:       # begun on a blocker: its PR holds the other's head, or that code is missing
+                held.extend(blocker for blocker, pr in offered.items() if pr.branch != base and not git.contains(pr.head, base_head, fetch))
+            elif begun_on == default:       # begun on the target: it holds the code of no open PR
+                held.extend(offered)
+            else:
+                holder = next((candidate for candidate in offered.values()
+                               if all(other is candidate or git.contains(other.head, candidate.head, fetch) for other in offered.values())), None)
+                if holder is None:
+                    held.extend(offered)
+                else:
+                    chosen = holder.branch
         except Exception as error:
-            return default, ((f"blockers unreadable: {error}",) if wait else ())
-        held.extend(offered)
-    return default, (tuple(sorted(held)) if wait else ())
+            return base, ((f"blockers unreadable: {error}",) if wait else ())
+    return chosen, (tuple(sorted(held)) if wait else ())
 
 
 def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, host_checks=True, wait=None,
