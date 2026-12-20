@@ -40,6 +40,8 @@ The inbox row is a notice (`kind: notice`, `ref: demo#0` for this example), not 
 
 ## Acceptance and rollout
 
-- #1146 owns the amended example for an initially unreadable parent, an unreadable ancestor and a failure after the role has already launched but before the rules action reads again. The checks for `None` and cycles exercise existing behavior; they are not `@target`. #1145's other settings and examples stay unchanged.
+- #1146 owns the amended example for an initially unreadable parent, an unreadable ancestor and a failure after the reviewer answered `go` but before the rules action reads again. The
+  failure comes after the review: the reviewer reads the same parent chain (decision 1), so a parent that is unreadable
+  before the review holds the reviewer, not the rules action. The checks for `None` and cycles exercise existing behavior; they are not `@target`. #1145's other settings and examples stay unchanged.
 - The follow-up task builds the timed notice. It shows no notice before the threshold, one at the threshold, and none after `seen` for the same wait. Its implementation also checks cleanup when a wait resolves, a new wait, and deduplication across daemon restarts. It depends on #1146 for typed tracker waits.
 - #1120 and ADR 0003 decision 8 are outside this change. The interim instructions still end under the conditions of ADR 0007 decision 9.
