@@ -56,6 +56,7 @@ def independent(scene):
 
 @given('the pull request of task 2 holds an older head of the pull request of task 1')
 def old(scene):
+    scene.ctx.world.ancestry.add(('old-head-1', 'head-1'))
     scene.ctx.world.ancestry.add(('old-head-1', 'head-2'))
 
 

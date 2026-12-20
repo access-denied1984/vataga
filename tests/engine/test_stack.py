@@ -211,7 +211,7 @@ def test_a_task_begun_on_the_default_keeps_its_base_when_a_blocker_holds_the_oth
     assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str, begun_on='main') == ('main', ())
 
 
-def test_read_facts_passes_fetch_to_ancestry_checks():
+def test_read_facts_does_not_fetch_for_ancestry_checks():
     from types import SimpleNamespace
     from vataga.engine.ports import read_facts, Pr
     class Tracker:
@@ -222,7 +222,7 @@ def test_read_facts_passes_fetch_to_ancestry_checks():
     class Git:
         def contains(self, ancestor, head, fetch): return fetch and head == 'head-2'
     facts = read_facts(Tracker(), Host(), 3, None, git=Git(), stack=True, target='main', branch_of=str, fetch=True)
-    assert facts.wanted == '2' and facts.blocked == ()
+    assert facts.wanted == 'main' and facts.blocked == (1, 2)
 
 
 def test_unreadable_begun_base_holds_task():

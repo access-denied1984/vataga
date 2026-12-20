@@ -319,7 +319,7 @@ class Git(Protocol):
     def merge_outgoing(self, target: str, new: str) -> list[str]: ...         # the texts `push_merge` would publish (branch, messages of the commits the remote lacks)
 
 
-def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None, fetch=False):
+def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None):
     """Choose an open blocker whose current head contains all the other open blockers.
 
     A round already begun on the target or on an open blocker keeps that base and the
@@ -365,7 +365,7 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
     if stack and offered:
         try:
             for candidate in offered.values():
-                if all(other is candidate or git.contains(other.head, candidate.head, fetch) for other in offered.values()):
+                if all(other is candidate or git.contains(other.head, candidate.head, False) for other in offered.values()):
                     return candidate.branch, (tuple(sorted(held)) if wait else ())
         except Exception as error:
             return default, ((f"blockers unreadable: {error}",) if wait else ())
@@ -391,7 +391,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     default = target if target is not None else (base or host.default_branch())
     if epic is not None and epic.target:
         default = epic.target
-    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic, branch_of, begun_on, fetch) \
+    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic, branch_of, begun_on) \
         if (stack or wait or epic is not None) and git is not None else (default, ())
     own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,
