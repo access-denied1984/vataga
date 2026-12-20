@@ -507,7 +507,7 @@ def test_wrapper_owned_while_waiting_for_go_and_between_children(runner, monkeyp
     start(agent, "w", "true", runner.folder)
     token = info_of(agent, "w")["run_token"]
     wrapper_pid = info_of(agent, "w")["pid"]
-    assert b"VATAGA_RUN=" + token.encode() in Path(f"/proc/{wrapper_pid}/environ").read_bytes()      # in /proc while it waits for `go`
+    until(lambda: b"VATAGA_RUN=" + token.encode() in Path(f"/proc/{wrapper_pid}/environ").read_bytes())      # in /proc while it waits for `go` (empty during an exec)
     assert agent.stop("w") == "signalled"
     until(lambda: agent.stop("w") == "gone")
     monkeypatch.undo()
