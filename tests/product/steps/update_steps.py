@@ -132,6 +132,8 @@ def _chat_turn(scene):
 @when("the chat turn ends and a new daemon starts")
 def _chat_ends_new_daemon(scene):
     world = scene.update
+    world.interrupt_old_chat_flush()
+    assert not any(e.get("state") == "replied" for e in outbox(world.engine("alpha"), world.ref("alpha", 1)).read())
     world.finish_chat()
     world.restart()
     world.wait_until(lambda: any(message["state"] == "replied" for message in world.outbox("alpha", 1).values()),

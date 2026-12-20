@@ -128,6 +128,8 @@ class ControlledAgent(Agent):
         self.state = {}        # handle -> RUNNING / FINISHED / UNKNOWN
         self.results = {}      # handle -> the result of the run
         self.chat_turns = []   # the chat turns started, with their spec and handle
+        self.interrupted_chat_thread = None
+        self.chat_thread = None
 
     def start(self, spec, handle=None, env=None, isolate=False):
         role, folder, prompt = spec.role, spec.folder, spec.prompt
@@ -135,6 +137,7 @@ class ControlledAgent(Agent):
         self.starts.append((role, number, handle))
         self.prompts.append((role, number, prompt))
         if role == "chat":
+            self.chat_thread = threading.current_thread()
             home = self.runs_root / handle
             home.mkdir(parents=True, exist_ok=True)
             protocol.append_event(home, {"type": "message", "text": "thinking"})
@@ -149,6 +152,8 @@ class ControlledAgent(Agent):
         return handle
 
     def poll(self, handle):
+        if threading.current_thread() is self.interrupted_chat_thread:
+            raise RuntimeError("old daemon stopped during chat flush")
         return self.state.get(handle, UNKNOWN)
 
     def result(self, handle):
@@ -375,10 +380,19 @@ class UpdateWorld:
             time.sleep(0.01)
         raise AssertionError(f"timed out waiting for the exit {code}, got {self.running.exit_code}")
 
+    def interrupt_old_chat_flush(self):
+        """Simulate the old process ending without settling its in-flight chat."""
+        future = self.daemon.chatting["alpha#1"]
+        self.agent.interrupted_chat_thread = self.agent.chat_thread
+        self.wait_until(future.done, what="the old chat flush to stop")
+        assert isinstance(future.exception(), RuntimeError)
+
     def restart(self):
         """Start a new daemon over the same world, state and code checkout (the old one has exited)."""
         self.running.stop()
         self.daemon.pool.shutdown(wait=True)
+        if self.daemon.chat_gate is not None:
+            self.daemon.chat_gate.close()  # process exit releases the send gate
         self.daemon = self._daemon()
         self.running = Running(self, self.daemon)
         self.daemon.leave = self.running.leave
