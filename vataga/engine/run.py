@@ -1745,7 +1745,7 @@ def rules_part(ctx, role: str) -> str:
         try:
             parents = trackers_module.parents(ctx.tracker, number)
         except TrackerError as error:
-            raise inputs.InputUnavailable(f"the parent of #{number} is not readable: {error}") from error
+            raise inputs.TrackerUnavailable(f"the parent of #{number} is not readable: {error}") from error
         tags = " or ".join(sorted(rules_module.own_tags(ctx.loaded.repository_value(ctx.engine.repository, "rules.task_tag"),
                                                          [number, *parents])))
         target = ctx.loaded.repository_value(ctx.engine.repository, "rules.target_tag")
@@ -2011,8 +2011,10 @@ def role_run(ctx, step):
         prompt = role_prompt(ctx, role, folder, selection)
         if protect_stand_role(ctx, role):
             prompt = stand_actions.mask(ctx, role)(prompt)
-    except inputs.InputUnavailable as error:        # a tracker read failed: the role waits for the tracker, it is not started (ADR 0010)
+    except inputs.TrackerUnavailable as error:
         return Pending(str(error), wait={"waiting_for": "tracker_read"})
+    except inputs.InputUnavailable as error:
+        return Pending(str(error))
     except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
         return Done("failed", {"reason": str(error)})
     if stop := values_wait(ctx, env):
@@ -2128,7 +2130,7 @@ def answering_role(ctx):
 def role_recover(ctx, step, started):
     begun = [e for e in started if e.get("handle")]
     if not begun:
-        return None
+        return Aborted("role preparation did not launch")
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
@@ -2551,8 +2553,19 @@ def settle(ctx, step, found):
 def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
     hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
-    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine"})
-    last = next((e for e in reversed(ctx.journal.read()) if e.get("waiting") == step), None)
+    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine", **marks_token(ctx)})
+    token = getattr(ctx, "token", "")
+    last = None
+    for item in reversed(ctx.journal.read()):
+        if item.get("action") == "stop" or "end" in item:
+            break
+        if entries_module.token_of(item) != token:
+            continue
+        if item.get("waiting") == step:
+            last = item
+            break
+        if item.get("step") == step or item.get("aborted") == step or (item.get("started") == step and item.get("handle")):
+            break
     if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
         ctx.journal.append(entry)
 
