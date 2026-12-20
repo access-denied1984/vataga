@@ -578,7 +578,7 @@ def workspace(ctx, base=None):
     if ctx.subject is not None:
         folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else None
         if folder is None:
-            return ctx.git.prepare(ctx.task, base or ctx.facts.base, *ctx.source())
+            return ctx.git.prepare(ctx.branch, ctx.facts.folder, base or ctx.facts.base, *ctx.source())
         base_from, fetch = ctx.source()
         return ctx.git.worktree(ctx.branch, folder, targets.ref_of(repository_value(ctx, "remote"), base or ctx.facts.base, base_from), fetch=fetch)
     if ctx.branch is None and ctx.facts.pr is not None:      # a PR of somebody else: a detached worktree at exactly the head the facts read
@@ -604,8 +604,9 @@ def git_branch(ctx, step, journal=True):
         target = ctx.facts.target or targets.of_settings(ctx.loaded, ctx.engine.repository, ctx.ref.workflow, ctx.git, ctx.host)
     except targets.NoTarget as error:
         return Done("no target", note=f"{error}: set repositories.{ctx.engine.repository}.base to a branch, or to a glob that matches one")
-    workspace(ctx, ctx.facts.wanted or target)
-    return Done("ok", {"target": target})
+    base = ctx.facts.wanted or target
+    workspace(ctx, base)
+    return Done("ok", {"target": target, "name": ctx.branch, "base": base})
 
 
 def git_pr_branch(ctx, step):
@@ -635,8 +636,9 @@ def epic_member_branch(ctx):
         return made
     target, name = made
     stacked = ctx.facts.wanted not in ("", target, name)        # on a blocker's PR: outside the epic (today's rule), or a member's with `stack_in_epic`
-    workspace(ctx, ctx.facts.wanted if stacked else name)
-    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name})
+    base = ctx.facts.wanted if stacked else name
+    workspace(ctx, base)
+    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, "name": ctx.branch, "base": base})
 
 
 def git_epic_branch(ctx, step):
@@ -829,7 +831,7 @@ def git_cleanup(ctx, step):
             return Done(KEPT, where)
         ctx.git.remove(ctx.branch, ctx.works.folder(ctx.engine, ctx.facts))
     elif ctx.subject is not None:
-        ctx.git.cleanup(ctx.task)
+        ctx.git.remove(ctx.branch, ctx.facts.folder)
     elif ctx.branch or ctx.facts.pr is not None or not has_mention(ctx):      # a reference with neither has its detached worktree at the base; a mention has no worktree
         ctx.git.remove(ctx.branch, ctx.folder_name())
     return Done("ok")
@@ -1106,7 +1108,7 @@ def pr_body(ctx):
     value = lambda key: ctx.loaded.repository_value(ctx.engine.repository, key)
     number = subject_id(ctx.subject)
     closing = "" if ctx.facts.in_epic_branch or not number.isdigit() else ctx.tracker.closing_reference(int(number))       # what makes the tracker close the task on merge: not into an epic branch
-    folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else ctx.git.folder(ctx.task)
+    folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else ctx.facts.folder
     return pr_body_text.render(value("pr_body"), ctx.entries, ctx.facts.head, ctx.subject, closing, value("pr_body_check_lines"), folder, str(Path.home()), ctx.flow)
 
 
@@ -2638,7 +2640,7 @@ def setup_digest(command):
 def setup_folder(engine, works, facts):
     """The worktree `setup` runs in, else None while there is none: a reference with a `folder` setting has the one its branch is checked out in."""
     if not works.folder:
-        return engine.git.folder(facts.task)
+        return facts.folder
     branch = works.branch(engine, facts)
     return engine.git.worktree_of(branch) if branch else None
 

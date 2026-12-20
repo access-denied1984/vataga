@@ -172,6 +172,8 @@ class Facts:
     setup_mark: str = ""            # the sha256 of the current `setup` command when the worktree's marker holds exactly that, else ""
     origin: int | None = None       # the number of the task a reference that is no task came from (a remainder's source task, the task whose role gave a finding); None otherwise
     origin_epic: str | None = None  # the epic of the origin task when the reference recorded it; None: not recorded
+    branch: str | None = None       # a task's branch: the name its journal holds (`branches.branch_of`), else the name its title gives; None for a reference that is no task
+    folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
     def __post_init__(self):
@@ -280,9 +282,8 @@ def supports_of(host):
 
 
 class Git(Protocol):
-    def branch(self, task: Task) -> str: ...                          # the name of the task's branch
-    def folder(self, task: Task) -> str: ...                          # the folder of the task's worktree
-    def prepare(self, task: Task, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the task's worktree on its branch (started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
+    def folder(self, number: int, n: int = 1) -> str: ...             # the folder of the task's worktree: the folder template for `n` = 1, with "-r{n}" after it for a fresh round
+    def prepare(self, branch: str, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the worktree of `branch` (made at `folder`, started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
     def branches(self, pattern: str, where: str, fetch: bool) -> list[tuple[str, int]]: ...   # (name, commit unix time) of the branches matching `pattern` on the remote or the local ones
     def branch_head(self, branch: str, where: str) -> str | None: ...   # the commit of a local or remote-tracking branch, no worktree involved
     def worktree_of(self, branch: str) -> str | None: ...             # the folder of the branch's worktree; None without one
@@ -296,7 +297,7 @@ class Git(Protocol):
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch
     def merge_base(self, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # merged | conflict (the conflict is left in the folder for an agent)
     def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushUnknown
-    def cleanup(self, task: Task) -> None: ...                        # removes the worktree and the local branch
+    def remove(self, branch: str | None, folder: str) -> None: ...    # removes the worktree of `branch` (else at `folder`) and the local branch; a detached worktree has `branch` None
     def conflict(self, branch: str) -> bool: ...
     def outgoing(self, folder: str, expected_remote_head: str | None) -> list[str]: ...   # the texts a push would publish (branch, commit messages)
     def main_checkout(self) -> str: ...                               # the repository's own checkout: where a local merge into the target is shown
@@ -318,7 +319,7 @@ class Git(Protocol):
     def merge_outgoing(self, target: str, new: str) -> list[str]: ...         # the texts `push_merge` would publish (branch, messages of the commits the remote lacks)
 
 
-def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False):
+def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None):
     """`(the base task `number` should be on, what it waits for)`: the branch of the first open blocker whose PR is open
     (the task is stacked on it; `stack`), else `default`; the wait (`wait`) is the open blockers with no open PR, as numbers,
     and a reason (text) when the blockers or their PRs cannot be read: the task does not start on a guess.
@@ -326,20 +327,24 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
     `epic` (epics.Route): the task is delivered into its epic's branch. That branch is `default` once the epic has chosen it; a blocker inside the epic
     is waited for until it is delivered into that branch, and is stacked on only with `stack_in_epic` (and `stack`, a PR workflow) when it is the one
     undelivered member blocker and has an open PR; a task stacked on a member's PR has no other blocker offered or held. With a local workflow no blocker
-    is stacked on, and one outside the epic is waited for until its journal says its work is in its target."""
+    is stacked on, and one outside the epic is waited for until its journal says its work is in its target.
+
+    `branch_of(n)`: the name of task `n`'s branch, as its journal holds it (the replica of the machine that works on it, on the hub), else the name its
+    title gives (`works_on.blocker_branch`); None: the task has no branch to look for, so its blocker is waited for."""
     if epic is not None and epic.branch:
         default = epic.branch
     if not stack and not wait and epic is None:
         return default, ()
     try:
         blockers = sorted(tracker.blockers(number))
+        branch_of = branch_of or (lambda blocker: None)
         offered, held, members = {}, [], []
         undelivered = [b for b in blockers if epic is not None and epic.member(b) and not epic.delivered(b)]
         for blocker in blockers:
             if epic is not None and epic.member(blocker):
                 if blocker in undelivered:
-                    pr = host.pr_for_branch(git.branch(tracker.task(blocker))) \
-                        if stack_in_epic and stack and not epic.local and len(undelivered) == 1 else None
+                    name = branch_of(blocker) if stack_in_epic and stack and not epic.local and len(undelivered) == 1 else None
+                    pr = host.pr_for_branch(name) if name else None
                     if pr is not None and pr.state == "open":
                         offered[blocker] = pr.branch
                         members.append(blocker)
@@ -349,7 +354,8 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
                 if not epic.done(blocker):
                     held.append(blocker)
             else:
-                pr = host.pr_for_branch(git.branch(tracker.task(blocker)))
+                name = branch_of(blocker)
+                pr = host.pr_for_branch(name) if name else None
                 if pr is not None and pr.state == "open":
                     offered[blocker] = pr.branch
                 else:
@@ -363,14 +369,15 @@ def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=No
 
 
 def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, host_checks=True, wait=None,
-               target=None, base_from="remote", fetch=True, epic=None, subject=None, stack_in_epic=False):
+               target=None, base_from="remote", fetch=True, epic=None, subject=None, stack_in_epic=False, branch_of=None):
     """The facts of task `number` and of the PR of `branch` (None: the task has no branch yet), read now. `stack`: a task
     whose blocker has an open PR is based on that PR's branch (the setting `stack_on_blockers`); `wait` (default: as `stack`)
     holds a task back while a blocker has no open PR (the setting `wait_for_blockers`). `target`: the task's target branch as its
     journal holds it ("" when not resolved yet); None reads the repository's `base`, else the code host's default branch as before.
     `base_from` and `fetch` go to every git call that reads the base. `epic`: the task is delivered into its epic's branch (epics.Route).
     `subject`: an epic read already (a reference to an epic: `number` is not asked of the tracker's tasks).
-    `stack_in_epic`: a member of an epic is based on its one undelivered member blocker's open PR (the setting `stack_in_epic`)."""
+    `stack_in_epic`: a member of an epic is based on its one undelivered member blocker's open PR (the setting `stack_in_epic`).
+    `branch_of`: the name of a blocker's branch (see `stacking`)."""
     task = subject if subject is not None else tracker.task(number)
     if base_from == "local":
         return local_facts(tracker, task, branch, base, git, target, epic, stack if wait is None else wait)
@@ -379,7 +386,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     default = target if target is not None else (base or host.default_branch())
     if epic is not None and epic.target:
         default = epic.target
-    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic) \
+    wanted, blocked = stacking(tracker, host, git, number, default, stack, stack if wait is None else wait, epic, stack_in_epic, branch_of) \
         if (stack or wait or epic is not None) and git is not None else (default, ())
     own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,

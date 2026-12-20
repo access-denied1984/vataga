@@ -4,21 +4,21 @@ Feature: A role that failed
 
   Rule: A role that failed is run again
 
-    @target @task-1114
+    @task-1114
     Scenario: A worker that left no result is run again and nobody is asked
       Given the worker of task 1 leaves no result in its first run and finishes in its second
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 2 times
       And the inbox holds no question of task 1 but the owner's yes on merge
 
-    @target @task-1114
+    @task-1114
     Scenario: A reviewer that left an invalid result is run again
       Given the reviewer of task 1 leaves an invalid result in its first run and finishes in its second
       When the engine steps task 1 until it waits
       Then the reviewer of task 1 was run 2 times
       And the inbox holds no question of task 1 but the owner's yes on merge
 
-    @target @task-1114
+    @task-1114
     Scenario: An orchestrator that failed is run again on the same question
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
@@ -30,7 +30,7 @@ Feature: A role that failed
 
   Rule: A role that keeps failing is asked about at its round limit
 
-    @target @task-1114
+    @task-1114
     Scenario: The owner gets the round limit of a worker that fails in every run
       Given the worker of task 1 leaves no result in every run
       When the engine steps task 1 until it waits
@@ -38,7 +38,7 @@ Feature: A role that failed
       And the inbox holds the question "worker: round limit" of task 1
       And its options are "one more round" and "stop"
 
-    @target @task-1114
+    @task-1114
     Scenario: The answering role gets the round limit first
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 leaves no result in every run
@@ -46,7 +46,7 @@ Feature: A role that failed
       Then the worker of task 1 was run 3 times
       And the orchestrator was asked "worker: round limit" with the options "one more round" and "stop"
 
-    @target @task-1114
+    @task-1114
     Scenario: An orchestrator that fails in every run leaves the question of the worker to the owner
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
@@ -57,7 +57,7 @@ Feature: A role that failed
       And its options are "by-hand" and "other-way"
       And the output shown with it says that the orchestrator left no result
 
-    @target @task-1114
+    @task-1114
     Scenario: The orchestrator of a finding that fails in every run asks its round limit
       Given a finding of task 1 waits for the orchestrator
       And the orchestrator leaves no result in every run
@@ -67,13 +67,13 @@ Feature: A role that failed
 
   Rule: Every role of the shipped settings has a route and a limit for the result failed
 
-    @target @task-1114
+    @task-1114
     Scenario: The shipped settings bound the result failed of every role
       When the shipped settings are loaded
       Then every role node of every workflow has an edge back to itself for the result failed
       And every such node has a round limit that asks a question, or gives the question it was given to the owner
 
-    @target @task-1114
+    @task-1114
     Scenario Outline: The shipped settings load for a repository whatever answers its questions
       Given the repository sets questions.answered_by to "<answered by>"
       When the settings are loaded
@@ -86,7 +86,7 @@ Feature: A role that failed
 
   Rule: A role that only reads is run again when the head moved under it
 
-    @target @task-1114
+    @task-1114
     Scenario: A reviewer whose head moved during the review is run again
       Given the branch of task 1 gets a new commit while its reviewer runs
       When the engine steps task 1 until it waits

@@ -26,16 +26,16 @@ def say_yes(tmp_path, number, head):
 def test_the_second_task_of_an_epic_branches_from_the_first_ones_pr_and_is_retargeted_after_its_merge(tmp_path):
     world, engine = build(tmp_path)
     first = go(engine, 1, None)
-    assert first[-1] == "wait owner yes on merge" and world.prs["feat/sp-1/x"].base == "main"
+    assert first[-1] == "wait owner yes on merge" and world.prs["feat/sp-1/task-1"].base == "main"
     second = go(engine, 2, None)
-    assert world.prepared[-1][0] == 2 and ("2", "feat/sp-1/x") in [(n.split("-")[1], b) for n, b in world.merged_bases if n == "sp-2"]
-    assert {base for number, base in world.prepared if number == 2} == {"feat/sp-1/x"}      # branched from the first's branch
-    assert world.prs["feat/sp-2/x"].base == "feat/sp-1/x" and second[-1] == "wait owner yes on merge"
+    assert world.prepared[-1][0] == 2 and ("2", "feat/sp-1/task-1") in [(n.split("-")[1], b) for n, b in world.merged_bases if n == "sp-2"]
+    assert {base for number, base in world.prepared if number == 2} == {"feat/sp-1/task-1"}      # branched from the first's branch
+    assert world.prs["feat/sp-2/task-2"].base == "feat/sp-1/task-1" and second[-1] == "wait owner yes on merge"
     say_yes(tmp_path, 1, "head-1")
     assert go(engine, 1, "merge")[-1].startswith("step merge: ok")
-    world.ahead[("feat/sp-2/x", "main")] = 3                  # the merge put commits on main that the branch lacks
+    world.ahead[("feat/sp-2/task-2", "main")] = 3                  # the merge put commits on main that the branch lacks
     assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step retarget: ok"
-    assert world.retargets == [(world.prs["feat/sp-2/x"].number, "main")] and world.prs["feat/sp-2/x"].base == "main"
+    assert world.retargets == [(world.prs["feat/sp-2/task-2"].number, "main")] and world.prs["feat/sp-2/task-2"].base == "main"
     assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step merge base: ok"       # main is merged in: a new head, reviewed again
     assert world.merged_bases[-1] == ("sp-2", "main")
 
@@ -55,7 +55,7 @@ def test_plain_queued_tasks_follow_their_blockers_a_waits_then_b_stacks_on_a_pr_
     go(engine, 1, None)                                              # A's PR opens
     assert run.step(engine, Ref(engine.repository, 'task', str(2), '')).decision == Step("take task")
     go(engine, 2, "branch")
-    assert {base for number, base in world.prepared if number == 2} == {"feat/sp-1/x"}
+    assert {base for number, base in world.prepared if number == 2} == {"feat/sp-1/task-1"}
 
 
 def test_a_blocker_that_closes_before_the_task_starts_lets_it_start_from_the_base(tmp_path):
@@ -89,7 +89,7 @@ def test_a_task_is_not_stacked_when_the_setting_is_off(tmp_path):
     world, engine = build(tmp_path, loaded=settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR))
     go(engine, 1, None)
     assert run.step(engine, Ref(engine.repository, 'task', str(2), '')).decision == Step("take task")        # no stacking, so no waiting for the blocker's PR either
-    assert world.prs["feat/sp-1/x"].base == "main"
+    assert world.prs["feat/sp-1/task-1"].base == "main"
 
 
 def test_the_shipped_setting_stacks():
