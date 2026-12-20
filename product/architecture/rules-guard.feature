@@ -113,7 +113,7 @@ Feature: A task does not change the rules
       Then task 12 was not merged
       And the worker of task 12 was started again with a problem that names the example of "@task-7"
 
-    @target @task-1146
+    @task-1146
     Scenario: A part whose parent cannot be read waits
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -234,12 +234,13 @@ Feature: A task does not change the rules
       Then the inbox holds no tracker notice for task 13
       And the worker of task 13 was not started
 
-    @target @task-1146
+    @task-1146
     Scenario: A part whose parent becomes unreadable holds the rules action
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
       And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
       When the engine steps task 13 until the worker of task 13 was started once
+      And the engine steps task 13 until the reviewer answered "go"
       Given the tracker cannot read the parent of task 13 now
       When the engine steps task 13 until it waits
       Then task 13 was not merged
@@ -253,7 +254,7 @@ Feature: A task does not change the rules
       When the engine steps task 13 until it waits
       Then task 13 was merged
 
-    @target @task-1146
+    @task-1146
     Scenario: A parent that raises in the middle of the chain holds the worker
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12

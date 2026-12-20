@@ -606,7 +606,8 @@ def _pr_of_task(scene, number, task):
     plan = plan_of(scene)
     plan.extra_workflows = [*plan.extra_workflows, "pr comments"]
     ctx = world_of(scene)
-    branch = f"feat/sp-{task}/x"
+    # the branch the engine gives the task from its title (works_on.title_name), so the PR and the journal name the same branch
+    branch = works_on.title_name(ctx.engine, task, ctx.engine.tracker.task(task).title)
     ctx.world.prs[branch] = Pr(number, "open", f"head-{number}", "main", branch, f"https://pr/{number}", f"PR {number}", "me")
     ensure_task_journal(scene, task, branch)
 
@@ -788,6 +789,16 @@ def _ack_tracker_notice(scene, answer, number):
 def _until_worker_started(scene, number, worker):
     assert int(number) == int(worker)
     step_until_worker_started(scene, "task", int(worker))
+
+
+@when(parsers.parse('the engine steps task {number:d} until the reviewer answered "go"'))
+def _until_reviewer_go(scene, number):
+    ctx, ref = world_of(scene), reference("task", number)
+    for _ in range(80):
+        application.step_task(ctx, ref)
+        if any(entry.get("step") == "reviewer" and entry.get("result") == "go" for entry in entries_of(scene, "task", number)):
+            return
+    pytest.fail(f"the reviewer for {ref} did not answer go")
 
 
 @then(parsers.parse("the worker of task {number:d} was not started"))

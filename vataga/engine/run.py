@@ -1181,8 +1181,8 @@ def run_rules(ctx, step):
         ctx.git.fetch(branch, head)
     try:
         numbers = numbers_of_rules(ctx)
-    except Unreadable as why:
-        return Pending(str(why))
+    except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker (ADR 0010)
+        return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
     found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
@@ -2011,8 +2011,8 @@ def role_run(ctx, step):
         prompt = role_prompt(ctx, role, folder, selection)
         if protect_stand_role(ctx, role):
             prompt = stand_actions.mask(ctx, role)(prompt)
-    except inputs.InputUnavailable as error:        # nothing is journalled: the step is tried again
-        return Pending(str(error))
+    except inputs.InputUnavailable as error:        # a tracker read failed: the role waits for the tracker, it is not started (ADR 0010)
+        return Pending(str(error), wait={"waiting_for": "tracker_read"})
     except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
         return Done("failed", {"reason": str(error)})
     if stop := values_wait(ctx, env):
@@ -2621,7 +2621,10 @@ def run_step(ctx, step):
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
         entry = stand_actions.mask_record(hide, entry)
-        if not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
+        # ADR 0010: the outer role step must not record a start before preparation. The detailed
+        # start that role_run writes after preparing the prompt is the role's only start; a role
+        # whose preparation waits leaves no start behind, so a failed read cannot loop on it.
+        if kind is not KINDS['role'] and not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
             ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:
