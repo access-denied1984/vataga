@@ -345,13 +345,11 @@ def test_choice_is_retry_with_data(tmp_path):
     assert inbox.find(engine, TASK) is None
 
 
-def test_choice_id_stop_does_not_end(tmp_path):
+def test_an_option_named_like_an_action_is_no_option_of_the_role(tmp_path):
     stop = ask_data(options=[{"id": "stop", "label": "Nobody does it"}, {"id": "go", "label": "Carry on"}])
     world, agent, engine = at_worker_question(tmp_path, stop)
-    inbox.record_choice(engine, inbox.qid_of(REF, journal(tmp_path).read()), "stop", None)
-    assert next_decision(tmp_path, engine) == Step("worker")
-    last = journal(tmp_path).read()[-1]
-    assert last["result"] == "retry" and last["action"] == "retry" and last["data"]["option"] == "stop"
+    item = inbox.find(engine, TASK)
+    assert item.question is None and '"stop" is an option of the engine' in item.reason
 
 
 def test_own_answer_text_only(tmp_path):
@@ -457,17 +455,6 @@ def test_the_kind_of_an_item(tmp_path):
     assert inbox.find(engine, TASK).kind == "merge"
     world, agent, engine = at_round_limit(tmp_path / "limit")
     assert inbox.find(engine, TASK).kind == "question"
-
-
-def test_tap_agent_stop_is_not_stop(tmp_path):
-    from vataga.engine import daemon
-    stop = ask_data(options=[{"id": "stop", "label": "Nobody does it"}, {"id": "go", "label": "Carry on"}])
-    world, agent, engine = at_worker_question(tmp_path, stop)
-    fake = SimpleNamespace(engine=lambda repository: engine)
-    assert daemon.Daemon.answer_tap(fake, inbox.qid_of(REF, journal(tmp_path).read()), "a:stop", 42) == "ok"
-    last = journal(tmp_path).read()[-1]
-    assert (last["result"], last["action"], last["data"]["option"]) == ("retry", "retry", "stop")
-    assert next_decision(tmp_path, engine) == Step("worker")
 
 
 def test_tap_engine_choice(tmp_path):

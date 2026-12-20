@@ -13,7 +13,7 @@ from vataga.engine.journal import Journal
 from tests.product.world import REF1, REPOSITORY, build, go
 
 REFERENCE = f"{REPOSITORY}#1"
-QUESTION = {"question": "who?", "options": [{"id": "retry", "label": "Retry it by hand"}, {"id": "other", "label": "Another way"}]}
+QUESTION = {"question": "who?", "options": [{"id": "done", "label": "Retry it by hand"}, {"id": "other", "label": "Another way"}]}
 ASKING = {("worker", 1): ("ask_owner", QUESTION)}
 
 
@@ -87,10 +87,10 @@ def test_answer_choice_equals_api(tmp_path):
 
 def test_option_and_choice_with_same_value_take_their_paths(tmp_path):
     one, two = pair(tmp_path, verdicts=ASKING)
-    application.answer_option(one, qid(one), "retry", None)
-    application.answer_choice(two, qid(two), "retry", None)
+    application.answer_option(one, qid(one), "done", None)
+    application.answer_choice(two, qid(two), "done", None)
     assert "data" not in recorded(one)[-1]
-    assert recorded(two)[-1]["data"] == {"option": "retry", "label": "Retry it by hand"}
+    assert recorded(two)[-1]["data"] == {"option": "done", "label": "Retry it by hand"}
 
 
 @pytest.mark.parametrize("answer", [application.answer_option, application.answer_choice])
