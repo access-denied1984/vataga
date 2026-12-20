@@ -4,7 +4,7 @@ Feature: An update of the daemon
 
   Rule: An update does not wait for a run
 
-    @target @task-1121
+    @task-1121
     Scenario: A running worker does not hold the update
       Given task 1 is in work and its worker runs
       When the code of the daemon moves
@@ -12,7 +12,7 @@ Feature: An update of the daemon
       Then the daemon exits to start again on the new code
       And the worker of task 1 still runs
 
-    @target @task-1121
+    @task-1121
     Scenario: A chat turn in flight does not hold the update, and the next daemon records its reply
       Given the owner's message to task 1 is being answered by a chat turn
       When the code of the daemon moves
@@ -24,7 +24,7 @@ Feature: An update of the daemon
 
   Rule: An update holds the repositories only while a step is in flight
 
-    @target @task-1121
+    @task-1121
     Scenario: The update waits for a step in flight and starts no new run meanwhile
       Given the repositories alpha and beta each have a task whose next step starts a worker
       And the worker of task 2 of beta has finished
@@ -35,7 +35,7 @@ Feature: An update of the daemon
       When the step of task 1 of alpha ends
       Then the daemon exits to start again on the new code
 
-    @target @task-1121
+    @task-1121
     Scenario: A step that does not end in time does not hold the update
       Given a step of task 1 is in flight and does not end
       When the code of the daemon moves
