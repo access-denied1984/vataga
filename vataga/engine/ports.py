@@ -320,9 +320,15 @@ class Git(Protocol):
     def merge_outgoing(self, target: str, new: str) -> list[str]: ...         # the texts `push_merge` would publish (branch, messages of the commits the remote lacks)
 
 
-def stacking(*args, **kwargs):
-    """`_stack` without the read flag: the base wanted and the blockers held (see `_stack`)."""
-    return _stack(*args, **kwargs)[:2]
+def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None, fetch=False):
+    """(wanted, blocked): the base wanted and the blockers held; `_stack` without the read flag.
+
+    `default`: the target branch (the epic's branch when `epic` has one). `stack`: base on the open blocker whose head
+    holds the other open blockers' heads (`git.contains`); `wait`: name the blockers held (no open PR, or not held by the
+    base). `epic`, `stack_in_epic`, `branch_of`: members of an epic stack on the branch `branch_of(blocker)` gives.
+    `begun_on`: the base a begun round keeps. `fetch`: read ancestry after a `git fetch`.
+    """
+    return _stack(tracker, host, git, number, default, stack, wait, epic, stack_in_epic, branch_of, begun_on, fetch)[:2]
 
 
 def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None, fetch=False):
