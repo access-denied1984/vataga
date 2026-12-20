@@ -2766,7 +2766,7 @@
             },
             "size_labels": {
               "type": "object",
-              "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."
+              "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`). A label the repository lacks is not created: the card is made without it and a notice says so."
             }
           }
         },
@@ -3387,7 +3387,7 @@
               },
               "size_labels": {
                 "type": "object",
-                "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."
+                "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`). A label the repository lacks is not created: the card is made without it and a notice says so."
               }
             }
           },
