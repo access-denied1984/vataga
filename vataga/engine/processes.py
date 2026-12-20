@@ -1,7 +1,7 @@
 """What the agent adapters that start a command share: the state folder of an agent, the process it runs as, and the port
 on top of them (`ProcessAgent`: one command per role, apart from the engine).
 
-State of an agent, in `<STATE>/<handle>/`: `agent.json` (pid, start time of the process, folder), `out.jsonl` (its output),
+State of an agent, in `<STATE>/<handle>/`: `agent.json` (format, pid, start time of the process, folder), `out.jsonl` (its output),
 `err.txt`, `exit` (written by the wrapper when the command ends: its exit code) and, once read, `result.json`. The engine
 keeps nothing in memory, so a new engine reads an agent an old one started.
 
@@ -32,6 +32,7 @@ LOG = logging.getLogger("vataga.processes")
 STATE = Path.home() / ".local" / "state" / "vataga" / "agents"
 WATCHER_ENV = "VATAGA_WATCHER"  # marks the orphan watcher: a process of the service cgroup that is neither the daemon nor a run
 TOKEN_ENV = "VATAGA_RUN"        # the environment key that marks every process of one launch (`run_token`)
+FORMAT = 1                          # of `agent.json` and a command run's `run.json`; a folder with none is format 0 (ADR 0004)
 LAUNCH_WAIT, LAUNCH_GRACE, STOP_GRACE = 30, 5, 10      # shipped `daemon.launch_wait`, `daemon.launch_grace` and `daemon.stop_grace`
 VALUES_MAX = 60000                  # bytes of live-check values the capture's pipe takes before it is read (a pipe holds 64 KiB)
 LOST_CAPTURE = "the output capture ended before the agent"
@@ -166,9 +167,38 @@ def launch_start(info):
     return boot_ticks(info["created"]) - os.sysconf("SC_CLK_TCK") if info.get("created") else None
 
 
+def _record(home):
+    """The record of the run in `home`: an agent's `agent.json`, else a command run's `run.json` (OSError, ValueError as reading it)."""
+    try:
+        return json.loads((Path(home) / "agent.json").read_text())
+    except FileNotFoundError:
+        return json.loads((Path(home) / "run.json").read_text())
+
+
+def _format(info):
+    found = info.get("format", 0) if isinstance(info, dict) else 0
+    return found if isinstance(found, int) else 0
+
+
+def read_launch(home) -> dict | None:
+    """The record of the run in `home` with its "format", None when a newer release wrote it: such a run is taken as running, is
+    never signalled and is never overdue."""
+    info = _record(home)
+    found = _format(info)
+    return None if found > FORMAT else {**info, "format": found}
+
+
+def format_of(home) -> int:
+    """The format of the run folder `home`, whatever it is; 0 when there is no record to read."""
+    try:
+        return _format(_record(home))
+    except (OSError, ValueError):
+        return 0
+
+
 def new_launch(wait, grace, clock=time.time):
     """The launch record every run keeps in its json: the token that marks its processes and the time the run dir was made."""
-    return {"run_token": uuid.uuid4().hex, "created": clock(), "launch_wait": wait, "launch_grace": grace}
+    return {"format": FORMAT, "run_token": uuid.uuid4().hex, "created": clock(), "launch_wait": wait, "launch_grace": grace}
 
 
 def launching(info, now):
@@ -427,6 +457,9 @@ class ProcessAgent:
         self.launch_wait, self.launch_grace, self.clock, self.stop_grace = launch_wait, launch_grace, clock, stop_grace
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
+    def home(self, handle):
+        return self.state / handle
+
     def start_spec(self, spec, handle=None, env=None, isolate=False):
         """The port's `start(spec, ...)` on the command line (ledger C0, deleted by P15): the spec as the arguments of `start`."""
         return self.start(spec.role, spec.model, spec.folder, spec.prompt, spec.effort, handle, env, spec.tools, isolate)
@@ -518,11 +551,13 @@ class ProcessAgent:
 
     def poll(self, handle):
         home = self.state / handle
+        if format_of(home) > FORMAT:
+            return RUNNING
         if (home / "result.json").exists() or (home / "exit").exists():
             return FINISHED
         if not (home / "agent.json").exists():
             return UNKNOWN
-        info = json.loads((home / "agent.json").read_text())
+        info = read_launch(home)
         child = self.children.get(handle)
         if child is not None:
             child.poll()
@@ -581,7 +616,7 @@ class ProcessAgent:
         if not (home / HIDDEN_FILE).exists():
             return True             # idempotent: the engine scrubs before it reads the result and again after
         try:
-            info = json.loads((home / "agent.json").read_text())
+            info = read_launch(home)
         except (OSError, ValueError):
             return False
         if self.poll(handle) == RUNNING:
@@ -599,9 +634,11 @@ class ProcessAgent:
     def stop(self, handle, force=False):
         """`gone`, `signalled` or `unknown` (the port, vataga/engine/agent.py); a handle never started has nothing to stop."""
         try:
-            info = json.loads((self.state / handle / "agent.json").read_text())
+            info = read_launch(self.state / handle)
         except (OSError, ValueError):
             return "gone"
+        if info is None:
+            return "unknown"
         return stop_run(info, force, self.clock())
 
     def result(self, handle, hidden=()) -> AgentResult:
@@ -614,7 +651,7 @@ class ProcessAgent:
             return self.hide(json.loads(stored.read_text()), hidden)
         if self.poll(handle) != FINISHED:
             raise RuntimeError(f"agent {handle} is still running")
-        info = json.loads((home / "agent.json").read_text())
+        info = read_launch(home)
         output = (home / "out.jsonl").read_text(errors="replace").splitlines()
         session, usage = self.session_of(output), self.usage_of(output)
         verdict, data = read_verdict(run_result_file(info))

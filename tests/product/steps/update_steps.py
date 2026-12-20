@@ -1,16 +1,20 @@
-"""Steps of the four `@task-1121` scenarios of `product/queue/update.feature`.
+"""Steps of the `@task-1121`, `@task-1122` and `@task-1127` scenarios of `product/queue/update.feature`.
 
 They run a real `Daemon` (in a thread) over the shared fake world and move the code ref, so the rules about what
 holds an update are exercised against the engine: a running agent, an in-flight step, the `daemon.update_wait`
 deadline and the new daemon taking over the chat run.
 """
+import json
+import os
 import time
 
 from pytest_bdd import given, then, when
 
+from vataga.engine import processes, run
 from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.chat import hold_sends, outbox
 from vataga.engine.daemon import RESTART_CODE
+from vataga.engine.journal import Journal
 from tests.product.update_world import UpdateWorld
 
 
@@ -309,3 +313,72 @@ def _unit_stop_settings(scene):
 @then('it still holds "KillMode=process"')
 def _unit_kill_mode(scene):
     assert "KillMode=process" in scene.unit
+
+
+# Rule: A daemon takes over the runs of the daemon before it
+
+
+@given("the state folder of a running agent written by the release before this one, with no format")
+def _state_of_the_release_before(scene):
+    scene.runs = scene.tmp / "agents"
+    home = scene.runs / "old-handle"
+    home.mkdir(parents=True)
+    scene.work = str(scene.tmp / "work")
+    (home / "agent.json").write_text(json.dumps({
+        "pid": os.getpid(), "started": processes.process_start(os.getpid()), "folder": scene.work, "role": "worker",
+        "model": "claude:sonnet", "run_token": "token", "created": 1.0}))
+
+
+@when("this release reads it")
+def _release_reads_it(scene):
+    agent = processes.ProcessAgent("true", lambda lines: None, state=scene.runs)
+    [home] = scene.runs.iterdir()
+    scene.read = (home.name, processes.read_launch(home)["folder"], agent.poll(home.name))
+
+
+@then("it finds the handle, the folder and the state of the run")
+def _finds_the_run(scene):
+    assert scene.read == ("old-handle", scene.work, RUNNING)
+
+
+@given("the worker of task 1 runs with a state whose format is newer than this release knows")
+def _worker_of_a_newer_release(scene):
+    world = world_of(scene, ("alpha",))
+    drive(world, lambda: worker_runs(world, "alpha", 1) and "alpha#1" not in world.daemon.busy,
+          "task 1's worker to run with its step harvested")
+    scene.handle = world.worker("alpha", 1)
+    home = world.agent.home(scene.handle)
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "agent.json").write_text(json.dumps({"format": processes.FORMAT + 1}))
+    world.restart()
+
+
+@when("the daemon steps task 1 until it waits")
+def _steps_until_waiting(scene):
+    world = scene.update
+    journal = world.daemon.journal(world.engine("alpha"), world.ref("alpha", 1))
+    drive(world, lambda: any("waiting" in e and "newer release" in e["reason"] for e in journal.read())
+          and "alpha#1" not in world.daemon.busy, "task 1 to wait")
+    for _ in range(3):
+        world.daemon.wake("alpha#1", "again")
+        world.tick()
+
+
+@then("no second worker was started for task 1")
+def _no_second_worker(scene):
+    assert worker_starts(scene.update, 1) == 1
+
+
+@then("task 1 waits because a newer release started its run")
+def _task_waits_for_newer(scene):
+    world = scene.update
+    entries = world.daemon.journal(world.engine("alpha"), world.ref("alpha", 1)).read()
+    assert entries[-1].get("waiting") == "worker", entries[-1]
+    assert entries[-1]["reason"] == f"a newer release started the run {scene.handle}"
+
+
+@then("the inbox holds one notice that names the run")
+def _one_notice(scene):
+    world = scene.update
+    found = [e for e in Journal("alpha", 0, world.state).read() if e.get("asked") == run.NEWER_RUNS]
+    assert len(found) == 1 and scene.handle in found[0]["reason"], found

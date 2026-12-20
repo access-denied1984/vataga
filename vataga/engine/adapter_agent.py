@@ -115,9 +115,11 @@ class AdapterAgent(ProcessAgent):
         """The adapter is asked first (SIGTERM to the leader only, so it can interrupt its client and write `stopped`); once
         `agents.stop_grace` has passed since the first stop, every process of the run gets the signal, SIGKILL with `force`."""
         try:
-            info = json.loads((self.state / handle / "agent.json").read_text())
+            info = processes.read_launch(self.state / handle)
         except (OSError, ValueError):
             return "gone"
+        if info is None:
+            return "unknown"        # a newer release's run: nothing is signalled
         now, marker = self.clock(), self.state / handle / "stopped_at"
         if not marker.exists():
             processes.write_json(marker, {"at": now})

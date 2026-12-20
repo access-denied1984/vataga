@@ -105,9 +105,13 @@ class RoutedAgent:
 
     def of(self, handle):
         try:
-            info = json.loads((self.home(handle) / "agent.json").read_text())
+            if not (self.home(handle) / "agent.json").exists():
+                return None
+            info = processes.read_launch(self.home(handle))
         except (OSError, ValueError):
             return None
+        if info is None:        # a newer release's run: its adapter may be unknown here, and any of them takes it as running
+            return self.adapter(adapter_name(self.loaded))
         mark = info.get("adapter")        # an adapter-path run names its adapter; a home without the mark is the command path's
         if mark and self.loaded.value(f"agents.{mark}.program", None):
             return self.adapter_agent(mark)
