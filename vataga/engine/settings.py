@@ -601,8 +601,9 @@ SPEC = Table({
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "code_host": Leaf("str", description="Which code host serves the repository: `github`, `forgejo` (the Forgejo at `host_url`), or `process:<name>` (an adapter of `[adapters.<name>]`)."),
         "tracker": _text(),
-        "workflows": Leaf("list", description="The workflows the daemon runs for a repository: keys of `[workflows]`, each finds its references through its `starts_from`."),
+        "enabled_workflows": Leaf("list", description="The workflows the daemon runs for a repository, in order: keys of `[workflows]`; each finds its references through its `starts_from`. `repositories.<r>.enabled_workflows` wins."),
         "branch": _text(),              # the task's branch name, with {number} and {slug}
+        "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -612,6 +613,7 @@ SPEC = Table({
         "merge_message": Leaf("str", description="The message of a local merge commit and of a merge the engine pushes: {number} and {title} of the task."),
         "epic_branch": Leaf("bool", description="true: the tasks of an epic that is in the queue are delivered into the epic's own branch, and the epic into the target."),
         "epic_branch_name": Leaf("str", description="The name of an epic's branch: {number} and {slug} (of the title) of the epic."),
+        "epic_branch_fallback": Leaf("str", description="The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."),
         "epic_folder": Leaf("str", description="The worktree folder of an epic's branch: a template ending with {number}, its literal start unlike any other folder's."),
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
@@ -669,6 +671,7 @@ SPEC = Table({
         "merge_message": Leaf("str", description="The message of a local merge commit and of a merge the engine pushes: {number} and {title} of the task."),
         "epic_branch": Leaf("bool", description="true: the tasks of an epic that is in the queue are delivered into the epic's own branch, and the epic into the target."),
         "epic_branch_name": Leaf("str", description="The name of an epic's branch: {number} and {slug} (of the title) of the epic."),
+        "epic_branch_fallback": Leaf("str", description="The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."),
         "epic_folder": Leaf("str", description="The worktree folder of an epic's branch: a template ending with {number}, its literal start unlike any other folder's."),
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
@@ -698,10 +701,12 @@ SPEC = Table({
         "reply_template": Leaf("str", description="The text of a reply in a comment thread: {text} of the role, {commit} the short sha it was pushed as."),
         "status_prefix": _text(),
         "branch": _text(),
+        "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
         "statuses": Each(_text()),      # workflow event (queue, taken, done, ...) -> the tracker's status name
+        "enabled_workflows": Leaf("list", description="The workflows the daemon runs for this repository, in order: keys of `[workflows]` or of its own `workflows` tables; unset: `repository_defaults.enabled_workflows`."),
         "workflows": Each(Table({**WORKFLOW.keys, "machines": Leaf("list", empty=True, pattern=NAME_PATTERN)})),    # the repository's own value of any key of `[workflows.<name>]`, leaf by leaf
     })),
 })
@@ -906,7 +911,7 @@ def fleet_repository_to_read(machine_folder, repository):
     return legacy if not former_hub_archive(legacy.name) and not file.is_file() and legacy.is_file() else file
 
 
-def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
+def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), renamed=None):
     """The `{path: value}` leaves of one layer's table, checked against `spec`. `segments`, when given, collects `{path: segments}`
     and refuses two different segment tuples with one dotted string (C0)."""
     out = {} if out is None else out
@@ -915,6 +920,13 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
         raise SettingsError(f"{file}: {path} must be a table", path or None, toml_key(at) if at else None)
     for key, value in table.items():
         here, found = join(path, key), (*at, key)
+        if path == "repository_defaults" and key == "workflows":     # the old list key is read as the new one, once per load
+            if "enabled_workflows" in table:
+                raise SettingsError(f"{file}: repository_defaults.workflows and repository_defaults.enabled_workflows are both set; keep enabled_workflows",
+                                    here, toml_key(found))
+            if renamed is not None:
+                renamed.append((file, here))
+            key, here, found = "enabled_workflows", join(path, "enabled_workflows"), (*at, "enabled_workflows")
         if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
             raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
@@ -956,7 +968,7 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=()):
                 raise SettingsError(f"{file}: ambiguous key: {toml_key(segments[here])} and {toml_key(found)} are both {here}", here, toml_key(found))
             out[here] = value
         else:
-            flatten(value, sub, layer, file, here, out, segments, found)
+            flatten(value, sub, layer, file, here, out, segments, found, renamed=renamed)
     return out
 
 
@@ -1066,7 +1078,7 @@ class _Values(dict):
 
 
 class Settings:
-    def __init__(self, values, files, repo, segments=None, history=None, shipped=None, *, machine_file=None, known_providers=None):
+    def __init__(self, values, files, repo, segments=None, history=None, shipped=None, *, machine_file=None, known_providers=None, renamed=None):
         self.machine_file = machine_file
         self.known_providers = known_providers or {}        # C16: {provider: {kind, models, machines}} the fleet reported; empty without a fleet
         self.shipped = shipped      # the shipped data directory this was loaded from
@@ -1076,6 +1088,7 @@ class Settings:
         self.files = files          # {layer: the file}
         self.repo = repo
         self.segments = segments if segments is not None else {path: tuple(path.split(".")) for path in values}
+        self.renamed = renamed if renamed is not None else []      # (file, old key) read as the new key; the daemon logs each once per load
         self.problems = []          # the errors of a scheme workflow after the first (which `check` raises)
         self.warnings = []          # the warnings of the scheme check: `scheme_check.Problem`s
 
@@ -1226,7 +1239,7 @@ class Settings:
 
     def check_templates(self):
         """The branch and folder templates: each needs `{number}` (else tasks collide) and only its own placeholders."""
-        allowed = {"branch": {"number", "slug"}, "folder": {"number"}}
+        allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"}}
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
@@ -1316,15 +1329,22 @@ class Settings:
                     self.fail(f"repositories.{repository}.code_host", f"is {self.repository_value(repository, 'code_host')!r}, whose host lacks {method!r}, "
                               f"which the workflow {workflow!r} needs ({why})", repository)
 
+    def enabled_list_key(self, repository):
+        """The key the list of the workflows a repository runs is read from, and the one an error names: `repositories.<r>.enabled_workflows` when a layer
+        sets it, else `repository_defaults.enabled_workflows`."""
+        own = f"repositories.{repository}.enabled_workflows" if repository else None
+        return own if own is not None and own in self.values else "repository_defaults.enabled_workflows"
+
     def check_enabled(self, repository):
         """Among a repository's enabled workflows at most one works on epics, at most one finds its references in each source, and its task and epic workflows read
         their base from the same place (`base_from`)."""
         from . import refs
+        key = self.enabled_list_key(repository)
         sources, bases = {}, {}
         on_epics = [w for w in refs.enabled(self, repository) if self.workflow_value(repository, w, "works_on") == "epic"]
         if len(on_epics) > 1:
             own = f"repositories.{repository}.workflows.{on_epics[1]}.works_on"
-            self.fail(own if own in self.values else "repository_defaults.workflows",
+            self.fail(own if own in self.values else key,
                       f"enables {' and '.join(on_epics)} {f'for {repository}' if repository else 'by default'}, each with works_on = 'epic': "
                       "a repository runs at most one such workflow", repository or None)
         for workflow in refs.enabled(self, repository):
@@ -1768,7 +1788,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     if hub_url:
         layers.append((FLEET, machine_file.parent / "fleet.toml"))
     layers.append((MACHINE, machine_path))
-    values, files, segments, history = {}, {}, {}, {}
+    values, files, segments, history, renamed = {}, {}, {}, {}, []
     for layer, file in layers:
         files[layer] = file
         if layer == MACHINE:
@@ -1778,7 +1798,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
         else:
             continue
         # Hub-sent repository files use fleet ownership rules, not the solo repository restriction.
-        flat = flatten(table, SPEC, FLEET if fleet_repository and layer == REPOSITORY else layer, file, segments=segments)
+        flat = flatten(table, SPEC, FLEET if fleet_repository and layer == REPOSITORY else layer, file, segments=segments, renamed=renamed)
         for path, value in flat.items():
             own = _is_own(segments[path])
             key = toml_key(segments[path])
@@ -1791,7 +1811,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     from .fleet import known        # the fleet package imports settings
     fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
     found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,
-                     known_providers=known.read(machine_file.parent) if fleet_on else None)
+                     known_providers=known.read(machine_file.parent) if fleet_on else None, renamed=renamed)
     found.check()
     return found
 

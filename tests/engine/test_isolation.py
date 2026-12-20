@@ -270,3 +270,22 @@ def test_program_paths_show_the_base_interpreter(tmp_path, monkeypatch):
     assert str(base) in isolation.program_paths()
     monkeypatch.setattr(isolation.sys, "prefix", str(venv))
     assert {str(base), str(venv)} <= set(isolation.program_paths())
+
+
+def test_program_paths_follow_interpreter_parent_symlinks_without_exposing_siblings(tmp_path, monkeypatch):
+    real = tmp_path / 'real'
+    real.mkdir()
+    interpreter = real / 'python'
+    interpreter.write_text('interpreter')
+    alias = tmp_path / 'alias'
+    alias.symlink_to(real, target_is_directory=True)
+    venv = tmp_path / 'venv'
+    venv.mkdir()
+    executable = venv / 'python'
+    executable.symlink_to(alias / 'python')
+    monkeypatch.setattr(isolation.sys, 'executable', str(executable))
+    monkeypatch.setattr(isolation.sys, 'prefix', str(venv))
+    monkeypatch.setattr(isolation.sys, 'base_prefix', str(venv))
+    paths = isolation.program_paths()
+    assert str(interpreter) in paths
+    assert str(real) not in paths and str(tmp_path) not in paths

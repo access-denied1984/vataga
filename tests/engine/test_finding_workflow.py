@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import findings, inbox, run, scheme_check, settings
+from vataga.engine import findings, inbox, refs, run, scheme_check, settings
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Epic
@@ -132,6 +132,20 @@ def run_with(tmp_path, orchestrator, triage=(), text="", origin=7, epic="E1", la
     engine, agent = world_of(tmp_path, {"orchestrator": [orchestrator], "triage": list(triage)}, text, tracker, confirm)
     ref = enter(engine, task=origin, **record)
     return engine, ref, settle(engine, ref, notices=notices)
+
+
+# ---- a role that keeps failing in a finding is asked about at its round limit
+
+def test_the_orchestrator_that_fails_in_every_run_asks_its_round_limit(tmp_path):
+    engine, agent = world_of(tmp_path, {"orchestrator": [("failed", {"reason": "no result"})] * 6, "triage": [("confirmed", {})]})
+    ref = enter(engine, task=7)
+    assert settle(engine, ref) == Ask("orchestrator: round limit", {"one more round": "", "stop": ""})
+
+
+def test_triage_that_fails_in_every_run_asks_its_round_limit(tmp_path):
+    engine, agent = world_of(tmp_path, {"orchestrator": [investigate("standalone", "x")], "triage": [("failed", {"reason": "no result"})] * 6})
+    ref = enter(engine, task=7)
+    assert settle(engine, ref) == Ask("triage: round limit", {"one more round": "", "stop": ""})
 
 
 # ---- each outcome as the orchestrator chose it
@@ -318,10 +332,10 @@ def test_the_instruction_of_the_orchestrator_says_a_refactoring_epic_takes_no_be
 
 # ---- the scheme
 
-def test_the_shipped_scheme_checks_clean_and_is_not_enabled():
+def test_the_shipped_scheme_checks_clean_and_finding_is_enabled():
     loaded = settings.load(None, machine_file=base.no_skills_machine(), shipped=shipped.DIR)
     assert [p for p in scheme_check.check(loaded.scheme(REPOSITORY, "finding"), settings.SettingsLive(loaded, REPOSITORY)) if p.level == "error"] == []
-    assert "finding" not in loaded.repository_value(REPOSITORY, "workflows")
+    assert "finding" in refs.enabled(loaded, REPOSITORY)
 
 
 def test_the_roles_have_the_verdicts_the_scheme_routes():

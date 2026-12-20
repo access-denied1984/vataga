@@ -142,9 +142,19 @@ def listed_rows(server):
 
 
 def with_holds(daemon_, rows):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`)."""
+    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
     waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
-    return [replace(row, hold=waits[row.reference]) if row.reference in waits else row for row in rows]
+    from .ports import blocked_reason
+    found = []
+    for row in rows:
+        known = getattr(daemon_, "known", {}).get(row.reference)
+        blocked = known.held if known is not None and row.kind == "queued" else ()
+        if blocked:
+            row = replace(row, state="waiting", step=blocked_reason(blocked))
+        if row.reference in waits:
+            row = replace(row, hold=waits[row.reference])
+        found.append(row)
+    return found
 
 
 def get_task(server, query, headers, body):
@@ -915,6 +925,14 @@ def apply_changes(text, changes):
         raise settings.SettingsError(str(error)) from None
 
 
+def _is_default_workflows(key):
+    """`True` for `repository_defaults.enabled_workflows` in TOML key text: a write of it must remove the old key of the same layer too."""
+    try:
+        return tuple(settings.parse_key(key)) == ("repository_defaults", "enabled_workflows")
+    except ValueError:
+        return False
+
+
 def put_settings(server, query, headers, body):
     """`PUT /api/settings {version, repository?, set?, reset?}` (C5): the keys go into the machine's engine.toml when the edited
     layer passes every check `settings.load` runs; the answer is the whole view, every section."""
@@ -935,6 +953,10 @@ def put_settings(server, query, headers, body):
         def build(text):
             changes = [machine_file.Change(settings.parse_key(key), value) for key, value in set_.items()]
             changes += [machine_file.Change(settings.parse_key(key), remove=True) for key in reset]
+            if any(_is_default_workflows(key) for key in [*set_, *reset]):
+                # setting or resetting the new key of the machine layer removes the old key of the same layer in the same write, so the
+                # move from one to the other is one edit
+                changes.append(machine_file.Change(settings.parse_key("repository_defaults.workflows"), remove=True))
             new = apply_changes(text, changes)
             settings.validate(server.daemon.machine_file, new)
             return new

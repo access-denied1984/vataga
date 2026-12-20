@@ -8,7 +8,7 @@ runs: the second one is refused, and `engine answer` finds out whether to signal
 named by an answer: the signal). The queue's order, mode and numbers are settings (`queue.*`, `daemon.*`).
 
 Changes that wake a task, each naming one task:
-- the poll (every `daemon.poll_interval`): for each workflow of the repository (`workflows`) the references its source finds
+- the poll (every `daemon.poll_interval`): for each workflow of the repository (`enabled_workflows`) the references its source finds
   (`starts_from`; with `starts_from_now` only what is newer than the starting point kept in journal 0). A reference not yet known,
   or an ended one found again with a new version, is woken; a known one whose version changed is read at once; a task whose facts (its
   status, state, head, PR, checks) differ from the last read; a task whose facts did not differ at its last read is read
@@ -320,7 +320,7 @@ def find(engine, create, queue=None):
     """The references the workflows of the repository find through their sources, `[(Ref, version)]`, with the groups (epics) they name.
     `queue` is the poll's read of the tracker's queue (`works_on.QueueRead`, None when it failed); the sources of the queue take it. A workflow that starts from now and has no starting point yet is skipped when `create` is off, written when on."""
     loaded, found = engine.loaded, Found()
-    for workflow in loaded.repository_value(engine.repository, "workflows"):
+    for workflow in refs.enabled(loaded, engine.repository):
         value = lambda key: loaded.workflow_value(engine.repository, workflow, key)
         since = None
         if value("starts_from_now"):
@@ -383,6 +383,7 @@ class Daemon:
         self.funnel_run = funnel_run
         self.stats = stats or github.STATS     # the GitHub requests of this process (see adapters/github.py)
         self.loaded = load(None, self.machine_file)
+        self.report_renames(self.loaded.renamed)        # the first load too: the old key is logged once, before the first tick
         self.fleet = fleet or fleet_.connect(self.loaded, state, machine_file)
         self.fleet_waits = {}
         bridge.LOG = log
@@ -458,6 +459,11 @@ class Daemon:
                   *sorted((root / ".fleet-repositories").rglob("*.toml"))]      # its repositories named like a former hub's archive
         return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
 
+    def report_renames(self, renamed):
+        """Log every old key a load read as the new one, once per load."""
+        for file, old in renamed:
+            self.log(f"engine: {file}: {old} is read as repository_defaults.enabled_workflows; rename it")
+
     def reload(self, force=False):
         """Read the settings again when a file changed (`force`: whatever the files' times say, as after the API's own edit)."""
         found = self.signature()
@@ -466,8 +472,9 @@ class Daemon:
         self.seen = found
         try:
             loaded = self.load(None, self.machine_file)
+            self.report_renames(loaded.renamed)
             for repository in loaded.names("repositories"):
-                self.load(repository, self.machine_file)
+                self.report_renames(self.load(repository, self.machine_file).renamed)
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
             return
@@ -488,7 +495,9 @@ class Daemon:
     def engine(self, repository):
         if repository not in self.cache:
             try:
-                self.cache[repository] = self.connect(self.load(repository, self.machine_file), repository)
+                loaded = self.load(repository, self.machine_file)
+                self.report_renames(loaded.renamed)
+                self.cache[repository] = self.connect(loaded, repository)
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 self.log(f"engine: {repository}: {error}")
                 return None
@@ -1002,7 +1011,7 @@ class Daemon:
         (the tree stays and nothing is found from unread data). Read only when a workflow starts from the tracker's queue or from its epics."""
         loaded = engine.loaded
         if not any(loaded.workflow_value(repository, w, "starts_from") in ("tracker queue", "epics")
-                   for w in loaded.repository_value(repository, "workflows")):
+                   for w in refs.enabled(loaded, repository)):
             return None
         tree = self.read_queue(engine, repository)
         return None if tree is None or self.queue_rows.get(repository) is None else works_on.QueueRead(tree, self.queue_rows[repository])
@@ -1643,6 +1652,7 @@ class Daemon:
                 held = run.read(self.engine(known.repository), known.ref).blocked
             except Exception:
                 return False        # not read: the step reads it again and fails or waits on its own
+        known.held = held
         if held:
             self.log(f"{known.ref.text()}: wait {blocked_reason(held)}")
         return bool(held)

@@ -7,6 +7,7 @@ before it); a scenario that wants the question unanswered says so by holding the
 """
 import re
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +15,7 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
-from vataga.engine import application, inbox, settings
+from vataga.engine import application, inbox, run, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 from tests.product.steps import rules_epic
@@ -31,7 +32,7 @@ def plan_of(scene):
     if getattr(scene, "plan", None) is None:
         scene.plan = SimpleNamespace(paths=None, task_tag=None, repo=[], answered_by=None, always_owner=None, workflow="task", base={}, head={},
                                      no_folders=[], parts=[], apart=False, listed=True, unreadable=set(), owner_yes=True, own_workflow=None,
-                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None)
+                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None, verdicts=None)
     return scene.plan
 
 
@@ -272,7 +273,10 @@ def _plugin(scene):
 
 @given(parsers.parse("the tracker cannot read the parent of task {number:d} now"))
 def _unreadable(scene, number):
-    plan_of(scene).unreadable.add(number)
+    plan = plan_of(scene)
+    plan.unreadable.add(number)
+    if plan.ctx is not None:
+        plan.ctx.world.unreadable_parents.add(number)
 
 
 @given(parsers.parse('a rule tagged "{tag}" holds an example tagged "{first}" and an example tagged "{second}"'))
@@ -316,7 +320,8 @@ def _new_head(scene, number, change):
     apply_change(plan, change)
     world.rules_base, head = files_of(plan)
     world.rules_head = world.rules_base
-    branch = f"feat/sp-{number}/x"
+    branch = next(e["data"]["name"] for e in entries_of(scene, "task", number)
+                  if e.get("step") == "branch" and (e.get("data") or {}).get("name"))
     world.rules_at["head-new"] = head
     world.remote[branch] = "head-new"
     world.prs[branch] = Pr(world.prs[branch].number, "open", "head-new", world.prs[branch].base, branch, world.prs[branch].url)
@@ -381,7 +386,7 @@ def world_of(scene):
     (folder / "machine.toml").write_text("")
     (folder / "engine.toml").write_text(engine_toml(plan))
     loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
-    ctx = serve_with(folder, loaded, parents=plan.listed, apart=plan.apart and plan.epic is not None)
+    ctx = serve_with(folder, loaded, parents=plan.listed, apart=plan.apart and plan.epic is not None, verdicts=plan.verdicts)
     world = ctx.world
     world.rules_base, world.rules_head = files_of(plan)
     for number in (12, 13, 14):
@@ -396,10 +401,10 @@ def world_of(scene):
     return ctx
 
 
-def serve_with(folder, loaded, parents=True, apart=False):
+def serve_with(folder, loaded, parents=True, apart=False, verdicts=None):
     """`workflow_steps.serve` over settings of the plan."""
     from vataga.engine import daemon
-    world, engine = build(folder, None, loaded=loaded, parents=parents, apart=apart)
+    world, engine = build(folder, verdicts, loaded=loaded, parents=parents, apart=apart)
     found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=lambda text: None)
     found.poll()
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder)
@@ -576,3 +581,84 @@ def _settings_load(scene):
 def _load_warns(scene, name):
     assert scene.refused is None, str(scene.refused)
     assert any(f"{name}: merge merges without the rules check" in warning.message for warning in scene.loaded.warnings), [w.message for w in scene.loaded.warnings][-5:]
+
+
+def step_until_worker_started(scene, kind, number, limit=80):
+    """Step until `worker` starts; the engine is left at that start."""
+    ctx, ref = world_of(scene), reference(kind, number)
+    for _ in range(limit):
+        application.step_task(ctx, ref)
+        if worker_prompts(scene, number):
+            return
+    pytest.fail(f"the worker for {reference(kind, number)} did not start")
+
+
+def notice_items(scene, number):
+    title = f"{reference('task', number)} waits for the tracker"
+    return [item for item in application.list_inbox(world_of(scene))
+            if item["ref"] == f"{REPOSITORY}#0" and item["kind"] == "notice" and item["step"] == title]
+
+
+@when(parsers.parse("the daemon ticks {seconds:d} seconds after the tracker wait of task {number:d} began"))
+def _tick_after_wait(scene, seconds, number):
+    ctx = world_of(scene)
+    waits = [entry for entry in entries_of(scene, "task", number) if entry.get("waiting_for") == "tracker_read"]
+    assert waits, "the task has no tracker wait"
+    now = datetime.fromisoformat(waits[0]["at"]).timestamp() + seconds
+    ctx.daemon.clock = lambda: now
+    ctx.daemon.tick()
+
+
+@then(parsers.parse("the inbox holds no tracker notice for task {number:d}"))
+def _no_tracker_notice(scene, number):
+    assert not notice_items(scene, number)
+
+
+@then(parsers.parse('the inbox holds one tracker notice for task {number:d} with only "{option}"'))
+def _one_tracker_notice(scene, number, option):
+    items = notice_items(scene, number)
+    assert len(items) == 1, items
+    assert not items[0]["question"] and items[0]["options"] == [option], items[0]
+
+
+@when(parsers.parse('the owner answers "{answer}" to the tracker notice for task {number:d}'))
+def _ack_tracker_notice(scene, answer, number):
+    item, = notice_items(scene, number)
+    application.answer_option(world_of(scene), item["qid"], answer, None)
+
+
+@when(parsers.re(r"the engine steps task (?P<number>\d+) until the worker of task (?P<worker>\d+) was started once"))
+def _until_worker_started(scene, number, worker):
+    assert int(number) == int(worker)
+    step_until_worker_started(scene, "task", int(worker))
+
+
+@then(parsers.parse("the worker of task {number:d} was not started"))
+def _not_started(scene, number):
+    assert len(worker_prompts(scene, number)) == 0
+
+
+@then(parsers.parse("the worker of task {number:d} was started once"))
+def _started_once(scene, number):
+    assert len(worker_prompts(scene, number)) == 1
+
+
+@then(parsers.parse("the journal has no start of the worker of task {number:d}"))
+def _no_worker_start(scene, number):
+    starts = [entry for entry in entries_of(scene, "task", number) if entry.get("started") == "worker"]
+    assert starts == [], starts
+
+
+@then(parsers.parse("the journal has one wait of the worker of task {number:d} for the tracker"))
+def _one_worker_wait(scene, number):
+    waits = [entry for entry in entries_of(scene, "task", number)
+             if entry.get("waiting") == "worker" and entry.get("waiting_for") == "tracker_read"]
+    assert len(waits) == 1 and waits[0].get("reason"), waits
+
+
+@then(parsers.parse("the rules action of task {number:d} is waiting on the tracker"))
+def _rules_waiting(scene, number):
+    entries = entries_of(scene, "task", number)
+    waits = [entry for entry in entries if entry.get("waiting") == "rules" and entry.get("waiting_for") == "tracker_read"]
+    assert len(waits) == 1 and waits[0].get("reason"), entries[-12:]
+    assert not any(entry.get("step") == "rules" and entry.get("result") == "changed" for entry in entries), entries[-12:]

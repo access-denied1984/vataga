@@ -139,13 +139,12 @@ class Git:
     def __init__(self, world):
         self.w = world
 
-    def branch(self, task): return self.w.branch
-    def folder(self, task): return str(self.w.tmp / "sp-7")
+    def folder(self, number, n=1): return str(self.w.tmp / "sp-7") + (f"-r{n}" if n > 1 else "")
 
-    def prepare(self, task, base=None, *_):
-        Path(self.folder(task)).mkdir(exist_ok=True)
-        subprocess.run(["git", "init", "-q", self.folder(task)], check=True)
-        return self.folder(task)
+    def prepare(self, branch, folder, base=None, *_):
+        Path(folder).mkdir(exist_ok=True)
+        subprocess.run(["git", "init", "-q", folder], check=True)
+        return folder
 
     def base_ahead(self, branch, base=None, *_): return 0
 
@@ -164,7 +163,7 @@ class Git:
 
     def status_outside(self, folder, keep): return status_outside(folder, keep)
 
-    def cleanup(self, task): self.w.cleanups += 1
+    def remove(self, branch, folder): self.w.cleanups += 1
 
     def push(self, folder, expected_remote_head):
         remote = self.w.remote.get(self.w.branch)
@@ -387,12 +386,19 @@ def test_waiting_journalled_once_per_note(tmp_path):
     assert [e["reason"] for e in waits] == ["no model is open: a: closed", "no model is open: b: closed"]
 
 
-def test_a_failed_agent_is_recorded_and_the_owner_asked(tmp_path):
-    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "agent exited with code 1"})]})
+def test_a_failed_agent_is_recorded_and_run_again(tmp_path):
+    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "agent exited with code 1"}), ("done", {})]})
     drive(engine, 4)
     assert label(engine_step(engine)) == ("worker", "failed")
+    again = engine_step(engine)
+    assert label(again) == ("worker", "started") and world.remote.get(world.branch) is None      # nothing of the failed run was pushed
+
+
+def test_a_worker_that_fails_in_every_round_asks_the_owner_at_its_round_limit(tmp_path):
+    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "agent exited with code 1"})] * 3})
+    drive(engine, 12)
     asked = engine_step(engine)
-    assert asked.decision == Ask("worker", {}) and world.remote.get(world.branch) is None      # nothing of it was pushed
+    assert asked.decision == Ask("worker: round limit", {"one more round": "", "stop": ""}) and world.remote.get(world.branch) is None
 
 
 def test_a_push_over_a_moved_remote_is_push_moved_and_the_worker_runs_again_not_a_crash(tmp_path):
@@ -428,12 +434,12 @@ def test_a_stale_head_at_merge_merges_nothing_and_records_no_merge(tmp_path):
 
 
 def test_a_question_is_recorded_once_for_the_inbox(tmp_path):
-    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "x"})]})
-    drive(engine, 5)
+    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "x"})] * 3})
+    drive(engine, 14)
     engine_step(engine)
     engine_step(engine)
     asked = [e for e in journal(tmp_path).read() if "asked" in e]
-    assert len(asked) == 1 and asked[0]["asked"] == "worker" and asked[0]["options"] == {}
+    assert len(asked) == 1 and asked[0]["asked"] == "worker: round limit" and asked[0]["options"] == ["one more round", "stop"]
 
 
 def test_one_lock_per_task(tmp_path):
@@ -1417,11 +1423,11 @@ def test_writing_role_not_checked(tmp_path):
     assert entry["result"] == "done" and "paths" not in entry["data"]
 
 
-def test_changed_is_unrouted_owner_question_in_shipped_task(tmp_path):
+def test_changed_is_routed_back_to_the_reviewer_in_shipped_task(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     agent.effects["reviewer"] = lambda folder, world: (Path(folder) / "notes.txt").write_text("x\n")
-    until_reviewer_result(engine)
-    assert engine_step(engine).decision == Ask("reviewer", {})
+    assert label(until_reviewer_result(engine)) == ("reviewer", "changed")
+    assert label(engine_step(engine)) == ("reviewer", "started")        # a reviewer that changed the worktree is run again, nobody is asked
 
 
 def test_started_entry_names_the_matched_rules(tmp_path):

@@ -108,6 +108,15 @@ def test_invalid_verdict_reruns_once_then_asks(workflow, facts_, base):
     assert decide(qa_facts(**facts_), first + [e("qa again", "no scenario", "h1")], workflow) == ("Ask", "qa: no scenario")
 
 
+@pytest.mark.parametrize("workflow, facts_, base", [("task", dict(PR), CHECKED), ("task local", {}, LOCAL)])
+def test_qa_again_on_limit_from_engine_results(workflow, facts_, base):
+    """An engine `failed`/`changed` on `qa again` (no verdict of the role) goes to its round limit, not to a verdict route."""
+    first = base + [e("qa", "invalid verdict", "h1")]
+    for result in ("failed", "changed"):
+        again = first + [e("qa again", result, "h1")]
+        assert decide(qa_facts(**facts_), again, workflow) == ("Ask", "qa: round limit")
+
+
 @pytest.mark.parametrize("workflow", ["task", "task local"])
 def test_scheme_check_passes(workflow):
     scheme = LOADED.scheme(None, workflow)
