@@ -261,8 +261,20 @@ def loaded_with(**values):
     return found
 
 
+def unchecked_build(tmp_path, script):
+    """The fakes' engine whose worker has no result check: what an ask the check would refuse looks like once it is in a journal."""
+    world = fakes.World(tmp_path)
+    loaded = settings.load(None, machine_file=fakes.no_skills_machine(), shipped=shipped.DIR)
+    loaded.values["roles.worker.check"] = ("", "machine")
+    engine = run.Engine(loaded, fakes.REPOSITORY, fakes.Tracker(world), fakes.Host(world), fakes.Git(world), fakes.Agent(world, script, 0),
+                        state=tmp_path / "state", choose=fakes.PICK)
+    return world, engine.agent, engine
+
+
 def at_worker_question(tmp_path, data=None):
-    world, agent, engine = build(tmp_path, {"worker": [("ask_owner", ASK if data is None else data), ("done", {})], "reviewer": [("go", {})]})
+    """The worker asks `data` (the valid ASK when None); any other data is one the check would refuse, so the worker has no check."""
+    script = {"worker": [("ask_owner", ASK if data is None else data), ("done", {})], "reviewer": [("go", {})]}
+    world, agent, engine = build(tmp_path, script) if data is None else unchecked_build(tmp_path, script)
     for _ in range(8):
         if isinstance(engine_step(engine).decision, Ask):
             break
