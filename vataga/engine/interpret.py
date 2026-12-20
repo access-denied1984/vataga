@@ -239,7 +239,7 @@ class _Chain:
         self.source = node
         ahead = self.enter(target)
         if isinstance(ahead, Step) and ahead.name == edge.to and is_route(self.scheme, edge):
-            return replace(ahead, answers=node)
+            return replace(ahead, answers=node, uncounted=not edge.counts)
         if isinstance(ahead, Step) and ahead.name == edge.to and not edge.counts:
             return replace(ahead, uncounted=True)
         return ahead
