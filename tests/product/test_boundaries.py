@@ -385,12 +385,18 @@ def test_listed_folders_and_caches_are_allowed(tmp_path):
 
 
 def test_folders_outside_the_package_are_not_checked(tmp_path):
+    _plan_module(tmp_path)
     for parent in ("tests", "scripts", "tools"):
         (tmp_path / parent / "new_feature").mkdir(parents=True)
         (tmp_path / parent / "new_feature" / "code.py").touch()
     contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert passed, output
+
+    _touch(tmp_path / "app" / "new_feature" / "code.py")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert "app/new_feature" in output
 
 
 def test_contexts_without_module_or_legacy_fail_cleanly(tmp_path):
