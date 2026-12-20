@@ -4,7 +4,7 @@ Feature: A test that fails on the base
 
   Rule: Only the task's failed tests go back to the worker
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario Outline: A failed test is run again on the head and on the base
       Given the checks of the repository run its check command, and its rerun command
       And the test "<test>" fails in the check command of task 1
@@ -20,7 +20,7 @@ Feature: A test that fails on the base
         | tests/a.py::t4 | failed   | not found  | failed with the test "tests/a.py::t4" as the task's |
         | tests/a.py::t5 | skipped  | passed     | failed with the test "tests/a.py::t5" as the task's |
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario: A test that passes again in a file the task changed is the task's
       Given the checks of the repository run its check command, and its rerun command
       And task 1 changes "tests/a.py"
@@ -29,7 +29,7 @@ Feature: A test that fails on the base
       When the engine steps task 1 until it waits
       Then the checks of task 1 failed with the test "tests/a.py::t3" as the task's
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario: One test of the task's among base failures sends the task back
       Given the checks of the repository run its check command, and its rerun command
       And the tests "tests/a.py::t1" and "tests/a.py::t2" fail in the check command of task 1
@@ -39,7 +39,7 @@ Feature: A test that fails on the base
       Then the checks of task 1 failed with the test "tests/a.py::t1" as the task's
       And the second prompt of the worker of task 1 names "tests/a.py::t2" as a base failure
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario Outline: A check the engine cannot look into fails as before
       Given the checks of the repository run its check command, and its rerun command
       And <case>
@@ -53,7 +53,7 @@ Feature: A test that fails on the base
         | the check command of task 1 prints 3 failed and names 2 failed tests                                      |
         | the repository's checks.rerun_max is 1 and the tests "tests/a.py::t1" and "tests/a.py::t2" fail in the check command of task 1 |
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario: Without a rerun command a failed check is as before
       Given the checks of the repository run its check command
       And the test "tests/a.py::t2" fails in the check command of task 1
@@ -61,7 +61,7 @@ Feature: A test that fails on the base
       Then the checks of task 1 failed
       And no test of task 1 was run again
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario: A base that cannot be set up leaves the failed tests the task's
       Given the checks of the repository run its check command, and its rerun command
       And the test "tests/a.py::t2" fails in the check command of task 1
@@ -71,7 +71,7 @@ Feature: A test that fails on the base
 
   Rule: A failure on the target is a finding; on a blocker's branch it is the blocker's
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario: A base failure on the target is entered once for two tasks
       Given the checks of the repository run its check command, and its rerun command
       And the test "tests/a.py::t2" fails on the target and in the check commands of tasks 1 and 2
@@ -80,7 +80,7 @@ Feature: A test that fails on the base
       Then the repository has one finding at "tests/a.py:1"
       And the pull request of task 1 names "tests/a.py::t2" as a base failure
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario: A stacked task whose blocker's branch fails the test waits for the blocker
       Given the checks of the repository run its check command, and its rerun command
       And task 2 is stacked on task 1
@@ -90,7 +90,7 @@ Feature: A test that fails on the base
       And the repository has no finding
       And the worker of task 2 was run 1 time
 
-    @target @task-plan-2
+    @target @task-1231
     Scenario: A stacked task that waits for its blocker is checked against the target once the blocker is delivered
       Given the checks of the repository run its check command, and its rerun command
       And task 2 is stacked on task 1
