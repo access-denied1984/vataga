@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from vataga.engine import providers, run, settings
+from vataga.engine.adapters.github import statuses_of
 from vataga.engine.agent import FINISHED, UNKNOWN
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.ports import Epic, MergePlan, Pr, Task
@@ -38,6 +39,7 @@ class World:
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
     removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
     started_from: dict = field(default_factory=dict)  # {branch: what its worktree was made from: the remote branch of its name when there is one, else the base}
+    asked: list = field(default_factory=list)       # (number, event) of every status the tracker was asked for
     filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
     parents: dict = field(default_factory=dict)     # {part: the task it is a part of}
     epic_ids: dict = field(default_factory=dict)    # {task: the id of its epic} where the tracker keeps epics apart from tasks
@@ -79,9 +81,15 @@ class Tracker(Numbered):
         return Epic(str(id), found.title, found.state, found.status, found.url, found.body)
 
     def mentions(self, me, since): return []
-    statuses = {"queue": "queue"}
+    loaded = staticmethod(lambda: LOADED)      # the settings of the engine over this tracker (`build` points it there)
+
+    @property
+    def statuses(self):
+        """The statuses the settings map, the one source; `queue` is there also when they map none. An event they do not map shows under its own name."""
+        return {"queue": "queue", **statuses_of(self.loaded(), REPOSITORY)}
 
     def set_status(self, number, event):
+        self.w.asked.append((number, event))
         self.w.states.setdefault(number, "open")
         self.w.blockers.setdefault(number, [])
         self.w.labels[number] = self.statuses.get(event, event)
@@ -333,8 +341,10 @@ def build(tmp_path, verdicts=None, loaded=LOADED, titles=None, world=None, paren
     `parents`: the tracker has the optional read `parent_of`; `apart`: its epics are no tasks."""
     world = world if world is not None else World()
     world.titles.update(titles or {})
-    engine = run.Engine(loaded, REPOSITORY, (ApartTracker if apart else ParentTracker if parents else Tracker)(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
+    tracker = (ApartTracker if apart else ParentTracker if parents else Tracker)(world)
+    engine = run.Engine(loaded, REPOSITORY, tracker, Host(world), Git(world, tmp_path), Agent(world, verdicts),
                         state=tmp_path / "state", choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
+    tracker.loaded = lambda: engine.loaded
     return world, engine
 
 

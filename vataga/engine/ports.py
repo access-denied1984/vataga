@@ -174,6 +174,7 @@ class Facts:
     origin_epic: str | None = None  # the epic of the origin task when the reference recorded it; None: not recorded
     branch: str | None = None       # a task's branch: the journal's name, else a fresh restart's new name, else the title's (`works_on.round_of`); None for a reference that is no task
     folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
+    pr_open: bool = False          # the PR of `pr` is open (`pr` also names a merged or a closed one)
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
     def __post_init__(self):
@@ -391,7 +392,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
         if (stack or wait or epic is not None) and git is not None else (default, ())
     own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,
-                 pr=pr.number if pr else None, checks=host.checks(head) if head and host_checks else "none",
+                 pr=pr.number if pr else None, pr_open=bool(pr and pr.state == "open"), checks=host.checks(head) if head and host_checks else "none",
                  closed=task.state == "closed",
                  base_ahead=git.base_ahead(branch, own, base_from, fetch) if git and branch and own else 0,
                  conflict=git.conflict(branch) if git and branch else False, wanted=wanted, blocked=blocked,

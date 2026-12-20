@@ -26,6 +26,10 @@ naming the problem and the registered names. Without a colon-prefixed kind the t
 and the statuses through `repositories.<name>.statuses.<event>`. Every rule of how work flows stays in the settings; the
 plugin holds none. The code host stays GitHub's, resolved from the repository's `path`.
 
+`statuses.review` is the status for review. Where it is mapped, the `task` workflow sets it when the pull request is
+opened, and again, instead of `taken`, when a task whose pull request is open is taken again. Where it is not, the
+tracker is not asked for it and the task keeps the status it has. No status for review is mapped by default.
+
 ## The port
 
 The returned object has these methods (`ports.Task`, `ports.Epic` and `ports.QueueEntry` are the values they exchange). A plugin written for the earlier port (`queue_candidates`, number-only epics) has to be updated: the method list below is the port as it now is:
