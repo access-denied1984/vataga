@@ -57,9 +57,9 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
    every decision (`run.py:2854-2855`), so the wait is ended by the step itself: at each poll `command_recover`
    recomputes the base ref (`facts.base`), the head and `git merge-base <head> <base ref>`. When the base ref differs from the `base` of the
    base rerun's start entry, or that commit from its `base_commit`, or the head moved, the step settles **`base moved`**
-   (data: which of the three). Its edge `checks: base moved` goes to `merge base` (as `checks: changed` does in `epic`,
-   `defaults.toml:2384-2388`), which merges the live base, and the check runs again; it is not counted against the
-   worker. A `changed` check keeps its edges (`task`: the owner; `task local`: the worker). When the blocker is delivered, `facts.base` is the target, so the
+   (data: which of the three). Its edge `checks: base moved` takes the path of the `redo` interrupt
+   (`defaults.toml:1107-1113`: `to = "merge base"`, `return = true`, `via = "redo"`), so what follows `merge base` is
+   what follows a redo today, and the check runs again on the merged head; it is not counted against the worker. A `changed` check keeps its edges (`task`: the owner; `task local`: the worker). When the blocker is delivered, `facts.base` is the target, so the
    wait ends the same way and the next check is against the target. A flaky test of a stacked task is entered as on the
    target.
 
@@ -86,7 +86,7 @@ The owner's `vataga` sets `rerun` to its `check` with `-n 6 tests` replaced by `
   in the context of checks.
 - The step `checks` keeps its results `passed`, `failed`, `changed`, `none` and gains `base moved` (only from a
   stacked wait). The workflows `task` and `task local` gain the edge `checks: base moved` (`from = "checks"`, `to =
-  "merge base"`, `when = "result == 'base moved'"`, `order = 0`); `scheme_check` knows the result for the node `checks`. Its data gains `"tests": {"task": [...],
+  "merge base"`, `when = "result == 'base moved'"`, `order = 0`, `return = true`, `via = "redo"`); `scheme_check` knows the result for the node `checks`. Its data gains `"tests": {"task": [...],
   "flaky": [...], "base": [...]}` and `"base_commit"`.
 - The reruns are further command runs of the step: start entries `{"started": "checks", "runs": "command", "purpose":
   "rerun head" | "rerun base", "tests": [...], "folder": ..., "commit": ..., "handle": ...}`; the `rerun base` entry also carries `"base"` (the
