@@ -9,7 +9,7 @@ import time
 from pytest_bdd import given, then, when
 
 from vataga.engine.agent import FINISHED, RUNNING
-from vataga.engine.chat import outbox
+from vataga.engine.chat import hold_sends, outbox
 from vataga.engine.daemon import RESTART_CODE
 from tests.product.update_world import UpdateWorld
 
@@ -79,12 +79,7 @@ def _code_moves(scene):
 @when("the daemon takes a tick")
 def _takes_a_tick(scene):
     world = scene.update
-    # one tick is the step's meaning; the update may need the next tick to settle before it leaves
-    for _ in range(10):
-        world.tick()
-        if world.running.exit_code is not None:
-            return
-        time.sleep(0.01)
+    world.tick()
 
 
 @then("the daemon exits to start again on the new code")
@@ -114,6 +109,7 @@ def _chat_turn(scene):
         if reviewer is not None and world.agent.poll(reviewer) == RUNNING:
             world.agent.finish(reviewer)
         if (reviewer is not None and world.agent.poll(reviewer) == FINISHED
+                and recorded(world, "alpha", 1, "open PR", "ok")
                 and "alpha#1" not in world.daemon.busy):
             world.tick()
             if "alpha#1" not in world.daemon.busy:
@@ -124,6 +120,14 @@ def _chat_turn(scene):
     world.wait_until(lambda: (world.chat_turn() is not None
                              and world.agent.poll(world.chat_turn()["handle"]) == RUNNING),
                      what="the chat turn to run")
+    def chat_start_finished():
+        gate = hold_sends(world.state)
+        if gate is None:
+            return False
+        gate.close()
+        return True
+
+    world.wait_until(chat_start_finished, what="the chat start gate to be released")
     # the task is idle (its reviewer is done); the only run in flight is the chat turn
     assert "alpha#1" not in world.daemon.busy
     assert world.running.exit_code is None

@@ -113,6 +113,9 @@ class RepoTracker(Numbered):
         self.w.labels[number] = event
         return True
 
+    def closing_reference(self, number):
+        return f"Closes #{number}"
+
     def close(self, number, reason):
         self.w.states[number] = "closed"
         return True
@@ -352,7 +355,7 @@ class UpdateWorld:
         message = chat.send(self.engine(repository), self.ref(repository, number), text, flush_now=False)
         if flush:
             self.daemon.ask_chat(self.ref(repository, number))
-            self.running.kick.set()          # the daemon thread is woken by its own kick, not by the daemon's
+            self.tick()  # wait for the daemon turn that starts the chat flush to finish
         return message
 
     def wait_until(self, predicate, timeout=10, what="the condition"):
