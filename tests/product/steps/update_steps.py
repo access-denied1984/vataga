@@ -240,3 +240,70 @@ def _update_wait_passes(scene):
     # past the deadline the update no longer waits for the step: it exits on the new code
     world.advance(2)
     world.tick()
+
+@given("a step of task 2 is in flight and does not end")
+def _task_two_blocked(scene):
+    scene.update.stop()
+    scene.update = UpdateWorld(scene.tmp / "stop", repositories=("alpha", "beta"))
+    world = scene.update
+    world.block("beta", 2)
+    drive(world, lambda: worker_runs(world, "alpha", 1) and "beta#2" in world.daemon.busy,
+          "the worker and blocked step")
+
+
+@when("the daemon is told to stop")
+def _stop_daemon(scene, monkeypatch):
+    import threading
+    world = scene.update
+    world.running.stop()
+    original_value = world.daemon.value
+    monkeypatch.setattr(world.daemon, "value", lambda key: 0 if key == "daemon.stop_wait" else original_value(key))
+    stop = threading.Event()
+    stop.set()
+    def serve():
+        try:
+            world.daemon.serve(stop)
+            world.daemon.leave(world.daemon.exit_code or 0)
+        except Exception as error:
+            world.running.error = error
+    scene.stop_thread = threading.Thread(target=serve, daemon=True)
+    scene.stop_thread.start()
+
+
+@when("daemon.stop_wait seconds pass")
+def _stop_wait_passes(scene):
+    scene.stop_thread.join(timeout=10)
+    assert not scene.stop_thread.is_alive()
+    if scene.update.running.error:
+        raise scene.update.running.error
+
+
+@then("the daemon has exited")
+def _daemon_exited(scene):
+    assert scene.update.running.exit_code == 0
+
+
+@given("daemon.stop_wait is 120")
+def _stop_wait_setting(scene):
+    scene.tmp.mkdir(parents=True, exist_ok=True)
+    scene.machine = scene.tmp / "machine.toml"
+    scene.machine.write_text("")
+    (scene.tmp / "engine.toml").write_text("[daemon]\nstop_wait = 120\n")
+
+
+@when("the engine writes the unit of its daemon")
+def _write_unit(scene, monkeypatch):
+    from vataga.engine import daemon
+    monkeypatch.setattr(daemon, "clone_runtime", lambda loaded: None)
+    scene.unit = daemon.install(scene.machine, scene.tmp / "units").read_text()
+
+
+@then('the unit holds "TimeoutStopSec=150" and "OOMPolicy=continue"')
+def _unit_stop_settings(scene):
+    assert "TimeoutStopSec=150" in scene.unit
+    assert "OOMPolicy=continue" in scene.unit
+
+
+@then('it still holds "KillMode=process"')
+def _unit_kill_mode(scene):
+    assert "KillMode=process" in scene.unit
