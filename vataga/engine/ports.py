@@ -172,7 +172,7 @@ class Facts:
     setup_mark: str = ""            # the sha256 of the current `setup` command when the worktree's marker holds exactly that, else ""
     origin: int | None = None       # the number of the task a reference that is no task came from (a remainder's source task, the task whose role gave a finding); None otherwise
     origin_epic: str | None = None  # the epic of the origin task when the reference recorded it; None: not recorded
-    branch: str | None = None       # a task's branch: the name its journal holds (`branches.branch_of`), else the name its title gives; None for a reference that is no task
+    branch: str | None = None       # a task's branch: the journal's name, else a fresh restart's new name, else the title's (`works_on.round_of`); None for a reference that is no task
     folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 

@@ -106,7 +106,7 @@ _live("commit", "string", nullable=True, ports=("git.commit",), cost=Cost(1, _PO
       per=PerKind(now=per.PER["commit"], recorded=per.PER["commit"].recorded_value))
 _live("reviewed", "bool", ports=("host.reviews_by",), cost=Cost(1, _POLL))                                      # works_on.py:334
 _live("unreviewed", "bool", lambda facts: not facts.reviewed)
-_live("branch", "string", nullable=True)                                                                        # works_on.task_facts: the name the journal holds (`branches.branch_of`), else the title's: no request
+_live("branch", "string", nullable=True)                                                                        # works_on.round_of: the journal's name, else a fresh restart's (asks `git.exists`), else the title's
 _live("folder", "string", nullable=True)                                                                       # works_on.task_facts: the round's folder, from the settings alone
 _live("title", "string")                                          # works_on.py:90
 _live("url", "string")                                            # works_on.py:90

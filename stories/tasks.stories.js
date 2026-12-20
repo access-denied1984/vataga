@@ -72,6 +72,8 @@ export const StoppedTaskRestart = story(["task/stopped.json", "task/restart_ok.j
   expect(offered.buttons.map((one) => one.text)).toEqual(["On a fresh branch", "On the old branch, the pull request stays", "Cancel"]);
   await offered.buttons[1].handler();
   await waitFor(() => expect(restarts).toEqual([{ ref: "demo/app#21", keep_branch: true }]));
+  await offered.buttons[0].handler();
+  await waitFor(() => expect(restarts[1]).toEqual({ ref: "demo/app#21" }));
 }, { page: () => screen("tasks", "task", "demo/app#21"), first: [handlerOf(fixtureOf("task/restart_ok.json"), (body) => restarts.push(body))] });
 
 // A call no handler answers is an error of the story, not a request to a daemon.
