@@ -248,7 +248,36 @@ def test_the_facts_do_not_fetch_for_ancestry_so_a_head_not_yet_local_waits():
 def test_unreadable_begun_base_holds_task():
     class Host:
         def pr_for_branch(self, branch): raise RuntimeError('host unavailable')
-    assert stacking(None, Host(), None, 3, 'main', begun_on='blocker') == ('main', ('blockers unreadable: host unavailable',))
+    assert stacking(None, Host(), None, 3, 'main', begun_on='blocker') == ('blocker', ('blockers unreadable: host unavailable',))
+
+
+class UnreadableHost:
+    def __init__(self, own_base=None): self.own_base = own_base
+    def pr_for_branch(self, branch):
+        if branch == "task":
+            return Pr(number=9, head="h", base=self.own_base, branch="task", state="open") if self.own_base else None
+        raise RuntimeError("host unavailable")
+    def branch_head(self, branch): return "h"
+    def checks(self, head): return "none"
+    def default_branch(self): return "main"
+
+
+class AnyGit:
+    def base_ahead(self, *a): return 0
+    def conflict(self, branch): return False
+    def commit(self, branch): return "c"
+
+
+@pytest.mark.parametrize("own_base,wait,expected_blocked", [
+    (None, True, ("blockers unreadable: host unavailable",)),
+    ("blocker", True, ("blockers unreadable: host unavailable",)),
+    ("main", True, ("blockers unreadable: host unavailable",)),
+    ("main", False, ()),
+])
+def test_a_failed_read_never_moves_a_task_off_its_base(own_base, wait, expected_blocked):
+    found = read_facts(TwoBlockers(), UnreadableHost(own_base), 3, "task", git=AnyGit(), stack=True, wait=wait, target="main", begun_on="blocker")
+    assert found.wanted == (own_base or "blocker")
+    assert found.blocked == expected_blocked
 
 
 def test_default_base_still_waits_for_new_blocker_without_pr():
