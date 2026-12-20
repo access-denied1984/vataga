@@ -22,7 +22,7 @@ import vataga
 from . import journal, processes, test_runs
 from ..agents import protocol
 from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError, AgentResult
-from .processes import HIDDEN_FILE, LOST_CAPTURE, SECRETS_FILE, TOKEN_ENV, VALUES_MAX
+from .processes import HIDDEN_FILE, LOST_CAPTURE, TOKEN_ENV, VALUES_MAX
 
 LOG = processes.LOG
 REMOVED_PATH = "started by a removed agent path"
@@ -78,7 +78,7 @@ class AdapterAgent:
         self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
     def given(self, values, isolate):
-        """The live-check `values` a run gets: inside the boundary, none under a protected name, by the pipe or the secrets file."""
+        """The live-check `values` a run gets: inside the boundary, none under a protected name, by the stdin payload."""
         if not isolate:
             return values
         from . import isolation            # it imports this module
@@ -101,11 +101,9 @@ class AdapterAgent:
         handle = handle or processes.uuid.uuid4().hex
         home = self.state / handle
         home.mkdir(parents=True)               # FileExistsError: the handle is used
-        words = {"{folder}": folder, "{run_dir}": str(home), "{secrets_file}": str(home / processes.SECRETS_FILE)}
+        words = {"{folder}": folder, "{run_dir}": str(home)}      # `{secrets_file}` is the adapter's: it holds the values
         spec = dataclasses.replace(spec, mcp_servers={key: protocol.McpServer(replaced(server.command, words), tuple(replaced(word, words) for word in server.args))
                                                       for key, server in spec.mcp_servers.items()})
-        if any(words["{secrets_file}"] in word for server in spec.mcp_servers.values() for word in (server.command, *server.args)):
-            processes.write_secrets(home / processes.SECRETS_FILE, secrets)      # before the process; `scrub` deletes it
         protocol.write_run(home, spec)
         if env:
             processes.write_hidden(home, env)
@@ -209,7 +207,7 @@ class AdapterAgent:
         verified = bool(values) and processes.hidden_covered(home, values)
         for path in self.scrubbed_paths(home, info):
             processes.scrub_file(path, values if verified else None)
-        (home / SECRETS_FILE).unlink(missing_ok=True)
+        (home / "browser.secrets").unlink(missing_ok=True)      # an earlier engine wrote the values there
         (home / self.SCRUBBED).touch()
         return True
 

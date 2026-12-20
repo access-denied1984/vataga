@@ -130,7 +130,7 @@ class RoutedAgent:
 
 def connect(loaded, state=None, repository=None) -> Agent:
     """The agent the settings choose: each provider's models run on its adapter (`[agent] adapter` unless it names one). `repository`:
-    whose runs these are (its suites config reaches them)."""
+    whose runs these are (`hooks_of` names its hooks)."""
     return RoutedAgent(loaded, state=state, repository=repository)
 
 

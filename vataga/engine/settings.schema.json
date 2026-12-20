@@ -315,7 +315,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",
@@ -397,7 +397,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",
@@ -479,7 +479,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",

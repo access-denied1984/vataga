@@ -196,7 +196,7 @@ ADAPTER = Table({
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
     "env": Each(Leaf("str", machine=True)),     # environment variables a run gets; {config_dir} is the provider's
     "tools": Each(Table({
-        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."),
+        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."),
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),

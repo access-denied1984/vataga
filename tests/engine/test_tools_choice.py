@@ -88,7 +88,7 @@ def test_surface_tools_join_the_role_tools(home, tmp_path):
 
 
 def test_role_without_tools_unchanged(home, tmp_path, monkeypatch):
-    home.machine_layer('[roles.qa]\nmodels = ["hermes:sonnet"]\n[providers.hermes]\nagent = "hermes"\n')        
+    home.machine_layer('[roles.qa]\nmodels = ["hermes:sonnet"]\n[providers.hermes]\nagent = "hermes"\n')
     loaded = home.load()
     engine = Engine(tmp_path, lambda kwargs: providers.Pick("hermes:sonnet"))
     ctx = ctx_of(loaded, engine)

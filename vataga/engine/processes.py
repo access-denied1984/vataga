@@ -309,16 +309,6 @@ def stop_run(info, force, now):
         found.close()
 
 
-SECRETS_FILE = "browser.secrets"       # `{secrets_file}`: NAME=value lines of the run's `env`, in its home, deleted by `scrub`
-
-
-def write_secrets(path, env):
-    """`path` (mode 0600) with a `NAME=value` line for each of `env`."""
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w") as out:
-        out.write("".join(f"{name}={value}\n" for name, value in env.items()))
-
-
 def tmp_in_state(folder):
     """The temporary folder of the runs in `folder` (`adapter_agent.tmp_of`), made: kept out of the worktree, removed with it."""
     from . import adapter_agent, journal       # they import this module
