@@ -1156,7 +1156,7 @@ return = true
 via = "conflict"
 
 # The workflow "task -> merged into the target branch, locally": the same task, with no PR and no code host. It is not enabled (`enabled_workflows` of the
-# repository lists `task local` instead); a repository enables it in place of `task` (the two share the empty prefix, and a journal of one is continued by the other).
+# repository lists `task` instead); a repository enables it in place of `task` (the two share the empty prefix, and a journal of one is continued by the other).
 # The checks are the repository's `check` command run on the committed work; the owner's yes approves the local head `merge locally` merges.
 # A scheme (see `pr review`). To publish the target afterwards, add the nodes `owner yes on push target` (an ask, `passes = ["yes"]`) and `push target`
 # (an action, `passes = ["ok"]`) after `merge locally` (its `next`), and the edges `push target: moved` (back to `push target`) and

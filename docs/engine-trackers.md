@@ -312,7 +312,7 @@ removed only when the last reference that keeps it ends its round.
 
 | Setting | Shipped | Meaning |
 |---|---|---|
-| `enabled_workflows` | all four | the workflows run for a repository |
+| `enabled_workflows` | all five, including `remainder` | the workflows run for a repository |
 | `pr_comments_on` | `engine` | `engine`: PRs of branches the engine works on; `mine`: every open PR by me |
 | `reply_template` | `{text}\n\n(commit {commit})` | the reply in a thread |
 | `merge_waits_for_threads` | true | the task's merge waits for threads that need work |

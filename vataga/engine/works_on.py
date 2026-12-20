@@ -13,13 +13,8 @@ from . import branches, epics, findings, queue_tree, remainders, targets
 from .flow import tagged
 from .journal import Journal, state_root
 from .ports import Facts, IncompleteRead, read_facts
-<<<<<<< HEAD
 from .refs import Ref, enabled, of_name
-from .settings import EVERYONE
-=======
-from .refs import Ref, of_name
 from .settings import EVERYONE, machine_name
->>>>>>> origin/master
 from .vocabulary import TOUCHED
 
 
