@@ -135,3 +135,13 @@ def test_a_blocker_is_stacked_on_by_the_name_its_journal_gives_not_by_its_title(
 def test_a_blocker_with_no_name_to_look_for_is_waited_for():
     assert ports.stacking(Blockers(), Host("x"), None, 2, "main") == ("main", (1,))
     assert ports.stacking(Blockers(), Host("x"), None, 2, "main", branch_of=lambda n: None) == ("main", (1,))
+
+
+def test_begun_since_restart_ignores_previous_round_but_counts_new_work():
+    from vataga.engine import branches
+
+    old = [{"step": "worker"}, {"action": "stop"}, {"restart": True}]
+    assert not branches.begun_since_restart(old, "cleanup")
+    assert branches.begun_since_restart(old + [{"started": "worker"}], "cleanup")
+    assert not branches.begun_since_restart(old + [{"step": "cleanup"}], "cleanup")
+    assert branches.begun_since_restart([{"step": "worker"}], "cleanup")
