@@ -5,7 +5,8 @@ guarantee named here. A read that does not find the effect proves nothing: the o
 the owner's: the id of the object the request made, read and held to the same proof. A method with no entry stays open.
 
 The guarantees:
-- a PR that is not open was closed after its note was posted (the close is the request's last write), and closing it again changes nothing;
+- closing a PR that is not open changes nothing (the adapter writes nothing and answers False). One this request closed holds its note already, as
+  the close is the request's last write; one a person closed or merged may hold no note;
 - a merged PR cannot be merged again (GitHub answers a second merge request with the first merge's commit and writes nothing);
 - a branch whose head is the pushed commit ignores a late push of it; once the head moved on (vataga only moves a branch
   forward) a plain push is not a fast-forward and a lease push finds its expected head gone;

@@ -389,13 +389,13 @@ passes = ["ok"]
 tags = ["target_journal"]
 next = "close replaced PR"
 
-# Entered by the interrupt `setup` alone, as an excursion: the run goes on from where it was.
 [workflows."task".nodes."close replaced PR"]
 kind = "action"
 do = "close replaced PR"
 passes = ["ok", "none"]
 next = "merge base"
 
+# Entered by the interrupt `setup` alone, as an excursion: the run goes on from where it was.
 [workflows."task".nodes.setup]
 kind = "action"
 do = "setup"

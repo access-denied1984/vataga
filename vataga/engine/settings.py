@@ -1243,7 +1243,8 @@ class Settings:
         return names
 
     def check_templates(self):
-        """The branch and folder templates and `restart_note` (only its own placeholders, none needed): each of the others needs `{number}`, `branch_restart` `{name}` (else tasks collide) and only its own placeholders."""
+        """The branch and folder templates and `restart_note` hold only their own placeholders. A template needs `{number}` (else tasks collide),
+        `branch_restart` needs `{name}`, which holds it, and `restart_note`, a comment, needs none."""
         allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"},
                    "branch_restart": {"name", "n"}, "restart_note": {"number", "branch"}}
         for path in list(self.values):

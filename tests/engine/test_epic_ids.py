@@ -249,6 +249,21 @@ def test_guard_refuses_a_forbidden_word_in_the_reason_of_close_epic_and_in_the_s
     assert wrapped.close_epic("E-7", "completed") is None and wrote == ["completed"]
 
 
+def test_guard_refuses_a_forbidden_word_in_the_note_of_close_pr():
+    closed = []
+
+    class Inner:
+        def close_pr(self, pr, note):
+            closed.append((pr, note))
+            return True
+
+    wrapped = guard.Host(Inner(), guard.Guard(lambda: ["forbiddenword"]))
+    with pytest.raises(guard.Forbidden):
+        wrapped.close_pr(41, "started again on forbiddenword")
+    assert closed == []
+    assert wrapped.close_pr(41, "started again") is True and closed == [(41, "started again")]
+
+
 # ---- GitHub
 
 def sub_issue_rows(number):
