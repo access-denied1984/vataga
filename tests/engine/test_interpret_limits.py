@@ -180,3 +180,25 @@ def test_blocked_before_any_round_waits():
     assert go([], blocked) == [Wait("blocked")]
     assert go([e("take", "ok")], blocked) == [Step("merge base")]
     assert go([], facts()) == [Step("take")]
+
+
+def test_a_visit_by_an_uncounted_edge_is_on_the_path_and_not_in_the_visits():
+    s = scheme(no_go={"counts": False})
+    journal = EARLY + [e("review", "no_go"), e("worker", "ok", uncounted=True), e("review", "no_go"), e("worker", "ok", uncounted=True)]
+    found = r(journal, s)
+    assert found.visits("worker") == 1
+    assert [v.node for v in found.path][-1] == "worker" and len(found.history("worker")) == 3
+
+
+def test_an_uncounted_edge_never_reaches_the_limit_and_marks_its_step():
+    s = scheme(no_go={"counts": False, "limit_of": "worker"})
+    journal = EARLY + [e("review", "no_go"), e("worker", "ok", uncounted=True)] * 4 + [e("review", "no_go")]
+    assert go(journal, None, s) == [Step("worker", uncounted=True)]
+    assert go(EARLY + [e("review", "no_go")], None, scheme()) == [Step("worker")]      # a counted edge leaves the mark off
+
+
+def test_a_counted_edge_still_reaches_the_limit_after_uncounted_visits():
+    s = scheme(no_go={"limit_of": "worker"})
+    journal = EARLY + [e("review", "no_go"), e("worker", "ok", uncounted=True), e("review", "no_go"), e("worker", "ok"), e("review", "no_go")]
+    assert r(journal, s).visits("worker") == 2
+    assert go(journal, None, s) == [Ask("worker limit", {"one more round": "", "stop": ""})]

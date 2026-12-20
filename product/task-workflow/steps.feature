@@ -25,7 +25,7 @@ Feature: A task worked step by step
 
   Rule: A visit by an edge that does not count spends no round
 
-    @target @task-1236
+    @task-1236
     Scenario: The worker's visits by an uncounted edge do not reach its round limit
       Given a workflow where the worker's result "again" goes back to the worker by an edge that does not count
       And the worker of task 1 answers "again" in its first 4 runs and finishes in its fifth

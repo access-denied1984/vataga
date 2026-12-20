@@ -1532,6 +1532,10 @@
                 "return": {
                   "type": "boolean"
                 },
+                "counts": {
+                  "type": "boolean",
+                  "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset)."
+                },
                 "disabled": {
                   "type": "boolean",
                   "description": "true: the edge of a lower layer is removed."
@@ -3915,6 +3919,10 @@
                       },
                       "return": {
                         "type": "boolean"
+                      },
+                      "counts": {
+                        "type": "boolean",
+                        "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset)."
                       },
                       "disabled": {
                         "type": "boolean",

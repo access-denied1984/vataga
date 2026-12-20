@@ -8,6 +8,7 @@ class Step:
     token: str = ""
     via: str = ""             # the interrupt an excursion runs for
     answers: str = field(default="", compare=False)     # the node whose question the answering role is run for
+    uncounted: bool = False   # the visit does not count toward the node's limit (the edge to it has `counts = false`)
 
 
 @dataclass(frozen=True)

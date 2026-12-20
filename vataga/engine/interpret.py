@@ -212,7 +212,7 @@ class _Chain:
 
     def route(self, edge):
         """Where `edge` leads: the `on_limit` of the node it counts when it is a return edge and that node has used its visits (no `on_limit`: the owner)."""
-        if self.is_return(edge):
+        if self.is_return(edge) and edge.counts:
             counted = edge.limit_of or edge.from_
             limit = self.limit(counted)
             if limit is not None and self.r.visits(counted) >= limit:
@@ -240,6 +240,8 @@ class _Chain:
         ahead = self.enter(target)
         if isinstance(ahead, Step) and ahead.name == edge.to and is_route(self.scheme, edge):
             return replace(ahead, answers=node)
+        if isinstance(ahead, Step) and ahead.name == edge.to and not edge.counts:
+            return replace(ahead, uncounted=True)
         return ahead
 
 
