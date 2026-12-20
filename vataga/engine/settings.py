@@ -501,6 +501,7 @@ SPEC = Table({
         "tier_min": Leaf("str", description="The lowest tier (one of `tiers`) a model of the role may have: no rule or fallback picks below it, the role waits; unset: no floor."),
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
+        "asks": Leaf("list", empty=True, description="The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."),
         "passes": Leaf("list"),
         "rejects": Leaf("list", empty=True, description="The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."),
         "rounds": Leaf("int", minimum=1),
@@ -1717,6 +1718,14 @@ class SettingsLive:
 
     def tier_min(self, role):
         return self.loaded.value(f"roles.{role}.tier_min") or ""
+
+    def asks(self, role):
+        return tuple(self.loaded.value(f"roles.{role}.asks", []))
+
+    def check_words(self, role):
+        """The results the check of `role` gives beside its verdicts."""
+        entry = CHECKS.get(self.loaded.value(f"roles.{role}.check"))
+        return (entry.NONE, entry.INVALID) if entry else ()
 
     def writes_code(self, role):
         return bool(self.loaded.value(f"roles.{role}.writes_code", False))

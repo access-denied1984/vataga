@@ -22,6 +22,8 @@ class Live(Protocol):
     def setting(self, key: str) -> object: ...              # repository value; never a secret
     def setting_known(self, key: str) -> bool: ...
     def verdicts(self, role: str) -> tuple: ...             # the results a role may return (the scheme check)
+    def asks(self, role: str) -> tuple: ...                 # the verdicts of a role that are a question (the scheme check)
+    def check_words(self, role: str) -> tuple: ...          # the results the role's check gives beside its verdicts (the scheme check)
     def writes_code(self, role: str) -> bool: ...           # whether the role writes the worktree (the scheme check)
     def tier_min(self, role: str) -> str: ...               # live roles.<r>.tier_min, "" without one
 
