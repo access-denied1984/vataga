@@ -111,7 +111,7 @@ class World:
 # ---- the source
 
 def test_a_task_workflow_whose_pr_node_is_replaced_still_has_its_pr_found(world):
-    world.engine_for('[repositories.demo.workflows.task.nodes."open PR"]\nkind = "action"\ndo = "open PR"\npasses = ["ok"]\nnext = "owner yes on merge"\ntags = ["mine"]\n')
+    world.engine_for('[repositories.demo.workflows.task.nodes."open PR"]\nkind = "action"\ndo = "open PR"\npasses = ["ok"]\nnext = "review status"\ntags = ["mine"]\n')
     world.start_task(7)
     world.host.add(12, BRANCH, author="someone else")
     assert [ref.text() for ref, _ in world.found()] == [f"{REPOSITORY}#pr-12"]

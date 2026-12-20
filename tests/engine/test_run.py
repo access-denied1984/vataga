@@ -268,13 +268,13 @@ def engine_step(engine):
 
 def test_a_task_goes_from_take_to_done_through_a_no_go_review(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    seen = [label(o) for o in drive(engine, 16)]
+    seen = [label(o) for o in drive(engine, 17)]
     assert seen == [("take task", "ok"), ("branch", "ok"), ("merge base", "ok"),
                     ("worker", "started"), ("worker", "done"), ("push", "ok"),
                     ("reviewer", "started"), ("reviewer", "no_go"),
                     ("worker", "started"), ("worker", "done"), ("push", "ok"),
                     ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"),
-                    ("checks", "passed"), ("open PR", "ok")]
+                    ("checks", "passed"), ("open PR", "ok"), ("review status", "ok")]
     asked = engine_step(engine)
     assert asked.decision == Wait("owner yes on merge")
     assert world.created == 1 and world.opened[0] == "calc: add power"
@@ -329,6 +329,7 @@ def test_a_crash_after_open_pr_before_the_journal_write_opens_no_second_pr(tmp_p
     world.crash = None
     found = engine_step(engine)
     assert label(found) == ("open PR", "ok") and world.created == 1      # found in the facts and recorded
+    assert label(engine_step(engine)) == ("review status", "ok")
     assert [e["result"] for e in journal(tmp_path).read() if e.get("step") == "open PR"] == ["ok"]
     assert engine_step(engine).decision == Wait("owner yes on merge") and world.created == 1
 
@@ -592,7 +593,7 @@ def merging_without_the_owner(tmp_path, script=SCRIPT):
 
 def test_merge_without_owner_passes_the_owner_step_by_itself_with_no_inbox_entry(tmp_path):
     world, agent, engine = merging_without_the_owner(tmp_path)
-    drive(engine, 16)
+    drive(engine, 17)
     assert label(engine_step(engine)) == ("owner yes on merge", "yes")
     assert label(engine_step(engine)) == ("merge", "ok") and world.merged
     entries = journal(tmp_path).read()
@@ -604,13 +605,13 @@ def test_merge_without_owner_passes_the_owner_step_by_itself_with_no_inbox_entry
 
 def test_merge_without_owner_off_waits_for_the_owner(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 16)
+    drive(engine, 17)
     assert engine_step(engine).decision == Wait("owner yes on merge") and not world.merged
 
 
 def test_merge_without_owner_does_not_skip_review_and_checks_on_a_new_head(tmp_path):
     world, agent, engine = merging_without_the_owner(tmp_path, {**SCRIPT, "reviewer": SCRIPT["reviewer"] + [("go", {})]})
-    drive(engine, 16)
+    drive(engine, 17)
     assert label(engine_step(engine)) == ("owner yes on merge", "yes")
     world.remote[world.branch] = "newhead"          # a push after the setting's yes
     assert label(engine_step(engine)) == ("reviewer", "started") and not world.merged
