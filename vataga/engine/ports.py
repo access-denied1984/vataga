@@ -322,15 +322,18 @@ class Git(Protocol):
 def stacking(tracker, host, git, number, default, stack=True, wait=True, epic=None, stack_in_epic=False, branch_of=None, begun_on=None, fetch=False):
     """Choose an open blocker whose current head contains all the other open blockers.
 
-    A round already begun on an open blocker keeps that base. Unavailable blockers
-    still hold the task, and an ancestry read failure never chooses a guessed base.
+    A round already begun on the target or on an open blocker keeps that base and the
+    other blockers are not read. When a base is chosen, unavailable blockers hold the
+    task, and an ancestry read failure never chooses a guessed base.
     """
     if epic is not None and epic.branch:
         default = epic.branch
     if not stack and not wait and epic is None:
         return default, ()
     try:
-        if stack and begun_on and begun_on != default:
+        if stack and begun_on:
+            if begun_on == default:
+                return begun_on, ()          # the round began on the target/epic branch: it stays there
             pr = host.pr_for_branch(begun_on)
             if pr is not None and pr.state == "open":
                 return begun_on, ()

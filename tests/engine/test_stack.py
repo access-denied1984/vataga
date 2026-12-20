@@ -199,6 +199,18 @@ def test_stacking_chooses_the_blocker_containing_all_current_heads():
     assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str) == ('2', ())
 
 
+def test_a_task_begun_on_the_default_keeps_its_base_when_a_blocker_holds_the_others():
+    from vataga.engine.ports import stacking, Pr
+    class Tracker:
+        def blockers(self, number): return [1, 2]
+    class Host:
+        def pr_for_branch(self, branch):
+            return Pr(int(branch), 'open', 'head-' + branch, 'main', branch, '')
+    class Git:
+        def contains(self, ancestor, head, fetch): return (ancestor, head) == ('head-1', 'head-2')
+    assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str, begun_on='main') == ('main', ())
+
+
 def test_read_facts_passes_fetch_to_ancestry_checks():
     from types import SimpleNamespace
     from vataga.engine.ports import read_facts, Pr
