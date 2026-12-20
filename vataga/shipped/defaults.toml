@@ -5223,6 +5223,7 @@ check_event = "taken"   # `adapter check --write`: the status event set on the s
 workflows = ["task", "pr comments", "pr review", "mention", "remainder"]   # the workflows the daemon runs for a repository
 code_host = "github"                 # github | process:<name>: which code host serves the repository
 branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (of the title)
+branch_fallback = "feat/sp-{number}"   # the branch when the title gives no slug (a letter outside a-z, or no letter): {number} of the task
 folder = "sp-{number}"               # the task's worktree folder under the worktrees directory
 forgejo.parent_line = "Part of #{number}"   # Forgejo: the whole body line that names a task's epic; {number} is the epic's
 webhooks.github = false              # true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it at `daemon.webhook_poll_interval`
@@ -5237,6 +5238,7 @@ merge_message = "Merge #{number}: {title}"   # the message of a local merge comm
 merge_via = "host"                   # host: the code host merges (the target checked after it) | push: the engine builds the merge commit and pushes it over the exact target head
 epic_branch = false                  # true: the tasks of an epic in the queue are delivered into the epic's own branch (made from the target), the epic into the target
 epic_branch_name = "epic/{number}-{slug}"   # the epic branch: {number} and {slug} (of the title) of the epic, rendered once and journalled
+epic_branch_fallback = "epic/{number}"   # the epic branch when the epic's title gives no slug: {number} (the id) of the epic
 epic_folder = "epic-{number}"        # the worktree folder of the epic branch, under the worktrees directory
 close_reason = "completed"           # why a merged task is closed (step `close task`); GitHub: completed | not_planned
 stack_in_epic = false             # true: a member of an epic starts on the open PR of its one undelivered member blocker (needs merge_method = "merge")

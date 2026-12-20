@@ -57,7 +57,7 @@ def at_merge_question(tmp_path):
 
 def next_decision(tmp_path, engine):
     entries = journal(tmp_path).read()
-    facts = read_facts(engine.tracker, engine.host, NUMBER, engine.git.branch(None), "main", engine.git)
+    facts = read_facts(engine.tracker, engine.host, NUMBER, "feat/sp-7/calc-add-power", "main", engine.git)
     return shipped_task().decisions(facts, entries)[0]
 
 

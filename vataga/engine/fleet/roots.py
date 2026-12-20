@@ -29,6 +29,13 @@ def physical(state) -> list[Physical]:
             for machine, root in replica.roots(state) for repository, name in Journal.all(root)]
 
 
+def held(state, repository, name) -> list[Physical]:
+    """The journals named `name` of `repository` that this machine and the replicas hold: one file looked at in each root, no listing."""
+    state = state if state is not None else state_root()
+    return [Physical(machine, repository, name, root) for machine, root in replica.roots(state)
+            if Journal(repository, name, root).path.is_file()]
+
+
 def journal_of(physical: Physical) -> Journal:
     kind = ReadOnly if physical.machine else Journal
     return kind(physical.repository, physical.name, physical.root)
