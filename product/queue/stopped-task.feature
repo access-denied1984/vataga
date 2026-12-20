@@ -14,7 +14,7 @@ Feature: A task the owner stopped
 
   Rule: A restarted task waits for its blockers like a new one
 
-    @target @task-1131
+    @task-1131
     Scenario: A restart while a blocker is open takes no slot
       Given task 2 was in work and the owner stopped it
       And task 1 is open and blocks task 2
@@ -24,7 +24,7 @@ Feature: A task the owner stopped
       And no slot is held for task 2
       And task 2 shows as waiting: blocked by task 1
 
-    @target @task-1131
+    @task-1131
     Scenario: A restart does not wait for its turn in the queue
       Given the queue takes tasks in the owner's order and task 2 is not named in it
       And task 2 was in work and the owner stopped it
