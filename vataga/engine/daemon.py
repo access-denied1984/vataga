@@ -673,8 +673,10 @@ class Daemon:
     def close_newer(self, engine):
         """The notice of runs a newer release started is over once no task of the repository waits on one."""
         notices = Journal(engine.repository, 0, engine.state)
-        if not (ask := inbox.open_ask(notices.read())) or ask["asked"] != run.NEWER_RUNS:
+        before = notices.read()
+        if not (ask := inbox.open_ask(before)) or ask["asked"] != run.NEWER_RUNS:
             return
+        earlier = inbox.open_ask(before[:before.index(ask)])    # the notice it was put on top of: closed with it, its cause may stand
         for repository, name in Journal.all(engine.state):
             if repository != engine.repository:
                 continue
@@ -688,6 +690,8 @@ class Daemon:
             if run.newer_handles(engine, ref, entries):
                 return
         notices.append({"step": "daemon", "result": "taken over", "source": "daemon"})
+        if earlier:
+            notices.append(earlier)
 
     def waits_on_newer(self, reference):
         """Whether a run of the reference was started by a newer release: it counts as running, yet its task is stepped, to say so."""

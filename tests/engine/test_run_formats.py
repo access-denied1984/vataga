@@ -157,3 +157,16 @@ def test_a_gone_daemon_stops_no_newer_run(tmp_path, monkeypatch):
     monkeypatch.setattr(inbox, "journal_of", lambda e, ref: SimpleNamespace(read=lambda: []))
     monkeypatch.setattr(run, "running_handles", lambda entries: [{"handle": "h"}, {"handle": "old"}])
     assert inbox.orphaned_handles(engine, None) == ["old"]
+
+
+def test_closing_the_newer_notice_keeps_the_refusal_it_was_put_on(tmp_path):
+    from vataga.engine.daemon import NOT_UPDATED, Daemon
+    engine = engine_of(tmp_path)
+    home = folder(tmp_path / "agents", "h", NEWER)
+    Journal("alpha", 1, engine.state).append({"started": "worker", "handle": "h", "source": "engine"})
+    Journal("alpha", 0, engine.state).append({"asked": NOT_UPDATED, "options": {}, "head": "x", "reason": "r", "source": "daemon"})
+    run.newer_run(context(engine, []), "h")
+    shutil.rmtree(home)
+    daemon = Daemon.__new__(Daemon)
+    daemon.close_newer(engine)
+    assert inbox.open_ask(notices(engine))["asked"] == NOT_UPDATED
