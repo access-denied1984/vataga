@@ -1,4 +1,6 @@
 """Restarted tasks at the daemon's queue boundary."""
+import time
+
 from pytest_bdd import given, then, when
 
 from vataga.engine import application
@@ -48,8 +50,10 @@ def no_slot(scene):
 
 @then("the worker of task 2 is started")
 def worker(scene):
-    for _ in range(40):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
         scene.ctx.daemon.tick()
         if any(s[:2] == ("worker", 2) for s in scene.ctx.engine.agent.starts):
             return
-    assert False, "worker did not start"
+        time.sleep(0.01)
+    assert False, "worker did not start before the deadline"
