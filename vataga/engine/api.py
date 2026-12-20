@@ -145,7 +145,7 @@ def with_holds(daemon_, rows):
     """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
     waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
     from .ports import blocked_reason
-    from . import branches, rounds, run
+    from . import rounds, run
     found = []
     for row in rows:
         known = getattr(daemon_, "known", {}).get(row.reference)
@@ -153,7 +153,7 @@ def with_holds(daemon_, rows):
         if known is not None and known.held and row.kind == "now" and row.state == "waiting":
             engine = daemon_.engine(known.repository)
             entries = daemon_.journal(engine, known.ref).read()
-            restarted = bool(rounds.restart_cut(entries)) and not branches.begun_since_restart(entries, run.workflow_of(engine, known.ref).on_end())
+            restarted = bool(rounds.restart_cut(entries)) and not rounds.begun(entries[rounds.restart_cut(entries):], run.workflow_of(engine, known.ref).on_end())
         blocked = known.held if known is not None and (row.kind == "queued" or restarted) else ()
         if blocked:
             row = replace(row, state="waiting", step=blocked_reason(blocked))
