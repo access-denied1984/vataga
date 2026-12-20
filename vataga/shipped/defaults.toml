@@ -1155,7 +1155,7 @@ order = 3
 return = true
 via = "conflict"
 
-# The workflow "task -> merged into the target branch, locally": the same task, with no PR and no code host. It is not enabled (`workflows` of the
+# The workflow "task -> merged into the target branch, locally": the same task, with no PR and no code host. It is not enabled (`enabled_workflows` of the
 # repository lists `task` instead); a repository enables it in place of `task` (the two share the empty prefix, and a journal of one is continued by the other).
 # The checks are the repository's `check` command run on the committed work; the owner's yes approves the local head `merge locally` merges.
 # A scheme (see `pr review`). To publish the target afterwards, add the nodes `owner yes on push target` (an ask, `passes = ["yes"]`) and `push target`
@@ -1906,7 +1906,7 @@ return = true
 via = "conflict"
 
 # The workflow "epic -> merged PR into the target": an epic whose tasks were delivered into its branch (the setting `epic_branch`) is checked and merged
-# whole. It is not enabled (list `epic` in the repository's `workflows`, next to `task`). It waits, with its row naming them, while an open task of the
+# whole. It is not enabled (list `epic` in the repository's `enabled_workflows`, next to `task`). It waits, with its row naming them, while an open task of the
 # epic is not in its branch; the owner's yes and the checks are for the exact head of the epic branch, and a task delivered meanwhile gives a new head.
 # A scheme (see `pr review`): the waits for the tasks are the nodes `checks gate`, `open PR gate` and `merge gate`.
 [workflows.epic]
@@ -3618,7 +3618,7 @@ to = "base conflict"
 order = 2
 
 # The workflow "epic -> closed": an epic whose tasks merge one by one into the target (no epic branch) is closed when its last task is, after a walk of
-# its QA scenarios on the head of the target when its text has a `## QA` section. It is not enabled: list `epic close` in the repository's `workflows`
+# its QA scenarios on the head of the target when its text has a `## QA` section. It is not enabled: list `epic close` in the repository's `enabled_workflows`
 # instead of `epic` or `epic local` (one epic workflow per repository). A scheme (see `pr review`).
 # A `pass`, and the owner's `close anyway`, count for the epic's member set (`per = ["members"]`): a task added, removed or reopened since sends the run
 # back to the node `members gate`, then to `checkout target`, and `qa` walks the new head. A target that moved by other work does not walk it again.
@@ -5055,7 +5055,7 @@ order = 1
 from = "owner decides place"
 to = "stopped"
 
-# The workflow "remainder -> cards" (B2). Enabled by default (`repository_defaults.workflows`). A role's `remainder` (work left over outside its task,
+# The workflow "remainder -> cards" (B2). Enabled by default (`repository_defaults.enabled_workflows`). A role's `remainder` (work left over outside its task,
 # in the data of any answer; the answer itself goes on to the asker at once) is entered once as a reference of this workflow. The splitter cuts it into
 # cards (`remainder`, the cards in `data.tasks`) or refuses it (`refuse`, `data.reason`). With `cards.confirm = "owner"` the owner is shown the cards first.
 # Each card is made in the epic of the task the remainder came from (standalone when it has none, or the epic is closed), blocked by that task.
@@ -5220,7 +5220,7 @@ check_event = "taken"   # `adapter check --write`: the status event set on the s
 
 # The shipped value of each setting a repository may override as `[repositories.<name>]` (read by Settings.repository_value).
 [repository_defaults]
-workflows = ["task", "pr comments", "pr review", "mention", "remainder"]   # the workflows the daemon runs for a repository
+enabled_workflows = ["task", "pr comments", "pr review", "mention", "remainder"]   # the workflows the daemon runs for a repository, in order
 code_host = "github"                 # github | process:<name>: which code host serves the repository
 branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (of the title)
 branch_fallback = "feat/sp-{number}"   # the branch when the title gives no slug (a letter outside a-z, or no letter): {number} of the task

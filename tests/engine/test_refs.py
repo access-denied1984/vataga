@@ -98,7 +98,7 @@ def test_workflow_value_reads_the_repositorys_override_and_falls_back():
 
 
 def enabled(*names):
-    return ("repository_defaults.workflows", list(names))
+    return ("repository_defaults.enabled_workflows", list(names))
 
 
 def local_pair(*extra):
