@@ -302,29 +302,6 @@ def test_prompt_hook_refuses_before_the_turn(tmp_path, monkeypatch):
     assert run.outcome["verdict"] == "failed" and run.outcome["data"]["errors"] == ["no shell today"] and run.sent("turn/start") == []
 
 
-# the old-home reader: a run of the command path that was still going when its client moved to this adapter is read by its parser
-
-OLD_USAGE = Path(__file__).resolve().parent.parent / "engine" / "fixtures" / "usage"
-
-
-def old_usage_lines(name):
-    return (OLD_USAGE / name).read_text().splitlines()
-
-
-from vataga.engine.adapters.legacy_readers import readers_of      # noqa: E402
-
-
-def test_codex_usage_of():
-    assert readers_of("codex")[1](old_usage_lines("codex.jsonl")) == {
-        "input": (34724 - 19072) + (52438 - 46720), "output": 117 + 263, "cache_read": 19072 + 46720,
-        "cache_write": 0, "reasoning": 0}
-
-
-def test_codex_reasoning_is_recorded_and_not_added_to_output():
-    line = '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":7,"reasoning_output_tokens":5}}'
-    assert readers_of("codex")[1]([line]) == {"input": 6, "output": 7, "cache_read": 4, "cache_write": 0, "reasoning": 5}
-
-
 def test_describe_includes_enabled_plugin_skills(tmp_path, monkeypatch):
     entries = recording('describe')[:-2]
     entries += [

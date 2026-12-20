@@ -292,19 +292,7 @@
               },
               "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },
@@ -386,19 +374,7 @@
               },
               "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },
@@ -480,19 +456,7 @@
               },
               "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },

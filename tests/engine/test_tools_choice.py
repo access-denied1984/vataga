@@ -88,13 +88,12 @@ def test_surface_tools_join_the_role_tools(home, tmp_path):
 
 
 def test_role_without_tools_unchanged(home, tmp_path, monkeypatch):
-    monkeypatch.setattr(run.agents, "has_program", lambda loaded, name: False)         # every shipped client has a program; the command path is the ledger's C0 case
-    home.machine_layer('[roles.qa]\nmodels = ["hermes:sonnet"]\n[providers.hermes]\nagent = "hermes"\n')        # no model of the list has an adapter program: nothing can close one
+    home.machine_layer('[roles.qa]\nmodels = ["hermes:sonnet"]\n[providers.hermes]\nagent = "hermes"\n')        
     loaded = home.load()
     engine = Engine(tmp_path, lambda kwargs: providers.Pick("hermes:sonnet"))
     ctx = ctx_of(loaded, engine)
     run.role_ready(ctx, "qa")
-    assert engine.calls == [{}] and ctx.tools == []
+    assert [list(call) for call in engine.calls] == [["lacks"]] and ctx.tools == []          # the client's own capabilities
 
 
 def test_surfaces_of_round(home, tmp_path):

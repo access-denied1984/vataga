@@ -121,14 +121,6 @@ def test_refused_without_mcp_capability(tmp_path, monkeypatch):
     assert not (adapter.state).exists() or not list(adapter.state.iterdir())
 
 
-def test_command_path_refuses_tools(tmp_path):
-    adapter = processes.ProcessAgent("sh -c {prompt}", lambda lines: None, state=tmp_path / "agents")
-    (tmp_path / "work").mkdir()
-    with pytest.raises(agent.AgentError, match="tools not supported"):
-        adapter.start("qa", "p:m", str(tmp_path / "work"), "true", handle="h", tools=("browser",))
-    assert not (tmp_path / "agents" / "h").exists()
-
-
 def test_start_passes_tools_through_routed_agent(tmp_path, home):
     home.machine_layer(machine(server='["srv", "{folder}"]').replace("codex", "claude"))
     loaded = home.load()
@@ -139,7 +131,7 @@ def test_start_passes_tools_through_routed_agent(tmp_path, home):
             seen["tools"], seen["servers"] = spec.tools, spec.mcp_servers
             return "h"
     routed = agents.RoutedAgent(loaded, tmp_path)
-    routed.built["program:claude"] = Fake()
+    routed.built["claude"] = Fake()
     routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high", ("browser",)), "h", {"A": "1"})
     assert seen["tools"] == ("browser",) and list(seen["servers"]) == ["vataga_browser"]
     routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high"))
