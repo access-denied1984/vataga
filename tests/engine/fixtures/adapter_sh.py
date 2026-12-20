@@ -11,7 +11,8 @@ from pathlib import Path
 RUN = ('rc=0; sh -c "$1" >> "$AGENT_DIR/out.jsonl" || rc=$?; printf %s "$rc" > "$AGENT_DIR/exit.tmp" && '
        'mv "$AGENT_DIR/exit.tmp" "$AGENT_DIR/exit"')
 
-home = Path(sys.argv[2])
-prompt = json.loads((home / "run.json").read_text())["prompt"]
-values = json.load(sys.stdin)["secret_env"]
-os.execvpe("sh", ["sh", "-c", RUN, "sh", prompt], {**os.environ, **values})
+if __name__ == "__main__":
+    home = Path(sys.argv[2])
+    prompt = json.loads((home / "run.json").read_text())["prompt"]
+    values = json.load(sys.stdin)["secret_env"]
+    os.execvpe("sh", ["sh", "-c", RUN, "sh", prompt], {**os.environ, **values})
