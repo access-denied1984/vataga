@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from vataga import cli
-from vataga.engine import settings
+from vataga.engine import refs, settings
 from tests.engine import hermes_client, schemes
 
 
@@ -386,7 +386,7 @@ def test_stack_on_blockers_is_shipped_on_and_a_repository_may_turn_it_off(home):
 
 def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_disabled(home):
     loaded = home.load()
-    assert loaded.repository_value("o/r", "workflows") == ["task", "pr comments", "pr review", "mention", "remainder"]
+    assert refs.enabled(loaded, "o/r") == ["task", "pr comments", "pr review", "mention", "remainder", "finding"]
     assert loaded.workflow_value("o/r", "task local", "prefix") == "" == loaded.workflow_value("o/r", "task", "prefix")
     assert loaded.workflow_value("o/r", "task local", "base_from") == "local"
     assert loaded.workflow_value("o/r", "task local", "fetch") is False
@@ -404,7 +404,7 @@ def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_
 def test_task_local_can_replace_task(home):
     home.machine_layer('[repository_defaults]\nworkflows = ["task local", "pr comments", "pr review", "mention"]\n')
     loaded = home.load()
-    assert loaded.repository_value("vataga", "workflows")[0] == "task local"
+    assert refs.enabled(loaded, "vataga")[0] == "task local"
 
 
 def test_enabling_task_and_task_local_together_is_refused_naming_both(home):

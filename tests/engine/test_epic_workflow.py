@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import adapter_agent, epics, run, settings, works_on
+from vataga.engine import adapter_agent, epics, refs, run, settings, works_on
 from vataga.engine.journal import state_root
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.decisions import Ask, End, Step, Wait
@@ -621,7 +621,7 @@ def test_the_shipped_epic_schemes_are_complete_disabled_and_pass_the_settings_ch
             "close task": {"closes"}, "close tasks": {"closes"}, "setup": {"retries"}, "stands down": {"releases"}}
         assert {n.recommended for id, n in scheme.nodes.items() if id.endswith(": round limit")} == {"one more round"}
     assert loaded.scheme("demo", "epic").nodes["open PR gate"].until == "!members_not_ready"
-    assert loaded.repository_value("demo", "workflows") == ["task", "pr comments", "pr review", "mention", "remainder"]
+    assert refs.enabled(loaded, "demo") == ["task", "pr comments", "pr review", "mention", "remainder", "finding"]
     assert loaded.workflow_value("demo", "epic local", "checks_from") == "command"
 
 

@@ -4,12 +4,12 @@ Feature: A finding is looked into
 
   Rule: A repository runs the workflow `finding` unless its list leaves it out
 
-    @target @task-1153
+    @task-1153
     Scenario: The shipped settings enable the workflow finding
       When the shipped settings are loaded
       Then a repository with no list of its own runs the workflow "finding"
 
-    @target @task-1153
+    @task-1153
     Scenario: A finding the worker notices is looked into by the orchestrator
       Given the worker of task 1 answers "done" and notices "vataga/engine/run.py:2077" with "the finding is dropped" and "the owner never sees it"
       When the engine steps task 1 until it waits

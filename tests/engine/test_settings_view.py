@@ -69,6 +69,19 @@ def test_a_machine_value_shows_its_layer_and_the_one_below(tmp_path):
     assert section(found, "queue.mode")["below"] is None
 
 
+def test_the_page_shows_the_old_list_under_the_new_name(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nworkflows = [\"task\", \"mention\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "mention"] and one["layer"] == "machine"
+    assert all(s["path"] != "repository_defaults.workflows" for s in found["sections"])
+
+
+def test_the_page_shows_the_new_list_when_the_new_key_is_set(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nenabled_workflows = [\"task\", \"finding\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "finding"] and one["layer"] == "machine"
+
+
 def test_an_env_value_that_is_not_a_reference_is_masked_and_a_reference_is_shown(tmp_path):
     found = make(tmp_path, '[agents.claude.env]\nTOKEN = "abc123"\nOTHER = "{config_dir}"\nAPI_TOKEN = "{file:~/t}"\n')
     token = section(found, "agents.claude.env.TOKEN")

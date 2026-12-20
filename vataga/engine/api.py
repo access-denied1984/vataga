@@ -931,6 +931,14 @@ def apply_changes(text, changes):
         raise settings.SettingsError(str(error)) from None
 
 
+def _is_default_workflows(key):
+    """`True` for `repository_defaults.enabled_workflows` in TOML key text: a write of it must remove the old key of the same layer too."""
+    try:
+        return tuple(settings.parse_key(key)) == ("repository_defaults", "enabled_workflows")
+    except ValueError:
+        return False
+
+
 def put_settings(server, query, headers, body):
     """`PUT /api/settings {version, repository?, set?, reset?}` (C5): the keys go into the machine's engine.toml when the edited
     layer passes every check `settings.load` runs; the answer is the whole view, every section."""
@@ -951,6 +959,10 @@ def put_settings(server, query, headers, body):
         def build(text):
             changes = [machine_file.Change(settings.parse_key(key), value) for key, value in set_.items()]
             changes += [machine_file.Change(settings.parse_key(key), remove=True) for key in reset]
+            if any(_is_default_workflows(key) for key in [*set_, *reset]):
+                # setting or resetting the new key of the machine layer removes the old key of the same layer in the same write, so the
+                # move from one to the other is one edit
+                changes.append(machine_file.Change(settings.parse_key("repository_defaults.workflows"), remove=True))
             new = apply_changes(text, changes)
             settings.validate(server.daemon.machine_file, new)
             return new
