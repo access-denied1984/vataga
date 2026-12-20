@@ -146,7 +146,7 @@ are settings. A repository changes one key with `[repositories.<r>.workflows.<na
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
-| `task` | `owner/name#12` | a task | the tracker's queue | take task, branch, merge base, worker, push, reviewer, checks, open PR, owner yes on merge, merge, task status: done, close task |
+| `task` | `owner/name#12` | a task | the tracker's queue | taking (a task whose PR is open goes back to review, any other one is taken: take task), branch, merge base, worker, push, reviewer, checks, open PR, review status, owner yes on merge, merge, task status: done, close task |
 | `task local` | `owner/name#12` | a task | the tracker's queue | take task, branch, merge base, worker, reviewer, checks, owner yes on merge, merge locally, task status: done, close task (not enabled) |
 | `epic` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, push, checks, open PR, owner yes on merge, merge, tasks status: done, close tasks, task status: done, close task (not enabled) |
 | `epic local` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, checks, owner yes on merge, merge locally, tasks status: done, close tasks, task status: done, close task (not enabled) |
