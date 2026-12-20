@@ -67,7 +67,7 @@ from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
-from . import ports
+from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
@@ -606,7 +606,17 @@ def git_branch(ctx, step, journal=True):
         return Done("no target", note=f"{error}: set repositories.{ctx.engine.repository}.base to a branch, or to a glob that matches one")
     base = ctx.facts.wanted or target
     workspace(ctx, base)
-    return Done("ok", {"target": target, "name": ctx.branch, "base": base})
+    return Done("ok", {"target": target, **branch_data(ctx, base)})
+
+
+def branch_data(ctx, base):
+    """What the step `branch` journals about the round's branch: its `name`, the `base` it starts on and, for a fresh round's branch, its `n`."""
+    n = 1
+    if branches.cut_of(ctx.entries) is not None:        # only after a restart on a fresh branch is there a round number to tell
+        # the number the facts gave the branch and its folder: the remote is not asked again, it may have changed since
+        number = int(ctx.ref.id)
+        n = next((found for found in range(1, 1000) if ctx.git.folder(number, found) == ctx.facts.folder), 1)
+    return {"name": ctx.branch, "base": base, **({"n": n} if n > 1 else {})}
 
 
 def git_pr_branch(ctx, step):
@@ -638,7 +648,7 @@ def epic_member_branch(ctx):
     stacked = ctx.facts.wanted not in ("", target, name)        # on a blocker's PR: outside the epic (today's rule), or a member's with `stack_in_epic`
     base = ctx.facts.wanted if stacked else name
     workspace(ctx, base)
-    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, "name": ctx.branch, "base": base})
+    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, **branch_data(ctx, base)})
 
 
 def git_epic_branch(ctx, step):
@@ -777,9 +787,10 @@ def draft_payload(ctx):
 
 def expected_remote(ctx):
     """The remote branch head the push goes over: the one the earliest step that changed the worktree since the last `push: ok`
-    saw; for a result recorded before `data.remote` existed (the old code pushed it), the remote branch head now."""
+    saw; for a result recorded before `data.remote` existed (the old code pushed it), the remote branch head now. A restart on a fresh
+    branch starts the search anew: what an earlier round saw is the head of another branch."""
     published = max((i for i, e in enumerate(ctx.entries) if flow_module.tagged(ctx.flow, [e], "publishes", "ok")), default=-1)
-    since = [e for e in ctx.entries[published + 1:] if "step" in e]
+    since = [e for e in ctx.entries[max(published + 1, branches.cut_of(ctx.entries) or 0):] if "step" in e]
     first = next((e for e in since if "remote" in (e.get("data") or {})), None)
     return first["data"]["remote"] if first else ctx.host.branch_head(ctx.branch)
 

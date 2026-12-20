@@ -75,7 +75,7 @@ def test_git_branch_journals_the_target_only_when_asked_by_args(monkeypatch):
     made = []
     monkeypatch.setattr(run, "workspace", lambda ctx, base=None: made.append(base))
     facts = SimpleNamespace(epic=None, target="main", wanted=None)
-    ctx = SimpleNamespace(task=object(), branch="feat/sp-1/x", facts=facts, args={}, do="branch")
+    ctx = SimpleNamespace(task=object(), branch="feat/sp-1/x", facts=facts, args={}, do="branch", entries=[])
     assert run.git_branch(ctx, "branch") == run.Done("ok", {"target": "main", "name": "feat/sp-1/x", "base": "main"})
     assert run.git_pr_branch(ctx, "pr branch") == run.Done("ok")
     ctx.args = {"journal_target": True}

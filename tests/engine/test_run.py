@@ -140,6 +140,7 @@ class Git:
         self.w = world
 
     def folder(self, number, n=1): return str(self.w.tmp / "sp-7") + (f"-r{n}" if n > 1 else "")
+    def exists(self, branch): return branch == getattr(self, "on_remote", None)
 
     def prepare(self, branch, folder, base=None, *_):
         Path(folder).mkdir(exist_ok=True)

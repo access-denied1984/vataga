@@ -141,7 +141,8 @@ def handle_stop(daemon, args):
 
 def handle_restart(daemon, args):
     from .. import inbox
-    return owner_action(daemon, args, lambda engine, ref: inbox.restart_task(engine, ref) or {"ok": True}, 409)
+    keep = args.get("keep_branch") is True
+    return owner_action(daemon, args, lambda engine, ref: inbox.restart_task(engine, ref, keep_branch=keep) or {"ok": True}, 409)
 
 
 def handle_repin(daemon, args):

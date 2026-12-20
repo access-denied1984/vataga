@@ -111,7 +111,7 @@ def test_no_answer_in_time_is_202_and_done_is_read_later(world, path, key, kind)
     status, body = post(world, path, key)
     command, = store.pending(world.hub.state, "beta")
     assert (status, body) == (202, {"command": command.id, "state": "sent"})
-    assert (command.kind, command.args) == (kind, {"reference": REF})
+    assert (command.kind, command.args) == (kind, {"reference": REF, **({"keep_branch": False} if kind == "restart" else {})})
     assert command_status(world, command.id) == (200, {"state": "sent"})
     row = store.machines(world.hub.state)["beta"]
     channel.record(world.hub.state, world.server.loaded, row,
@@ -179,7 +179,7 @@ def test_online_runner_refuses_with_the_local_status(world, path, key, status, r
 def test_online_runner_answers_as_the_local_route(world, path, key, module, name, value, expected):
     daemon, reference = runner_task(world)
     calls = []
-    world.monkeypatch.setattr(module, name, lambda engine, ref: calls.append(ref.text()) or value)
+    world.monkeypatch.setattr(module, name, lambda engine, ref, **_: calls.append(ref.text()) or value)
     assert relayed(world, daemon, path, key) == (200, expected)
     assert calls == [reference]
 

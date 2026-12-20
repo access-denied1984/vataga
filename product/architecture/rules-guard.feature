@@ -239,7 +239,7 @@ Feature: A task does not change the rules
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
       And the head of task 13 takes "@target" out of the tags "@target @task-12" of an example
-      When the engine steps task 13 until the worker of task 13 was started once
+      When the engine steps task 13 until the reviewer of task 13 answered "go"
       Given the tracker cannot read the parent of task 13 now
       When the engine steps task 13 until it waits
       Then task 13 was not merged
