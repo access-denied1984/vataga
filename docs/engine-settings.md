@@ -618,7 +618,8 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   finding). One that is not in `allowed` stops the load.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
-The shipped workflow `finding` (not enabled: list it in `enabled_workflows`; one workflow takes the findings of one source, so a copy with
+The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
+`finding` does not run it; one workflow takes the findings of one source, so a copy with
 `starts_from = "file"` or `"tracker label"` takes those) runs a finding through the role `orchestrator`, which answers `investigate` (with `outcome`
 and `reason`), `drop` (with `reason`: a duplicate of an open task or a known limit, or no defect) or `escalate`. `investigate` runs the role `triage`:
 `confirmed` files the tasks of its `tasks` by `add tasks` as the outcome says and closes the finding with a link, `disproved` closes it with its reason,

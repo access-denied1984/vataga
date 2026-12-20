@@ -386,7 +386,7 @@ def test_stack_on_blockers_is_shipped_on_and_a_repository_may_turn_it_off(home):
 
 def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_disabled(home):
     loaded = home.load()
-    assert refs.enabled(loaded, "o/r") == ["task", "pr comments", "pr review", "mention", "remainder"]
+    assert refs.enabled(loaded, "o/r") == ["task", "pr comments", "pr review", "mention", "remainder", "finding"]
     assert loaded.workflow_value("o/r", "task local", "prefix") == "" == loaded.workflow_value("o/r", "task", "prefix")
     assert loaded.workflow_value("o/r", "task local", "base_from") == "local"
     assert loaded.workflow_value("o/r", "task local", "fetch") is False

@@ -332,10 +332,10 @@ def test_the_instruction_of_the_orchestrator_says_a_refactoring_epic_takes_no_be
 
 # ---- the scheme
 
-def test_the_shipped_scheme_checks_clean_and_is_not_enabled():
+def test_the_shipped_scheme_checks_clean_and_finding_is_enabled():
     loaded = settings.load(None, machine_file=base.no_skills_machine(), shipped=shipped.DIR)
     assert [p for p in scheme_check.check(loaded.scheme(REPOSITORY, "finding"), settings.SettingsLive(loaded, REPOSITORY)) if p.level == "error"] == []
-    assert "finding" not in refs.enabled(loaded, REPOSITORY)
+    assert "finding" in refs.enabled(loaded, REPOSITORY)
 
 
 def test_the_roles_have_the_verdicts_the_scheme_routes():
