@@ -59,6 +59,7 @@ class Tracker(Numbered):
 
 class Git:
     def folder(self, number, n=1): return f"/work/sp-{number}"
+    def exists(self, branch): return branch == getattr(self, "on_remote", None)
     def commit(self, branch): return "c0"
     def status_outside(self, folder, keep): return []
     def base_ahead(self, branch, base=None, *_): return 0

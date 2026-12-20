@@ -512,3 +512,9 @@ def test_commits_ahead_without_a_worktree_is_none(world):
     repo, origin, git = world
     run(repo, "branch", "loose")
     assert git.commits_ahead("loose") is None and git.commits_ahead("no-such-branch") is None
+
+
+def test_exists_asks_the_remote(world):
+    repo, origin, git = world
+    run(repo, "branch", "only-here")
+    assert git.exists("master") and not git.exists("only-here")

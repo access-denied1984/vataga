@@ -18,6 +18,10 @@
     "GroupedByEpic": [
       "tasks/grouped_by_epic.json"
     ],
+    "StoppedTaskRestart": [
+      "task/stopped.json",
+      "task/restart_ok.json"
+    ],
     "TwoRepositories": [
       "tasks/grouped_by_epic.json",
       "tasks/queue_two_repositories.json",

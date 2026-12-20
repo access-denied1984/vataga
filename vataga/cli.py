@@ -416,19 +416,19 @@ def running_refs(loaded, state, engines):
     return found
 
 
-def owner_action(engine, ref, path, direct, doing):
+def owner_action(engine, ref, path, direct, doing, **given):
     """An owner's action on a task: `POST path` to the running daemon's local listener, else `direct(engine, ref)` on the state.
     Whether it only went to the task's machine, which has not answered yet."""
     from .engine import api, daemon
     if daemon.running(engine.state):
         try:
-            answer = api.ask_local(engine.loaded, path, {"ref": ref.text()})
+            answer = api.ask_local(engine.loaded, path, {"ref": ref.text(), **given})
             return bool(answer) and answer.get("state") == "sent"
         except api.LocalRefused:
             raise
         except OSError as error:
             print(f"engine: the daemon is running but does not answer ({error}): {doing} {ref.text()} on the state", file=sys.stderr)
-    direct(engine, ref)
+    direct(engine, ref, **given)
     return False
 
 
@@ -446,7 +446,8 @@ def run_engine_restart(args):
         if engine is None:
             return 2
         try:
-            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting")
+            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting",
+                                **({"keep_branch": True} if args.keep_branch else {}))
         except (inbox.AnswerError, api.LocalRefused) as error:
             print(f"engine: {ref.text()}: {error}", file=sys.stderr)
             return 1
@@ -1149,6 +1150,7 @@ def run(argv=None):
     eng_stop.add_argument("--all", action="store_true", help="every reference with a running agent or check")
     eng_restart = eng_actions.add_parser("restart", help="start a task that ended by the owner's stop again, from its first node")
     eng_restart.add_argument("reference", metavar="REPOSITORY#TASK")
+    eng_restart.add_argument("--keep-branch", action="store_true", help="work on the old branch (its pull request stays), not on a fresh one")
     eng_finding = eng_actions.add_parser("finding", help="findings: add one (`finding add`), entered once; the workflow of the settings starts on it")
     eng_finding.add_argument("finding_action", choices=["add"])
     eng_finding.add_argument("repository")
