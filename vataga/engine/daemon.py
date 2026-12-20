@@ -96,6 +96,7 @@ RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartFor
 NOT_UPDATED = "daemon: cannot update"
 LEGACY_EVERY = 5            # seconds between the sweeps of the runs started without isolation
 STEPS_AT_MOST = 1000        # one tick never loops longer than this (a step that always leads to another)
+STOP_GRACE = 1      # seconds past `daemon.stop_wait` a `serve` has to return before `guard_stop` leaves for it
 SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a task woken by its own event steps before them
 
 
@@ -1973,11 +1974,25 @@ class Daemon:
         if done.returncode:
             self.log(f"engine: the Funnel is not reconciled: {(done.stderr or done.stdout or '').strip()[:200]}")
 
-    def wait_for_stop(self):
-        """Wait only for the steps already in flight, up to the stop deadline."""
-        wait(list(self.busy.values()), timeout=self.value("daemon.stop_wait"))
+    def wait_for_stop(self, timeout):
+        """Wait at most `timeout` seconds for the steps and chat turns already in flight."""
+        wait([*self.busy.values(), *self.chatting.values()], timeout=timeout)
+
+    def guard_stop(self, stop, served, deadline):
+        """Note in `deadline` when a told stop must be over; leave then if `serve` has not returned (a pass that does not end)."""
+        stop.wait()
+        if served.is_set():
+            return
+        seconds = self.value("daemon.stop_wait")
+        deadline.append(time.monotonic() + seconds)
+        if not served.wait(seconds + STOP_GRACE):
+            self.log("engine: the stop waited long enough: leaving")
+            self.leave(self.exit_code or 0)
 
     def serve(self, stop):
+        """Tick until `stop` is set or an exit is asked. A stop ends within `daemon.stop_wait` seconds, whatever still runs."""
+        served, deadline = threading.Event(), []
+        threading.Thread(target=self.guard_stop, args=(stop, served, deadline), daemon=True, name="stop-guard").start()
         log = self.event_log = events.Log(self.state, self.value("api.events_keep"))
         stopped = threading.Event()
         watcher = threading.Thread(target=watch.run, daemon=True, name="events", args=(
@@ -2009,19 +2024,26 @@ class Daemon:
                 delay = min(delay, max(0, since + self.value("daemon.update_wait") - self.clock()))
             self.kick.wait(delay)
             self.kick.clear()
-        if stop.is_set() and self.exit_code is None:
-            self.wait_for_stop()
-            # Cleanup can block on external services and threads; process exit
-            # closes the daemon's resources without waiting for them.
-            return
+        if not deadline:            # an update, or the guard has not run yet
+            deadline.append(time.monotonic() + self.value("daemon.stop_wait"))
+        remaining = lambda: max(0, deadline[0] - time.monotonic())
+        if self.exit_code is None:  # an update does not wait for a step in flight (`leave`)
+            self.wait_for_stop(remaining())
         self.fleet.stop()
-        self.stop_models()
         orphans.beat(folder(self.state), self.clock)        # the grace of `daemon.orphan_grace` counts from here
-        if server is not None:
-            server.stop()
         stopped.set()
-        watcher.join()
-        self.pool.shutdown(wait=False)     # an update does not wait for a step in flight (`leave`)
+
+        def close():                # a unit's unload, an API request or the watcher may block: never past the deadline
+            self.stop_models()
+            if server is not None:
+                server.stop()
+            watcher.join()
+
+        closing = threading.Thread(target=close, daemon=True, name="stop-close")
+        closing.start()
+        closing.join(remaining())
+        self.pool.shutdown(wait=False)
+        served.set()
 
 
 # ---- the commands
