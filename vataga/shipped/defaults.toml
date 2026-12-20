@@ -4686,7 +4686,8 @@ phase = "first"
 when = "closed"
 to = "task closed"
 
-# The workflow "finding -> tasks" (#412). Not enabled: list `finding` in the repository's `workflows`. It takes the findings of the source `command`
+# The workflow "finding -> tasks" (#412). Enabled by default (`enabled_workflows`); a repository that lists its own
+# `enabled_workflows` without `finding` does not run it. It takes the findings of the source `command`
 # (`engine finding add`, a role's `findings`); a copy with another `starts_from` takes those of `file` or `tracker label`.
 # The role `orchestrator` decides whether a finding is looked into and where its tasks go: `investigate` (with `outcome`, `reason`, and `task`
 # for `comment on task`), `drop` (with `reason`) or `escalate`. `triage` reproduces it: `confirmed` files the tasks as the outcome says, `disproved`
@@ -5220,7 +5221,7 @@ check_event = "taken"   # `adapter check --write`: the status event set on the s
 
 # The shipped value of each setting a repository may override as `[repositories.<name>]` (read by Settings.repository_value).
 [repository_defaults]
-enabled_workflows = ["task", "pr comments", "pr review", "mention", "remainder"]   # the workflows the daemon runs for a repository, in order
+enabled_workflows = ["task", "pr comments", "pr review", "mention", "remainder", "finding"]   # the workflows the daemon runs for a repository, in order
 code_host = "github"                 # github | process:<name>: which code host serves the repository
 branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (of the title)
 branch_fallback = "feat/sp-{number}"   # the branch when the title gives no slug (a letter outside a-z, or no letter): {number} of the task
