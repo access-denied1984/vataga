@@ -84,13 +84,21 @@ def n_of(flow, entries: list[dict]) -> int:
     return n if isinstance(n, int) and n > 0 else 1
 
 
+def _first_name(flow, entries: list[dict]) -> str | None:
+    """The first `data.name` the step `branch` journalled, else the `branch` of the first entry that names one."""
+    named = _named(flow, entries, "name")
+    if named:
+        return named[0]["data"]["name"]
+    return next((e["branch"] for e in entries if isinstance(e.get("branch"), str) and e["branch"]), None)
+
+
 def fresh_name(flow, entries: list[dict], template: str, number: int, exists: Callable[[str], bool]) -> tuple[str, int] | None:
     """`(name, n)` of a fresh round: `template` over the task's first name (`{name}`) and the round's number `{n}`, one more than the last fresh
-    round's (2 for the first); a name `exists` (on the remote) is skipped. The first name is the first the step `branch` journalled, else the
-    `branch` of the first entry that names one; None when the task never had a branch: there is nothing to be fresh from."""
+    round's (2 for the first); a name `exists` (on the remote) is skipped. The first name is read (`_first_name`) from the entries
+    before the first restart that did not keep the branch, else from the whole journal (a later round's name is not the task's first); None when the task never had a branch: there is nothing to be fresh from."""
     steps = tagged(flow, entries, TAG, "ok")
-    first = next((e["data"]["name"] for e in _named(flow, entries, "name")), None) \
-        or next((e["branch"] for e in entries if isinstance(e.get("branch"), str) and e["branch"]), None)
+    cut = next((i for i, e in enumerate(entries) if restarts(e) and not kept(e)), len(entries))
+    first = _first_name(flow, entries[:cut]) or _first_name(flow, entries)
     if first is None:
         return None
     n = max([1, *((e.get("data") or {}).get("n") or 1 for e in steps)]) + 1

@@ -140,6 +140,19 @@ def test_the_first_name_of_an_old_task_is_the_branch_its_entries_name():
     assert fresh([{"started": "worker", "branch": "a"}, RESTART]) == ("a-r2", 2)
 
 
+def test_an_old_task_keeps_its_first_name_across_two_fresh_restarts():
+    entries = [{"started": "worker", "branch": "a"}, RESTART, named("a-r2", n=2), {"started": "worker", "branch": "a-r2"}, RESTART]
+    assert fresh(entries) == ("a-r3", 3)
+
+
+def test_a_journalled_name_beats_the_branch_of_an_entry_before_it():
+    assert fresh([{"started": "worker", "branch": "other"}, named("a"), RESTART]) == ("a-r2", 2)
+
+
+def test_a_round_that_named_nothing_before_the_first_fresh_restart_takes_the_first_name_after_it():
+    assert fresh([{"step": "take task", "result": "ok"}, RESTART, named("a"), RESTART]) == ("a-r2", 2)
+
+
 def test_a_template_without_the_number_still_finds_a_free_name():
     asked = []
 
