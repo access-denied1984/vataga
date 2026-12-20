@@ -219,3 +219,9 @@ did
 fails
 decision
 prefers
+worked
+pass
+there
+planned
+git
+chooses
