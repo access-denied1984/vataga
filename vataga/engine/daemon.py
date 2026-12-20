@@ -2011,6 +2011,9 @@ class Daemon:
             self.kick.clear()
         if stop.is_set() and self.exit_code is None:
             self.wait_for_stop()
+            # Cleanup can block on external services and threads; process exit
+            # closes the daemon's resources without waiting for them.
+            return
         self.fleet.stop()
         self.stop_models()
         orphans.beat(folder(self.state), self.clock)        # the grace of `daemon.orphan_grace` counts from here

@@ -257,7 +257,7 @@ def _stop_daemon(scene, monkeypatch):
     world = scene.update
     world.running.stop()
     original_value = world.daemon.value
-    monkeypatch.setattr(world.daemon, "value", lambda key: 0 if key == "daemon.stop_wait" else original_value(key))
+    monkeypatch.setattr(world.daemon, "value", lambda key: 1 if key == "daemon.stop_wait" else original_value(key))
     stop = threading.Event()
     stop.set()
     def serve():
@@ -268,6 +268,8 @@ def _stop_daemon(scene, monkeypatch):
             world.running.error = error
     scene.stop_thread = threading.Thread(target=serve, daemon=True)
     scene.stop_thread.start()
+    scene.stop_thread.join(timeout=0.2)
+    assert scene.stop_thread.is_alive(), "daemon exited before the stop deadline"
 
 
 @when("daemon.stop_wait seconds pass")

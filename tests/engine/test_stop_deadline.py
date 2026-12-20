@@ -20,3 +20,21 @@ def test_unit_uses_loaded_stop_wait(tmp_path):
     assert 'TimeoutStopSec=150' in text
     assert 'OOMPolicy=continue' in text
     assert 'KillMode=process' in text
+
+
+def test_stopping_daemon_does_not_block_on_cleanup(monkeypatch, tmp_path):
+    import threading
+    from tests.product.update_world import UpdateWorld
+
+    world = UpdateWorld(tmp_path, repositories=("alpha",))
+    blocked = threading.Event()
+    original_value = world.daemon.value
+    monkeypatch.setattr(world.daemon, "stop_models", lambda: blocked.wait(5))
+    monkeypatch.setattr(world.daemon, "value", lambda key: 0 if key == "daemon.stop_wait" else original_value(key))
+    stopped = threading.Event()
+    stopped.set()
+    thread = threading.Thread(target=world.daemon.serve, args=(stopped,), daemon=True)
+    thread.start()
+    thread.join(1)
+    blocked.set()
+    assert not thread.is_alive()
