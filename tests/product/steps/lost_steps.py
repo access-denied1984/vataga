@@ -1,7 +1,7 @@
 """Steps of the `@task-1124` scenarios of `product/queue/daemon-death.feature`.
 
-A real `Daemon` over the shared fake world dispatches and settles the steps. A run the test kills is made of real processes (a
-`ProcessAgent` or the `CommandCheck` of the engine), so what is recorded comes from the engine's own reading of them.
+A real `Daemon` over the shared fake world dispatches and settles the steps. A run the test kills is made of real processes (an
+`AdapterAgent` or the `CommandCheck` of the engine), so what is recorded comes from the engine's own reading of them.
 """
 import json
 import os
@@ -17,7 +17,7 @@ from vataga.engine import application, processes
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.daemon import failures
-from vataga.engine.processes import ProcessAgent
+from tests.engine import shell_agent
 from tests.product.steps.update_steps import drive, worker_runs
 from tests.product.update_world import UpdateWorld
 
@@ -77,10 +77,10 @@ def steps_until_it_waits(world):
 
 def real_worker(world, handle, env=None):
     """The run `handle` of the fake agent becomes a real one: a wrapper, a shell and a sleep under the run's token; with `env`
-    under the output capture, as every run of an adapter agent is."""
-    agent = ProcessAgent("sh -c 'sleep 300; :'", lambda lines: None, state=world.tmp / "agents")
+    with live-check values."""
+    agent = shell_agent.agent(world.tmp / "agents")
     folder = next(e["folder"] for e in entries(world) if e.get("handle") == handle)
-    agent.start("worker", "claude:sonnet", folder, "work", handle=handle, env=env)
+    shell_agent.start(agent, folder, "sleep 300; :", handle=handle, env=env)
     world.agent.real[handle] = agent
     info = json.loads((agent.state / handle / "agent.json").read_text())
     wait_for(lambda: len(descendants(info["pid"])) >= 2, "the processes of the worker")

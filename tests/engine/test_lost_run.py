@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import processes, run
+from vataga.engine.agent import FINISHED
 from vataga.engine.adapter_agent import AdapterAgent
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.daemon import failures, just_lost, lost_in_a_row
-from vataga.engine.processes import ProcessAgent
 
 RESULT = {"verdict": "done", "data": {}}
 
@@ -18,7 +18,7 @@ def home_of(state, handle, exit=None, watcher=False, record="agent.json", folder
     """The folder of an ended run: its leader's pid is none of a live process."""
     home = state / handle
     home.mkdir(parents=True)
-    info = {"pid": 2 ** 22 + 1, "started": 1, "folder": str(folder), "run_token": handle, "created": 0, "result_in_state": False}
+    info = {"pid": 2 ** 22 + 1, "started": 1, "folder": str(folder), "run_token": handle, "created": 0, "adapter": "claude"}
     (home / record).write_text(json.dumps(info))
     for name in ("out.jsonl", "err.txt"):
         (home / name).write_text("")
@@ -27,29 +27,6 @@ def home_of(state, handle, exit=None, watcher=False, record="agent.json", folder
     if watcher:
         (home / "stopped_by").write_text("watcher")
     return home
-
-
-@pytest.mark.parametrize("exit, watcher, result_file, verdict, reason", [
-    (None, False, False, "lost", "process gone"),
-    (None, False, True, "lost", "process gone"),        # no exit code: whatever it left
-    (None, True, False, "lost", "daemon gone"),
-    ("137", False, False, "lost", "process gone"),
-    ("143", True, False, "lost", "daemon gone"),
-    ("137", False, True, "failed", "agent exited with code 137"),
-    ("1", False, False, "failed", "agent exited with code 1"),
-])
-def test_the_result_of_a_process_agent(tmp_path, exit, watcher, result_file, verdict, reason):
-    agent = ProcessAgent("true", lambda lines: None, state=tmp_path / "agents")
-    folder = tmp_path / "work"
-    (folder / ".vataga").mkdir(parents=True)
-    if result_file:
-        (folder / ".vataga" / "result.json").write_text(json.dumps(RESULT))
-    home_of(agent.state, "h", exit, watcher, folder=folder)
-    done = agent.result("h")
-    assert (done["verdict"], done["data"]["reason"]) == (verdict, reason)
-    assert agent.result("h") == done and agent.lost("h") == (reason if verdict == "lost" else None)
-    if verdict == "lost":
-        assert done["data"]["exit"] == (None if exit is None else int(exit))
 
 
 @pytest.mark.parametrize("exit, outcome, verdict", [
@@ -138,7 +115,7 @@ def test_what_is_left_of_a_lost_answering_run_is_stopped_though_the_owner_answer
         forced.append(force)
         return states.pop(0)
 
-    agent = SimpleNamespace(poll=lambda handle: processes.FINISHED, lost=lambda handle: "process gone", stop=stop)
+    agent = SimpleNamespace(poll=lambda handle: FINISHED, lost=lambda handle: "process gone", stop=stop)
     ctx = SimpleNamespace(agent=agent, entries=[], flow=SimpleNamespace(role_of_node=lambda step: "orchestrator"))
     started = [{"started": "answer", "handle": "h", "answers": "q"}]
     first = run.role_recover(ctx, "answer", started)

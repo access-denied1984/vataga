@@ -1,5 +1,6 @@
 """The tools port (`vataga/engine/tools.py`): a tool's MCP server per run, its argv words and the browser's secrets file."""
 import json
+import re
 import time
 from types import SimpleNamespace
 
@@ -78,7 +79,8 @@ def test_server_argv_expanded(tmp_path, monkeypatch):
     home = adapter.state / handle
     seen = json.loads((home / "seen.json").read_text())["mcp_servers"]
     assert seen == {"vataga_browser": {"command": "srv", "args": ["--cfg", f"{home}/c.json", '{"a":1}', str((tmp_path / "work").resolve()),
-                                                                 str(home / "browser.secrets")]}}
+                                                                 seen["vataga_browser"]["args"][-1]]}}
+    assert re.fullmatch(r"/proc/\d+/fd/\d+", seen["vataga_browser"]["args"][-1])
     assert json.loads((home / "run.json").read_text())["mcp_servers"]["vataga_browser"]["command"] == "srv"
 
 
@@ -91,27 +93,31 @@ def test_args_key_refused(home):
     assert tools.server(home.load(), "codex", "browser") == ["srv"] and tools.server(home.load(), "codex", "none") == []
 
 
-def test_secrets_file_mode_and_scrub(tmp_path, monkeypatch):
+def test_the_secrets_file_of_a_tool_server_is_never_on_disk(tmp_path, monkeypatch):
     loaded, adapter = make_world(tmp_path, monkeypatch, f"[agents.claude.tools.browser]\n{SERVER}\ncheck = \"true\"\n")
     handle = adapter.start(run_spec(loaded, tmp_path), env={"LOGIN": "me", "PASSWORD": SECRET})
     finish(adapter, handle)
     home = adapter.state / handle
     seen = json.loads((home / "seen.json").read_text())
-    assert seen["secrets_file"] == f"LOGIN=me\nPASSWORD={SECRET}\n" and seen["secrets_mode"] == "600"
-    for name in ("run.json", "agent.json"):
-        assert SECRET not in (home / name).read_text()
-    deadline = time.time() + 30
-    while not adapter.scrub(handle, ["me", SECRET]):
-        assert time.time() < deadline
-        time.sleep(0.05)
+    assert seen["secrets_file"] == f"LOGIN=me\nPASSWORD={SECRET}\n"
+    (home / "seen.json").unlink()       # the fake's own copy of what it read
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            assert SECRET.encode() not in path.read_bytes(), path
     assert not (home / "browser.secrets").exists()
 
 
-def test_secrets_file_only_when_named(tmp_path, monkeypatch):
-    loaded, adapter = make_world(tmp_path, monkeypatch, '[agents.claude.tools.browser]\nserver = ["srv", "--x"]\ncheck = "true"\n')
-    handle = adapter.start(run_spec(loaded, tmp_path), env={"PASSWORD": SECRET})
+def test_scrub_deletes_the_secrets_file_an_earlier_engine_left(tmp_path, monkeypatch):
+    loaded, adapter = make_world(tmp_path, monkeypatch, "")
+    handle = adapter.start(run_spec(loaded, tmp_path, tools=()), env={"PASSWORD": SECRET})
     finish(adapter, handle)
-    assert not (adapter.state / handle / "browser.secrets").exists()
+    left = adapter.state / handle / "browser.secrets"
+    left.write_text(f"PASSWORD={SECRET}\n")
+    deadline = time.time() + 30
+    while not adapter.scrub(handle, [SECRET]):
+        assert time.time() < deadline
+        time.sleep(0.05)
+    assert not left.exists()
 
 
 def test_refused_without_mcp_capability(tmp_path, monkeypatch):
@@ -119,14 +125,6 @@ def test_refused_without_mcp_capability(tmp_path, monkeypatch):
     with pytest.raises(agent.AgentError, match="tools not supported"):
         adapter.start(run_spec(loaded, tmp_path))
     assert not (adapter.state).exists() or not list(adapter.state.iterdir())
-
-
-def test_command_path_refuses_tools(tmp_path):
-    adapter = processes.ProcessAgent("sh -c {prompt}", lambda lines: None, state=tmp_path / "agents")
-    (tmp_path / "work").mkdir()
-    with pytest.raises(agent.AgentError, match="tools not supported"):
-        adapter.start("qa", "p:m", str(tmp_path / "work"), "true", handle="h", tools=("browser",))
-    assert not (tmp_path / "agents" / "h").exists()
 
 
 def test_start_passes_tools_through_routed_agent(tmp_path, home):
@@ -139,7 +137,7 @@ def test_start_passes_tools_through_routed_agent(tmp_path, home):
             seen["tools"], seen["servers"] = spec.tools, spec.mcp_servers
             return "h"
     routed = agents.RoutedAgent(loaded, tmp_path)
-    routed.built["program:claude"] = Fake()
+    routed.built["claude"] = Fake()
     routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high", ("browser",)), "h", {"A": "1"})
     assert seen["tools"] == ("browser",) and list(seen["servers"]) == ["vataga_browser"]
     routed.start(agents.spec_of(loaded, None, "qa", "openai:gpt", "/f", "go", "high"))

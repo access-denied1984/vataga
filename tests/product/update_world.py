@@ -133,7 +133,7 @@ class ControlledAgent(Agent):
         self.chat_turns = []   # the chat turns started, with their spec and handle
         self.interrupted_chat_thread = None
         self.chat_thread = None
-        self.real = {}         # handle -> the ProcessAgent whose real processes are this run (a run the test kills)
+        self.real = {}         # handle -> the AdapterAgent whose real processes are this run (a run the test kills)
 
     def lost(self, handle):
         return self.real[handle].lost(handle) if handle in self.real else None

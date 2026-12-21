@@ -1,15 +1,14 @@
 """The agent port: a role runs as an agent in a folder, and its verdict and session are read when it has finished.
 
-The role writes its result file (`RESULT_FILE`, resolved by `processes.result_file` to a path in the engine state, never the worktree): `{"verdict": "...", "data": {...}}`. An agent that left no
-such file, an invalid one, or ended badly has the verdict `failed`, with the reason in `data["reason"]`. An agent whose process is gone
-with no exit code, or was killed by a signal and left no result, is `lost`: `data` is `{"reason": "process gone" | "daemon gone", "exit"}`.
+The role ends with its result, `{"verdict": "...", "data": {...}}`, which the adapter writes to `outcome.json`. An agent that left no
+such outcome, an invalid one, or ended badly has the verdict `failed`, with the reason in `data["reason"]`. An agent whose process is gone
+with no exit code, or was killed by a signal and left no outcome, is `lost`: `data` is `{"reason": "process gone" | "daemon gone", "exit"}`.
 """
 from collections.abc import Iterable
 from typing import Literal, Protocol, TypedDict
 
 from ..agents.protocol import RunSpec
 
-RESULT_FILE = "{result_file}"       # the prompt's token for the result file path (ledger C0, deleted by P15)
 FAILED = "failed"
 LOST = "lost"
 RUNNING, FINISHED, UNKNOWN = "running", "finished", "unknown"

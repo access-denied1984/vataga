@@ -1,4 +1,4 @@
-"""The agent adapters, chosen by settings: `[agent] adapter` names one of `NAMES`, and `[agents.<name>]` holds its command lines.
+"""The agent adapters, chosen by settings: `[agent] adapter` names one of `NAMES`, and `[agents.<name>]` holds its settings.
 
 A client is built from the settings by name (`build`): the registry holds names only, so settings validation needs no client
 module. The port is vataga/engine/agent.py; a run is described by a `RunSpec` (vataga/agents/protocol.py).
@@ -13,8 +13,7 @@ from pathlib import Path
 from . import agent_hooks, machine_file, processes, test_runs
 from . import tools as tools_port
 from ..agents.protocol import McpServer, RunSpec
-from .adapters import legacy_readers
-from .agent import RESULT_FILE, UNKNOWN, Agent, AgentError
+from .agent import UNKNOWN, Agent, AgentError
 
 NAMES = ("claude", "codex", "hermes")
 
@@ -24,26 +23,19 @@ def adapter_name(loaded, provider=None):
     return (provider and loaded.value(f"providers.{provider}.agent")) or loaded.value("agent.adapter", "claude")
 
 
-def build(loaded, name, state=None, repository=None) -> Agent:
+def build(loaded, name, state=None) -> Agent:
+    """The port over the program of the adapter `name`."""
+    from . import adapter_agent        # it imports this module's neighbours
     from .settings import SettingsError
     if name not in NAMES:       # settings.check already refuses it; a Settings built by hand is not checked
         raise SettingsError(f"{loaded.where('agent.adapter')}: agent.adapter must be one of {', '.join(NAMES)}, not {name!r}")
-    return processes.from_settings(loaded, name, *legacy_readers.readers_of(name), state=state, repository=repository)
+    return adapter_agent.connect(loaded, name, Path(state) if state else None)
 
 
-def has_program(loaded, name) -> bool:
-    """Whether the adapter `name` runs through its program (`agents.<name>.program`) and not on the command path (ledger C0)."""
-    return bool(loaded.value(f"agents.{name}.program", None))
-
-
-def finish_text(loaded, model, verdicts=("done",)) -> str:
-    """The last paragraph of a role's prompt: how it hands its result back. An adapter program takes the final JSON object; a client still on
-    the command path writes the result file (ledger C0)."""
-    if has_program(loaded, adapter_name(loaded, (model or "").partition(":")[0] or None)):
-        return ("When you have finished, end with your result as one JSON object "
-                f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing after it.')
-    return (f"When you have finished, write the file {RESULT_FILE} with exactly\n"
-            f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing else in it.')
+def finish_text(verdicts=("done",)) -> str:
+    """The last paragraph of a role's prompt: how it hands its result back, as the final JSON object of its last message."""
+    return ("When you have finished, end with your result as one JSON object "
+            f'{{"verdict": "<one of: {", ".join(verdicts)}>", "data": {{...}}}} and nothing after it.')
 
 
 def client_of(loaded, model) -> dict[str, str]:
@@ -86,17 +78,14 @@ class RoutedAgent:
 
     def adapter(self, name):
         if name not in self.built:
-            self.built[name] = build(self.loaded, name, self.state, self.repository)
+            self.built[name] = build(self.loaded, name, self.state)
         return self.built[name]
 
     def home(self, handle):
         return Path(self.state) / handle if self.state else processes.STATE / handle
 
     def start(self, spec, handle=None, env=None, isolate=False):
-        name = adapter_name(self.loaded, spec.model.partition(":")[0])
-        if has_program(self.loaded, name):
-            return self.adapter_agent(name).start(spec, handle, env, isolate)
-        return self.adapter(name).start_spec(spec, handle, env, isolate)
+        return self.adapter(adapter_name(self.loaded, spec.model.partition(":")[0])).start(spec, handle, env, isolate)
 
     def hooks_of(self, model):
         """The hooks a run of `model` carries: the names of the repository's entries, or `none: <why>`."""
@@ -108,17 +97,8 @@ class RoutedAgent:
             info = json.loads((self.home(handle) / "agent.json").read_text())
         except (OSError, ValueError):
             return None
-        mark = info.get("adapter")        # an adapter-path run names its adapter; a home without the mark is the command path's
-        if mark and self.loaded.value(f"agents.{mark}.program", None):
-            return self.adapter_agent(mark)
-        return self.adapter(mark or adapter_name(self.loaded, info.get("model", "").partition(":")[0]))
-
-    def adapter_agent(self, name):
-        key = f"program:{name}"
-        if key not in self.built:
-            from . import adapter_agent
-            self.built[key] = adapter_agent.connect(self.loaded, name, Path(self.state) if self.state else None)
-        return self.built[key]
+        # a home without the `adapter` mark was left by a removed agent path: any adapter supervises it and reads it as failed
+        return self.adapter(info.get("adapter") or adapter_name(self.loaded, info.get("model", "").partition(":")[0]))
 
     def poll(self, handle):
         agent = self.of(handle)
@@ -144,7 +124,7 @@ class RoutedAgent:
         return None if leftover is None else leftover(handle)
 
     def scrub(self, handle, hidden=None):
-        """The adapter's scrub of the agent folder (see `ProcessAgent.scrub`); an adapter without one has nothing to scrub."""
+        """The adapter's scrub of the agent folder (see `AdapterAgent.scrub`); an adapter without one has nothing to scrub."""
         agent = self.of(handle)
         scrub = getattr(agent, "scrub", None)
         return True if scrub is None else scrub(handle, hidden)
@@ -159,7 +139,7 @@ class RoutedAgent:
 
 def connect(loaded, state=None, repository=None) -> Agent:
     """The agent the settings choose: each provider's models run on its adapter (`[agent] adapter` unless it names one). `repository`:
-    whose runs these are (its suites config reaches them)."""
+    whose runs these are (`hooks_of` names its hooks)."""
     return RoutedAgent(loaded, state=state, repository=repository)
 
 
