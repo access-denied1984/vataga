@@ -823,9 +823,9 @@ the values reach it over an inherited pipe, never the environment or a file, and
 capture writes `out.jsonl` and `err.txt` line by line, each complete line with the values (raw and JSON-escaped) replaced by
 `[redacted]` before it is written and flushed (a partial line waits in memory), and writes `exit`; it is the leader of the run,
 under its token, so launch, ownership, Stop and recovery are those of any run. Such a run is finished when its leader is gone and
-`exit` exists, or no process of its token is left. A capture gone without `exit` while processes of the run remain: they get
-SIGTERM, SIGKILL after `daemon.stop_grace`; nothing is recorded and nothing is retried or cleaned up until none is left (the
-daemon's start does the same on its first look), then the run is lost (see "A lost run").
+`exit` exists, or no process of its token is left. A capture gone without `exit` while processes of the run remain: the run is
+lost (see "A lost run"). The processes get SIGTERM, then SIGKILL at the next pass of the step's recover, which may come before
+`daemon.stop_grace`; the loss is recorded and the step runs again only when none is left.
 
 ## `stands` and `live_check.surfaces`: what the live check runs against
 
