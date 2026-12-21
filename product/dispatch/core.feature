@@ -23,6 +23,19 @@ Feature: The core serves the repositories that are pulled
       And the core steps nothing of alpha
 
     @target @task-core-serve
+    Scenario: A repository a runner is on for cannot be pulled before the leases of the hub
+      Given the hub alpha and the runner beta are on for the repository app
+      When the settings of app say core = "pull"
+      Then they are refused with "repositories.app.core = \"pull\" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)"
+
+    @target @task-core-serve
+    Scenario: The daemon's death does not stop the runs of a pulled repository
+      Given task 1 of the pulled repository alpha is in work and its worker runs
+      When the daemon dies and nobody holds its lock for longer than daemon.orphan_grace
+      Then the worker of task 1 still runs
+      And the journal of task 1 holds no stop
+
+    @target @task-core-serve
     Scenario: A pulled repository that is not handed over is refused
       Given the settings of alpha say core = "pull" and do not say engine = "new"
       When the settings are loaded
@@ -128,7 +141,19 @@ Feature: The core serves the repositories that are pulled
       When the step of task 1 of alpha ends
       Then its outcome is recorded and the notice is closed
 
-  Rule: The core rechecks the open writes of its repositories
+  Rule: The core does the duties of the loop for its repositories
+
+    @target @task-core-door
+    Scenario: The safety sweep makes the begun tasks of a pulled repository ready
+      Given tasks 1 and 2 of the pulled repository alpha are begun and wait
+      When daemon.safety_interval passes
+      Then tasks 1 and 2 are ready
+
+    @target @task-core-door
+    Scenario: The daemon's scrub keeps the runs of a pulled repository
+      Given the worker of task 1 of the pulled repository alpha has finished and its result is not recorded yet
+      When the daemon scrubs the leftovers of runs
+      Then the run of the worker of task 1 is kept
 
     @target @task-core-door
     Scenario: An open write of a pulled repository is settled by the core
@@ -181,6 +206,14 @@ Feature: The core serves the repositories that are pulled
       When the code of the engine moves
       Then the core updates the checkout after the step ends and exits to start again
       And it takes its leases back at once on the new code
+
+    @target @task-core-alone
+    Scenario: The core tends the machine when it serves alone
+      Given the core serves alone
+      And a stand is up that no round holds
+      When the core's timed jobs run
+      Then the stand is taken down
+      And the local models and the leftovers of runs are tended as the daemon did
 
     @target @task-core-alone
     Scenario: No daemon loop is left

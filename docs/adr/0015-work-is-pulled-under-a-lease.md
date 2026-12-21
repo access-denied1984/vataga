@@ -56,6 +56,10 @@ vataga is open source: the design is for any number of machines; one machine is 
      `repositories.<r>.core = "pull" needs repositories.<r>.engine = "new"`.
    - The owner pulls a repository only after the tasks of this design up to `@task-intake-budget` are on `master`; the
      order of the tasks makes the core complete for one repository before then.
+   - Until `@task-fleet-pull`, a repository that a runner is on for (`repositories.<r>.on` names a machine other than
+     the hub) cannot be pulled: it is refused at load with `repositories.<r>.core = "pull" needs the leases of the hub
+     (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)`. So the fleet's leases and the core's never hold one
+     repository.
    - Two processes never step one task: `run.step` takes the task's lock without waiting (`run.py:2929-2931`), and
      the ledger admits a write under its own lock (`writes/ledger.py:175`).
 2. **While the daemon still runs, it is the core's front door, and the core does the rest.**
@@ -89,6 +93,8 @@ vataga is open source: the design is for any number of machines; one machine is 
    | an idle queue, newer runs (`watch_idle`, `close_newer`, `:660-699`, `:1660-1683`) | every loop | timed jobs per repository after each discovery pass | @task-core-door |
    | an adapter's `changed` (`read_adapter_events`, `:1287`) | every loop | a `changed` event of the references it names, or a discovery pass | @task-intake-events |
    | the end of runs (`watch_agents`, `:1329-1349`) | every loop | decision 7 | @task-core-runs |
+   | the safety sweep (`wake_all`, every `daemon.safety_interval`, `:1848-1850`) | every loop | a timed job that makes every begun task of the repository ready | @task-core-door |
+   | the stands (`reconcile_stands`, `:1475-1496`), the local models (`tend_models`, `:1870-1880`), the leftovers of runs (`scrub_leftovers`, `:1385-1400`), the legacy writes (`sweep_legacy_runs`, `:1903-1915`) | every loop, for the whole machine | the daemon keeps them for the whole machine while it runs; `scrub_leftovers` keeps every handle of a pulled repository's journals (not only `known`); the core takes them over as timed jobs when it serves alone | @task-core-door (the scrub), @task-core-alone |
 
    A timed job or a pass runs as a step does: on the core's pool (decision 6), one at a time per repository and kind,
    and it holds no lease.
@@ -126,11 +132,18 @@ vataga is open source: the design is for any number of machines; one machine is 
      `step <node> of <reference> hung for <minutes> min` with the option `seen`, closed when the thread ends. When the
      thread ends, its outcome is applied as any. A thread is never killed. With every thread of the pool hung the core
      starts no step and the notice says so.
+   - The owner's stop of a task whose step is hung signals the task's runs at once (`stopping.stop_round` with no lock);
+     its `stop` entry is written when the hung thread ends and frees the journal's lock.
 7. **A run's end is an event; the core reaps only the leaders of runs.**
-   - Every wrapper (`processes.wrapper`, `capture_command_for`, `command_for`, `argv_command_for`) writes, after
-     `exit`, the end mark `<state>/core/ended/<handle>`. The core learns of it at once (inotify on Linux, else a look at
-     the folder every `core.watch_interval`) and writes a `run ended` event of the task whose journal holds the
-     handle.
+   - A run's end reaches the core by the first of three ways, each a `run ended` event of the task whose journal holds
+     the handle:
+     1. **the end mark** `<state>/core/ended/<handle>`, written after `exit` by the command wrapper
+        (`processes.wrapper`, used by `command_for` and `argv_command_for`, `adapters/command_check.py:18-29`) and by
+        vataga's own agent program after it wrote the agent's `exit` (`vataga/agents/cli.py:112`); an adapter agent's
+        wrapper `exec`s its program (`processes.py:45-48`) and writes none. The core learns of a mark at once (inotify on
+        Linux, else a look at the folder every `core.watch_interval`);
+     2. **a leader of `processes.LEADERS` that exited**, seen when the core polls them every `core.watch_interval`;
+     3. **the run check** below, for a run of an earlier epoch or a plugin's agent.
    - Every `core.run_check_interval` seconds the core looks at each run of a task it holds: a run whose leader is
      gone with no end mark is a `run ended` event too (its step then records it lost, ADR 0004 decision 4).
    - The leaders a process started are kept in one registry of the process, `processes.LEADERS` (handle → `Popen`),
@@ -167,7 +180,11 @@ vataga is open source: the design is for any number of machines; one machine is 
    - The core writes no heartbeat and runs no orphan watcher; a restart of the core stops nothing.
    - A run is stopped only by the owner (a stop of the task), by its timeout, or by its machine after the machine lost
      the task's lease (decision 8).
-   - The daemon keeps ADR 0004 decisions 3-5 (#1124, #1125) for the repositories it still loops over.
+   - The daemon keeps ADR 0004 decisions 3-5 (#1124, #1125) for the repositories it still loops over. Its orphan
+     watcher (`orphans.watch`, `orphans.py:106-120`) knows no repository, so the core marks every run of a task it
+     holds with the file `<run folder>/core` (at the take, and for each run started under its lease), and
+     `orphans.candidates` (`orphans.py:70-79`) skips a folder that holds it: the daemon's death stops no run of the
+     core.
 10. **A runner pulls leases from the hub and does nothing on its own.**
     - A runner's executor takes with `POST /api/hub/take`, renews with `POST /api/hub/renew` and reports with
       `POST /api/hub/done` (Contract); the hub answers from its store in the same transactions as decision 8.
@@ -267,7 +284,10 @@ def order(ready: list[Ready], class_of: Callable[[str], int], sort_key: Callable
 ```python
 def record_event(store, kind: str, repository: str, reference: str | None, body: dict, now: float) -> None: ...
 def take_ready(store, executor: Executor, free: dict[str, int], now: float) -> list[Lease]: ...
-def renew_leases(store, executor: Executor, now: float) -> list[Lost]: ...
+def renew_leases(store, executor: Executor, held: list[tuple[str, tuple[int, str, int]]], newest: Callable[[str], tuple[int, str, int]],
+                 now: float) -> list[Lost]: ...
+    # held: the references and generations the executor holds; newest: the fence the writer's ledger keeps for a reference
+    # (`writes/ledger.py:222-225`), the only record of a task's generation outside the store
 def settle(store, lease: Lease, outcome: Outcome, now: float) -> None: ...      # decisions 5 and 6
 def hang(store, lease: Lease, node: str, now: float) -> None: ...                # decision 6: the slot freed, the notice
 def restore(store, journals: Iterable[tuple[str, list[dict]]], hub: bool, now: float) -> int: ...   # decision 4
@@ -303,14 +323,17 @@ keeps its meaning for the daemon.
   `release_rounds(engine, references, log)`, moved from `Daemon` (`daemon.py:1402-1473`) and called by both.
 - The API's task and queue rows of a pulled repository: `dispatch.application.rows` and `intake.application.facts_of`.
 
-### Run end (`vataga/engine/processes.py`)
+### Run end (`vataga/engine/processes.py`, `vataga/agents/cli.py`, `vataga/engine/orphans.py`)
 
-- Each wrapper appends, after it moved `exit` into place:
+- `processes.wrapper` appends, after it moved `exit` into place, and `vataga/agents/cli.py` does the same after it wrote
+  the agent's `exit`:
   `mkdir -p "$VATAGA_ENDED" && : > "$VATAGA_ENDED/$HANDLE.tmp" && mv "$VATAGA_ENDED/$HANDLE.tmp" "$VATAGA_ENDED/$HANDLE"`,
   with `VATAGA_ENDED=<state>/core/ended` and `HANDLE` in the run's environment. A run of an older format writes none;
   the run check covers it.
 - `LEADERS: dict[str, subprocess.Popen]`: the leaders this process started, by handle.
 - `reap_leaders() -> list[str]`: polls each leader of `LEADERS`, drops and returns the handles of those that exited.
+- `<run folder>/core`: an empty file the core writes into the state folder of each run of a task it holds;
+  `orphans.candidates` skips a folder that holds it.
 
 ### Hub (`vataga/engine/fleet/routes.py`)
 

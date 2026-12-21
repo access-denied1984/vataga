@@ -14,7 +14,7 @@ the repositories the core serves.
     them all again (`run.py:2941`). Each facts read runs a `git fetch` (`vataga/engine/adapters/git.py:215-220`) and
     asks the branch of a task that has not begun, a 404 (`ports.py:413-414`).
   - The CtrlN tracker carries no blocker counts, so every open card's blockers are read on every poll
-    (`queue_tree.py:59-63`, `vataga_ctrln/engine.py:239`); with `epic_branch`, a task's facts read every member and
+    (`queue_tree.py:59-63`; a card read leaves its blocker counts `None`, `vataga_ctrln/engine.py:211`); with `epic_branch`, a task's facts read every member and
     every member's blockers (`epics.py:153-188`). One cold poll of `rzd-pak` made 897 requests, 864 of them to CtrlN,
     one card up to 17 times. Its board and its relations are read by methods that are no port method
     (`vataga_ctrln/engine.py:256,284`).
@@ -41,7 +41,8 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
 1. **A webhook only writes an event.** `POST /api/hooks/<provider>` of a pulled repository checks the signature, writes
    a `hook` event with what `webhooks.concerns` names (`webhooks.py:190-197`) and answers 204. It reads nothing. The
    event marks stale the cache entries it concerns (the task, its PR, the lists a new task or PR would be in), and makes
-   ready the tasks `webhooks.matches` finds (`webhooks.py:206-224`). An adapter's `changed` event of the bridge
+   ready the tasks `webhooks.matches` finds (`webhooks.py:206-224`); it is given, for each reference of the repository
+   the store knows, a `Known` made from the cache (`facts_of`: its facts and its PR). An adapter's `changed` event of the bridge
    (`bridge.py:452-456`) is the same: the references it names are stale and ready; one that names the repository
    makes its lists stale.
 2. **A source is one port of one repository: its tracker, its code host, or its git remote.** It reads only in its own
@@ -55,10 +56,15 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
    - Every HTTP request is spent where it is sent: the GitHub and Forgejo transports call their `meter` before each
      request (`issues_transport.py:136`), a page of a list included. A plugin's transport does so when it takes a
      meter (`Metered`); a plugin that does not is spent per port call.
-   - A request the budget has no room for waits for the window to free one, in the thread that sends it; who waits
-     first goes first by kind: a write, then a step's read, then a pass's read.
-   - GitHub's budget is also bounded by what GitHub reports: with `x-ratelimit-remaining` under `daemon.rate_reserve`
-     an account sends nothing until `x-ratelimit-reset` but writes.
+   - Nothing waits for room. A request the budget has no room for is not sent: the account is **full** until the window
+     frees one, and the call raises `RateLimited(until)` at once, as for a refusal (decision 7), so a step returns a wait
+     due at `until` and gives its slot back, and a pass ends and comes again then.
+   - Writes go first by a reserve, not by a queue: a read is sent only while the window has more room than
+     `sources.<adapter>.budget.writes_reserve` requests; a write may use the whole room.
+   - GitHub's budget is also bounded by what GitHub reports: the meter keeps the last `x-ratelimit-remaining` and
+     `x-ratelimit-reset` of each account (`reserve` table); under `daemon.rate_reserve` an account sends no read until
+     the reset. The header counts every request of the token, so the daemon's unmetered requests on the same token
+     while it still serves other repositories are counted there.
 4. **A pass reads lists whole, then only what no list answered and is stale.**
    - The lists are those the repository's workflows start from (`works_on.SOURCES`): the queue, the open PRs, the
      mentions, the labelled tasks; and the lists the adapter names itself (`Answers.lists()`), such as CtrlN's board,
@@ -82,22 +88,29 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      `tracker.queue()`). Value: the method's result. Kept with its ETag, `read_at` and `stale`.
    - An entry is stale when an event marked it, when a write of the engine touched it (the write's scopes,
      `writes/scopes.py:125-147`, name the task, the PR or the branch), or when it is older than
-     `sources.<adapter>.max_age` (shipped 900) and no list read since answered it.
+     `sources.<adapter>.max_age` (shipped 900) and no list read since answered it. A value that says it is not final
+     (checks `pending`, a PR whose mergeable state is unknown) is stale after `sources.<adapter>.poll_interval`.
    - A pass that reads a value that differs from the cached one writes a `changed` event for every task whose facts
      read that entry (the entry keeps the references that read it); one equal to it but wanted by a task writes `read`.
    - The cache is in the core's store (ADR 0015 decision 4); losing it costs one read of each entry.
-6. **A step reads its facts from the cache, and waits for what is stale; its actions read the source.**
-   - The engine given to `run.step` has its tracker, its host and its git wrapped (`Cached`). While the step reads its
-     facts (`run.read` at `run.py:2941`, the mode `facts`), a read is answered from the cache only; a missing or stale
-     entry raises `NeedsFacts(keys)`. `run.step` catches it there, makes no entry in the journal and returns
-     `Outcome(Wait("waits for facts: <source>"), tokens=0)`; the keys are read by the source at once (a pass of only
-     those keys, within the budget), and the task is ready again (`changed` or `read`).
-   - After the facts are read (the mode `act`), every read of the step is an action's own check around its write, as
-     the owner's exception allows ("the check after its own write"): it goes to the source, is spent from the budget
-     and refreshes the cache. `NeedsFacts` is never raised in `act`. So `merge_one`'s reads before its merge
-     (`run.py:1306-1315`) and `set_status`'s read-back see the outside world as it is.
-   - The repository's discovery pass (`find`, `daemon.py:322-339`) reads in the mode `facts`: from the cache, and the
-     stale keys go to the source before the pass runs again.
+6. **A step reads from the cache until its first write; after it, the source.**
+   - The engine given to `run.step` has its tracker, its host and its git wrapped (`Cached`). Every read of the step
+     before its first write (the facts read `run.read` at `run.py:2941`, `journal_target`, `flow_of`, and an action's
+     reads before it writes, such as `merge_one`'s at `run.py:1307,1312` or `host_checks`' `checks(head)` at
+     `run.py:1135`) is answered from the cache only; a missing or stale entry raises `NeedsFacts(keys)`.
+   - `run.step` catches `NeedsFacts` wherever it is raised and returns `Outcome(Wait("waits for facts: <source>"),
+     tokens=0)`; it writes nothing more. When it is raised after the step journalled a `started` entry (an action's
+     start, `run.py:2729-2740`), that start stays open and the next step recovers it as today: an action whose recover
+     finds nothing done runs again, since every port action looks before it acts (`run.py:7-9`). The keys are read by the
+     source at once (a pass of only those keys, within the budget), and the task is ready again (`changed` or `read`).
+   - A write method is sent to the source whole, the reads the adapter makes inside it included (`set_status`'s read
+     before its write, `merge`'s check of the head, `github.py:379-391`, `:633-649`). The merge carries the head it
+     expects (`sha`), so a merge decided on a cached head that moved is refused by the host (`StaleHead`).
+   - After the step's first write (the gate granted a write, `writes/gate.py:121-157`, or a push), every read of the
+     step is the check after its own write: it goes to the source, is spent from the budget and refreshes the cache,
+     and never raises `NeedsFacts`.
+   - The repository's discovery pass (`find`, `daemon.py:322-339`) reads as a step before its first write: from the
+     cache, and the stale keys go to the source before the pass runs again.
 7. **A refusal for the rate makes the account busy; nobody sleeps.**
    - An adapter answers a 429 or its API's limit answer at once with its own error carrying `rate_limited_until`:
      `Retry-After`, else the reset the API gave, else now + 60 s. It never sleeps on it. The legacy daemon sees that
@@ -132,6 +145,7 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
 |---|---|---|---|
 | `sources.<adapter>.budget.requests` | int ≥ 1 | github `4000`, forgejo `3000`; none for others | requests in one window, per account |
 | `sources.<adapter>.budget.window` | int ≥ 1 | github `3600`, forgejo `3600` | seconds of the window |
+| `sources.<adapter>.budget.writes_reserve` | int ≥ 0 | github `200`, forgejo `150` | requests of a window only writes may use |
 | `sources.<adapter>.poll_interval` | int ≥ 10 | `60` (every adapter, `sources.default`) | seconds between passes of a source of a repository with no webhook |
 | `sources.<adapter>.webhook_poll_interval` | int ≥ 60 | `900` (`sources.default`) | seconds between passes when the repository's webhook is on |
 | `sources.<adapter>.max_age` | int ≥ 10 | `900` (`sources.default`) | seconds after which an entry no list answered is stale |
@@ -148,7 +162,8 @@ CREATE TABLE facts   (key TEXT PRIMARY KEY, source TEXT NOT NULL, value TEXT, et
 CREATE TABLE readers (key TEXT NOT NULL, reference TEXT NOT NULL, PRIMARY KEY (key, reference));
 CREATE TABLE wanted  (key TEXT NOT NULL, reference TEXT NOT NULL, since REAL NOT NULL, PRIMARY KEY (key, reference));
 CREATE TABLE spent   (account TEXT NOT NULL, at REAL NOT NULL);  -- one row per request, pruned past the window
-CREATE TABLE busy    (account TEXT PRIMARY KEY, until REAL NOT NULL, since REAL NOT NULL);
+CREATE TABLE busy    (account TEXT PRIMARY KEY, until REAL NOT NULL, since REAL NOT NULL, why TEXT NOT NULL);  -- "refused" | "full"
+CREATE TABLE reserve (account TEXT PRIMARY KEY, remaining INTEGER NOT NULL, reset REAL NOT NULL, at REAL NOT NULL);
 ```
 
 ### Domain (`vataga/intake/domain`)
@@ -170,9 +185,10 @@ class NeedsFacts(BaseException):     # a cached read of a missing or stale entry
 class Budget:
     requests: int
     window: int
-    def room(self, spent: list[float], now: float) -> float: ...   # 0 when a request may go now, else seconds to wait
+    writes_reserve: int = 0
+    def room(self, spent: list[float], kind: str, now: float) -> float: ...   # 0 when it may go now, else when it may
 
-KINDS = ("write", "step", "pass")    # the order in which waiting requests go
+KINDS = ("write", "read")
 
 def account_of(adapter: str, host: str, credentials: str) -> str: ...
 def stale(read_at: float, listed_at: float | None, marked: bool, now: float, max_age: int) -> bool: ...
@@ -187,7 +203,9 @@ def plan_pass(store, source: str, lists: list[Key], now: float) -> list[Key]: ..
 def apply_read(store, source: str, key: Key, value, etag: str | None, now: float,
                answered: dict[Key, object]) -> list[tuple[str, str]]: ...         # (reference, "changed" | "read")
 def mark_written(store, source: str, scopes: list[str]) -> None: ...
-def spend(store, account: str, budget: Budget | None, kind: str, now: float) -> float: ...   # seconds to wait; 0: spent now
+def spend(store, account: str, budget: Budget | None, kind: str, now: float) -> None: ...
+    # spent now, or RateLimited(until) with nothing sent: the account busy, refused or full (a read past the writes' reserve)
+def note_reserve(store, account: str, remaining: int, reset: float, now: float) -> None: ...
 def make_busy(store, account: str, until: float, now: float) -> None: ...
 def facts_of(store, reference: str) -> dict | None: ...                           # what the API shows of a pulled task
 ```
@@ -202,7 +220,7 @@ class Answers(Protocol):         # optional on a tracker or a host
 
 class Metered(Protocol):         # optional on an adapter whose transport counts its own requests
     def set_meter(self, meter: Callable[[str], None]) -> None: ...  # called with "read" | "write" before each request;
-                                                                     # it waits for room or raises RateLimited
+                                                                     # it returns, or raises RateLimited; it never waits
 ```
 
 - `GitHubTracker`, `GitHubCodeHost`, `ForgejoTracker` and `ForgejoCodeHost` implement `answers` (what `Listed` holds
@@ -219,15 +237,15 @@ class Metered(Protocol):         # optional on an adapter whose transport counts
 
 ```python
 class Cached:                    # wraps a Tracker, a CodeHost or a Git for one step or one pass
-    def __init__(self, port, source, account: str, *, mode: Callable[[], str]): ...   # mode(): "facts" | "act"
-    # a read in "facts": the cache, else NeedsFacts; in "act": the source now (spent), the cache refreshed
+    def __init__(self, port, source, account: str, *, wrote: Callable[[], bool]): ...   # wrote(): the step made a write
+    # a read before the step's first write: the cache, else NeedsFacts; after it: the source now (spent), the cache refreshed
     # a write: the source now (spent as "write"), then mark_written by its scopes
     # a local git read: passed through, never cached
     # any call: an error with `rate_limited_until` -> make_busy, then RateLimited; a busy account -> RateLimited, no request
 ```
 
-`run.step` sets the mode `facts` around `read` (`run.py:2941`) and `act` after; it catches `NeedsFacts` around `read`
-and `RateLimited` around the whole step (decision 7).
+`run.step` gives `Cached` whether the gate granted a write of this step (`writes/context.py`, the step's ordinal above 0)
+and catches `NeedsFacts` and `RateLimited` around the whole step (decisions 6 and 7).
 
 ### Notice (journal 0)
 
@@ -238,7 +256,7 @@ and `RateLimited` around the whole step (decision 7).
 
 ## Consequences
 
-- One request per thing per pass; a step costs no request until it acts.
+- One request per thing per pass; a step costs no request until it writes.
 - A task waits up to one pass for a stale fact (seconds with a webhook, at most `poll_interval` without).
 - No source sleeps; a busy CtrlN holds `rzd-pak` only.
 - `pause_reads`, `from_lists`, `Listed`, `read_known`, `changed`, `discover` and the queue tree of `facts.json` go with

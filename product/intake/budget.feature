@@ -19,11 +19,22 @@ Feature: A source reads within its budget
       Then six requests were spent from the budget of alpha's account
 
     @target @task-intake-budget
-    Scenario: The writes of a step go before the reads of a pass
-      Given sources.github.budget has room for one more request in this window
-      And a pass of alpha and a step of task 1 that closes its task both wait for room
-      When the window frees one request
-      Then the step's write is made first
+    Scenario: The last requests of a window are kept for writes
+      Given sources.github.budget is 10 requests in 60 seconds with a writes_reserve of 2
+      And 8 requests were spent in this window
+      When the pass of alpha would read the queue
+      And the step of task 1 closes its task
+      Then the pass made no request and comes again when the window frees room
+      And the step's write was made
+
+    @target @task-intake-budget
+    Scenario: A step whose account is full gives its slot back
+      Given sources.github.budget is 10 requests in 60 seconds and all 10 were spent 20 seconds ago
+      And queue.parallel is 1
+      When the step of task 1 of alpha needs a read and task 1 of rzd on ctrln is ready
+      Then the step of task 1 of alpha waits until the window frees room, holding no slot
+      And task 1 of rzd is stepped meanwhile
+      And nothing slept
 
     @target @task-intake-budget
     Scenario: Below the reserve GitHub reports, a source only writes

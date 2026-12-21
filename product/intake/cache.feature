@@ -67,12 +67,29 @@ Feature: A step reads the cache
       Then task 1 is stepped again
 
     @target @task-intake-cache
-    Scenario: An action's own reads around its write go to the source
-      Given the cache holds the pull request of task 1 as open and fresh
-      And the step of task 1 merges its pull request
-      When the merge reads the pull request before it merges and the target after
-      Then both reads were made to the code host
+    Scenario: A step reads the cache until its first write and the source after it
+      Given the cache holds the pull request of task 1 and the head of its target as fresh
+      When the step of task 1 merges its pull request
+      Then the pull request and the target's head were read from the cache before the merge
+      And the merge was sent with the head it expects
+      And the merged pull request was read from the code host after the merge
       And the cache holds the merged pull request
+
+    @target @task-intake-cache
+    Scenario: A merge decided on a head that moved is refused by the host
+      Given the cache holds the pull request of task 1 at head A as fresh
+      And its head on the code host moved to B
+      When the step of task 1 merges its pull request
+      Then the code host refuses the merge of A
+      And nothing was merged
+
+    @target @task-intake-cache
+    Scenario: A pending check is read again after the poll interval
+      Given the cache holds the checks of task 1's head as pending
+      And the webhook of alpha is off
+      When sources.github.poll_interval passes
+      Then the checks of task 1's head are stale
+      And the next pass reads them
 
     @target @task-intake-cache
     Scenario: A write makes what it touched stale
