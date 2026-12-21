@@ -260,6 +260,20 @@ def _names(description="", **more):
     return Leaf("list", empty=True, description=description, **more)
 
 
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")     # decision 2 of ADR 0009; `lost` is ADR 0004's
+
+# `[run_failures.<kind>]`: what a run that ended for this cause does (docs/adr/0009-a-run-says-why-it-ended.md, decision 2).
+RUN_FAILURE = Table({
+    "closes": Leaf("str", enum=("provider", "model", "nothing"), description="What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."),
+    "lasts": Leaf("str", enum=("time", "released", "step"), description="How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."),
+    "pause": Leaf("int", minimum=0, description="Seconds of a `time` hold when the adapter gave no reset time."),
+    "backoff": Leaf("number", minimum=1, description="The factor each further `time` hold of one key in a row lasts longer by."),
+    "pause_max": Leaf("int", minimum=0, description="The longest `time` hold the backoff reaches, in seconds."),
+    "again": Leaf("bool", description="true: the step runs again at once and the run is no failure of the role; false: the result `failed`."),
+    "resume": Leaf("bool", description="true: the run that starts again resumes the refused run's session."),
+    "notice": Leaf("str", enum=("held", "always"), description="`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."),
+})
+
 # `[workflows.<w>.nodes.<id>]`, `.edges.<id>` and `.interrupts.<id>` of a scheme workflow (docs/engine-settings.md, "Schemes"): each key is a
 # leaf of its own, so a layer changes one leaf of one node; `disabled = true` removes the entry of a lower layer.
 NODE = Table({
@@ -542,6 +556,10 @@ SPEC = Table({
         }),
     })),
     "models": Table({"banned": Leaf("list", empty=True)}),          # provider:model never used
+    "run_failures": Table({
+        **{kind: RUN_FAILURE for kind in FAILURE_KINDS},
+        "continue_prompt": Leaf("str", description="The prompt of a run that resumes a refused run's session; `{kind}` and `{detail}` are the refusal's."),
+    }),
     "provider_groups": Each(Leaf("list", description="A named set of providers: every member is a key of `providers`.")),
     "model_rules": Each(Table({
         "when": _text(),                                # a condition of the `choice` scope (bool); unset: `true`
@@ -1257,6 +1275,14 @@ class Settings:
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
+    def check_run_failures(self):
+        """`notice` is read only for a kind whose hold is kept in `holds.json` (`closes` not `nothing`, `lasts` not `step`); the prompt takes `{kind}` and `{detail}`."""
+        for kind in FAILURE_KINDS:
+            path = f"run_failures.{kind}.notice"
+            if path in self.values and (self.value(f"run_failures.{kind}.closes") == "nothing" or self.value(f"run_failures.{kind}.lasts") == "step"):
+                self.fail(path, "is set for a kind that keeps no hold (closes is \"nothing\" or lasts is \"step\"); remove it")
+        self.check_fields("run_failures.continue_prompt", {"kind", "detail"})
+
     def check_approval_answer(self):
         """`agents.<a>.client.approval_answer` (what the adapter answers when the client asks to approve a command) is `deny` or `allow`."""
         for adapter in self.names("agents"):
@@ -1472,6 +1498,7 @@ class Settings:
         self.check_templates()
         self.check_check_templates()
         self.check_approval_answer()
+        self.check_run_failures()
         self.check_base_order()
         self.check_works_on()
         self.check_stack_in_epic()

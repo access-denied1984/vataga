@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from ..accounts import endpoint, usage
 from ..accounts.adapter_limits import adapter_reading
 from ..accounts.governor import Limits, _blocking_window, pool_verdict
-from . import runtimes
+from . import holds, runtimes
 from .journal import state_root
 from .settings import SettingsError, pause_until
 
@@ -477,11 +477,13 @@ def plan(role, loaded, now_, state=None, stored=None, task=None):
     return model_rules.evaluate(loaded, role, loaded.value(f"roles.{role}.models", []), env, state)
 
 
-def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None):
+def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None):
     """A `Verdict` for each model of `role` (after its model rules), in order. Each provider is read once; with a `state`, each
     subscription's reading is recorded there (`record_reading`), and a recorded one younger than `report.reading_reuse` seconds
     is taken instead of running its reader (`cached_reading`). With `stored` (`stored_readings`) no reader runs. `edited` is a
-    result of `plan`; None: it is computed here. A model with `lacks(model)` not None is closed with that reason, its provider unread."""
+    result of `plan`; None: it is computed here. A model with `lacks(model)` not None is closed with that reason, its provider unread.
+    A model with `held(model)` (a `holds.Hold`; with a `state` and no `held`, the holds of `<state>/holds.json`) is closed as
+    `held: <kind>: <reason>` until the hold ends, its provider unread."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
@@ -491,6 +493,8 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
         read, record, reuse = _only(stored), None, stored
     context = KindContext(Path(state) if state is not None else None, starting_of, bool(stored))
     banned = loaded.value("models.banned")
+    if held is None and state is not None:
+        held = lambda model: holds.held(state, model, now_)
     found = []
     for model in edited.models:
         provider = model.partition(":")[0]
@@ -499,6 +503,9 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
             continue
         if lacks is not None and (reason := lacks(model)) is not None:
             found.append(Verdict(model, False, reason))
+            continue
+        if held is not None and (hold := held(model)) is not None:
+            found.append(Verdict(model, False, f"held: {hold.kind}: {hold.reason}" if hold.reason else f"held: {hold.kind}", hold.until))
             continue
         kind = loaded.value(f"providers.{provider}.kind")
         if kind is None and provider in loaded.known_providers and provider not in loaded.names("providers"):
@@ -513,13 +520,13 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
     return found
 
 
-def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None):
+def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None):
     """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
         edited = plan(role, loaded, now_, state, stored, task)
-    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of, task)
+    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of, task, held)
     for verdict in verdicts:
         if verdict.open:
             return Pick(verdict.model, edited.matched, edited.commits)
@@ -548,21 +555,28 @@ def when(moment):
     return f"{moment:%Y-%m-%d %H:%M} UTC"
 
 
-def report(roles, loaded, out=print, readers=None, state=None):
+def report(roles, loaded, out=print, readers=None, state=None, at=None):
     """Print each model of `roles` with its state and the choice; 0 when every role has a pick, else 1. The model rules of a role are
-    evaluated once, over the readings recorded in `state` (none without one); they, and a line per note, are printed before the models."""
-    code, now_ = 0, now()
+    evaluated once, over the readings recorded in `state` (none without one); they, and a line per note, are printed before the models.
+    The holds in force in `state` (ADR 0009) are listed first, each with its reopening, and close their models. `at` is the moment (default: now)."""
+    code, now_ = 0, at or now()
     stored = stored_readings(state, now_, loaded) if state else None
+    held = None
+    if state is not None:
+        for one in holds.all_holds(state, now_):
+            ends = f"until {when(one.until)}" if one.until else "until released"
+            out(f"hold {one.key}  held for {one.kind} {ends}" + (f": {one.reason}" if one.reason else ""))
+        held = lambda model: holds.held(state, model, now_)
     for role in roles:
         edited = plan(role, loaded, now_, state, stored)
         if edited.matched:
             out(f"rules: {', '.join(edited.matched)}")
         for note in edited.notes:
             out(f"  {note}")
-        for verdict in status(role, loaded, now_, readers, edited=edited):
+        for verdict in status(role, loaded, now_, readers, edited=edited, held=held):
             again = f", reopens {when(verdict.reopens)}" if verdict.reopens else ""
             out(f"  {verdict.model}  {'open' if verdict.open else 'closed'}  {verdict.reason}{again}")
-        result = choose(role, loaded, now_, readers, edited=edited)
+        result = choose(role, loaded, now_, readers, edited=edited, held=held)
         if isinstance(result, Pick):
             out(f"{role}: {result.model}")
         else:
