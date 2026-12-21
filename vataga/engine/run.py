@@ -130,6 +130,7 @@ class Pending:
 @dataclass(frozen=True)
 class Aborted:
     reason: str                 # the action was refused, nothing happened
+    spends: bool = True         # False: closing an old start that never ran; it spends no failure round of the daemon
 
 
 @dataclass(frozen=True)
@@ -1268,8 +1269,8 @@ def run_rules(ctx, step):
         ctx.git.fetch(branch, head)
     try:
         numbers = numbers_of_rules(ctx)
-    except Unreadable as why:
-        return Pending(str(why))
+    except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker (ADR 0010)
+        return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
     found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
@@ -1601,7 +1602,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}
-{inputs}
+{inputs}{rules}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -1797,18 +1798,69 @@ def check_text(ctx, role, selection):
     return role_check(ctx, role).prompt(ctx, selection, entry, ctx.loaded.value(f"roles.{role}.tail_lines"))
 
 
+def _rules_number(ctx, role: str) -> int | None:
+    """The task the rules part of `role` is about: a task's own for a worker or a reviewer, and the task of a pull
+    request for a fixer or a reviewer. An answering role is told by its `answers`, not by a name: the task of a task
+    reference or of a pull request's task. None when the reference is no such task (a pull request of no task, an epic...)."""
+    from . import works_on
+    answering = bool(ctx.answers)
+    if ctx.works is works_on.WORKS_ON["task"]:
+        if role in ("worker", "reviewer") or answering:
+            return int(ctx.ref.id)
+        return None
+    if ctx.works is works_on.WORKS_ON["pr"] and (role in ("fixer", "reviewer") or answering):
+        return works_on.task_of_branch(ctx.engine, ctx.branch)
+    return None
+
+
+def rules_part(ctx, role: str) -> str:
+    """The `{rules}` part of the prompt of `role` (ADR 0007, decision 4): what the role may and may not change in the repository's rules.
+
+    The worker, the fixer and the reviewer are told the paths and every tag the task may turn on (its own and its parents'); the reviewer also
+    that a loosened step definition is a `must`. The answering role, when it answers a question of a task, is told that a change of the rules is
+    never an answer. Empty when the repository has no rules, when the reference is a pull request of no task, or for any other role. A parent the
+    tracker cannot read raises `inputs.InputUnavailable`, which the engine turns into `Pending`: the role is not started on that poll."""
+    paths = ctx.loaded.repository_value(ctx.engine.repository, "rules.paths")
+    if not paths:
+        return ""
+    listed = ", ".join(paths)
+    if role in ("worker", "fixer", "reviewer") or ctx.answers:
+        number = _rules_number(ctx, role)
+        if number is None:
+            return ""
+        if ctx.answers:
+            return (f"\nThe rules of this repository are {listed}. Changing them is never an answer: a question that needs it is the owner's (escalate).")
+        try:
+            parents = trackers_module.parents(ctx.tracker, number)
+        except TrackerError as error:
+            raise inputs.TrackerUnavailable(f"the parent of #{number} is not readable: {error}") from error
+        tags = " or ".join(sorted(rules_module.own_tags(ctx.loaded.repository_value(ctx.engine.repository, "rules.task_tag"),
+                                                         [number, *parents])))
+        target = ctx.loaded.repository_value(ctx.engine.repository, "rules.target_tag")
+        if role == "reviewer":
+            return (f"\nThe rules of this repository are {listed}. A change there other than taking {target} out of the tags of the examples "
+                    f"tagged {tags} is a `must`, and the verdict is `no_go`. So is a step definition that examples already use, loosened so that "
+                    f"it accepts more than it did: a task adds steps, it does not widen the ones others rely on.")
+        kind = ctx.loaded.repository_value(ctx.engine.repository, "rules.question_kind")
+        return (f"\nThe rules of this repository are {listed}. The examples tagged {tags} are the acceptance of this task: make them pass and "
+                f"take {target} out of their tags. Change nothing else there. When an example is wrong, ask, with `\"kind\": \"{kind}\"` in the "
+                f"data of your question. The engine sends back a head that changes anything else there.")
+    return ""
+
+
 def role_prompt(ctx, role, folder, selection=None):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
     words = {"remote": remote, "base": ctx.facts.base, "base_ref": targets.ref_of(remote, ctx.facts.base, ctx.source()[0])}
     writes = loaded.value(f"roles.{role}.writes_code")
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
+    rules = rules_part(ctx, role)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
                          finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection),
+                         qa=check_text(ctx, role, selection), rules=rules,
                          **words)
 
 
@@ -2040,7 +2092,9 @@ def role_run(ctx, step):
         prompt = role_prompt(ctx, role, folder, selection)
         if protect_stand_role(ctx, role):
             prompt = stand_actions.mask(ctx, role)(prompt)
-    except inputs.InputUnavailable as error:        # nothing is journalled: the step is tried again
+    except inputs.TrackerUnavailable as error:
+        return Pending(str(error), wait={"waiting_for": "tracker_read"})
+    except inputs.InputUnavailable as error:
         return Pending(str(error))
     except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
         return Done("failed", {"reason": str(error)})
@@ -2157,7 +2211,7 @@ def answering_role(ctx):
 def role_recover(ctx, step, started):
     begun = [e for e in started if e.get("handle")]
     if not begun:
-        return None
+        return Aborted("role preparation did not launch", spends=False)
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
@@ -2519,6 +2573,8 @@ def record(ctx, step, done):
         entry["commit"] = done.commit
     journal = ctx.journal.read()
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
+    if not begun and isinstance(ctx.flow, SchemeFlow) and ctx.flow.role_of_node(step):
+        begun = [marks(ctx, step)]      # a role that ended before its launch has no start: the result says what the start would have
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
     entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
     if any(e.get("uncounted") for e in begun):      # a kind's own start entry (a command's process) need not repeat the mark of the step's
@@ -2575,7 +2631,7 @@ def settle(ctx, step, found):
                 return Outcome(Wait(hide("configuration")), None, hide(str(error)))
         return record(ctx, step, found)
     if isinstance(found, Aborted):
-        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **marks_token(ctx)})
+        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
@@ -2586,8 +2642,20 @@ def settle(ctx, step, found):
 def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
     hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
-    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine"})
-    last = next((e for e in reversed(ctx.journal.read()) if e.get("waiting") == step), None)
+    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine", **marks_token(ctx)})
+    token = getattr(ctx, "token", "")
+    last = None
+    entries = ctx.journal.read()
+    for item in reversed(entries[last_ended(entries) + 1:]):        # a wait of a closed round is not this round's
+        if item.get("action") == "stop":
+            break
+        if entries_module.token_of(item) != token:
+            continue
+        if item.get("waiting") == step:
+            last = item
+            break
+        if item.get("step") == step or item.get("aborted") == step or (item.get("started") == step and item.get("handle")):
+            break
     if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
         ctx.journal.append(entry)
 
@@ -2642,6 +2710,14 @@ def run_step(ctx, step):
             else:
                 question(ctx, ctx.answers, {}, **shown(ctx, ctx.answers))
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
+    try:
+        return perform_step(ctx, step, kind)
+    except Exception as error:      # a role has no start yet while it is prepared (ADR 0010): the error itself says what raised it
+        error.failed_step = (step, getattr(ctx, "token", ""))
+        raise
+
+
+def perform_step(ctx, step, kind):
     masked = stand_action(ctx)
     role = ctx.flow.role_of_node(step) if kind is KINDS['role'] else None
     role_hide = stand_actions.mask(ctx, role) if role and protect_stand_role(ctx, role) else None
@@ -2656,7 +2732,10 @@ def run_step(ctx, step):
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
         entry = stand_actions.mask_record(hide, entry)
-        if not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
+        # ADR 0010: the outer role step must not record a start before preparation. The detailed
+        # start that role_run writes after preparing the prompt is the role's only start; a role
+        # whose preparation waits leaves no start behind, so a failed read cannot loop on it.
+        if kind is not KINDS['role'] and not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
             ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:

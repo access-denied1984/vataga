@@ -58,7 +58,7 @@ def test_a_role_node_records_role_and_the_model_of_its_role(tmp_path):
     started, results = of(engine, "build")
     assert chosen == ["worker"] * 2          # chosen, then confirmed with the start
     assert [(a["role"], a["effort"], a["model"]) for a in agent.started] == [("worker", "high", "claude:worker-model")]
-    assert [e["role"] for e in started] == ["worker", "worker"] and not any("via" in e for e in started + results)
+    assert [e["role"] for e in started] == ["worker"] and not any("via" in e for e in started + results)
     assert [(e["role"], e["result"], e["model"]) for e in results] == [("worker", "done", "claude:worker-model")]
 
 
@@ -75,7 +75,7 @@ def test_an_excursion_step_writes_via_on_its_started_and_result_entries(tmp_path
     world.merge_conflict = True
     until(engine, lambda e: e.get("step") == "build")
     started, results = of(engine, "build")
-    assert [(e["role"], e["via"]) for e in started + results] == [("worker", "conflict")] * 3
+    assert [(e["role"], e["via"]) for e in started + results] == [("worker", "conflict")] * 2
 
 
 def test_an_excursion_keeps_its_via_when_the_result_is_read_after_a_restart(tmp_path):
