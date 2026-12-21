@@ -1058,3 +1058,17 @@ The owner makes a code with `POST /api/machines/join-code` (local listener only;
 `PUT /api/machines/{m}/repositories/{r} {"on": bool, "version": str}` (both names URL-encoded; `version` is that of `GET /api/settings`) puts the machine into `repositories.<r>.on` in the hub's `engine.toml`, or takes it out, and answers the machine's row of `GET /api/machines`. It is a settings edit, so `web.settings_edit` and `web.public_readonly` apply. It is refused with 409 when `repositories.<r>.machines` does not permit the machine (an unknown machine is not permitted either) or the file has changed since `version`, and with 404 for an unknown repository or for a permitted machine that has no row yet. Turning a machine off places no new task there; a task it already holds goes on. On the hub, `vataga machine switch <m> <repository> on|off` does the same.
 
 `POST /api/machines/{m}/update` queues `update <commit>` for the machine, the commit being the hub's own. It answers 202 `{"command": id}`; 409 when the machine is offline or, with `hub.update_requires_checks`, when the checks of that commit on the code host of `daemon.code_repository` do not read `passed` (`{"error": "checks of <commit> are <state>"}`; a read that fails is refused too); 404 for an unknown machine. On the hub, `vataga machine update <m>` calls it.
+
+## `run_failures`: what a refused run holds
+
+A run that ended without a valid result says why (its failure kind, ADR 0009). `[run_failures.<kind>]` says what each kind
+does; the kinds are `limit`, `unavailable`, `auth`, `"too large"`, `"no result"`, `client` and `lost`, and another name stops
+the load. `closes` (`provider`, `model` or `nothing`) is what the run holds when its adapter named no scope; `lasts` is `time`
+(until the reset time the client gave, else `pause` seconds, `backoff` times longer for each further hold of one key in a row,
+at most `pause_max`), `released` (until `vataga engine providers release <provider>[:<model>]`) or `step`. `again`, `resume`
+and `notice` say whether the step runs again, resumes the session, and when the owner is told; `notice` is read only for a
+kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`), else it must be absent. `continue_prompt` is the prompt
+of a resumed run (`{kind}`, `{detail}`).
+
+A hold is kept in `<state>/holds.json`. `providers.status` closes a held model as `held: <kind>: <reason>` until it
+reopens, and `vataga engine providers` lists each hold with its reopening.

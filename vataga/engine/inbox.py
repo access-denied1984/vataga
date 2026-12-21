@@ -709,7 +709,8 @@ def stop_task(engine, ref):
 def orphaned_handles(engine, ref):
     """The handles of the task's unfinished processes now (what a daemon found at its start, to be stopped as orphans)."""
     entries = journal_of(engine, ref).read()
-    return [h["handle"] for h in run.running_handles(entries[last_ended(entries) + 1:])]
+    return [h["handle"] for h in run.running_handles(entries[last_ended(entries) + 1:])
+            if not run.newer_format(engine, h["handle"])]      # a newer release's run is left to it
 
 
 def stop_orphaned(engine, ref, only=None):
