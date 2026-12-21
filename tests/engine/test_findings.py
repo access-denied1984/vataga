@@ -246,14 +246,14 @@ def test_no_file_or_a_missing_file_finds_nothing(tmp_path):
 
 # ---- a role's result carrying `noticed`
 
-def role_world(tmp_path, reviews, extra=SCHEME, workflows='"task", "finding test"'):
+def role_world(tmp_path, reviews, extra=SCHEME, workflows='"task", "finding test"', work=("done", {})):
     """The shipped `task` scheme with a reviewer that answers from `reviews`, and the `finding` workflow beside it."""
     folder = tmp_path / "machine"
     folder.mkdir()
     (folder / "engine.toml").write_text(f'[repository_defaults]\nworkflows = [{workflows}]\n[skills]\nadapter = "none"\n{extra}')
     loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
     world = base.World(tmp_path)
-    agent = base.Agent(world, {"worker": [("done", {})] * 3, "reviewer": list(reviews)})
+    agent = base.Agent(world, {"worker": [work] * 3, "reviewer": list(reviews)})
     return run.Engine(loaded, REPOSITORY, base.Tracker(world), base.Host(world), base.Git(world), agent,
                       state=tmp_path / "state", choose=base.PICK)
 
@@ -474,6 +474,19 @@ def test_a_finding_of_the_command_has_no_origin(tmp_path):
 
 
 # ---- `noticed` of any role
+
+def test_a_refused_question_keeps_what_the_role_noticed_and_left_over(tmp_path):
+    """The journal holds the refusal; the items of the answer the check refused are entered all the same."""
+    answer = ("ask_owner", {"noticed": [RECORD], "remainder": "rename the module"})
+    engine = role_world(tmp_path, [], workflows='"task", "finding test", "remainder"', work=answer)
+    for _ in range(12):
+        run.step(engine, base.TASK)
+        results = [e for e in base.journal(tmp_path).read() if e.get("step") == "worker" and "result" in e]
+        if results:
+            break
+    assert results[0]["result"] == "invalid question" and set(results[0]["data"]) == {"problems"}
+    assert entered(engine) == [f"finding-{findings.marker(record())}"]
+    assert [name for _, name in Journal.all(engine.state) if name.startswith("remainder-")]
 
 def test_findings_of_the_reviewer_are_not_entered_as_findings(tmp_path):
     engine = role_world(tmp_path, [("no_go", {"findings": [RECORD, "plain text"]})] * 2)
