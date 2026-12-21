@@ -320,6 +320,7 @@ class GitHubTracker:
                 raise MissingLabels(absent)
 
     def create_task(self, title, body, labels=()):
+        self._require_labels([{"labels": labels}])
         row, _ = self.http.send("POST", f"/repos/{self.repo}/issues", {"title": title, "body": body, **({"labels": list(labels)} if labels else {})})
         return row["number"]
 

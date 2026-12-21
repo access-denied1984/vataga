@@ -1193,10 +1193,19 @@ def test_create_task_same_title_makes_new():
 
 def test_create_task_sends_the_labels():
     status, twin = recorded("POST", "/issues", 2)
-    replay = Replay({("POST", f"{API}/repos/{SANDBOX}/issues"): (status, twin)})
+    replay = Replay({("POST", f"{API}/repos/{SANDBOX}/issues"): (status, twin),
+                     ("GET", f"{API}/repos/{SANDBOX}/labels?per_page=100"): (200, [{"name": "bug"}])})
     tracker = github.GitHubTracker(SANDBOX, Transport(lambda: "t0ken", replay), {}, "status/")
     tracker.create_task("a", "b", ("bug",))
     assert replay.writes == [("POST", f"{API}/repos/{SANDBOX}/issues", {"title": "a", "body": "b", "labels": ["bug"]})]
+
+
+def test_create_task_with_an_absent_label_raises_missing_labels_and_writes_nothing():
+    from vataga.engine.ports import MissingLabels
+    tracker, _, replay = make({("GET", url("/labels?per_page=100")): (200, RECORDED_LABELS)})
+    with pytest.raises(MissingLabels) as raised:
+        tracker.create_task("a", "b", (RECORDED_LABELS[0]["name"], "size/l"))
+    assert raised.value.names == ["size/l"] and replay.writes == []
 
 
 def test_create_task_failure_raises():

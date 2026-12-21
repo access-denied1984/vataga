@@ -211,14 +211,14 @@ def test_a_round_whose_edge_leads_to_an_end_ends_though_per_went_stale():
 
 def test_a_pending_return_edge_wins_over_a_stale_visit_before_it():
     s = scheme()
-    s.nodes["push"] = replace(s.nodes["push"], per=("head",))
+    s = replace(s, nodes={**s.nodes, "push": replace(s.nodes["push"], per=("head",))})
     journal = EARLY + [e("review", "no_go", "h1")]
     assert go(journal, facts(head="h2"), s) == [Step("work")]
 
 
 def test_stale_reads_whether_the_latest_entry_of_a_node_recorded_a_per_value_that_changed():
     s = scheme()
-    s.nodes["push"] = replace(s.nodes["push"], per=("head",))
+    s = replace(s, nodes={**s.nodes, "push": replace(s.nodes["push"], per=("head",))})
     r = replay(s, EARLY, LIVE)
     assert Env(facts(head="h1"), r).call("stale", ("push",)) is False
     assert Env(facts(head="h2"), r).call("stale", ("push",)) is True
@@ -228,7 +228,7 @@ def test_stale_reads_whether_the_latest_entry_of_a_node_recorded_a_per_value_tha
 
 def test_stale_sees_a_visit_the_path_has_since_cut_back():
     s = scheme()
-    s.nodes["push"] = replace(s.nodes["push"], per=("head",))
+    s = replace(s, nodes={**s.nodes, "push": replace(s.nodes["push"], per=("head",))})
     journal = EARLY + [e("take", "ok")]        # `take` again cuts the path back to it; `push` is still its latest entry
     r = replay(s, journal, LIVE)
     assert r.latest("push") is None
@@ -246,7 +246,7 @@ def test_touched_glob_double_star():
 
 def test_a_commit_that_moved_sends_the_token_back_to_the_first_stale_visit_under_per_commit():
     s = scheme()
-    s.nodes["push"] = replace(s.nodes["push"], per=("commit",))
+    s = replace(s, nodes={**s.nodes, "push": replace(s.nodes["push"], per=("commit",))})
     journal = [e("take", "ok"), e("work", "ok"), e("push", "ok", per={"commit": "c1"})]
     assert go(journal, facts(commit="c1"), s) == [Step("review")]
     assert go(journal, facts(commit="c2"), s) == [Step("push")]
