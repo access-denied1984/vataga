@@ -54,7 +54,8 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
      neither journal 0 nor the owner. The texts of the roles that run where a check runs (`worker`, `reviewer`, `fixer`, `qa`) say a failed test of the checks
      is not `noticed`.
    - **What is not checked.** A role whose reference's journal holds no check (the roles of a finding, `pr review`,
-     `mention`) has no failed tests to restate; the command `vataga engine finding add`, the sources `file` and `tracker label` and the findings ADR 0012 enters are
+     `mention`) has no failed tests to restate, nor has one whose checks come from the code host
+     (`checks_from = "codehost"`: no test ids, as ADR 0012 says); the command `vataga engine finding add`, the sources `file` and `tracker label` and the findings ADR 0012 enters are
      checked against no task's tests.
    - Why: a test the task broke goes back to its worker through the check; one it did not break is the engine's
      finding by ADR 0012, or with no rerun command the task's. Either way someone already looks into it.
@@ -76,7 +77,9 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
    not of its location `<file>:1`.
 
    Where #1260 compares locations, the place is compared: a finding at a place another finding covers is not entered,
-   and the covering journal gets its `covered` line as today.
+   and the covering journal gets its `covered` line as today. A finding the owner adds himself (`vataga engine finding
+   add`) is entered whatever covers its place (the owner's decision): adding it is his choice to look at the place
+   again.
 3. **A finding the owner stopped covers its place until the code there changes on the target** (the owner's decision).
    The entry that holds a finding's record keeps, beside `marker`, its place's key and the digest of the place's text
    on the target when it was entered. Besides a finding not ended and one that ended with an open task (#1260), a
@@ -89,7 +92,10 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
    A finding is open when no `ended` entry follows its last restart (`rounds.restart_cut`), so one that ADR 0012's
    `again` or the owner restarted is open again.
    A journal entered before places were recorded gets them the first time it is read as a cover: its place from its
-   location and its digest from the target then, one entry `{"place", "digest", "backfilled": true}`. A place that is a
+   location (for a finding ADR 0012 entered, whose `seen` names its test id, the place of that test) and its digest
+   from the target then, one entry `{"place", "digest", "backfilled": true}`. Only the journals whose location is in the
+   file of the item being entered are backfilled at a time. A record that ADR 0012's `again` appends carries a fresh place
+   and digest; the last record of a journal counts. A place that is a
    line (no name) is read on the target at that line's number, which may have moved since.
 4. **The rule of what a finding is lives in a context of its own.** Deciding an item's place, whether it restates a
    failed test and which known finding covers it is new code without I/O: it goes into the context `findings`, module
@@ -151,15 +157,15 @@ def covered_by(place: Place, text_target: str | None, known: list[Known], patter
 - The entry that holds a finding's record gains two keys beside `marker`, outside `finding`:
   `{"finding": {...}, "marker": ..., "place": "<key>", "digest": "<12 hex>" | null, ...}`; an ADR 0012 finding also
   `"engine_test": true`. `record_of` and `make` are unchanged.
-- `enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None, engine_test=False)
-  -> (Ref, entered)`: the place is `place` when given, else `place_of` the file at `seen_at`, else at the target. ADR
+- `enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None, engine_test=False,
+  by_owner=False) -> (Ref, entered)`: `by_owner` (passed by `cli.py:315`) skips the cover; the place is `place` when given, else `place_of` the file at `seen_at`, else at the target. ADR
   0012's caller passes `place=place_of_test(id)` and `engine_test=True`; the record, and the record its `again` appends,
   carry `"engine_test": true`, and `covered_by` is called with `for_engine_test=True`. The target is
   `targets.of_settings(loaded, repository, workflow or "task", git, host)` (which fetches as it does today for a glob
   `base` and asks the code host with none), read at `targets.ref_of(remote, target, base_from)`; `NoTarget` or a code
   host error leaves no target text (digest none). The place, the target and the cover are read only when the marker's
   journal is empty, as #1260 reads the cover today (`findings.py:200`): a re-read of the sources `file` and
-  `tracker label` reads no file, and ADR 0012's `again` (#1231, which lands first) restarts its journal whatever covers
+  `tracker label` reads no file for an entered finding (a covered one is read again at each poll, as with #1260), and ADR 0012's `again` (#1231, which lands first) restarts its journal whatever covers
   its place. It
   calls `covered_by` with the known findings, then writes the `covered` line of the cover (`link_if_covered`) or the
   record. `again` of ADR 0012 (#1231) stays a parameter beside these. The callers that unpack two
@@ -169,7 +175,8 @@ def covered_by(place: Place, text_target: str | None, known: list[Known], patter
   those asks the tracker whether a filed task is open.
 - `enter_all(engine, items, task=None, seen_at=None, failed=(), workflow=None) -> (new, problems, restated)`:
   `restated` is `[(location, test id)]`; an item `restates` finds is not passed to `enter`.
-- `failed_tests(entries, output) -> list[str]`: decision 1, over the entries of the role's reference;
+- `failed_tests(entries, output, failures_from: str, steps: set[str]) -> list[str]`: decision 1, over the entries of
+  the role's reference; `steps` are the nodes of its workflow that run the action `checks`;
   `output(handle) -> str | None` reads the whole output of a command run through the command runner that started it
   (its `state`, `command_check.py:18`, `:44`), not a path under `engine.state`.
 - `run.enter_noticed(ctx, data) -> (new, problems, restated)`: `failed = failed_tests(ctx.entries, output)` with

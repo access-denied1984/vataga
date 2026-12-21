@@ -147,6 +147,14 @@ Feature: A finding is entered once per place
       Then no finding was entered and the finding at "tests/a.py:12" covers it
       And the journal of the finding at "tests/a.py:12" records the place "tests/a.py::test_t1"
 
+    @target @task-finding-place
+    Scenario: A finding the owner adds is entered at a covered place
+      Given the repository runs the workflows "task" and "finding"
+      And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
+      And a finding at "tests/a.py:12" was entered and is not ended
+      When the owner adds the finding "tests/a.py:19" with "it looks wrong" and "in other words"
+      Then a finding at "tests/a.py:19" was entered
+
   Rule: A finding the owner stopped covers its place until its code changes on the target
 
     @target @task-finding-stopped
