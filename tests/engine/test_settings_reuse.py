@@ -1,6 +1,8 @@
 """A load reuses what an earlier load of the same text made (the parsed files, the parsed schemes, the scheme checks), and only that:
-an edit is read, a scheme changed by its holder stays its holder's, a check runs again when a setting it read changed."""
+an edit is read, a scheme cannot be changed by its holder, a check runs again when a setting it read changed."""
 from types import SimpleNamespace
+
+import pytest
 
 from vataga import shipped
 from vataga.engine import scheme_check, settings, trackers
@@ -23,9 +25,10 @@ def test_a_value_changed_by_its_holder_is_not_in_the_next_load(tmp_path):
     assert "changed:model" not in load(tmp_path).value("roles.worker.models")
 
 
-def test_a_scheme_changed_by_its_holder_is_not_in_the_next_load(tmp_path):
+def test_a_scheme_cannot_be_changed_by_its_holder(tmp_path):
     first = load(tmp_path).scheme(None, "task")
-    first.nodes["added"] = SimpleNamespace(id="added")
+    with pytest.raises(TypeError, match="read-only"):
+        first.nodes["added"] = SimpleNamespace(id="added")
     assert "added" not in load(tmp_path).scheme(None, "task").nodes
 
 

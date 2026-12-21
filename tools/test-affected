@@ -314,6 +314,9 @@ DEFER = object()
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 SCOPE_ONLY = "TEST_AFFECTED_SCOPE_ONLY"
 SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"]
+# systemd-run 254+ expands $NAME and $$ in the command's arguments (`sh -c 'kill $$'` reaches sh as `kill $`); the suite's command
+# must reach it as written. A systemd-run that knows the option is told not to; an older one does not expand.
+NO_EXPAND = "--expand-environment=no"
 PEAK = r"""
 import json, os, signal, subprocess, sys
 def peak():
@@ -1189,16 +1192,23 @@ def user_bus_env(env):
 
 
 def memory_scope(env):
-    """Why a suite cannot be put in its own cgroup with memory.peak; None — it can."""
-    try:
-        done = subprocess.run(SCOPE + [sys.executable, "-c", PEAK], env=user_bus_env(env), capture_output=True,
-                              text=True, timeout=30)
-    except FileNotFoundError:
-        return "no systemd-run"
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return "systemd-run: %s" % (getattr(exc, "strerror", None) or exc)
-    if done.returncode == 0 and done.stdout.strip().isdigit():
-        return None
+    """Why a suite cannot be put in its own cgroup with memory.peak; None — it can. It also settles the prefix the suites are
+    started with (SCOPE, with NO_EXPAND when this systemd-run knows it)."""
+    global SCOPE
+    plain = [part for part in SCOPE if part != NO_EXPAND]
+    for prefix in (plain[:-1] + [NO_EXPAND, "--"], plain):
+        try:
+            done = subprocess.run(prefix + [sys.executable, "-c", PEAK], env=user_bus_env(env), capture_output=True,
+                                  text=True, timeout=30)
+        except FileNotFoundError:
+            return "no systemd-run"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return "systemd-run: %s" % (getattr(exc, "strerror", None) or exc)
+        if done.returncode == 0 and done.stdout.strip().isdigit():
+            SCOPE = prefix
+            return None
+        if NO_EXPAND.split("=")[0] not in done.stderr:
+            break           # refused for another reason than the option: that reason is the answer
     said = " ".join((done.stderr.strip().splitlines() or ["exit %d" % done.returncode])[-1].split())
     return "systemd-run --user --scope: %s" % said[:200]
 
