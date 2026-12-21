@@ -10,7 +10,7 @@ Feature: A task is stepped under a lease
       When the executors alpha and beta ask for work at once
       Then one of them holds the lease of task 1
       And the other was given nothing for task 1
-      And the queue shows task 1 as "leased to <holder> until <time>"
+      And the store holds one lease of task 1
 
     @target @task-core-lease
     Scenario: A renewal keeps the lease while its run goes on
@@ -23,8 +23,26 @@ Feature: A task is stepped under a lease
     Scenario: A core started again takes back the leases of its machine at once
       Given the core of alpha holds the leases of tasks 1 and 2 under its epoch 7
       When the core of alpha is killed and started again under its epoch 8
-      Then it holds the leases of tasks 1 and 2 at once
-      And the generation of each lease is higher than it was
+      Then it holds the leases of tasks 1 and 2 at once, under its epoch 8
+      And the leases of tasks 1 and 2 did not expire meanwhile
+
+    @target @task-core-lease
+    Scenario: A renewal with a generation that is not the holder's is lost
+      Given alpha holds the lease of task 1 with the generation (1, "alpha", 5)
+      When beta renews task 1 with the generation (1, "alpha", 4)
+      Then beta is told it lost task 1
+      And alpha still holds the lease of task 1
+
+  Rule: A hub whose store was lost grants nothing until the leases could be renewed
+
+    @target @task-fleet-pull
+    Scenario: A hub that made its store again lets the runners renew first
+      Given the runner beta holds the lease of task 1 with the generation (1, "alpha", 5)
+      And the store of the hub alpha is removed and a new core starts on alpha
+      When task 1 is ready on alpha within the lease's ttl
+      And beta renews task 1 with the generation (1, "alpha", 5)
+      Then beta holds the lease of task 1
+      And alpha took no lease of task 1
 
   Rule: A lease that expires returns its task
 

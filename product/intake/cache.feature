@@ -67,9 +67,10 @@ Feature: A step reads the cache
       Then task 1 is stepped again
 
     @target @task-intake-cache
-    Scenario: After a step began, its reads go to the source
-      Given the step of task 1 merges its pull request
-      When the merge reads the pull request before and after it merges
+    Scenario: An action's own reads around its write go to the source
+      Given the cache holds the pull request of task 1 as open and fresh
+      And the step of task 1 merges its pull request
+      When the merge reads the pull request before it merges and the target after
       Then both reads were made to the code host
       And the cache holds the merged pull request
 
@@ -96,6 +97,13 @@ Feature: A step reads the cache
       When a delivery "issues" opens task 5 of alpha in the queue
       Then the queue list of alpha is stale
       And the next pass of alpha comes at once and finds task 5
+
+    @target @task-intake-events
+    Scenario: An adapter's change is an event like a webhook
+      Given the tracker of alpha is a process adapter
+      When the adapter says task 3 of alpha changed
+      Then the cache holds task 3 as stale
+      And task 3 is ready
 
   Rule: A pass of a source comes on its interval
 

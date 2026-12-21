@@ -6,11 +6,17 @@ Feature: A source reads within its budget
 
     @target @task-intake-budget
     Scenario: Two repositories of one account share its budget
-      Given the repositories alpha and beta are on GitHub with one token
+      Given the repositories alpha and beta are on GitHub with the same token_file
       And sources.github.budget is 10 requests in 60 seconds
       When the passes of alpha and beta and the steps of their tasks would make 25 requests within 60 seconds
       Then no 60 seconds hold more than 10 requests to GitHub
       And the requests past the budget were made later, none dropped
+
+    @target @task-intake-budget
+    Scenario: Each page and each request of one call is spent
+      Given sources.github.budget is 10 requests in 60 seconds
+      When the pass of alpha reads a queue of three pages and a step sets the status of task 1 with a read, a delete and a post
+      Then six requests were spent from the budget of alpha's account
 
     @target @task-intake-budget
     Scenario: The writes of a step go before the reads of a pass
