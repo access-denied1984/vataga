@@ -48,8 +48,8 @@ class Gateway(FakeGateway):
         first = socket.recv()
         entries = self.describe if json.loads(first)["method"] == "plugins.list" else self.entries
         one = FakeGateway(entries)
+        one.seen = self.seen        # a frame is seen when it arrives, not when the connection closes: the run may be over before that
         one._serve(Replay(socket, first))
-        self.seen += one.seen
         self.problem = self.problem or one.problem
 
 

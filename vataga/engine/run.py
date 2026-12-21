@@ -50,7 +50,7 @@ from pathlib import Path
 from ..adapters.github.git_tools import git as run_git
 from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
-from .agent import FINISHED, UNKNOWN, AgentError
+from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
@@ -1743,7 +1743,7 @@ def role_prompt(ctx, role, folder, selection=None):
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
-                         finish=agents.finish_text(loaded, ctx.model, loaded.value(f"roles.{role}.verdicts", ["done"])),
+                         finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
                          qa=check_text(ctx, role, selection),
@@ -1813,28 +1813,21 @@ def seconds(moment):
 
 
 def capability_lacks(ctx, role=None, models=None, writes=None):
-    """`lacks(model)` for a model whose adapter runs through a program: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
+    """`lacks(model)`: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
     cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks, `<adapter> runs tools outside the
-    isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`); None
-    for a model of the command path.
-    None itself when no model of the role's list has a program, so `choose` is given nothing to ask. `describe` is read inside the closure.
+    isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`).
+    None itself when the role's list has no model, so `choose` is given nothing to ask. `describe` is read inside the closure.
     A chat turn asks for its one model (`models`) and says whether it `writes`."""
     role = role or ctx.role
     loaded = ctx.loaded
 
-    def adapter_of(model):
-        name = agents.adapter_name(loaded, model.partition(":")[0])
-        return name if agents.has_program(loaded, name) else None
-
-    if not any(adapter_of(model) for model in (models if models is not None else loaded.value(f"roles.{role}.models", []))):
+    if not (models if models is not None else loaded.value(f"roles.{role}.models", [])):
         return None
     repository = ctx.engine.repository
     hooks = agent_hooks.entries(loaded, repository) if repository else {}
 
     def lacks(model):
-        name = adapter_of(model)
-        if name is None:
-            return None
+        name = agents.adapter_name(loaded, model.partition(":")[0])
         from . import describe
         found = describe.of(loaded, name, agents.client_of(loaded, model), seconds(ctx.engine.now()))
         if isinstance(found, str):
@@ -2124,7 +2117,7 @@ def role_recover(ctx, step, started):
         if not scrub_folder(ctx, info["handle"], None):
             return Pending(f"agent {info['handle']} is being scrubbed")
         return Done("failed", {"reason": WITHHELD_REASON}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))     # nothing of the output is read
-    if values and not scrub_folder(ctx, info["handle"], values):        # the role's own result file is redacted before it is read
+    if values and not scrub_folder(ctx, info["handle"], values):        # the files of the run are redacted before the result is read
         return Pending(f"agent {info['handle']} is being scrubbed")
     try:
         found = ctx.agent.result(info["handle"], hidden=list(values.values())) if values else ctx.agent.result(info["handle"])
@@ -2143,9 +2136,9 @@ def role_recover(ctx, step, started):
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
-    if check and not moved and verdict != processes.FAILED and (wrong := check.problems(verdict, data, info["check"])):
+    if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
-    if verdict != processes.FAILED:
+    if verdict != FAILED:
         _, problems = enter_noticed(ctx.engine, data, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
         for problem in problems:
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})

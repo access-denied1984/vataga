@@ -8,6 +8,7 @@ import pytest
 
 from vataga.engine import agents, processes, run, settings_view
 from vataga.engine.agent import AgentError
+from tests.engine import shell_agent
 from tests.engine import test_live_check as live
 from tests.engine import test_run as base
 
@@ -16,7 +17,7 @@ WITHHELD = {"reason": "the live-check values changed before the result was read;
 
 
 def process_agent(tmp_path):
-    return processes.ProcessAgent("sh -c {prompt}", lambda lines: None, state=tmp_path / "agents")
+    return shell_agent.agent(tmp_path / "agents")
 
 
 def finish(adapter, handle):
@@ -36,14 +37,14 @@ def run_script(tmp_path, script, env, adapter=None):
     adapter = adapter or process_agent(tmp_path)
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
-    handle = adapter.start("worker", "p:m", str(work), script, env=env)
+    handle = shell_agent.start(adapter, work, script, env=env)
     finish(adapter, handle)
     return adapter, handle, work
 
 
 def write_result(value):
     """A script that writes `value` (a JSON text) as the role's result."""
-    return f"cat > $TMPDIR/result.json <<'EOF'\n{json.dumps(value)}\nEOF\n"
+    return f"cat > $AGENT_DIR/outcome.json <<'EOF'\n{json.dumps(value)}\nEOF\n"
 
 
 # redact_all
@@ -97,7 +98,7 @@ def test_result_echoing_secret_redacted(tmp_path):
 def test_failed_reason_with_error_tail_redacted(tmp_path):
     adapter, handle, _ = run_script(tmp_path, f"echo {SECRET} >&2; exit 3", {"TOKEN": SECRET})
     found = adapter.result(handle, hidden=[SECRET])
-    assert found["verdict"] == "failed" and "code 3" in found["data"]["reason"] and SECRET not in json.dumps(found)
+    assert found["verdict"] == "failed" and "exited 3" in found["data"]["reason"] and SECRET not in json.dumps(found)
 
 
 def test_result_after_restart_redacted(tmp_path):
@@ -170,7 +171,7 @@ def test_routed_result_redacts(tmp_path):
 # the engine
 
 class HidingAgent(live.EnvAgent):
-    """The test agent over a state folder: it keeps `hidden.json` as ProcessAgent does and redacts a result with `hidden`."""
+    """The test agent over a state folder: it keeps `hidden.json` as AdapterAgent does and redacts a result with `hidden`."""
 
     def __init__(self, world, script, state, echo=None):
         super().__init__(world, script)
@@ -263,28 +264,29 @@ def noisy(value):
     return f"echo out {SECRET}; echo err {SECRET} >&2; " + write_result({"verdict": "done", "data": {"note": value}})
 
 
-def test_result_file_scrubbed_before_read(tmp_path):
-    adapter, handle, work = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
+def test_outcome_scrubbed_before_read(tmp_path):
+    adapter, handle, _ = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
     assert adapter.scrub(handle, [SECRET]) is True
-    assert SECRET not in processes.result_file(work).read_text()
+    assert SECRET not in (tmp_path / "agents" / handle / "outcome.json").read_text()
     assert (tmp_path / "agents" / handle / "scrubbed").exists()
     assert adapter.result(handle, hidden=[SECRET])["data"] == {"note": "***"}          # what is read afterwards is the redacted file
 
 
 def test_raw_files_scrubbed_after_read(tmp_path):
-    adapter, handle, work = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
+    adapter, handle, _ = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
     adapter.result(handle, hidden=[SECRET])
-    assert SECRET in processes.result_file(work).read_text()          # reading redacts the answer, not the role's own file
+    outcome = tmp_path / "agents" / handle / "outcome.json"
+    assert SECRET in outcome.read_text()          # reading redacts the answer, not the run's own file
     assert adapter.scrub(handle, [SECRET])
-    assert SECRET not in folder_text(tmp_path, handle) and SECRET not in processes.result_file(work).read_text()
+    assert SECRET not in folder_text(tmp_path, handle) and SECRET not in outcome.read_text()
     assert (tmp_path / "agents" / handle / "result.json").exists() and (tmp_path / "agents" / handle / "scrubbed").exists()
 
 
 def test_scrub_deletes_what_cannot_be_verified(tmp_path):
-    adapter, handle, work = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
+    adapter, handle, _ = run_script(tmp_path, noisy(SECRET), {"TOKEN": SECRET})
     assert adapter.scrub(handle, ["another-value"])                     # the values given are not the ones the role got
     home = tmp_path / "agents" / handle
-    assert not (home / "out.jsonl").exists() and not (home / "err.txt").exists() and not processes.result_file(work).exists()
+    assert not any((home / name).exists() for name in ("out.jsonl", "err.txt", "outcome.json", "run.json"))
     assert (home / "scrubbed").exists()
 
 
@@ -292,7 +294,7 @@ def test_scrub_waits_for_the_process_group(tmp_path):
     adapter = process_agent(tmp_path)
     work = tmp_path / "work"
     work.mkdir()
-    handle = adapter.start("worker", "p:m", str(work), f"echo {SECRET}; sleep 30", env={"TOKEN": SECRET})
+    handle = shell_agent.start(adapter, work, f"echo {SECRET}; sleep 30", env={"TOKEN": SECRET})
     try:
         assert adapter.scrub(handle, [SECRET]) is False
         assert not (tmp_path / "agents" / handle / "scrubbed").exists()

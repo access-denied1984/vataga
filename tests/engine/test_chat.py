@@ -50,13 +50,14 @@ class Chatty(fakes.Agent):
             out.write(json.dumps(["TURN", spec.resume, spec.prompt] if spec.kind == "chat" else ["START", spec.role]) + "\n")
         if spec.kind != "chat":
             return super().start(spec, handle)
-        self.turns.append({"spec": spec, "handle": handle, "env": env, "isolate": isolate})
         home = self.root / handle
         home.mkdir(parents=True)
         protocol.append_event(home, {"type": "message", "text": "thinking"})
         protocol.append_event(home, {"type": "message", "text": self.reply or "echo: " + spec.prompt})
         self.done[handle] = {"verdict": "replied", "data": {}, "session": spec.resume, "usage": None}
         self.waiting[handle] = self.chat_polls
+        # listed last: a test that waits for the turn to show and then stops it must not have its stop overwritten by the rest of the start
+        self.turns.append({"spec": spec, "handle": handle, "env": env, "isolate": isolate})
         return handle
 
     def home(self, handle):

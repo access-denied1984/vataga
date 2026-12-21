@@ -2387,7 +2387,8 @@ class Remote:
         return git(self.runtime, "rev-parse", "HEAD")
 
     def settings(self, ref="release"):
-        return (f'[daemon]\ncode_repository = "demo"\nruntime_path = "{self.runtime}"\ncode_ref = "{ref}"\n'
+        # stop_wait: a stop with a step held in flight waits this long, the shipped 60 s are not what these tests check
+        return (f'[daemon]\ncode_repository = "demo"\nruntime_path = "{self.runtime}"\ncode_ref = "{ref}"\nstop_wait = 1\n'
                 "[queue]\nparallel = 1\n")
 
 

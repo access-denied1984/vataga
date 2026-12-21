@@ -29,7 +29,7 @@ addopts = "-n auto"             # parallel by default; `-n 0` (or `-p no:xdist`)
 # the suite of tools/test-affected too: python3 -m unittest discover -s tools/test-affected-tests
 norecursedirs = ["extras", "test-affected-tests"]
 pythonpath = ["."]
-timeout = 120                    # seconds per test; a machine overrides it with PYTEST_TIMEOUT=<s>, a test with @pytest.mark.timeout(<s>)
+timeout = 30                     # seconds per test (a test of a second or more says why); a machine overrides it with PYTEST_TIMEOUT=<s>, a test with @pytest.mark.timeout(<s>)
 timeout_method = "signal"        # fails only that test; also stops a long regex, which `thread` cannot interrupt
 
 [tool.setuptools.package-data]

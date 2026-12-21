@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.engine import test_command_node, test_run
+from tests.engine import shell_agent, test_command_node, test_run
 from tests.engine.test_isolation import available
 from tests.engine.test_isolation_check import load, program, world   # noqa: F401  (fixture)
 from vataga.engine import adapter_agent, agents, chat, isolation, processes, run, test_runs
@@ -34,7 +34,7 @@ def read(path):
 
 found = {"hidden": read(sys.argv[1]), "outside": read(sys.argv[2]), "token": os.environ.get("GH_TOKEN"),
          "given": os.environ.get("LIVE_VALUE"), "own": os.environ.get("OWN_TOKEN"), "prompt": sys.argv[3]}
-with open(os.path.join(os.environ["TMPDIR"], "result.json"), "w") as file:
+with open(os.path.join(os.environ["AGENT_DIR"], "outcome.json"), "w") as file:
     json.dump({"verdict": "done", "data": found}, file)
 print("given is", os.environ.get("LIVE_VALUE"))
 """
@@ -51,9 +51,11 @@ def secrets_of(world, monkeypatch):      # noqa: F811
     return world
 
 
-def process_agent(world, loaded):   # noqa: F811
-    command = f"{world}/tools/agent {world}/home/hidden/credential {world}/private {{prompt}}"
-    return processes.ProcessAgent(command, lambda lines: None, state=world / "runs" / "agents", loaded=loaded)
+def shell_run(world, adapter):   # noqa: F811
+    """The shell adapter, copied among the files the boundary shows."""
+    program = world / "tools" / "adapter_sh.py"
+    program.write_text(shell_agent.FIXTURE.read_text())
+    return shell_agent.agent(world / "runs" / "agents", load(world, adapter), program)
 
 
 def finished(runner, handle):
@@ -64,8 +66,9 @@ def finished(runner, handle):
 
 
 def run_agent(world, adapter, isolate, **more):     # noqa: F811
-    agent = process_agent(world, load(world, adapter))
-    handle = agent.start("worker", "p:m", str(world / "work"), "go", **more, **({"isolate": True} if isolate else {}))
+    agent = shell_run(world, adapter)
+    script = f"{world}/tools/agent {world}/home/hidden/credential {world}/private go"
+    handle = shell_agent.start(agent, world / "work", script, isolate=isolate, **more)
     finished(agent, handle)
     found = agent.result(handle)
     assert found["verdict"] == "done", found
@@ -92,20 +95,18 @@ def test_tmpdir_writable_inside_boundary(secrets_of):
     finished(check, "c")
     assert (tmp / "check").read_text() == "hi\n"
     (secrets_of / "tools" / "agent").write_text('#!/bin/sh\necho hi > "$TMPDIR/role"\n')
-    agent = processes.ProcessAgent(f"{secrets_of}/tools/agent", lambda lines: None, state=secrets_of / "runs" / "agents",
-                                   loaded=load(secrets_of, ADAPTER))
-    handle = agent.start("worker", "p:m", work, "go", isolate=True)
+    agent = shell_run(secrets_of, ADAPTER)
+    handle = shell_agent.start(agent, work, f"{secrets_of}/tools/agent", isolate=True)
     finished(agent, handle)
     assert (tmp / "role").read_text() == "hi\n"
 
 
 @needs_boundary
-def test_the_capture_runs_inside_and_gives_the_values(secrets_of):
+def test_the_values_reach_an_isolated_run(secrets_of):
     home, seen = run_agent(secrets_of, ADAPTER, True, env={"LIVE_VALUE": "synthetic-live-value", "OWN_TOKEN": "synthetic-own"})
     assert seen["given"] == "synthetic-live-value"
     assert seen["hidden"] is None and seen["outside"] is None and seen["token"] is None
     assert seen["own"] is None      # a live-check value under a protected name does not get in
-    assert (home / "out.jsonl").read_text() == "given is [redacted]\n"      # the capture redacts it
     assert (home / "exit").read_text() == "0"
 
 
@@ -195,8 +196,8 @@ def test_the_secrets_file_of_an_isolated_run_holds_no_protected_name(secrets_of,
 @needs_boundary
 def test_stop_finds_an_isolated_run(secrets_of):
     (secrets_of / "tools" / "agent").write_text("#!/bin/sh\necho up > started\nsleep 60\n")
-    agent = process_agent(secrets_of, load(secrets_of, ADAPTER))
-    handle = agent.start("worker", "p:m", str(secrets_of / "work"), "go", isolate=True)
+    agent = shell_run(secrets_of, ADAPTER)
+    handle = shell_agent.start(agent, secrets_of / "work", f"{secrets_of}/tools/agent", isolate=True)
     deadline = time.time() + 60
     while not (secrets_of / "work" / "started").exists():
         assert time.time() < deadline
@@ -266,10 +267,12 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
     for name in ("PYTHONPATH", "AGENT_DIR", "RUN_DIR", "VATAGA_RUN", "TMPDIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GH_TOKEN", TOKEN)
-    monkeypatch.setenv("VATAGA_TEST_AFFECTED", "/opt/affected")      # the engine's own test tool: a launch does not inherit it
-    agent = processes.ProcessAgent("agent {prompt}", lambda lines: None, state=tmp_path / "agents")
-    agent.start("worker", "p:m", str(tmp_path), "go", handle="plain")
-    agent.start("worker", "p:m", str(tmp_path), "go", handle="captured", env={"LIVE_VALUE": "synthetic-live-value"})
+    dropped = {"TEST_AFFECTED_QUEUE": "q", "TEST_AFFECTED_RESERVE_MIB": "1", "VATAGA_TEST_AFFECTED": "1", "VATAGA_HOOK_DATA": "{}"}
+    for name, value in dropped.items():
+        monkeypatch.setenv(name, value)
+    agent = shell_agent.agent(tmp_path / "agents")
+    shell_agent.start(agent, tmp_path, "go", handle="plain")
+    shell_agent.start(agent, tmp_path, "go", handle="valued", env={"LIVE_VALUE": "synthetic-live-value"})
     runner = command_check.CommandCheck(state=tmp_path / "checks")
     runner.start("check", str(tmp_path), "true")
     runner.start_argv("argv", str(tmp_path), ["prog", "a"], {"OWN": "x"})
@@ -278,27 +281,26 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
         return json.loads(path.read_text())["run_token"]
 
     tmp = str(adapter_agent.tmp_of(state_root(), str(tmp_path)))
-    plain, captured, checked = tmp_path / "agents" / "plain", tmp_path / "agents" / "captured", tmp_path / "checks" / "check"
-    root = str(Path(processes.__file__).resolve().parents[2])
+    plain, valued, checked = tmp_path / "agents" / "plain", tmp_path / "agents" / "valued", tmp_path / "checks" / "check"
+    program = [sys.executable, str(shell_agent.FIXTURE), "run"]
     assert [argv for argv, _ in launched] == [
-        ["sh", "-c", exits("AGENT_DIR", '"$@"'), "sh", "agent", "go"],
-        ["sh", "-c", waits("AGENT_DIR") + 'exec "$@"', "sh", sys.executable, "-m", "vataga.engine.capture",
-         "--dir", str(captured), "--values-fd", launched[1][0][10], "--", "agent", "go"],
+        ["sh", "-c", waits("AGENT_DIR") + 'exec "$@"', "sh", *program, str(plain)],
+        ["sh", "-c", waits("AGENT_DIR") + 'exec "$@"', "sh", *program, str(valued)],
         ["sh", "-c", exits("RUN_DIR", 'sh -c "$1"'), "sh", "true"],
         ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"]]
-    inherited = test_runs.inherited(os.environ)
+    assert not [name for _, env in launched for name in env if name in dropped]
     assert [env for _, env in launched] == [
-        {**inherited, "TMPDIR": tmp, "AGENT_DIR": str(plain), "VATAGA_RUN": token(plain / "agent.json")},
-        {**inherited, "TMPDIR": tmp, "PYTHONPATH": root, "AGENT_DIR": str(captured), "VATAGA_RUN": token(captured / "agent.json")},
-        {**inherited, "TMPDIR": tmp, "RUN_DIR": str(checked), "VATAGA_RUN": token(checked / "run.json")},
+        *[{**test_runs.inherited(os.environ), "TMPDIR": tmp, "PYTHONPATH": adapter_agent.pythonpath(), "AGENT_DIR": str(home), "VATAGA_RUN": token(home / "agent.json")}
+          for home in (plain, valued)],
+        {**test_runs.inherited(os.environ), "TMPDIR": tmp, "RUN_DIR": str(checked), "VATAGA_RUN": token(checked / "run.json")},
         {"OWN": "x", "RUN_DIR": str(tmp_path / "checks" / "argv")}]
 
 
 def test_the_routing_agent_passes_isolate(monkeypatch, tmp_path):
     seen = []
-    adapter = SimpleNamespace(start_spec=lambda spec, handle, env, isolate: seen.append(isolate))
+    adapter = SimpleNamespace(start=lambda spec, handle, env, isolate: seen.append(isolate))
     monkeypatch.setattr(agents, "adapter_name", lambda *args: "a")
-    routed = agents.RoutedAgent(SimpleNamespace(value=lambda path, default=None: default))      # no adapter has a program
+    routed = agents.RoutedAgent(SimpleNamespace())
     routed.built["a"] = adapter
     spec = SimpleNamespace(model="p:m")
     routed.start(spec)
@@ -413,8 +415,8 @@ def test_an_adapter_built_from_the_settings_starts_isolated(launched, tmp_path, 
     loaded = copy.copy(test_run.LOADED)
     loaded.values = {**loaded.values, "isolation.adapter": ("none", "test")}
     agent = agents.build(loaded, name, state=tmp_path / "agents")
-    agent.start("worker", "p:m", str(tmp_path), "go", handle="plain", isolate=True)
-    agent.start("worker", "p:m", str(tmp_path), "go", handle="captured", isolate=True, env={"LIVE_VALUE": "synthetic-live-value"})
+    shell_agent.start(agent, tmp_path, "go", handle="plain", isolate=True)
+    shell_agent.start(agent, tmp_path, "go", handle="valued", isolate=True, env={"LIVE_VALUE": "synthetic-live-value"})
     assert len(launched) == 2
 
 

@@ -56,7 +56,7 @@ def test_a_leaf_without_a_value_is_listed_with_no_layer(tmp_path):
     found = make(tmp_path)
     one = section(found, "api.port")
     assert one["segments"] == ["api", "port"] and one["machine_only"] is True
-    unset = section(found, "agents.claude.command")
+    unset = section(found, "telegram.token_file")
     assert unset["value"] is None or unset["layer"] in ("shipped", None)
 
 
