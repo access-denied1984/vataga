@@ -45,4 +45,4 @@ def test_role_probe_uses_finish_text(tmp_path, monkeypatch, model, expected):
             return "h"
     monkeypatch.setattr(agents, "connect", lambda *args, **kwargs: Seen())
     probe.run("reviewer", model, str(tmp_path), loaded, out=lambda line: None)
-    assert expected in started[0] and started[0].rstrip().endswith(agents.finish_text(loaded, model, loaded.value("roles.reviewer.verdicts")).rstrip())
+    assert expected in started[0] and started[0].rstrip().endswith(agents.finish_text(loaded.value("roles.reviewer.verdicts")).rstrip())

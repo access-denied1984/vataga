@@ -31,9 +31,9 @@ def run(home, spec, secrets):
     seen = {"env": {k: os.environ.get(k) for k in ("TMPDIR", "PYTHONPATH", "AGENT_DIR", "VATAGA_RUN")}, "secret_names": sorted(secrets["secret_env"]),
             "outside": os.path.exists(spec.tool_env.get("OUTSIDE", "/nonexistent"))}
     seen["mcp_servers"] = {name: {"command": server.command, "args": list(server.args)} for name, server in spec.mcp_servers.items()}
-    secrets_file = home / "browser.secrets"
-    if secrets_file.exists():
-        seen["secrets_file"], seen["secrets_mode"] = secrets_file.read_text(), oct(secrets_file.stat().st_mode & 0o777)[2:]
+    for word in (word for server in spec.mcp_servers.values() for word in server.args):
+        if word.startswith("/proc/"):       # read by another process, as the client's MCP server reads it
+            seen["secrets_file"] = subprocess.run(["cat", word], capture_output=True, text=True, check=True).stdout
     (home / "seen.json").write_text(json.dumps(seen))
     protocol.append_event(home, {"type": "message", "text": "start " + " ".join(secrets["secret_env"].values())})
     word = spec.prompt.split()[0]
