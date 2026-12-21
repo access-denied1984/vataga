@@ -1,0 +1,111 @@
+{
+  "route": "PUT /api/settings",
+  "status": 200,
+  "schema": "c221e8a787e7a0ceea5cd7d70ed15b92628232f06ad971bbba559d363dee45dd",
+  "body": {
+    "version": "6c1e4ef52ced9984a01b270b4d2b47a1f610f2a6486f0918b86e98c0ce93e88f",
+    "repository": null,
+    "listener": "local",
+    "editable": true,
+    "sections": [
+      {
+        "path": "roles.worker.models",
+        "segments": [
+          "roles",
+          "worker",
+          "models"
+        ],
+        "value": [
+          "claude:sonnet"
+        ],
+        "layer": "machine",
+        "below": null,
+        "schema": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "machine_only": false,
+        "secret": false,
+        "readonly": false
+      }
+    ],
+    "tables": [
+      {
+        "path": "roles",
+        "entry": {
+          "type": "object"
+        },
+        "names": [
+          "worker"
+        ]
+      }
+    ],
+    "providers": [
+      {
+        "name": "claude",
+        "kind": "subscription",
+        "models": [
+          "sonnet"
+        ],
+        "layers": [
+          "shipped"
+        ],
+        "state": "closed",
+        "reason": "not read yet",
+        "reopens": null,
+        "used_by": [
+          "worker",
+          "reviewer",
+          "fixer",
+          "pr reviewer"
+        ],
+        "removable": false,
+        "machines": []
+      },
+      {
+        "name": "laptop",
+        "kind": "local",
+        "models": [
+          "qwen"
+        ],
+        "layers": [],
+        "state": "closed",
+        "reason": "provider laptop is not on this machine",
+        "reopens": null,
+        "used_by": [],
+        "removable": false,
+        "machines": [
+          "beta"
+        ]
+      }
+    ],
+    "roles": [
+      {
+        "name": "worker",
+        "models": [
+          {
+            "model": "claude:sonnet",
+            "open": false,
+            "reason": "not read yet"
+          }
+        ],
+        "picks": null,
+        "waits_until": null,
+        "error": null,
+        "rules": [
+          "night"
+        ],
+        "notes": [
+          "not evaluated: no reading for nobody"
+        ]
+      }
+    ],
+    "read": [
+      "roles"
+    ]
+  }
+}
