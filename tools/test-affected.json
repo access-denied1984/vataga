@@ -302,6 +302,7 @@
     {"glob": "pyproject.toml", "suites": ["engine", "client", "core", "plugins", "product"]},
     {"glob": ".python-version", "suites": ["core"], "files": ["tests/test_ci_python.py"]},
     {"glob": "tests/conftest.py", "suites": ["engine", "client", "core", "product"]},
+    {"glob": "tests/collector.py", "suites": ["engine"]},
     {"glob": "tests/timeout_stacks.py", "suites": ["engine", "client", "core", "product"]},
     {"glob": "tests/fakes/*", "suites": ["engine", "client", "core", "product"], "despite_ignore": true},
     {"glob": "tests/fixtures/*", "suites": ["engine", "client", "core", "product"], "despite_ignore": true},

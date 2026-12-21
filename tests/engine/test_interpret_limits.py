@@ -180,3 +180,54 @@ def test_blocked_before_any_round_waits():
     assert go([], blocked) == [Wait("blocked")]
     assert go([e("take", "ok")], blocked) == [Step("merge base")]
     assert go([], facts()) == [Step("take")]
+
+
+def test_a_visit_by_an_uncounted_edge_is_on_the_path_and_not_in_the_visits():
+    s = scheme(no_go={"counts": False})
+    journal = EARLY + [e("review", "no_go"), e("worker", "ok", uncounted=True), e("review", "no_go"), e("worker", "ok", uncounted=True)]
+    found = r(journal, s)
+    assert found.visits("worker") == 1
+    assert [v.node for v in found.path][-1] == "worker" and len(found.history("worker")) == 3
+
+
+def test_an_uncounted_edge_never_reaches_the_limit_and_marks_its_step():
+    s = scheme(no_go={"counts": False, "limit_of": "worker"})
+    journal = EARLY + [e("review", "no_go"), e("worker", "ok", uncounted=True)] * 4 + [e("review", "no_go")]
+    assert go(journal, None, s) == [Step("worker", uncounted=True)]
+    assert go(EARLY + [e("review", "no_go")], None, scheme()) == [Step("worker")]      # a counted edge leaves the mark off
+
+
+def test_a_counted_edge_still_reaches_the_limit_after_uncounted_visits():
+    s = scheme(no_go={"limit_of": "worker"})
+    journal = EARLY + [e("review", "no_go"), e("worker", "ok", uncounted=True), e("review", "no_go"), e("worker", "ok"), e("review", "no_go")]
+    assert r(journal, s).visits("worker") == 2
+    assert go(journal, None, s) == [Ask("worker limit", {"one more round": "", "stop": ""})]
+
+
+class AnsweringLive(FakeLive):
+    def setting(self, key):
+        return {"questions.answered_by": "orchestrator"}.get(key)
+
+
+def answering(**over):
+    edges = {
+        "route": {"from": "pick", "to": "answerer", "when": "role_answers('pick')", "order": 1, "counts": False},
+        "again": {"from": "answerer", "to": "answerer", "when": "result == 'investigate'", "counts": False},
+        "answered": {"from": "answerer", "to": "@owner"},
+        "picked": {"from": "pick", "to": "done"},
+    }
+    nodes = {
+        "pick": {"kind": "ask", "options": ["a", "b"]},
+        "answerer": {"kind": "role", "role": "{setting:questions.answered_by}"},
+        "done": {"kind": "end"},
+    }
+    return parse("task", {"start": "pick", "nodes": nodes, "edges": edges, **over})
+
+
+def test_an_uncounted_route_edge_from_an_ask_marks_the_answering_step():
+    assert decide(answering(), facts(), [], AnsweringLive()) == [Step("answerer", answers="pick", uncounted=True)]
+
+
+def test_the_answering_roles_retry_by_an_uncounted_edge_is_marked():
+    journal = [e("answerer", "investigate", answers="pick", uncounted=True)]
+    assert decide(answering(), facts(), journal, AnsweringLive()) == [Step("answerer", answers="pick", uncounted=True)]
