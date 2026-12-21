@@ -45,10 +45,29 @@ def test_schemas_closed():
         kinds = node.get("type", [])
         if "object" in ([kinds] if isinstance(kinds, str) else kinds) or "properties" in node or "patternProperties" in node:
             assert node.get("additionalProperties") is False, node
-    for section in ("routes", "events"):
-        for name, found in schema()[section].items():
-            for one in (found.values() if section == "routes" else [found]):
-                jsonschema.Draft202012Validator.check_schema({**one, "$defs": schema()["$defs"]})
+    check_schemas(schema())
+
+
+def check_schemas(found):
+    """Check every route status, event and shared definition of `found` against the meta-schema, in one document: checking each
+    schema with all of `$defs` attached re-checked the 39 definitions 327 times (about 80 s, over the test limit under load)."""
+    every = {f"route {name} {status}": one for name, statuses in found["routes"].items() for status, one in statuses.items()}
+    every |= {f"event {name}": one for name, one in found["events"].items()}
+    jsonschema.Draft202012Validator.check_schema({"$defs": {**found["$defs"], **every}})
+
+
+@pytest.mark.parametrize("broken", ["routes", "events", "$defs"])
+def test_an_invalid_schema_fails_the_check(broken):
+    found: dict = {"routes": {"GET /a": {"200": {"type": "object"}}}, "events": {"e": {"type": "object"}}, "$defs": {"d": {"type": "string"}}}
+    bad = {"type": 5}
+    if broken == "routes":
+        found["routes"]["GET /a"]["200"] = bad
+    elif broken == "events":
+        found["events"]["e"] = bad
+    else:
+        found["$defs"]["d"] = bad
+    with pytest.raises(jsonschema.SchemaError):
+        check_schemas(found)
 
 
 @pytest.fixture
@@ -134,6 +153,20 @@ def test_settings_shapes_are_closed(server, tmp_path, api_contract):
     for found in (index, web):
         assert problems("PUT /api/settings", 200, found)
     assert problems("PUT /api/settings", 200, full) == []
+
+
+def test_one_answer_is_checked_once(server, api_contract, monkeypatch):
+    """An answer passes the handler, `dispatch`, `public` and `route`, and each layer hands it to `problems`: the schema check runs once
+    for one answer (a settings answer of a few MB took seconds per check, four times per request, and timed tests out under load)."""
+    checks = []
+    real = jsonschema.Draft202012Validator.iter_errors
+    monkeypatch.setattr(jsonschema.Draft202012Validator, "iter_errors", lambda self, *args, **kw: checks.append(1) or real(self, *args, **kw))
+    status, found = ask(server, "/api/look", query={"lang": "ru"})
+    assert status == 200 and len(checks) == 1
+    # pytest loads this conftest under its own module name, apart from the one imported here: each copy keeps its own record
+    assert problems("GET /api/look", 200, found) == [] and problems("GET /api/look", 200, found) == [] and len(checks) <= 2
+    before = len(checks)
+    assert problems("GET /api/look", 200, {**found, "extra": 1}) and len(checks) == before + 1
 
 
 def test_an_unlisted_status_fails():
