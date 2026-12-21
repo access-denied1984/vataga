@@ -5,6 +5,7 @@ Everything outside is a fake: tracker, code host, git and agent. The journal is 
 from vataga import shipped
 import fcntl
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 import subprocess
 import sys
@@ -808,6 +809,12 @@ def test_text_without_paths_is_unchanged():
 def flow(*names, per=None, on=None, again_on="", **more):
     """The linear scheme of `names` (tests/engine/schemes.py) as a flow over the live settings of the fakes."""
     return SchemeFlow(schemes.linear("w", names, on=on, per=per, again_when=again_on, **more), settings.SettingsLive(LOADED, REPOSITORY), False)
+
+
+def with_node(flow, node):
+    """`flow` with `node` in place of its node of that id (or beside them): a scheme's nodes are read-only, since a load shares its
+    schemes with every other load of the same settings, so a test that needs another node builds its own scheme."""
+    return SchemeFlow(replace(flow.scheme, nodes={**flow.scheme.nodes, node.id: node}), flow.live, flow.pinned)
 
 
 PUSHING = ("take task", "branch", "worker", "push")

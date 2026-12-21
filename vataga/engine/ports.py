@@ -13,7 +13,8 @@ CHECKS = ("passed", "failed", "pending", "none")
 
 
 class MissingLabels(TrackerError):
-    """`Tracker.split` wanted labels the repository lacks (`names`, in the order asked); nothing was created, no label either."""
+    """`Tracker.split` or `Tracker.create_task` wanted labels the repository lacks (`names`, in the order asked); nothing was created, no label either."""
+    write = "none"
 
     def __init__(self, names):
         self.names = list(names)
@@ -241,7 +242,7 @@ class Tracker(Protocol):
     def set_epic_status(self, id: str, event: str) -> bool: ...      # as `set_status`, for an epic
     def close_epic(self, id: str, reason: str) -> bool: ...          # as `close`, for an epic
     def split(self, number: int, tasks: list[dict]) -> list[int]: ...   # create `tasks` ({title, body, labels?: [name]}) as sub-tasks of `number`; one already there (same title) is not made again; their numbers; MissingLabels(names) before anything is made when the repository lacks a wanted label (one read of its labels; none is created)
-    def create_task(self, title: str, body: str, labels: tuple = ()) -> int: ...   # create a task with these label names, whatever tasks have this title; its number; TrackerError on failure (a label the tracker does not know too)
+    def create_task(self, title: str, body: str, labels: tuple = ()) -> int: ...   # create a task with these label names, whatever tasks have this title; its number; MissingLabels(names) before anything is made when the repository lacks a wanted label; TrackerError on failure
     def attach(self, parent: int | str, child: int) -> bool: ...           # make `child` a sub-task of `parent`; False when it is one already; TrackerError on failure
     def mentions(self, me: str, since: str) -> list[Mention]: ...     # the comments changed since `since` that name `@me`, not mine, not bots'
     def mention(self, id: str) -> Mention | None: ...                 # None when deleted; TrackerError on a failed read

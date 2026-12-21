@@ -24,7 +24,10 @@ In the API a key is written in TOML dotted-key syntax: segments joined by `.`, a
 - `GET /api/settings` gives the list of sections; `?section=<path>` one of them, `?repository=<name>` everything of one
   repository (see "Reading by section").
 - `PUT /api/settings` takes `{"version", "repository"?, "set": {key: value}, "reset": [key]}`. A new provider is one
-  `set` of several leaves of one name.
+  `set` of several leaves of one name. It answers with the sections of the keys it set or reset, not the whole view:
+  `read` lists them by name (`[]` when no key is set or reset), `sections` and `tables` hold their keys and tables, and a write of a
+  `providers` or `roles` key also carries `providers` (and, for `roles`, `roles`), as the read of that section does
+  (`product/settings/save-answer.feature`). A key's section is its first segment, read in the merge of `repository` when the write names one. A write relayed to another machine answers as that machine's version does.
 - Keys the engine calls secret (a name with `token`, `key`, `secret` or `password`, and `agents.*.env` values that are
   not a single reference) are shown as `set` / `not set` and are not settable from the UI. `agents.*.env` entries are
   written as references only: `{word}`, `{env:NAME}` or `{file:PATH}`.
@@ -271,7 +274,7 @@ Instructions of a role have their own routes, `GET|PUT|DELETE /api/roles/<name>/
 `GET /api/settings` answers the version and the list of sections (`path`, `title`) and nothing else.
 `GET /api/settings?section=<path>` answers that section's keys and tables; `providers` and `roles` also carry the state
 of the providers (and, for `roles`, the pick of each role). With `repository=<name>` and no `section` the answer is the
-whole merge of that repository, as a `PUT` answers for every section. Add `repository=` to a section read for that
+whole merge of that repository. Add `repository=` to a section read for that
 repository's values.
 
 The provider and role state of every answer comes from the readings the engine stored (`providers.jsonl`); reading the
@@ -554,9 +557,11 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 - `confirm` (shipped `owner`): `owner` means the owner confirms the cards a role proposes before they are filed; `none` means they are filed
   without asking. Any other value stops the load, naming the key. A scheme reads it as `setting('cards.confirm')`.
 - `size_labels` (table `{key: label}`, shipped `{s = "size/s", m = "size/m", l = "size/l"}`; any layer replaces the whole table): the splitter
-  gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` refuses any other key). Only the action `split task`
-  turns a `size` into a label; `add tasks`, which files the cards of the shipped workflow `remainder`, files them with its own `args.labels` and does not
-  read `size`. Where `split task` runs (a repository's own workflow) the repository's labels are read once per split and no label is ever created: when
+  gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` checks sizes only for the verdict `split`). The actions `split task`
+  and `add tasks` turn a `size` into a label; `add tasks`, which files the cards of the shipped workflow `remainder`, adds it to its own `args.labels`, and a
+  `size` other than `s`, `m` or `l`, whatever the table holds, is a problem of the card (nothing is filed), and a size the table does not name gives no
+  label. When the repository lacks the size label, `add tasks` makes the card without it, keeps its `args.labels` and notes the label. Where `split task`
+  runs (a repository's own workflow) the repository's labels are read once per split and no label is ever created: when
   one is absent the parts that wanted it are made without labels, their titles are in `unlabelled` of the step's result, and one notice says
   `size labels missing in <repo>: <names>`. A part without `size` is made without a label.
 

@@ -40,8 +40,7 @@ def skills_listed(monkeypatch):
 
 def ctx_of(loaded, engine, round_=(), role="qa"):
     flow = base.flow("up", role)
-    node = flow.scheme.nodes["up"]
-    flow.scheme.nodes["up"] = replace(node, kind="action", role="", do="stands up", args={"role": role})
+    flow = base.with_node(flow, replace(flow.scheme.nodes["up"], kind="action", role="", do="stands up", args={"role": role}))
     return SimpleNamespace(engine=engine, loaded=loaded, flow=flow, round=list(round_), model=None, rules=(), commits=(), tools=(),
                            facts=SimpleNamespace(head=None), journal=SimpleNamespace(read=lambda: [], append=lambda entry: None))
 
