@@ -25,9 +25,9 @@ In the API a key is written in TOML dotted-key syntax: segments joined by `.`, a
   repository (see "Reading by section").
 - `PUT /api/settings` takes `{"version", "repository"?, "set": {key: value}, "reset": [key]}`. A new provider is one
   `set` of several leaves of one name. It answers with the sections of the keys it set or reset, not the whole view:
-  `read` lists them by name (`[]` when no key changed), `sections` and `tables` hold their keys and tables, and a write of a
+  `read` lists them by name (`[]` when no key is set or reset), `sections` and `tables` hold their keys and tables, and a write of a
   `providers` or `roles` key also carries `providers` (and, for `roles`, `roles`), as the read of that section does
-  (`product/settings/save-answer.feature`). A write relayed to another machine answers as that machine's version does.
+  (`product/settings/save-answer.feature`). A key's section is its first segment, read in the merge of `repository` when the write names one. A write relayed to another machine answers as that machine's version does.
 - Keys the engine calls secret (a name with `token`, `key`, `secret` or `password`, and `agents.*.env` values that are
   not a single reference) are shown as `set` / `not set` and are not settable from the UI. `agents.*.env` entries are
   written as references only: `{word}`, `{env:NAME}` or `{file:PATH}`.

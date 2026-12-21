@@ -91,11 +91,6 @@
             "model": "claude:sonnet",
             "open": false,
             "reason": "not read yet"
-          },
-          {
-            "model": "codex:terra",
-            "open": false,
-            "reason": "not read yet"
           }
         ],
         "picks": null,
