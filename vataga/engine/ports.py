@@ -14,6 +14,7 @@ CHECKS = ("passed", "failed", "pending", "none")
 
 class MissingLabels(TrackerError):
     """`Tracker.split` or `Tracker.create_task` wanted labels the repository lacks (`names`, in the order asked); nothing was created, no label either."""
+    write = "none"
 
     def __init__(self, names):
         self.names = list(names)

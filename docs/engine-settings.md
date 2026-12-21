@@ -553,7 +553,7 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 - `confirm` (shipped `owner`): `owner` means the owner confirms the cards a role proposes before they are filed; `none` means they are filed
   without asking. Any other value stops the load, naming the key. A scheme reads it as `setting('cards.confirm')`.
 - `size_labels` (table `{key: label}`, shipped `{s = "size/s", m = "size/m", l = "size/l"}`; any layer replaces the whole table): the splitter
-  gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` refuses any other key). The actions `split task`
+  gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` checks sizes only for the verdict `split`). The actions `split task`
   and `add tasks` turn a `size` into a label; `add tasks`, which files the cards of the shipped workflow `remainder`, adds it to its own `args.labels`, and a
   `size` other than `s`, `m` or `l`, whatever the table holds, is a problem of the card (nothing is filed), and a size the table does not name gives no
   label. When the repository lacks the size label, `add tasks` makes the card without it, keeps its `args.labels` and notes the label. Where `split task`

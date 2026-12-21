@@ -7,6 +7,7 @@ import pytest
 from vataga.engine import guard, run, scheme
 from vataga.engine.ports import Epic
 from vataga.engine.scheme_flow import SchemeFlow
+from vataga.engine.writes import gate, ledger
 
 FLOW = SchemeFlow(scheme.parse("w", {"start": "walk", "nodes": {
     "walk": {"kind": "role", "role": "walker"}, "file": {"kind": "action", "do": "add tasks", "args": {"from": "walker"}}}}), None, False)
@@ -472,6 +473,19 @@ def test_a_size_label_the_repository_lacks_is_left_off_with_a_notice(monkeypatch
     done = add(sized_ctx(tracker, {**finding(), "size": "m"}, labels=("from-triage",)))
     assert (done.result, done.data) == ("ok", {"tasks": [100]})
     assert tracker.issues[100]["labels"] == ("from-triage",) and any("size/m" in text for text in noted)
+
+
+def test_a_size_label_the_repository_lacks_is_left_off_behind_the_write_gate(tmp_path, monkeypatch):
+    noted = []
+    monkeypatch.setattr(run, "notice", lambda ctx, text: noted.append(text))
+    tracker = LabelTracker(absent=["size/m"])
+    ctx = sized_ctx(tracker, {**finding(), "size": "m"}, labels=("from-triage",))
+    engine = gate.protect(SimpleNamespace(repository="r", tracker=tracker, host=None, git=None), gate.LocalWriter(tmp_path))
+    ctx.tracker = engine.tracker
+    done = add(ctx)
+    assert (done.result, done.data) == ("ok", {"tasks": [100]})
+    assert tracker.issues[100]["labels"] == ("from-triage",) and noted == ["size labels missing in r: size/m"]
+    assert ledger.open_ops(tmp_path, "r") == []
 
 
 def test_a_node_label_the_repository_lacks_is_not_left_off(monkeypatch):
