@@ -176,13 +176,13 @@ def covering(engine, workflow, ref, finding):
 
 def link_if_covered(engine, workflow, ref, finding):
     """True when `finding` is on the location of an open task or an open finding: no journal is made for it (no role runs) and one line in the
-    covering journal says so, at most once per finding and day."""
+    covering journal says so, at most once per covering journal and day."""
     found = covering(engine, workflow, ref, finding)
     if found is None:
         return False
     journal, tasks = found
     today = datetime.now(timezone.utc).date().isoformat()
-    if not any(entry.get("covered") == ref.name() and str(entry.get("at", "")).startswith(today) for entry in journal.listed()):
+    if not any("covered" in entry and str(entry.get("at", "")).startswith(today) for entry in journal.listed()):
         journal.append({"covered": ref.name(), "marker": marker(finding), "location": finding.location, "tasks": tasks, "source": "engine"})
     return True
 

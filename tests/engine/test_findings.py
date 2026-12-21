@@ -529,14 +529,14 @@ def test_a_second_finding_on_the_location_of_an_open_finding_runs_no_role(tmp_pa
     assert not entered and finding_journals(engine) == [first.name()]
 
 
-def test_the_link_is_written_once_per_finding_and_day(tmp_path):
+def test_the_link_is_written_once_per_covering_journal_and_day(tmp_path):
     engine = world_of(tmp_path)
     first = filed(engine, record())
     for _ in range(3):
         findings.enter(engine, record(seen="again"))
     findings.enter(engine, record(seen="and another"))
     links = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
-    assert len(links) == 2
+    assert len(links) == 1
 
 
 def test_a_finding_on_the_location_of_a_closed_task_is_entered(tmp_path):
