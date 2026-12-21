@@ -132,13 +132,18 @@ class AdapterAgent:
         self.children[handle] = process
         return handle
 
+    def home(self, handle):
+        return self.state / handle
+
     def poll(self, handle):
         home = self.state / handle
+        if processes.format_of(home) > processes.FORMAT:
+            return RUNNING          # a newer release's run: taken as running, never signalled
         if (home / "result.json").exists() or (home / "exit").exists():
             return FINISHED
         if not (home / "agent.json").exists():
             return UNKNOWN
-        info = json.loads((home / "agent.json").read_text())
+        info = processes.read_launch(home)
         child = self.children.get(handle)
         if child is not None:
             child.poll()

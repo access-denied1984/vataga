@@ -15,6 +15,7 @@ from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.chat import hold_sends, outbox
 from vataga.engine.daemon import RESTART_CODE
 from vataga.engine.journal import Journal
+from tests.engine import shell_agent
 from tests.product.update_world import UpdateWorld
 
 
@@ -331,7 +332,7 @@ def _state_of_the_release_before(scene):
 
 @when("this release reads it")
 def _release_reads_it(scene):
-    agent = processes.ProcessAgent("true", lambda lines: None, state=scene.runs)
+    agent = shell_agent.agent(scene.runs)
     [home] = scene.runs.iterdir()
     scene.read = (home.name, processes.read_launch(home)["folder"], agent.poll(home.name))
 

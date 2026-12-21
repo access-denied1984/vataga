@@ -11,7 +11,7 @@ from vataga.engine import command_node, inbox, orphans, processes, run, stand_ac
 from vataga.engine.adapter_agent import AdapterAgent
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.journal import Journal
-from vataga.engine.processes import ProcessAgent
+from tests.engine import shell_agent
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "run_formats"
 NEWER = processes.FORMAT + 1
@@ -49,19 +49,18 @@ def test_the_writers_record_the_format(tmp_path):
     runner = CommandCheck(tmp_path / "checks")
     runner.start("c", tmp_path, "true")
     runner.start_argv("v", tmp_path, ["true"], {})
-    agent = ProcessAgent("true", lambda lines: None, state=tmp_path / "agents")
-    handle = agent.start("worker", "claude:x", tmp_path, "p")
-    for home in (tmp_path / "checks" / "c", tmp_path / "checks" / "v", agent.home(handle)):
+    agent = shell_agent.agent(tmp_path / "agents")
+    handle = shell_agent.start(agent, tmp_path, "true")
+    for home in (tmp_path / "checks" / "c", tmp_path / "checks" / "v", agent.state / handle):
         assert processes.read_launch(home)["format"] == processes.FORMAT
     for one in (*runner.children.values(), *agent.children.values()):
         one.wait()
 
 
-@pytest.mark.parametrize("cls", [ProcessAgent, AdapterAgent])
-def test_an_agent_of_a_newer_format_runs_and_is_not_signalled(tmp_path, monkeypatch, cls):
+def test_an_agent_of_a_newer_format_runs_and_is_not_signalled(tmp_path, monkeypatch):
     home = folder(tmp_path, "h", NEWER)
     (home / "exit").write_text("0")
-    agent = cls.__new__(cls)
+    agent = AdapterAgent.__new__(AdapterAgent)
     agent.state, agent.clock, agent.children, agent.stop_grace = tmp_path, lambda: 1e9, {}, 0
     monkeypatch.setattr(processes, "stop_run", lambda *a: pytest.fail("signalled"))
     assert agent.poll("h") == "running"
@@ -88,7 +87,7 @@ def test_the_watcher_skips_a_newer_folder(tmp_path):
 
 
 def engine_of(tmp_path):
-    agent = ProcessAgent("true", lambda lines: None, state=tmp_path / "agents")
+    agent = shell_agent.agent(tmp_path / "agents")
     return SimpleNamespace(agent=agent, command=CommandCheck(tmp_path / "checks"), state=tmp_path / "state", repository="alpha",
                            loaded=None)
 
