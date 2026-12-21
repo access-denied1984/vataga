@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from vataga import shipped
+from vataga.agents import cli
 from vataga.engine import settings, tools
 
 SECRET = "syn-s3cret-7Hq2"
@@ -81,10 +82,7 @@ def test_browser_secret_masked(tmp_path):
     loaded = shipped_loaded(tmp_path)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    secrets = run_dir / "browser.secrets"
-    secrets.write_text(f"PASSWORD={SECRET}\n")
-    secrets.chmod(0o600)
-    words = {"{folder}": str(tmp_path), "{run_dir}": str(run_dir), "{secrets_file}": str(secrets)}
+    words = {"{folder}": str(tmp_path), "{run_dir}": str(run_dir), "{secrets_file}": cli.secrets_file({"PASSWORD": SECRET})}
     argv = []
     for word in tools.server(loaded, "claude", "browser"):
         for name, value in words.items():
@@ -108,5 +106,5 @@ def test_browser_secret_masked(tmp_path):
     held = "".join(path.read_text() for path in snapshots)
     assert "password" in held and "<secret>PASSWORD</secret>" in held
     for path in run_dir.rglob("*"):
-        if path.is_file() and path != secrets:
+        if path.is_file():
             assert SECRET not in path.read_text(errors="replace"), path
