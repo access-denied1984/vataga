@@ -21,6 +21,7 @@ LOG = logging.getLogger("vataga.processes")
 STATE = Path.home() / ".local" / "state" / "vataga" / "agents"
 WATCHER_ENV = "VATAGA_WATCHER"  # marks the orphan watcher: a process of the service cgroup that is neither the daemon nor a run
 TOKEN_ENV = "VATAGA_RUN"        # the environment key that marks every process of one launch (`run_token`)
+FORMAT = 1                          # of `agent.json` and a command run's `run.json`; a folder with none is format 0 (ADR 0004)
 LAUNCH_WAIT, LAUNCH_GRACE, STOP_GRACE = 30, 5, 10      # shipped `daemon.launch_wait`, `daemon.launch_grace` and `daemon.stop_grace`
 VALUES_MAX = 60000                  # bytes of the stdin payload an adapter's pipe takes before it is read (a pipe holds 64 KiB)
 KILLED = ("137", "143")            # the exit codes of a wrapper whose command was killed by SIGKILL or SIGTERM
@@ -168,9 +169,38 @@ def launch_start(info):
     return boot_ticks(info["created"]) - os.sysconf("SC_CLK_TCK") if info.get("created") else None
 
 
+def _record(home):
+    """The record of the run in `home`: an agent's `agent.json`, else a command run's `run.json` (OSError, ValueError as reading it)."""
+    try:
+        return json.loads((Path(home) / "agent.json").read_text())
+    except FileNotFoundError:
+        return json.loads((Path(home) / "run.json").read_text())
+
+
+def _format(info):
+    found = info.get("format", 0) if isinstance(info, dict) else 0
+    return found if isinstance(found, int) else 0
+
+
+def read_launch(home) -> dict | None:
+    """The record of the run in `home` with its "format", None when a newer release wrote it: such a run is taken as running, is
+    never signalled and is never overdue."""
+    info = _record(home)
+    found = _format(info)
+    return None if found > FORMAT else {**info, "format": found}
+
+
+def format_of(home) -> int:
+    """The format of the run folder `home`, whatever it is; 0 when there is no record to read."""
+    try:
+        return _format(_record(home))
+    except (OSError, ValueError):
+        return 0
+
+
 def new_launch(wait, grace, clock=time.time):
     """The launch record every run keeps in its json: the token that marks its processes and the time the run dir was made."""
-    return {"run_token": uuid.uuid4().hex, "created": clock(), "launch_wait": wait, "launch_grace": grace}
+    return {"format": FORMAT, "run_token": uuid.uuid4().hex, "created": clock(), "launch_wait": wait, "launch_grace": grace}
 
 
 def launching(info, now):

@@ -12,7 +12,6 @@ The journal entries are the daemon's: the watcher only signals. A daemon that st
 run, the `stopping` entry and the stop entry of the owner's Stop with `source = "engine"` and the reason `daemon gone`.
 """
 import fcntl
-import json
 import logging
 import os
 import subprocess
@@ -26,7 +25,6 @@ from . import processes
 LOG = logging.getLogger("vataga.orphans")
 REASON = "daemon gone"
 ALIVE, LOCK, WATCHER = "alive", "lock", "watcher.lock"      # `lock` is the file the daemon holds while it serves
-INFO_FILES = ("agent.json", "run.json")                     # the record of a run in an agent's folder and in a check's
 GIVE_UP = 30                                                # seconds after SIGKILL that the watcher waits for a run to be gone
 POLL = 1
 
@@ -73,14 +71,12 @@ def candidates(roots):
     """The records of the runs under the state folders `roots` that may still run: a token, and no `exit` unless the leader lives."""
     for root in roots:
         for home in sorted(Path(root).glob("*")):
-            for name in INFO_FILES:
-                try:
-                    info = json.loads((home / name).read_text())
-                except (OSError, ValueError):
-                    continue
-                if info.get("run_token") and ((home / "exit").exists() is False or processes.alive(info)):
-                    yield info
-                break
+            try:
+                info = processes.read_launch(home)
+            except (OSError, ValueError):
+                continue
+            if info and info.get("run_token") and ((home / "exit").exists() is False or processes.alive(info)):
+                yield info      # None: a newer release's run, left alone
 
 
 def stop_runs(roots, stop_grace, clock=time.time, sleep=time.sleep):
