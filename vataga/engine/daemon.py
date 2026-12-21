@@ -227,6 +227,8 @@ def handles_of(entries):
 def agents_running(engine, handles):
     """How many of the agents of `handles` still run. A run that is `running` only for what its dead capture left (`leftover`) has no
     agent: its task is stepped, and the step stops what is left or gives up."""
+    if not handles:
+        return 0
     leftover = getattr(engine.agent, "leftover", None)
     return sum(engine.agent.poll(handle) == RUNNING and not (leftover is not None and leftover(handle)) for handle in handles)
 
