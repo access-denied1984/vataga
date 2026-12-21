@@ -49,3 +49,15 @@ def test_only_a_failed_tracker_read_is_a_tracker_wait(monkeypatch, error, wait):
     ctx = SimpleNamespace(flow=SimpleNamespace(role_of_node=lambda step: step), branch=None)
     found = run.role_run(ctx, 'worker')
     assert (found.note, found.wait) == (str(error), wait)
+
+
+def test_closing_a_handleless_start_spends_no_failure_round():
+    from vataga.engine import daemon
+    entries = [{'step': 'worker', 'result': 'failed'}]
+    ctx = SimpleNamespace(journal=SimpleNamespace(read=lambda: entries, append=entries.append), token='', do='', args={})
+    run.settle(ctx, 'worker', run.role_recover(SimpleNamespace(), 'worker', [{'started': 'worker'}]))
+    assert daemon.failures(entries, 'worker') == 1
+    entries.append({'started': 'worker', 'handle': 'h'})
+    assert daemon.failures(entries, 'worker') == 1
+    run.settle(ctx, 'worker', run.Aborted('refused'))
+    assert daemon.failures(entries, 'worker') == 2

@@ -128,6 +128,7 @@ class Pending:
 @dataclass(frozen=True)
 class Aborted:
     reason: str                 # the action was refused, nothing happened
+    spends: bool = True         # False: closing an old start that never ran; it spends no failure round of the daemon
 
 
 @dataclass(frozen=True)
@@ -2141,7 +2142,7 @@ def answering_role(ctx):
 def role_recover(ctx, step, started):
     begun = [e for e in started if e.get("handle")]
     if not begun:
-        return Aborted("role preparation did not launch")
+        return Aborted("role preparation did not launch", spends=False)
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
@@ -2553,7 +2554,7 @@ def settle(ctx, step, found):
                 return Outcome(Wait(hide("configuration")), None, hide(str(error)))
         return record(ctx, step, found)
     if isinstance(found, Aborted):
-        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **marks_token(ctx)})
+        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
