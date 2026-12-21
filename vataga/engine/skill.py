@@ -7,8 +7,8 @@ from typing import Protocol
 
 
 class Skills(Protocol):
-    def ready(self, agent_adapter: str, names: list[str]) -> list[str]:
-        """The `names` the agent adapter (`hermes`, `claude`, `codex`) has no installed skill for, read from where it keeps its set."""
+    def check(self, agent_adapter: str, names: list[str], words: dict[str, str]) -> tuple[list[str], str | None]:
+        """Return missing names and any failure reason from the client listing."""
         ...
 
     def prompt(self, names: list[str]) -> str:

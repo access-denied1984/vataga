@@ -17,7 +17,7 @@ from vataga.engine.works_on import SOURCES, WORKS_ON
 
 REPOSITORY = "demo"
 ME = "me"
-BRANCH = "feat/sp-7/x"
+BRANCH = "feat/sp-7/task-7"
 
 
 def comment(id, author="alice", updated="2026-12-01T10:00:00Z", bot=False, body="fix this"):
@@ -58,7 +58,8 @@ class Tracker(Numbered):
 
 
 class Git:
-    def branch(self, task): return f"feat/sp-{task.number}/x"
+    def folder(self, number, n=1): return f"/work/sp-{number}"
+    def exists(self, branch): return branch == getattr(self, "on_remote", None)
     def commit(self, branch): return "c0"
     def status_outside(self, folder, keep): return []
     def base_ahead(self, branch, base=None, *_): return 0
@@ -321,7 +322,7 @@ class Flow:
         (self.tmp / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\n{extra}')
         self.loaded = settings.load(None, machine_file=self.tmp / "machine.toml", shipped=shipped.DIR)
         self.engine = run.Engine(self.loaded, REPOSITORY, Tracker(), FlowHost(self), FlowGit(self), FlowAgent(self), state=self.state,
-                                 choose=lambda role, loaded, now: providers.Pick("claude:sonnet"))
+                                 choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
         self.ref = refs.parse(self.loaded, f"{REPOSITORY}#pr-{PR}")
         return self
 
@@ -445,7 +446,8 @@ class FlowAgent:
     def __init__(self, flow):
         self.f = flow
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, prompt = spec.role, spec.prompt
         verdict, data = self.f.script[role].pop(0)
         data = data(self.f) if callable(data) else data
         if role in ("fixer", "worker") and verdict == "done":

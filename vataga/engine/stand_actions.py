@@ -71,14 +71,6 @@ def stand_timeout(loaded, stand):
     return loaded.value(f"stands.{stand}.timeout", loaded.value("stand_defaults.timeout"))
 
 
-def up_timeout(loaded, handle):
-    """The timeout of the stand whose `up` runs under `handle`, None when no claim holds it (the daemon's kill of an overdue run)."""
-    where = stands.folder(loaded)
-    if not (where / stands.FILE).exists():
-        return None
-    return next((stand_timeout(loaded, claim.stand) for claim in stands.read(where) if claim.up == handle), None)
-
-
 def _command(loaded, claim, kind):
     """`(folder, argv, given)` of the `up` or `down` of `claim` (C7); `given` are the values its words hold that must not be shown.
     `down` is the command recorded at `take`, run in the worktree while it exists, else in the main checkout."""
@@ -376,6 +368,9 @@ def up_recover(ctx, step, started):
     record = next((entry for entry in reversed(started) if "check" in entry and "surfaces" in entry), None)
     if record is None:
         return None
+    for handle in (entry.get("handle") for entry in started):
+        if handle and run.newer_format(ctx.engine, handle):
+            return run.newer_wait(ctx, handle)
     hide = mask(ctx, ctx.args["role"])
     validate_words(ctx, step, hide)
     owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
@@ -413,9 +408,23 @@ def down_run(ctx, step):
     return _down(ctx, record)
 
 
+def handles_of_claims(engine, ref, entries, started):
+    """The `up` and `down` runs of the claims of this round that an unfinished start of `ref` records."""
+    wanted = {(item["stand"], item["slot"]) for entry in started for item in entry.get("stands") or ()}
+    owner = (engine.repository, ref.text(), rounds.last_ended(entries) + 1)
+    return [handle for claim in stands.claims_of(stands.folder(engine.loaded), owner) if (claim.stand, claim.slot) in wanted
+            for handle in (claim.up, claim.down) if handle]
+
+
 def down_recover(ctx, step, started):
+    from . import run
     record = next((entry for entry in reversed(started) if "stands" in entry), None)
-    return None if record is None else _down(ctx, record)
+    if record is None:
+        return None
+    for handle in handles_of_claims(ctx.engine, ctx.ref, ctx.entries, [record]):
+        if run.newer_format(ctx.engine, handle):
+            return run.newer_wait(ctx, handle)
+    return _down(ctx, record)
 
 
 def _down(ctx, record):

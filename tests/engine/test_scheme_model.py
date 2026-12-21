@@ -167,3 +167,17 @@ def test_kind_or_is_refused_as_deferred():
     with pytest.raises(SchemeError) as e:
         parse("task", t)
     assert "deferred" in str(e.value) and "spec §7" in str(e.value)
+
+
+def test_an_edge_counts_unless_its_key_says_it_does_not():
+    t = table(edges={"back": {"from": "review", "to": "work", "return": True, "when": "result == 'a'"},
+                          "again": {"from": "review", "to": "work", "counts": False, "when": "result == 'b'"}})
+    s = parse("task", t)
+    assert {e.id: e.counts for e in s.edges if e.id in ("back", "again")} == {"back": True, "again": False}
+    assert "counts" not in body(s)["edges"]["back"] and body(s)["edges"]["again"]["counts"] is False
+    assert from_body("task", body(s)) == s
+
+
+def test_counts_must_be_a_boolean():
+    with pytest.raises(SchemeError):
+        parse("task", table(edges={"again": {"from": "review", "to": "work", "counts": "no"}}))

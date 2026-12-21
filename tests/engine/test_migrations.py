@@ -8,7 +8,49 @@ from vataga.engine import inbox, migrations, pin, run
 from vataga.engine.journal import NOTICES, Journal
 from tests.engine import test_run as base
 from tests.engine.test_daemon import REPOSITORY, Machine
-from tests.engine.test_scheme_task import PARTS, WORKER_SPLIT, SplitStop, splitter_engine, asked, drive_until
+from pathlib import Path
+
+from vataga.engine.decisions import Ask
+from tests.engine import test_qa_prompt as prompt
+
+SPLIT_PATH = (Path(__file__).parents[1] / "fixtures" / "split_path.toml").read_text(encoding="utf-8")
+PARTS = [{"title": "Parse the file", "body": "Read it.", "result": "a file gives records"},
+         {"title": "Show the records", "body": "List them.", "result": "the list shows every record", "needs": [0]}]
+WORKER_SPLIT = ("split", {"summary": "two mechanisms", "tasks": [{"title": "old", "body": ""}]})
+
+
+class SplitStop(base.Crash):
+    """Raised by the fake tracker when `split task` reaches the tracker: the test has seen what it came for."""
+
+
+class SplitTracker(base.Tracker):
+    def split(self, number, tasks):
+        self.w.split_calls = getattr(self.w, "split_calls", []) + [[t["title"] for t in tasks]]
+        raise SplitStop()
+
+
+def splitter_engine(tmp_path, script, confirm="owner"):
+    """The shipped `task` with the path of a worker's `split` laid over it (`tests/fixtures/split_path.toml`): the rounds the migration meets."""
+    loaded = prompt.load(tmp_path, f'[repository_defaults.cards]\nconfirm = "{confirm}"\n' + SPLIT_PATH)
+    world = base.World(tmp_path)
+    agent = base.Agent(world, script)
+    engine = run.Engine(loaded, base.REPOSITORY, SplitTracker(world), base.Host(world), base.Git(world), agent,
+                        state=tmp_path / "state", choose=base.PICK)
+    return world, agent, engine
+
+
+def drive_until(engine, stop, limit=40):
+    """The outcomes of the steps until `stop(outcome)` holds (the outcome that held is the last)."""
+    seen = []
+    for _ in range(limit):
+        seen.append(base.engine_step(engine))
+        if stop(seen[-1]):
+            return seen
+    raise AssertionError([base.label(o) for o in seen])
+
+
+def asked(name):
+    return lambda outcome: isinstance(outcome.decision, Ask) and outcome.decision.step == name
 
 SPLIT = ("split", {"tasks": PARTS})
 
@@ -131,6 +173,7 @@ def test_a_busy_task_leaves_the_migration_to_be_run_again(tmp_path):
     world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
     age(tmp_path)
     notices = Journal(base.REPOSITORY, NOTICES, engine.state)
+    engine.loaded.values["inbox.answer_wait"] = (1, "machine")     # the shipped 30 s wait for a busy task is not what is checked here
     with inbox.step_lock(base.journal(tmp_path), 1):
         with pytest.raises(migrations.Unmigrated):
             migrations.run(engine)

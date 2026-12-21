@@ -1,0 +1,2 @@
+{"meta": {"case": "rate_limit", "version": "2.1.348 (Claude Code)", "command": "claude", "hand_written": true, "note": "hand-written, not recorded"}}
+{"dir": "from", "msg": {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1900000000, "rateLimitType": "five_hour", "utilization": 0.42, "isUsingOverage": false}, "uuid": "u-1", "session_id": "s-1"}}

@@ -1,11 +1,12 @@
 """`repositories.<r>.live_check`: the instructions, environment and roles of the live check, handed to the roles that run it."""
+from tests.engine import shell_agent
 from vataga import shipped
 import time
 from pathlib import Path
 
 import pytest
 
-from vataga.engine import agents, processes, run, settings
+from vataga.engine import agents, run, settings
 from vataga.engine.agent import AgentError
 from tests.engine import test_run as base
 from tests.engine.test_settings_api import engine_text, folder, put, server      # noqa: F401  (fixtures)
@@ -16,8 +17,8 @@ KEY = "repositories.demo.live_check"
 class EnvAgent(base.Agent):
     """The test agent that also records the `env` a role was started with."""
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None):
-        super().start(role, model, folder, prompt, effort, handle)
+    def start(self, spec, handle=None, env=None):
+        super().start(spec, handle)
         self.started[-1]["env"] = env
         return handle
 
@@ -129,10 +130,10 @@ def test_public_cannot_set_live_check(server, folder):          # noqa: F811
 
 def test_live_check_env_reaches_process(tmp_path):
     out = tmp_path / "out"
-    adapter = processes.ProcessAgent("sh -c {prompt}", lambda lines: None, state=tmp_path / "agents")
+    adapter = shell_agent.agent(tmp_path / "agents")
     work = tmp_path / "work"
     work.mkdir()
-    handle = adapter.start("worker", "p:m", str(work), f'printf %s "$LC_TOKEN" > {out}', env={"LC_TOKEN": "abc"})
+    handle = shell_agent.start(adapter, work, f'printf %s "$LC_TOKEN" > {out}', env={"LC_TOKEN": "abc"})
     for _ in range(100):
         if adapter.poll(handle) == "finished":
             break
@@ -145,15 +146,17 @@ def test_routed_agent_passes_env_and_an_adapter_without_env_refuses(tmp_path, mo
     seen = []
 
     class Plain:
-        def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None):
+        def start(self, spec, handle=None, env=None, isolate=False):
             seen.append(env)
             if env:
                 raise AgentError("env not supported")
             return handle
 
-    routed = agents.RoutedAgent(machine(tmp_path, ""))
+    loaded = machine(tmp_path, "")
+    routed = agents.RoutedAgent(loaded)
     routed.built["claude"] = Plain()
-    assert routed.start("worker", "claude:sonnet", "/f", "go", handle="h") == "h" and seen == [None]
+    spec = agents.spec_of(loaded, None, "worker", "claude:sonnet", "/f", "go", "medium")
+    assert routed.start(spec, handle="h") == "h" and seen == [None]
     with pytest.raises(AgentError, match="env not supported"):
-        routed.start("worker", "claude:sonnet", "/f", "go", handle="h", env={"A": "1"})
+        routed.start(spec, handle="h", env={"A": "1"})
     assert seen[-1] == {"A": "1"}

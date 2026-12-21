@@ -172,6 +172,26 @@
         }
       }
     },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rank": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "models",
+              "prefer",
+              "slots"
+            ]
+          },
+          "description": "How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."
+        }
+      }
+    },
     "writes": {
       "type": "object",
       "additionalProperties": false,
@@ -205,36 +225,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "hermes": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "dirs": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "install": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
             "claude": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "dirs": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
                 "install": {
                   "type": "string",
                   "minLength": 1
@@ -245,14 +239,16 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "dirs": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
+                "install": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "hermes": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
                 "install": {
                   "type": "string",
                   "minLength": 1
@@ -271,9 +267,9 @@
           "type": "string",
           "minLength": 1,
           "enum": [
-            "hermes",
             "claude",
-            "codex"
+            "codex",
+            "hermes"
           ],
           "description": "The agent adapter that runs the roles: one of the registry's (vataga/engine/agents.py)."
         }
@@ -283,171 +279,20 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "hermes": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "profile_lock_poll": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Seconds between Hermes profile lock attempts."
-            },
-            "profile_timeout": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Seconds a Hermes profile command or lock may take."
-            },
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat_send": {
-              "type": "string",
-              "minLength": 1
-            },
-            "endpoint": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "command": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "The command that runs one role on an endpoint provider: the words of `command` and {url} (the model server's base URL), {model} (the name it serves)."
-                },
-                "chat": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "`chat` for an endpoint provider: {session}, {url}, {model}."
-                },
-                "chat_send": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "`chat_send` for an endpoint provider: {session}, {text}, {url}, {model}."
-                }
-              }
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "env": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "tools": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "args": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
-                  },
-                  "check": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "A command; exit 0 = the tool is ready."
-                  },
-                  "install": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Text shown to the owner when the tool is not ready."
-                  }
-                }
-              }
-            },
-            "hooks_args": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
-            },
-            "models": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "profiles": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          }
-        },
         "claude": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "profile_lock_poll": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Seconds between Hermes profile lock attempts."
-            },
-            "profile_timeout": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Seconds a Hermes profile command or lock may take."
-            },
-            "command": {
-              "type": "string",
-              "minLength": 1
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat_send": {
-              "type": "string",
-              "minLength": 1
-            },
-            "endpoint": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "command": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "The command that runs one role on an endpoint provider: the words of `command` and {url} (the model server's base URL), {model} (the name it serves)."
-                },
-                "chat": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "`chat` for an endpoint provider: {session}, {url}, {model}."
-                },
-                "chat_send": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "`chat_send` for an endpoint provider: {session}, {text}, {url}, {model}."
-                }
-              }
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },
@@ -464,13 +309,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "args": {
+                  "server": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",
@@ -485,13 +330,20 @@
                 }
               }
             },
-            "hooks_args": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
+            "client": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
+              }
             },
             "models": {
               "type": "object",
@@ -513,54 +365,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "profile_lock_poll": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Seconds between Hermes profile lock attempts."
-            },
-            "profile_timeout": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Seconds a Hermes profile command or lock may take."
-            },
-            "command": {
-              "type": "string",
-              "minLength": 1
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "chat_send": {
-              "type": "string",
-              "minLength": 1
-            },
-            "endpoint": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "command": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "The command that runs one role on an endpoint provider: the words of `command` and {url} (the model server's base URL), {model} (the name it serves)."
-                },
-                "chat": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "`chat` for an endpoint provider: {session}, {url}, {model}."
-                },
-                "chat_send": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "`chat_send` for an endpoint provider: {session}, {text}, {url}, {model}."
-                }
-              }
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },
@@ -577,13 +391,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "args": {
+                  "server": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The words `{tool_args}` of `command` becomes for this tool: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",
@@ -598,13 +412,20 @@
                 }
               }
             },
-            "hooks_args": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "description": "The words `{hooks_args}` of `command` becomes when the run has hooks (`{hooks_file}` in a word is the settings file the engine writes); empty: the adapter gets no hooks."
+            "client": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
+              }
             },
             "models": {
               "type": "object",
@@ -621,6 +442,143 @@
               }
             }
           }
+        },
+        "hermes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "program": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
+            },
+            "chat": {
+              "type": "string",
+              "minLength": 1
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "tools": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "server": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
+                  },
+                  "check": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A command; exit 0 = the tool is ready."
+                  },
+                  "install": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Text shown to the owner when the tool is not ready."
+                  }
+                }
+              }
+            },
+            "client": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1
+                  }
+                ]
+              }
+            },
+            "models": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "stop_grace": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds after the first Stop of an adapter run before every process of the run gets a signal; until then only the adapter itself is asked to stop."
+        },
+        "result_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many more turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors."
+        },
+        "describe_ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds an adapter's `describe` answer is kept before the program is asked again."
+        },
+        "hook_wait": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds a Hermes gate hook waits for the adapter's answer about a tool call (the socket timeout); it must stay under the profile's `plugins.hook_callback_timeout`, which `engine setup` checks."
+        },
+        "describe_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds an adapter's `describe` may take before it counts as failed."
+        },
+        "limits_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds an adapter's `limits` may take before the reading fails."
+        },
+        "question_reply": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What a client's question during a run is answered with (nobody answers during a run)."
+        }
+      }
+    },
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "permission": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "read",
+            "write"
+          ],
+          "description": "What the agent may do in a chat turn: `read` (it reads the task's folder) or `write` (it may change it too)."
+        },
+        "poll_interval": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds between the engine's looks at a chat turn's run while it waits for the reply."
         }
       }
     },
@@ -1538,6 +1496,10 @@
                 "return": {
                   "type": "boolean"
                 },
+                "counts": {
+                  "type": "boolean",
+                  "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."
+                },
                 "disabled": {
                   "type": "boolean",
                   "description": "true: the edge of a lower layer is removed."
@@ -1703,6 +1665,10 @@
             },
             "description": "The tools the role is given: keys of `tools.TOOLS`."
           },
+          "result_schema": {
+            "type": "object",
+            "description": "The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
+          },
           "tail_lines": {
             "type": "integer",
             "minimum": 1,
@@ -1763,7 +1729,7 @@
         },
         "endpoint": {
           "type": "boolean",
-          "description": "Local, runtime `external`: the agent reaches the model at `url` through the adapter's `endpoint.command` (a managed provider always does)."
+          "description": "Local, runtime `external`: the agent reaches the model at `url` (and `key_file`) through its adapter's own API (a managed provider always does)."
         }
       }
     },
@@ -1790,9 +1756,9 @@
             "type": "string",
             "minLength": 1,
             "enum": [
-              "hermes",
               "claude",
-              "codex"
+              "codex",
+              "hermes"
             ]
           },
           "models": {
@@ -1895,7 +1861,7 @@
           },
           "endpoint": {
             "type": "boolean",
-            "description": "Local, runtime `external`: the agent reaches the model at `url` through the adapter's `endpoint.command` (a managed provider always does)."
+            "description": "Local, runtime `external`: the agent reaches the model at `url` (and `key_file`) through its adapter's own API (a managed provider always does)."
           },
           "paused_until": {
             "type": "string",
@@ -1950,6 +1916,423 @@
             "type": "string",
             "minLength": 1
           }
+        }
+      }
+    },
+    "run_failures": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "unavailable": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "too large": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "no result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "client": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "lost": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "continue_prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The prompt of a run that resumes a refused run's session; `{kind}` and `{detail}` are the refusal's."
         }
       }
     },
@@ -2226,6 +2609,16 @@
         "restart_on_update": {
           "type": "boolean"
         },
+        "stop_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a stopping daemon waits for steps in flight."
+        },
+        "update_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."
+        },
         "code_repository": {
           "type": "string",
           "minLength": 1
@@ -2327,18 +2720,28 @@
           "type": "string",
           "minLength": 1
         },
-        "workflows": {
+        "enabled_workflows": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "string",
             "minLength": 1
           },
-          "description": "The workflows the daemon runs for a repository: keys of `[workflows]`, each finds its references through its `starts_from`."
+          "description": "The workflows the daemon runs for a repository, in order: keys of `[workflows]`; each finds its references through its `starts_from`. `repositories.<r>.enabled_workflows` wins."
         },
         "branch": {
           "type": "string",
           "minLength": 1
+        },
+        "branch_fallback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."
+        },
+        "branch_restart": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
         },
         "folder": {
           "type": "string",
@@ -2386,6 +2789,11 @@
           "type": "string",
           "minLength": 1,
           "description": "The name of an epic's branch: {number} and {slug} (of the title) of the epic."
+        },
+        "epic_branch_fallback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."
         },
         "epic_folder": {
           "type": "string",
@@ -2606,11 +3014,11 @@
               "event": {
                 "type": "string",
                 "minLength": 1,
-                "description": "The client's hook event (`PreToolUse`)."
+                "description": "The hook event: `before_tool`, `after_tool` or `prompt`."
               },
               "matcher": {
                 "type": "string",
-                "description": "The tools the hook applies to (`Bash`); empty: every tool."
+                "description": "The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."
               },
               "command": {
                 "type": "string",
@@ -2653,6 +3061,35 @@
                 ],
                 "description": "The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision."
               }
+            }
+          }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+            },
+            "task_tag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The tag that names a task's examples; `{number}` is the task's number."
+            },
+            "target_tag": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The tag that keeps an example that is not built yet out of the run."
+            },
+            "question_kind": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
             }
           }
         },
@@ -2722,7 +3159,7 @@
             },
             "size_labels": {
               "type": "object",
-              "description": "`{key: label}`: the size a splitter gives a part (`size`, a key) and the tracker label the part is made with. A label the repository lacks is not created: the part is made without it and a notice says so."
+              "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
             }
           }
         },
@@ -2976,6 +3413,11 @@
             "minLength": 1,
             "description": "The name of an epic's branch: {number} and {slug} (of the title) of the epic."
           },
+          "epic_branch_fallback": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The epic branch name when the epic's title gives no slug: {number} (the id) of the epic."
+          },
           "epic_folder": {
             "type": "string",
             "minLength": 1,
@@ -3205,11 +3647,11 @@
                 "event": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "The client's hook event (`PreToolUse`)."
+                  "description": "The hook event: `before_tool`, `after_tool` or `prompt`."
                 },
                 "matcher": {
                   "type": "string",
-                  "description": "The tools the hook applies to (`Bash`); empty: every tool."
+                  "description": "The kind of tool the hook applies to: `shell`, `read` or `edit`; empty: every tool."
                 },
                 "command": {
                   "type": "string",
@@ -3252,6 +3694,35 @@
                   ],
                   "description": "The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision."
                 }
+              }
+            }
+          },
+          "rules": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+              },
+              "task_tag": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tag that names a task's examples; `{number}` is the task's number."
+              },
+              "target_tag": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tag that keeps an example that is not built yet out of the run."
+              },
+              "question_kind": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
               }
             }
           },
@@ -3309,7 +3780,7 @@
               },
               "size_labels": {
                 "type": "object",
-                "description": "`{key: label}`: the size a splitter gives a part (`size`, a key) and the tracker label the part is made with. A label the repository lacks is not created: the part is made without it and a notice says so."
+                "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
               }
             }
           },
@@ -3432,6 +3903,16 @@
             "type": "string",
             "minLength": 1
           },
+          "branch_fallback": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."
+          },
+          "branch_restart": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
+          },
           "folder": {
             "type": "string",
             "minLength": 1
@@ -3450,6 +3931,15 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "enabled_workflows": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The workflows the daemon runs for this repository, in order: keys of `[workflows]` or of its own `workflows` tables; unset: `repository_defaults.enabled_workflows`."
           },
           "workflows": {
             "type": "object",
@@ -3818,6 +4308,10 @@
                       },
                       "return": {
                         "type": "boolean"
+                      },
+                      "counts": {
+                        "type": "boolean",
+                        "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."
                       },
                       "disabled": {
                         "type": "boolean",

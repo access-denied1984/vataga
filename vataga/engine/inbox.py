@@ -816,7 +816,7 @@ def stop_task(engine, ref):
     """The owner's Stop of a running task (C5), under the step lock: one `stopping` entry listing every unfinished process handle,
     durable before anything is signalled (the daemon then signals and finishes it); with no process the terminal stop at once.
     `AnswerError` when the round has ended, or a stop is already recorded."""
-    from . import daemon        # the daemon imports this module
+    from . import chat, daemon        # both import this module
     journal = journal_of(engine, ref)
     with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         entries = journal.read()
@@ -831,13 +831,15 @@ def stop_task(engine, ref):
             journal.append({"stopping": handles, "source": "owner"})
         else:
             journal.append({"action": STOP, "aborted": [], "reason": "stopped by the owner", "source": "owner"})
+    chat.stop_turns(engine, ref)        # a chat turn is in no journal entry: the stop asks its client to interrupt, the daemon goes on until it is gone
     daemon.wake(engine.state, ref.text())
 
 
 def orphaned_handles(engine, ref):
     """The handles of the task's unfinished processes now (what a daemon found at its start, to be stopped as orphans)."""
     entries = journal_of(engine, ref).read()
-    return [h["handle"] for h in run.running_handles(entries[last_ended(entries) + 1:])]
+    return [h["handle"] for h in run.running_handles(entries[last_ended(entries) + 1:])
+            if not run.newer_format(engine, h["handle"])]      # a newer release's run is left to it
 
 
 def stop_orphaned(engine, ref, only=None):
@@ -860,16 +862,16 @@ def restartable(engine, ref, entries):
     return run.runs_something(engine, ref) and stopped_round(entries, workflow_of(engine, ref).on_end())
 
 
-def restart_task(engine, ref):
+def restart_task(engine, ref, keep_branch=False):
     """The owner's restart of a stopped task, under the step lock: the entry `{"restart": true, "source": "owner"}` closes the round the stop ended,
-    and the next decision starts a new one from the first node; the old rounds stay in the journal. `AnswerError` unless the last round ended by the stop."""
+    and the next decision starts a new one from the first node, on a fresh branch unless `keep_branch`; the old rounds stay in the journal. `AnswerError` unless the last round ended by the stop."""
     from . import daemon        # the daemon imports this module
     journal = journal_of(engine, ref)
     with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         entries = journal.read()
         if not restartable(engine, ref, entries):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
-        journal.append({"restart": True, "source": "owner"})
+        journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
     daemon.wake(engine.state, ref.text())
 
 

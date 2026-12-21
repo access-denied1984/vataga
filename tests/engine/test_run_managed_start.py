@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from vataga import shipped
+from vataga.agents.protocol import Endpoint
 from vataga.engine import model_choice, providers, run, runtimes, settings
 from vataga.engine.journal import Journal
 from vataga.engine.runtimes import Failed, Ready, RuntimeState
@@ -19,7 +20,7 @@ SETTINGS = """
 adapter = "none"
 [providers.laptop]
 kind = "local"
-agent = "hermes"
+agent = "codex"
 runtime = "system"
 models = ["q"]
 model_path = "/models/q.gguf"
@@ -229,7 +230,7 @@ def test_ensure_runs_outside_the_choice_lock(tmp_path, fake):
 
 
 def test_external_unchanged(tmp_path, monkeypatch):
-    (tmp_path / "engine.toml").write_text(SETTINGS.replace('agent = "hermes"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace('agent = "codex"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
                                                            f'url = "{URL}"'))
     loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
     seen = []
@@ -258,30 +259,57 @@ def test_open_fact_reads_state_only(tmp_path, fake, monkeypatch):
     assert edited.matched == ("no_cloud",) and edited.models == ["laptop:q"]
 
 
-# the endpoint the agent is started with, and the closure of a keyed local model under isolation
+# the endpoint the agent is started with, and the closure of a keyed endpoint model under isolation
 
-def test_managed_start_gives_the_agent_the_endpoint(tmp_path, fake):
+EXTERNAL = 'agent = "codex"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096'
+
+
+def keyed(tmp_path, body, isolation=""):
+    key = tmp_path / "key"
+    key.write_text("synthetic-key\n")
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace(EXTERNAL, body.format(key=key, url=URL)) + isolation)
+    return settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR), key
+
+
+ISOLATED = '[isolation]\nrequire = "all"\nadapter = "bwrap"\n'
+KEYED_MANAGED = EXTERNAL + '\nkey_file = "{key}"'
+KEYED_EXTERNAL = 'agent = "codex"\nurl = "{url}"\ntimeout = 5\nendpoint = true\nkey_file = "{key}"'
+REASON = "a keyed local model cannot be reached inside the isolation boundary"
+
+
+def test_managed_endpoint_in_run_spec(tmp_path, fake):
+    loaded, key = keyed(tmp_path, KEYED_MANAGED)
+    engine, _ = worker_step(loaded, tmp_path)
+    spec, = [started["spec"] for started in engine.agent.started]
+    assert (spec.endpoint.url, spec.endpoint.key_file) == (URL, str(key))
+
+
+def test_managed_endpoint_without_key_in_run_spec(tmp_path, fake):
     engine, _ = worker_step(load(tmp_path), tmp_path)
-    started, = engine.agent.started
-    assert started["endpoint"] == {"url": URL, "model": "q"}
+    assert engine.agent.started[0]["spec"].endpoint == Endpoint(URL, None)
 
 
-def test_external_endpoint_true_gives_the_agent_its_url(tmp_path):
-    (tmp_path / "engine.toml").write_text(SETTINGS.replace('agent = "hermes"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
-                                                           f'agent = "hermes"\nurl = "{URL}"\ntimeout = 5\nendpoint = true'))
+def test_external_endpoint_true_in_run_spec(tmp_path):
+    loaded, key = keyed(tmp_path, KEYED_EXTERNAL)
+    to_the_worker(loaded, tmp_path, 7)
+    engine = engine_of(loaded, tmp_path, 7, lambda role, loaded_, now, **kwargs: providers.Pick("laptop:q"))
+    run.step(engine, ref(7))
+    assert engine.agent.started[0]["spec"].endpoint == Endpoint(URL, str(key))
+
+
+def test_external_without_endpoint_has_none(tmp_path, fake):
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace(EXTERNAL, f'agent = "codex"\nurl = "{URL}"\ntimeout = 5'))
     loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
     to_the_worker(loaded, tmp_path, 7)
     engine = engine_of(loaded, tmp_path, 7, lambda role, loaded_, now, **kwargs: providers.Pick("laptop:q"))
     run.step(engine, ref(7))
-    assert engine.agent.started[0]["endpoint"] == {"url": URL, "model": "q"}
+    assert engine.agent.started[0]["spec"].endpoint is None
 
 
-def test_keyed_local_closed_when_isolated(tmp_path, fake, monkeypatch):
+@pytest.mark.parametrize("body", [KEYED_MANAGED, KEYED_EXTERNAL])
+def test_keyed_local_closed_when_isolated(tmp_path, fake, monkeypatch, body):
     monkeypatch.setattr(run.isolation, "check", lambda loaded, folder=None: None)
-    key = tmp_path / "key"
-    key.write_text("synthetic-key\n")
-    (tmp_path / "engine.toml").write_text(SETTINGS.replace('window = 4096', f'window = 4096\nkey_file = "{key}"') + '[isolation]\nrequire = "all"\nadapter = "bwrap"\n')
-    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    loaded, _ = keyed(tmp_path, body, ISOLATED)
     to_the_worker(loaded, tmp_path, 7)
     reasons, waits = [], []
     real_wait = run.values_wait
@@ -291,41 +319,35 @@ def test_keyed_local_closed_when_isolated(tmp_path, fake, monkeypatch):
         return providers.choose(role, loaded_, now, **kwargs)
 
     def values_wait(ctx, env, words=None):
-        result = real_wait(ctx, env, words)
-        waits.append(result)
-        return result
+        waits.append(real_wait(ctx, env, words))
+        return waits[-1]
 
     monkeypatch.setattr(run, "values_wait", values_wait)
-    engine = engine_of(loaded, tmp_path, 7, choose)
-    run.step(engine, ref(7))
-    assert reasons and all(reason == "a keyed local model cannot be reached inside the isolation boundary" for reason in reasons)
+    run.step(engine_of(loaded, tmp_path, 7, choose), ref(7))
+    assert reasons and all(reason.endswith(REASON) for reason in reasons)
     assert starts(tmp_path, 7) == ["cloud:c"]
     assert fake.ensured == []                       # the model server was never started for it
-    assert waits == [None]
+    assert waits == [None]                          # the role took its next model: no values_wait is pending
 
 
 def test_keyed_local_open_without_isolation(tmp_path, fake):
-    key = tmp_path / "key"
-    key.write_text("synthetic-key\n")
-    (tmp_path / "engine.toml").write_text(SETTINGS.replace('window = 4096', f'window = 4096\nkey_file = "{key}"'))
-    worker_step(settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR), tmp_path)
+    loaded, _ = keyed(tmp_path, KEYED_MANAGED)
+    worker_step(loaded, tmp_path)
     assert starts(tmp_path, 7) == ["laptop:q"]
 
 
-def test_keyed_external_endpoint_open_when_isolated(tmp_path, fake, monkeypatch):
-    monkeypatch.setattr(run.isolation, 'check', lambda loaded, folder=None: None)
-    key = tmp_path / 'key'
-    key.write_text('synthetic-key\n')
-    config = SETTINGS.replace('agent = "hermes"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
-                              f'agent = "hermes"\nurl = "{URL}"\ntimeout = 5\nendpoint = true\nkey_file = "{key}"')
-    (tmp_path / 'engine.toml').write_text(config + '[isolation]\nrequire = "all"\nadapter = "bwrap"\n')
-    loaded = settings.load(None, tmp_path / 'machine.toml', shipped=shipped.DIR)
-    to_the_worker(loaded, tmp_path, 7)
-    reasons = []
-    def choose(role, loaded_, now, **kwargs):
-        reasons.append(kwargs.get('lacks'))
-        return providers.Pick('laptop:q')
-    engine = engine_of(loaded, tmp_path, 7, choose)
-    run.step(engine, ref(7))
-    assert reasons and all(reason is None for reason in reasons)
-    assert starts(tmp_path, 7) == ['laptop:q']
+def test_unkeyed_local_open_when_isolated(tmp_path, fake, monkeypatch):
+    monkeypatch.setattr(run.isolation, "check", lambda loaded, folder=None: None)
+    loaded, _ = keyed(tmp_path, EXTERNAL, ISOLATED)
+    worker_step(loaded, tmp_path)
+    assert starts(tmp_path, 7) == ["laptop:q"]
+
+
+def test_key_content_is_in_no_spec_and_no_journal(tmp_path, fake):
+    from dataclasses import asdict
+    import json
+    loaded, key = keyed(tmp_path, KEYED_MANAGED)
+    engine, _ = worker_step(loaded, tmp_path)
+    spec = engine.agent.started[0]["spec"]
+    assert "synthetic-key" not in json.dumps(asdict(spec)) and spec.endpoint.key_file == str(key)      # the path, never the content
+    assert "synthetic-key" not in json.dumps(journal(tmp_path, 7))

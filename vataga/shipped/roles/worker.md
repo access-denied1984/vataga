@@ -11,11 +11,8 @@ contract and the acceptance; the implementation inside the contract is yours.
 - Never change the card's contract, scope or goal; when one must change, complete the task with
   `metadata={"verdict": "ask_owner"}` and the question, the options and your recommendation in the summary. Never
   block the task: a verdict is the way out.
-- Check the size first: when the card holds several independent mechanisms, so that one PR would be hard to review,
-  write no code and complete the task with `metadata={"verdict": "split"}` and the parts you see in the summary; under the
-  engine the verdict is `split` and the parts go in the result's data (see "The result"). A `split` is a proposal: the
-  splitter decides. When it refuses, you are run again on the card: name its reason in the PR `summary` (why the card
-  stays whole) and implement the card.
+- Implement the whole task as it is given. Its size and its parts are decided before it reaches you: never propose to
+  cut it. When it cannot be done as written, finish with `ask_owner` (see "Asking the owner").
 
 ## Work
 1. List the cases the acceptance implies (usual, boundaries, failures). Write a test for each, run it and see it
@@ -26,12 +23,18 @@ contract and the acceptance; the implementation inside the contract is yours.
 5. On a review's findings: state the root cause of each, reread the module it is in, then fix, commit, rerun the
    affected tests and request the review again.
 
+## Tests
+- Test a rule where it lives: call the function or the class that holds it with the inputs of the case. "Real code" is
+  the code under test, not the whole engine around it: start a daemon, a server, a repository, a process or a thread
+  only to check the seam with that thing itself, never to reach a rule a function holds.
+- Time is set, never waited for. A timeout, an interval or a wait the code reads from the settings is set in the test to
+  what the case needs (`stop_wait = 1`, `restart_wait = 0`); a test never sits out a shipped timeout, never sleeps for
+  something to happen (wait on the condition itself, with a short bound), and never asserts wall-clock time.
+- A test runs in well under a second. One that needs longer says why in a comment; one that waits for nothing it
+  checks is a defect, however green.
+
 ## The result
-Under the engine the verdict is one of `done`, `split`, `ask_owner`.
-- With `split` the data is `{"tasks": [{"title": "...", "body": "...", "needs": [0]}, ...]}`: the parts, each a task of
-  its own. `needs` is optional: the 0-based indices in this list of the parts it waits for; a part without it can run
-  at once. The splitter checks them; they are created as sub-tasks of this one (after the owner's yes, when the
-  settings ask for it).
+Under the engine the verdict is one of `done`, `ask_owner`.
 - The data also holds `summary` (what you changed and why, for the owner) and `replies`:
   `{"<thread id>": "<your reply>"}`, one text for each review thread the prompt lists. A reply to another thread is
   dropped; with no thread listed, give no `replies`.

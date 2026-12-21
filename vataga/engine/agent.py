@@ -1,12 +1,13 @@
 """The agent port: a role runs as an agent in a folder, and its verdict and session are read when it has finished.
 
-The role writes `.vataga/result.json` in its folder: `{"verdict": "...", "data": {...}}`. An agent that left no
-such file, an invalid one, or ended badly has the verdict `failed`, with the reason in `data["reason"]`.
+The role ends with its result, `{"verdict": "...", "data": {...}}`, which the adapter writes to `outcome.json`. An agent that left no
+such outcome, an invalid one, or ended badly has the verdict `failed`, with the reason in `data["reason"]`.
 """
 from collections.abc import Iterable
 from typing import Literal, Protocol, TypedDict
 
-RESULT_FILE = ".vataga/result.json"
+from ..agents.protocol import RunSpec
+
 FAILED = "failed"
 RUNNING, FINISHED, UNKNOWN = "running", "finished", "unknown"
 
@@ -26,15 +27,12 @@ class AgentResult(TypedDict):
 
 
 class Agent(Protocol):
-    def start(self, role: str, model: str, folder: str, prompt: str, effort: str = "medium", handle: str | None = None,
-              env: dict[str, str] | None = None, tools: Iterable[str] = (), isolate: bool = False,
-              endpoint: dict[str, str] | None = None) -> str:
-        """Starts `role` on `model` (`provider:model`) with `effort` in `folder`, `env` added to its environment (an adapter that cannot
-        raises `AgentError("env not supported")`) and the `tools` it is given (`tools.TOOLS` keys; an adapter whose command cannot
-        raises `AgentError("tools not supported")`); returns the handle. The engine may choose the
+    def start(self, spec: RunSpec, handle: str | None = None, env: dict[str, str] | None = None, isolate: bool = False) -> str:
+        """Starts the run `spec` describes (its role on its model with its effort in its folder, the `tools` it is given: `tools.TOOLS`
+        keys; an adapter whose client cannot raises `AgentError("tools not supported")`), `env` added to its environment (an adapter that
+        cannot raises `AgentError("env not supported")`); returns the handle. The engine may choose the
         handle (and journal it before it starts): the agent then runs under it, and a handle already used is refused. With
-        `isolate` it runs inside the boundary (isolation.py). With `endpoint` (`{"url", "model"}`: the model server the agent reaches) the
-        adapter runs its endpoint command; one without raises `AgentError`."""
+        `isolate` it runs inside the boundary (isolation.py)."""
         ...
 
     def poll(self, handle: str) -> str:

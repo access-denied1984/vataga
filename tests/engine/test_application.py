@@ -15,8 +15,6 @@ from tests.product.world import REF1, REPOSITORY, build, go
 REFERENCE = f"{REPOSITORY}#1"
 QUESTION = {"question": "who?", "options": [{"id": "retry", "label": "Retry it by hand"}, {"id": "other", "label": "Another way"}]}
 ASKING = {("worker", 1): ("ask_owner", QUESTION)}
-SPLITTING = {("worker", 1): ("split", {"tasks": ["part"]}),
-             ("splitter", 1): ("split", {"tasks": [{"title": "part", "body": "b", "result": "r"}, {"title": "part 2", "body": "b", "result": "r"}]})}
 
 
 def serve(folder, verdicts=None, until=None, started=True):
@@ -74,9 +72,9 @@ def test_list_inbox_equals_api(tmp_path):
 
 
 def test_answer_option_equals_api(tmp_path):
-    one, two = pair(tmp_path, verdicts=SPLITTING)
-    status, expected = call(one, "POST", "/api/answer", body={"qid": qid(one), "option": "no", "text": "keep it whole"})
-    assert status == 200 and application.answer_option(two, qid(two), "no", "keep it whole") == expected
+    one, two = pair(tmp_path, verdicts=ASKING)
+    status, expected = call(one, "POST", "/api/answer", body={"qid": qid(one), "option": "retry", "text": "once more"})
+    assert status == 200 and application.answer_option(two, qid(two), "retry", "once more") == expected
     assert recorded(two) == recorded(one)
 
 

@@ -6,10 +6,13 @@ from dataclasses import dataclass
 from . import cel
 from . import journal_facts  # noqa: F401  (registers the journal facts)
 from .fact_registry import FACTS
+from .agent import FAILED
 from .replay import ROLE_SETTING, role_of
 from .vocabulary import OWNER as NO_ROLE
 
 OWNER = "@owner"
+RUNS = ("role", "action", "command")      # the node kinds that run a step
+VIRTUAL = ("xor", "wait", "fork", "join")      # the node kinds the token passes or holds at without a step
 ANSWERING = "{setting:questions.answered_by}"      # the `role` of the node that answers questions before the owner
 APPROVAL, DECISION = "approval", "decision"        # the authority of an ask
 
@@ -104,6 +107,11 @@ def check_graph(scheme, live):
             err(path, "to", f"names no node: {e.to}")
         if e.when and e.from_ in nodes and nodes[e.from_].kind == "fork":
             err(path, "when", f"an edge of the fork {e.from_} carries no when")
+        # the mark goes from the edge to the step it leads to: neither a passed node nor a node without a step carries it
+        if not e.counts and e.from_ in nodes and nodes[e.from_].kind in VIRTUAL:
+            err(path, "counts", f"an edge of the {nodes[e.from_].kind} node {e.from_} cannot be uncounted")
+        elif not e.counts and (e.to == OWNER or e.to in nodes and nodes[e.to].kind not in RUNS):
+            err(path, "counts", f"an uncounted edge leads to a node that runs a step, {e.to} is none")
 
     for id in sorted(nodes):
         node, path = nodes[id], f"{top}.nodes.{id}"
@@ -145,6 +153,10 @@ def check_graph(scheme, live):
         err(f"{top}.nodes.{id}", "id", f"{id} reaches no end")
 
     def limited(node):
+        if answers_questions(node):
+            # the owner answers: the node is a wait for the owner, no role runs it again; else a role at its rounds gives the question it was
+            # given to the owner (`interpret`: a spent limit of an answering node has no `on_limit`)
+            return _unresolved(node, live) or role_of(node, live) == NO_ROLE or live.rounds(role_of(node, live)) is not None
         has_limit = node.max_visits is not None or (node.role and (_unresolved(node, live) or live.rounds(role_of(node, live)) is not None))
         return bool(has_limit and node.on_limit and node.on_limit in nodes and nodes[node.on_limit].kind == "ask")
 
@@ -166,6 +178,8 @@ def check_graph(scheme, live):
 
 
 COMMAND_RESULTS = ("ok", "failed", "timeout")
+ENGINE_ROLE_RESULTS = (FAILED,)      # the results the engine gives a role run beside its verdicts
+CHANGED = "changed"                  # the engine's result for a run of a role that writes no code and left the worktree changed (a moved head, new paths)
 COMMAND_WORDS = ("folder", "branch", "head", "ref")      # the `{word}`s of a command's `run`, beside `{file:PATH}` and `{env:NAME}`
 
 
@@ -198,12 +212,20 @@ def _do(node):
     return node.do or node.id
 
 
+def engine_results(live, role):
+    """The results the engine may give a run of `role` beside its verdicts: `failed`, and `changed` for a role that writes no code and
+    leaves the worktree changed (the engine overrides a run's verdict to `changed` only then)."""
+    return ENGINE_ROLE_RESULTS if live.writes_code(role) else ENGINE_ROLE_RESULTS + (CHANGED,)
+
+
 def _domain(scheme, live, node):
     """The results an edge guard may name for the node it leaves, empty when the node has no closed domain."""
     if node is None:
         return ()
     if node.kind == "role":
-        return tuple(live.verdicts(role_of(node, live)) or ())
+        role = role_of(node, live)
+        verdicts = tuple(live.verdicts(role) or ())
+        return verdicts + engine_results(live, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
     if node.kind == "action":
         found = _actions().get(_do(node))
         return tuple(sorted(found.results)) if found else ()
@@ -332,9 +354,39 @@ def _covers(expr, option):
         if isinstance(e, cel.Cmp) and isinstance(e.left, cel.Name) and e.left.parts == ("result",):
             if e.op == "==" and isinstance(e.right, cel.Lit) and e.right.value == option:
                 return True
-            if e.op == "in" and isinstance(e.right, cel.ListLit) and any(i.value == option for i in e.right.items):
+            if e.op == "in" and isinstance(e.right, cel.ListLit) and any(isinstance(i, cel.Lit) and i.value == option for i in e.right.items):
                 return True
     return False
+
+
+def _possible_failed(expr):
+    """Possible truth values with result fixed to failed; other inputs are unknown."""
+    if isinstance(expr, cel.Not):
+        return {not value for value in _possible_failed(expr.expr)}
+    if isinstance(expr, (cel.And, cel.Or)):
+        left, right = _possible_failed(expr.left), _possible_failed(expr.right)
+        if isinstance(expr, cel.And):
+            return {a and b for a in left for b in right}
+        return {a or b for a in left for b in right}
+    if isinstance(expr, cel.Lit) and isinstance(expr.value, bool):
+        return {expr.value}
+    if isinstance(expr, cel.Cmp):
+        def value(part):
+            if isinstance(part, cel.Name) and part.parts == ("result",):
+                return FAILED
+            if isinstance(part, cel.Lit):
+                return part.value
+            if isinstance(part, cel.ListLit) and all(isinstance(item, cel.Lit) for item in part.items):
+                return [item.value for item in part.items]
+            raise ValueError
+        try:
+            a, b = value(expr.left), value(expr.right)
+            if expr.op == "in":
+                return {isinstance(a, str) and isinstance(b, (list, tuple)) and a in b}
+            return {cel._compare(expr.op, a, b)}
+        except ValueError:
+            pass
+    return {True, False}
 
 
 def _dominated(scheme, ask, target):
@@ -473,11 +525,23 @@ def _named_results(scheme, node):
                 if sub.op == "==" and isinstance(sub.right, cel.Lit) and isinstance(sub.right.value, str):
                     found.add(sub.right.value)
                 elif sub.op == "in" and isinstance(sub.right, cel.ListLit):
-                    found |= {i.value for i in sub.right.items if isinstance(i.value, str)}
+                    found |= {i.value for i in sub.right.items if isinstance(i, cel.Lit) and isinstance(i.value, str)}
     return sorted(found)
 
 
+def _check_failed_edge(scheme, live, node, path, err):
+    """A role node that no edge routes the result `failed` from is a warning; the node the owner answers in place of a role never runs."""
+    if _unresolved(node, live):
+        return
+    if answers_questions(node) and role_of(node, live) == NO_ROLE:
+        return
+    guards = [_parsed(e.when) for e in scheme.edges if e.from_ == node.id and e.when]
+    if not any(g is not None and True in _possible_failed(g) for g in guards):
+        err(path, "edges", f"the role node {node.id} has no edge on result == {FAILED!r}: a run that leaves no result follows only the default edge, if there is one", "warning")
+
+
 def _check_role(scheme, live, node, path, err):
+    _check_failed_edge(scheme, live, node, path, err)
     if _unresolved(node, live):
         return
     role = role_of(node, live)
@@ -492,7 +556,7 @@ def _check_role(scheme, live, node, path, err):
     if not verdicts:
         err(path, "role", f"the setting {key} names {role!r}, a role with no verdicts")
         return
-    missing = [v for v in _named_results(scheme, node) if v not in verdicts]
+    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role)]
     if missing:
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 
@@ -579,5 +643,35 @@ def check_semantic(scheme, live, host_supports=None):
     return problems
 
 
+MERGES = ("merge", "merge locally")      # the actions that deliver a head into its target
+
+
+def check_rules(scheme, live):
+    """For a repository with `rules.paths`: a warning for every `merge` or `merge locally` node reachable without passing a `rules` node that
+    guards it (`per = ["head"]` and `args.merge` the `do` of the merge node). The walk starts at `start` and at the `to` and `after_abort` of each
+    interrupt and follows the edges and `on_limit`."""
+    if not live.setting("rules.paths"):
+        return []
+    nodes, top = scheme.nodes, f"workflows.{scheme.name}"
+    out = _successors(scheme)
+    roots = [scheme.start] + [i.to for i in scheme.interrupts] + [i.after_abort for i in scheme.interrupts]
+    found = []
+    for id in sorted(nodes):
+        merge = nodes[id]
+        if merge.kind != "action" or _do(merge) not in MERGES:
+            continue
+        guards = {i for i, n in nodes.items() if n.kind == "action" and _do(n) == "rules" and "head" in n.per and n.args.get("merge") == _do(merge)}
+        seen, stack = set(), [r for r in roots if r in nodes]
+        while stack:
+            at = stack.pop()
+            if at in seen or at in guards:
+                continue
+            seen.add(at)
+            stack.extend(t for t in [*out[at], nodes[at].on_limit] if t in nodes)
+        if id in seen:
+            found.append(Problem("warning", f"{top}.nodes.{id}", "do", f"{scheme.name}: {id} merges without the rules check"))
+    return found
+
+
 def check(scheme, live, host_supports=None):
-    return check_graph(scheme, live) + check_semantic(scheme, live, host_supports)
+    return check_graph(scheme, live) + check_semantic(scheme, live, host_supports) + check_rules(scheme, live)

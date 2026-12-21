@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Callable
@@ -30,9 +31,14 @@ def configured(loaded) -> list[tuple[str, str]]:
     return found
 
 
-def args(loaded, adapter: str, tools: list[str]) -> list[str]:
-    """The `args` of each tool for `adapter`, concatenated in the order of `tools`, the words `{folder}` etc. not replaced."""
-    return [word for tool in tools for word in loaded.value(f"agents.{adapter}.tools.{tool}.args", [])]
+def server(loaded, adapter: str, tool: str) -> list[str]:
+    """The argv of the MCP server of `tool` for `adapter` (`agents.<a>.tools.<t>.server`), the words `{folder}` etc. not replaced; empty: none."""
+    return list(loaded.value(f"agents.{adapter}.tools.{tool}.server", []))
+
+
+def servers(loaded, adapter: str, tools) -> dict[str, list[str]]:
+    """`{"vataga_<tool>": argv}` of each of `tools` that has a server for `adapter`: the name the client lists the server under."""
+    return {f"vataga_{tool}": words for tool in tools if (words := server(loaded, adapter, tool))}
 
 
 def install(loaded, adapter: str, tool: str) -> str:
@@ -56,8 +62,19 @@ def ready(loaded, adapter: str, tool: str, now: float, state: Path) -> bool:
         return bool(kept.get("ready"))
     command = loaded.value(f"agents.{adapter}.tools.{tool}.check")
     try:
-        found = bool(command) and subprocess.run(shlex.split(command), timeout=loaded.value("tools.check_timeout"), stdin=subprocess.DEVNULL,
-                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        found = False
+        if command:
+            proc = subprocess.Popen([sys.executable if word == "{python}" else word for word in shlex.split(command)], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                found = proc.wait(timeout=loaded.value("tools.check_timeout")) == 0
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
     except (subprocess.TimeoutExpired, OSError, ValueError):
         found = False
     answers[key] = {"ready": found, "at": now}
@@ -75,8 +92,7 @@ def lacking(loaded, tools: list[str], now: float, state: Path) -> Callable[[str]
     def lacks(model):
         adapter = agents.adapter_name(loaded, model.partition(":")[0])
         for tool in tools:
-            has = any(parts[:4] == ("agents", adapter, "tools", tool) for parts in loaded.segments.values())
-            if not has or not ready(loaded, adapter, tool, now, state):
+            if not server(loaded, adapter, tool) or not ready(loaded, adapter, tool, now, state):
                 return f"no tool {tool}"
         return None
     return lacks

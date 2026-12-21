@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine.test_daemon import REF1, REPOSITORY, machine, stopping_machine  # noqa: F401  (fixture)
+from tests.engine import shell_agent
 from vataga import shipped
 from vataga.engine import orphans, processes, run, settings
 
@@ -68,8 +69,8 @@ def test_a_first_start_stops_nothing(machine):
     assert machine.agent.stops == [] and stops(machine) == []
 
 
-def test_setting_documented():
-    loaded = settings.load(None, None, shipped=shipped.DIR)
+def test_setting_documented(tmp_path):
+    loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
     assert loaded.value("daemon.orphan_grace") == 600
     assert re.search(r"^\| `daemon\.orphan_grace` \| 600 \|", (ROOT / "docs" / "engine-trackers.md").read_text(), re.M)
     assert "daemon.orphan_grace" in (ROOT / "docs" / "engine-settings.md").read_text()
@@ -81,10 +82,10 @@ def test_setting_documented():
 @pytest.fixture
 def run_of(tmp_path):
     """A real run under the process adapter, in a temporary state."""
-    adapter = processes.ProcessAgent("sh -c {prompt}", lambda lines: None, state=tmp_path / "agents")
+    adapter = shell_agent.agent(tmp_path / "agents")
     work = tmp_path / "work"
     work.mkdir()
-    adapter.start("worker", "m", work, "sleep 60", handle="h")
+    shell_agent.start(adapter, work, "sleep 60", handle="h")
     time.sleep(0.3)
     yield adapter, tmp_path
     info = json.loads((tmp_path / "agents" / "h" / "agent.json").read_text())

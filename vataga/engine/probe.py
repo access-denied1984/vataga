@@ -9,8 +9,8 @@ PROMPT = """{brief}
 {languages}
 
 You are run by a probe, not by a task: there is no card and no diff. Check that you can work as this role and
-answer. Then write the file .vataga/result.json in your working folder (create the folder) with exactly
-{{"verdict": "<one of: {verdicts}>", "data": {{"note": "<one short sentence>"}}}} and write nothing else there."""
+answer.
+{finish}"""
 
 
 def brief_text(role, loaded):
@@ -22,8 +22,11 @@ def report_skills(role, model, loaded):
     """The practices the role gets and whether the agent that runs `model` has them installed: `(report line, prompt lines)`."""
     port, names = skills.connect(loaded), loaded.value(f"roles.{role}.skills", [])
     agent = agents.adapter_name(loaded, model.partition(":")[0])
-    missing = port.ready(agent, names)
+    words = agents.client_of(loaded, model)
+    missing, failed = port.check(agent, names, words)
     shown = ", ".join(f"{name} {'MISSING' if name in missing else 'installed'}" for name in names) or "none"
+    if failed:
+        shown += f" (listing failed: {failed})"
     return f"skills {role} ({loaded.value('skills.adapter', 'superpowers')}, {agent}): {shown}", port.prompt(names)
 
 
@@ -31,10 +34,10 @@ def run(role, model, folder, loaded, effort=None, state=None, timeout=900, out=p
     adapter = agents.connect(loaded, state=state)
     line, practices = report_skills(role, model, loaded)
     out(line)
-    verdicts = ", ".join(loaded.value(f"roles.{role}.verdicts", ["done"]))
-    handle = adapter.start(role, model, folder, PROMPT.format(brief=brief_text(role, loaded) + "\n" + practices,
-                                                            languages=languages.prompt_line(loaded, None), verdicts=verdicts),
-                           effort or loaded.value(f"roles.{role}.effort"))
+    verdicts = loaded.value(f"roles.{role}.verdicts", ["done"])
+    prompt = PROMPT.format(brief=brief_text(role, loaded) + "\n" + practices, languages=languages.prompt_line(loaded, None),
+                           finish=agents.finish_text(verdicts))
+    handle = adapter.start(agents.spec_of(loaded, None, role, model, folder, prompt, effort or loaded.value(f"roles.{role}.effort")))
     out(f"agent {handle} started")
     deadline = time.monotonic() + timeout
     while adapter.poll(handle) != FINISHED:

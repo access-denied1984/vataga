@@ -361,9 +361,11 @@ tools = ["browser"]
 [models]
 banned = ["claude:sonnet"]
 [agents.claude.tools.browser]
-args = []
+server = ["browser-mcp"]
 check = "true"
 install = "install browser"
+[agents.codex.tools.browser]
+server = []
 """
     ctx = context(config)
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
@@ -385,7 +387,7 @@ def test_real_tool_choice_closed_capable_waits(context, monkeypatch):
 tools = ["browser"]
 models = ["claude:sonnet"]
 [agents.claude.tools.browser]
-args = []
+server = ["browser-mcp"]
 check = "true"
 install = "install browser"
 """

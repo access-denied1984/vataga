@@ -29,7 +29,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, runtimes, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
-from .fleet import channel, relay, roots as fleet_roots, runner as fleet_runner, store, writers
+from .fleet import channel, known, relay, roots as fleet_roots, runner as fleet_runner, store, writers
 from .journal import Journal
 from .writes import gate, held, ledger, verify
 
@@ -142,9 +142,25 @@ def listed_rows(server):
 
 
 def with_holds(daemon_, rows):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`)."""
+    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
     waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
-    return [replace(row, hold=waits[row.reference]) if row.reference in waits else row for row in rows]
+    from .ports import blocked_reason
+    from . import rounds, run
+    found = []
+    for row in rows:
+        known = getattr(daemon_, "known", {}).get(row.reference)
+        restarted = False
+        if known is not None and known.held and row.kind == "now" and row.state == "waiting":
+            engine = daemon_.engine(known.repository)
+            entries = daemon_.journal(engine, known.ref).read()
+            restarted = bool(rounds.restart_cut(entries)) and not rounds.begun(entries[rounds.restart_cut(entries):], run.workflow_of(engine, known.ref).on_end())
+        blocked = known.held if known is not None and (row.kind == "queued" or restarted) else ()
+        if blocked:
+            row = replace(row, state="waiting", step=blocked_reason(blocked))
+        if row.reference in waits:
+            row = replace(row, hold=waits[row.reference])
+        found.append(row)
+    return found
 
 
 def get_task(server, query, headers, body):
@@ -371,20 +387,22 @@ def post_stop(server, query, headers, body):
 
 
 def post_restart(server, query, headers, body):
-    """`POST /api/task/restart {ref}`: the owner starts a stopped task again (`inbox.restart_task`); 409 unless its last round ended by their stop."""
+    """`POST /api/task/restart {ref, keep_branch?}`: the owner starts a stopped task again (`inbox.restart_task`), on a fresh branch unless
+    `keep_branch`; 409 unless its last round ended by their stop."""
     try:
         given = json.loads(body or b"{}")
-        if not isinstance(given["ref"], str):
+        keep = given.get("keep_branch", False)
+        if not isinstance(given["ref"], str) or not isinstance(keep, bool):
             raise TypeError
         engine, ref = locate(server, given["ref"])
     except UnknownRepository as error:
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
-        return 400, {"error": "expected {ref}"}
+        return 400, {"error": "expected {ref, keep_branch?}"}
     if machine := relay.owner_of(server.daemon, ref.text()):
-        return relay.call(server, machine, "restart", {"reference": ref.text()})
+        return relay.call(server, machine, "restart", {"reference": ref.text(), "keep_branch": keep})
     try:
-        inbox.restart_task(engine, ref)
+        inbox.restart_task(engine, ref, keep)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
     server.daemon.kick.set()
@@ -455,7 +473,8 @@ def chat_machine(server, reference, machine):
 
 def post_chat(server, query, headers, body):
     """`POST /api/chat {ref, text, entry?, machine?}`: the owner's message to the task's agent, `entry` the journal index of the role
-    result whose session is meant (default: the last). 200 with the reply, 202 while it is queued behind a running role step; 409
+    result whose session is meant (default: the last). 202 with the queued message (the daemon's loop sends it once the role is not running
+    and a slot is free; read it with `GET /api/chat`); 409
     when there is no agent session and no role about to record one, or none is recorded at `entry`.
     For another `machine` (default: the one of the task's selected journal) it is relayed there: its answer, 409 `<m> offline`
     (never queued), or 202 `{command, state}` when the reply takes longer than `hub.relay_wait`."""
@@ -473,7 +492,8 @@ def post_chat(server, query, headers, body):
     if machine := chat_machine(server, ref.text(), machine):
         return relay.call(server, machine, "chat", {"reference": ref.text(), "entry": entry, "text": text})
     try:
-        found = chat.send(engine, ref, text, entry)
+        found = chat.send(engine, ref, text, entry, flush_now=False)     # the daemon loop sends it under the slot check
+        server.daemon.ask_chat(ref)
     except chat.NoSessionYet as error:
         return 409, {"error": str(error)}
     except inbox.AnswerError as error:
@@ -581,14 +601,14 @@ def ask_local(loaded, path, body=None, method=None):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"http://{HOST}:{loaded.value('api.port')}{path}", headers=headers,
                                      data=None if body is None else json.dumps(body).encode(), method=method or ("GET" if body is None else "POST"))
-    hub = body is not None and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
+    hub = (body is not None or method is not None) and loaded.value("hub.port") > 0        # its POST may be relayed to another machine
     wait = 30 + loaded.value("hub.relay_wait") if hub else 30
     refusals = (400, 403, 404, 409) if hub else (403, 409)   # 403: a listener outside web.settings_edit is refused
     try:
         with urllib.request.urlopen(request, timeout=wait) as answer:
             return json.loads(answer.read())
     except urllib.error.HTTPError as error:
-        if error.code in refusals and body is not None:
+        if error.code in refusals and (body is not None or method is not None):
             try:
                 reason = json.loads(error.read())["error"]
             except (ValueError, KeyError, TypeError):
@@ -758,6 +778,79 @@ def get_providers(server, query, headers, body):
     return 200, answer
 
 
+def post_stop_runs(server, query, headers, body):
+    """`POST /api/providers/{p}/stop-runs` (C11): the runs going on a managed provider are given back (`run.release_runs`) and their
+    references listed; 404 for an unknown provider, 409 for one the engine does not manage. A hub that does not declare the provider
+    asks the one machine that reported it (`provider.stop`, as `relay.call` answers); 409 when several did. `?machine=<m>` names the
+    machine (another than this one, on a hub): the command goes to it whatever the name is elsewhere, and its answer is the answer."""
+    name = headers[":name"]
+    target = query.get("machine") or ""
+    fleet = getattr(server.daemon, "fleet", None)
+    if target and target != settings.machine_name(server.loaded):
+        if getattr(fleet, "holder", None) is None:
+            return 404, {"error": f"no machine {target}"}
+        return relay.call(SimpleNamespace(state=fleet.state, loaded=server.loaded), target, "provider.stop", {"provider": name})
+    if server.loaded.value(f"providers.{name}.kind") is None:
+        if getattr(fleet, "holder", None) is None:
+            return 404, {"error": f"no provider {name}"}
+        here = settings.machine_name(server.loaded)
+        machines = [one for one in known.providers_elsewhere(fleet.state).get(name, {}).get("machines", []) if one != here]
+        if not machines:
+            return 404, {"error": f"no provider {name}"}
+        if len(machines) > 1:
+            return 409, {"error": f"{name} is on {', '.join(machines)}"}
+        return relay.call(SimpleNamespace(state=fleet.state, loaded=server.loaded), machines[0], "provider.stop", {"provider": name})
+    if not runtimes.managed(server.loaded, name):
+        return 409, {"error": f"{name} is not a managed provider"}
+    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
+    try:
+        return 200, {"stopped": run.release_runs(SimpleNamespace(state=state, loaded=server.loaded), name)}
+    except inbox.AnswerError as error:
+        return 409, {"error": str(error)}
+
+
+def managed_providers(ask):
+    """`[{machine, name, state, paused_until}]` of the managed providers of the fleet, for the owner's bot: this machine's (`machine` `""`)
+    from `GET /api/providers`, then every other machine's from the capabilities `GET /api/machines` lists (a machine that is not a hub
+    answers none). `ask(path, body, method)` is the local daemon's JSON (`ask_local`)."""
+    found = [{"machine": "", "name": one["name"], "state": one["runtime"]["state"], "paused_until": one.get("paused_until")}
+             for one in ask("/api/providers") if one.get("runtime")]
+    try:
+        machines = ask("/api/machines")
+    except OSError:
+        return found
+    for machine in machines if isinstance(machines, list) else []:
+        if machine.get("hub"):
+            continue
+        for name, one in sorted((machine.get("local") or {}).items()):
+            if isinstance(one, dict) and "runtime" in one:
+                found.append({"machine": machine["name"], "name": name, "state": one.get("state"), "paused_until": one.get("paused_until")})
+    return found
+
+
+def pause_provider(ask, machine, provider, until):
+    """Set (`until` a string) or unset (None) `providers.<provider>.paused_until` on `machine` (`""`: this one; another through the hub's
+    `PUT /api/machines/{m}/settings`, relayed as `settings.put`), on the version it shows now; a refusal raises `LocalRefused`.
+    True when the machine confirmed the write, False when a relayed write was only sent (`202`)."""
+    from urllib.parse import quote
+    path = "/api/settings" if not machine else f"/api/machines/{quote(machine, safe='')}/settings"
+    key = f"providers.{provider}.paused_until"
+    shown = ask(path, None, "GET")
+    if "version" not in shown:            # a relayed read that got no answer in time (`202`)
+        raise LocalRefused(f"{machine} did not answer in time")
+    body = {"version": shown["version"]}
+    body.update({"set": {key: until}} if until is not None else {"reset": [key]})
+    return "version" in ask(path, body, "PUT")
+
+
+def stop_provider_runs(ask, provider, machine=""):
+    """`POST /api/providers/{p}/stop-runs` (C11) through the local daemon, for `machine` (`""`: this one; another by `?machine=`): the
+    references stopped, or None when the machine had not answered in time (`202`, the command is sent)."""
+    from urllib.parse import quote
+    path = f"/api/providers/{quote(provider, safe='')}/stop-runs" + (f"?machine={quote(machine, safe='')}" if machine else "")
+    return ask(path, {}, "POST").get("stopped")
+
+
 def hidden_of(server, submitted=()):
     """Every string of a secret key in the merges the machine's settings give (without a repository and for each one they list),
     and the strings `submitted` gives for a secret key: what no answer of the settings endpoints may quote."""
@@ -840,6 +933,14 @@ def apply_changes(text, changes):
         raise settings.SettingsError(str(error)) from None
 
 
+def _is_default_workflows(key):
+    """`True` for `repository_defaults.enabled_workflows` in TOML key text: a write of it must remove the old key of the same layer too."""
+    try:
+        return tuple(settings.parse_key(key)) == ("repository_defaults", "enabled_workflows")
+    except ValueError:
+        return False
+
+
 def put_settings(server, query, headers, body):
     """`PUT /api/settings {version, repository?, set?, reset?}` (C5): the keys go into the machine's engine.toml when the edited
     layer passes every check `settings.load` runs; the answer is the whole view, every section."""
@@ -860,6 +961,10 @@ def put_settings(server, query, headers, body):
         def build(text):
             changes = [machine_file.Change(settings.parse_key(key), value) for key, value in set_.items()]
             changes += [machine_file.Change(settings.parse_key(key), remove=True) for key in reset]
+            if any(_is_default_workflows(key) for key in [*set_, *reset]):
+                # setting or resetting the new key of the machine layer removes the old key of the same layer in the same write, so the
+                # move from one to the other is one edit
+                changes.append(machine_file.Change(settings.parse_key("repository_defaults.workflows"), remove=True))
             new = apply_changes(text, changes)
             settings.validate(server.daemon.machine_file, new)
             return new
@@ -1059,7 +1164,7 @@ ROUTES.update({("GET", "/api/roles/{name}/instruction"): get_instruction, ("PUT"
                ("DELETE", "/api/roles/{name}/instruction"): delete_instruction})
 
 
-ROUTES.update({("POST", "/api/task/stop"): post_stop, ("POST", "/api/task/restart"): post_restart, ("POST", "/api/repin"): post_repin, ("GET", "/api/providers"): get_providers, ("GET", "/api/settings"): get_settings, ("PUT", "/api/settings"): put_settings, ("POST", "/api/answer-tap"): post_answer_tap, ("GET", "/api/report"): get_report, ("POST", "/api/chat"): post_chat, ("GET", "/api/chat"): get_chat, ("PUT", "/api/queue"): put_queue, ("POST", "/api/answer"): post_answer, ("GET", "/api/tasks"): get_tasks, ("GET", "/api/task"): get_task, ("GET", "/api/inbox"): get_inbox,
+ROUTES.update({("POST", "/api/task/stop"): post_stop, ("POST", "/api/task/restart"): post_restart, ("POST", "/api/repin"): post_repin, ("GET", "/api/providers"): get_providers, ("POST", "/api/providers/{p}/stop-runs"): post_stop_runs, ("GET", "/api/settings"): get_settings, ("PUT", "/api/settings"): put_settings, ("POST", "/api/answer-tap"): post_answer_tap, ("GET", "/api/report"): get_report, ("POST", "/api/chat"): post_chat, ("GET", "/api/chat"): get_chat, ("PUT", "/api/queue"): put_queue, ("POST", "/api/answer"): post_answer, ("GET", "/api/tasks"): get_tasks, ("GET", "/api/task"): get_task, ("GET", "/api/inbox"): get_inbox,
                ("GET", "/api/queue"): get_queue, ("GET", "/api/look"): get_look,
                ("PUT", "/api/queue/repositories/{name}"): put_repository_queue,
                ("GET", "/api/writes"): get_writes, ("POST", "/api/writes/recheck"): post_writes_recheck})
@@ -1181,7 +1286,8 @@ def hub_route(server, method, path, headers, body):
 
 NAMED_ROUTES = [(re.compile(r"/api/roles/([^/]+)/instruction"), "/api/roles/{name}/instruction"),     # the routes with a name in the path:
                 (re.compile(r"/api/commands/([^/]+)"), "/api/commands/{id}"),                  # (path, the key ROUTES holds it under);
-                (re.compile(r"/api/queue/repositories/([^/]+)"), "/api/queue/repositories/{name}")]  # a second name is `headers[":repository"]`
+                (re.compile(r"/api/queue/repositories/([^/]+)"), "/api/queue/repositories/{name}"),
+                (re.compile(r"/api/providers/([^/]+)/stop-runs"), "/api/providers/{p}/stop-runs")]  # a second name is `headers[":repository"]`
 
 
 def dispatch(server, method, path, query, headers, body):

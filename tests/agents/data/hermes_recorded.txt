@@ -1,0 +1,30 @@
+Hermes gateway recordings of the Hermes adapter (task #1038, step 1)
+client: Hermes Agent v1.0.4 (2026.9.24), stock (`tests/agents/data/hermes_version.txt`)
+command: python -m tests.agents.record_hermes   (needs `hermes` on PATH and `websockets`)
+setup: HOME, HERMES_HOME and the XDG folders temporary; `hermes profile create work`; the plugin `plugins/vataga` linked into the
+       profile and enabled; the model is tests/agents/fake_chat.py. `system_prompt` is removed from the recorded frames.
+
+1. Finding and starting the gateway: `hermes -p <profile> gateway attach --json` prints {"url", "ticket"} of the running gateway and
+   fails when none runs; with `--start --timeout <s>` it starts one detached (it ends itself when idle). The ticket is single-use;
+   the client dials the URL with the subprotocols `hermes-gateway-v1` and `hermes-gateway-ticket.<ticket>`.
+2. The WebSocket serves the canonical contract (`tui_gateway/contracts/canonical_sessions.py`, `CanonicalCreateParams`):
+   `reasoning` (not `reasoning_effort`), `base_url`, `api_key`, `toolsets`, `title`, `request_id`. `session_id` and
+   `stored_session_id` of the answer are the same id, and it is the one the plugin's hooks see. `session.resume` takes that id.
+3. Title: it is a parameter of `session.create`; there is no `session.title` method ("unknown method"). A second create with a
+   title that exists answers the FIRST session (same id, its messages), so the adapter makes each title unique
+   (hermes_title.jsonl).
+4. A turn: `prompt.submit` -> events message.start, tool.start, tool.complete ({tool_name, args, result}), session.usage
+   (cumulative over the session, a resumed one included), message.complete ({text, outcome, status, usage}). A call the plugin
+   blocks has no tool.start and no tool.complete.
+5. clarify.request {prompt_id, question, choices} -> clarify.respond {answer}. approval.request {prompt_id, command, choices:
+   once|deny|session|always} -> approval.respond {choice}. session.interrupt {execution_generation} -> message.complete with
+   outcome "cancelled", status "interrupted".
+6. Listings: `plugins.list` (no parameters: the gateway process's plugins) gives name, version, enabled, error: the vataga row's
+   version major is the plugin's protocol number. `skills.manage {"action": "list"}` gives {category: [name]}.
+7. Tool names: terminal, read_file, write_file, patch, search_files, execute_code, delegate_task, clarify, and others.
+8. Read roles: `toolsets: ["safe"]` offers only web_search, web_extract, vision_analyze (hermes_toolsets.jsonl). The `file`
+   toolset holds read_file together with write_file and patch: no toolset reads files without being able to write them.
+10. The gateway refuses `session.mutate editor_mcp` on a session created with `source: "tool"` (`invalid_params`: `prepare_editor_mcp`
+    requires `source == "acp"`); recorded in hermes_editor_mcp.jsonl.
+9. `hermes -p work chat --resume <id> -q again` opens a session the gateway created: it answered "Resumed session <id>" and the
+   model saw the earlier user messages.

@@ -1,24 +1,23 @@
-"""The hooks a repository's agent runs get (vataga/engine/agent_hooks.py): settings, the file the client reads, the data of the gate."""
+"""The hooks a repository's agent runs get (vataga/engine/agent_hooks.py): the neutral words, the entries of the run spec and the data of the gate."""
 import json
 import os
-import shlex
 import stat
 import subprocess
-import time
+import sys
 from pathlib import Path
 
 import pytest
 
 import vataga
 from vataga import shipped
-from vataga.engine import agent_hooks, processes, settings
-from vataga.engine import run as run_module
+from vataga.agents import hooks as adapter_hooks, protocol
+from vataga.engine import agent_hooks, agents, processes, settings
 from vataga.engine.agents import RoutedAgent
 
 REPO = "acme/app"
 BASE = f'[repositories."{REPO}"]\npath = "/x"\n'
-SH = '[agents.claude]\ncommand = "sh -c {prompt} sh {hooks_args}"\n'
 GATE = "command-gate git-add wait test-run"
+ROOT = str(Path(vataga.__file__).resolve().parent.parent)
 
 
 @pytest.fixture(autouse=True)
@@ -32,113 +31,90 @@ def home(tmp_path, monkeypatch):
     return tmp_path / "home"
 
 
-def load(tmp_path, text=SH):
+def load(tmp_path, text=""):
     return settings.load(None, tmp_path / "machine.toml", BASE + text, shipped=shipped.DIR)
 
 
-def wait(agent, handle):
-    deadline = time.time() + 60
-    while agent.poll(handle) != "finished":
-        assert time.time() < deadline
-        time.sleep(0.05)
+def spec_of(loaded, folder="/w"):
+    return agents.spec_of(loaded, REPO, "worker", "claude:sonnet", folder, "go", "medium")
 
 
-def agent_run(tmp_path, loaded):
-    work = tmp_path / "work"
-    work.mkdir(exist_ok=True)
-    agent = processes.from_settings(loaded, "claude", lambda lines: None, state=tmp_path / "agents", repository=REPO)
-    handle = agent.start("worker", "p:m", str(work), f'cp "$2" {work}/hooks.txt; env > {work}/env.txt')
-    wait(agent, handle)
-    return tmp_path / "agents" / handle, work
+def gate(entry, payload_command, home, cwd):
+    """One hook entry run the way the adapter runs it (C5): its words after `vataga hook`, the payload on stdin, the run's folder in the environment."""
+    env = {**os.environ, "PYTHONPATH": ROOT, "VATAGA_RUN_HOME": str(home)}
+    payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": payload_command}, "cwd": str(cwd)})
+    return subprocess.run([sys.executable, "-P", "-m", "vataga", "hook", *entry.command.split()], input=payload, capture_output=True,
+                          text=True, env=env, cwd=cwd)
 
 
-def written(tmp_path, text=SH):
-    home, work = agent_run(tmp_path, load(tmp_path, text))
-    return home, json.loads((work / "hooks.txt").read_text()), work
+def test_hook_words_neutral_shipped(tmp_path):
+    entry = agent_hooks.entries(load(tmp_path), REPO)["command gate"]
+    assert entry == protocol.HookEntry("command gate", "before_tool", "shell", GATE, 10)
 
 
-def hook_command(settings_file):
-    return settings_file["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+def test_spec_carries_the_entries_and_the_gate_data(tmp_path):
+    text = f'[repositories."{REPO}".tests.forbid.npm]\nprogram = "npm"\nforms = ["test"]\ninstead = "use the tool"\n'
+    spec = spec_of(load(tmp_path, text))
+    assert [(h.name, h.event, h.matcher) for h in spec.hooks] == [("command gate", "before_tool", "shell")]
+    assert set(spec.gate_data) == {"test_runs"} and set(spec.gate_data["test_runs"]) == {"test-affected", "npm"}
+    assert spec.gate_data["test_runs"]["npm"]["forms"] == ["test"]
 
 
-def gate(command, payload_command, data=None, cwd=None):
-    env = {**os.environ}
-    env.pop("VATAGA_HOOK_DATA", None)
-    if data:
-        env["VATAGA_HOOK_DATA"] = str(data)
-    payload = json.dumps({"tool_input": {"command": payload_command}, "cwd": str(cwd or os.getcwd())})
-    return subprocess.run(command, shell=True, input=payload, capture_output=True, text=True, env=env, cwd=cwd)
+def test_no_gate_data_without_hooks(tmp_path):
+    loaded = load(tmp_path)
+    spec = agents.spec_of(loaded, None, "worker", "claude:sonnet", "/w", "go", "medium")
+    assert spec.hooks == () and spec.gate_data == {}
 
 
-def test_shipped_claude_run_gets_the_gate_settings(tmp_path):
-    _, found, _ = written(tmp_path)
-    entry = found["hooks"]["PreToolUse"][0]
-    assert entry["matcher"] == "Bash"
-    assert entry["hooks"][0]["command"].endswith("hook command-gate git-add wait test-run")
-    assert entry["hooks"][0]["timeout"] == 10 and entry["hooks"][0]["type"] == "command"
-
-
-def test_hook_command_runs_the_engines_own_code(tmp_path):
-    _, found, _ = written(tmp_path)
-    assert hook_command(found).startswith(shlex.join(agent_hooks.hook_argv()[:-1]))
-    assert "-P" in agent_hooks.hook_argv()
-    assert agent_hooks.hook_argv()[1] == "PYTHONPATH=" + str(Path(vataga.__file__).resolve().parent.parent)
+def test_the_gate_refuses_a_whole_run_from_run_json(tmp_path):
+    spec = spec_of(load(tmp_path), str(tmp_path))
+    run = tmp_path / "run"
+    run.mkdir()
+    protocol.write_run(run, spec)
+    entry = spec.hooks[0]
+    assert gate(entry, "tools/test-affected --all", run, tmp_path).returncode == 2
+    assert gate(entry, "tools/test-affected --range a...b", run, tmp_path).returncode == 0
 
 
 def test_hook_ignores_a_vataga_package_in_the_worktree(tmp_path):
-    _, found, _ = written(tmp_path)
+    """The adapter starts `vataga hook` with `-P` and the engine's own package root, never a `vataga` of the folder it runs in."""
     fake = tmp_path / "fake"
     (fake / "vataga").mkdir(parents=True)
     (fake / "vataga" / "__init__.py").write_text("raise SystemExit(7)\n")
-    assert gate(hook_command(found), "ls", cwd=fake).returncode == 0
+    spec = spec_of(load(tmp_path), str(fake))
+    run = tmp_path / "run"
+    run.mkdir()
+    protocol.write_run(run, spec)
+    assert adapter_hooks.run_hooks(run, spec, {}, "before_tool", "shell", {"command": "ls"}, "s").allow
 
 
-def test_hook_data_names_the_forbidden_runs(tmp_path):
-    text = SH + f'[repositories."{REPO}".tests.forbid.npm]\nprogram = "npm"\nforms = ["test"]\ninstead = "use the tool"\n'
-    home, _, work = written(tmp_path, text)
-    env = dict(line.split("=", 1) for line in (work / "env.txt").read_text().splitlines() if "=" in line)
-    assert env["VATAGA_HOOK_DATA"] == str(home / "hook-data.json")
-    data = json.loads((home / "hook-data.json").read_text())
-    assert set(data) == {"test_runs"} and set(data["test_runs"]) == {"test-affected", "npm"}
-    assert data["test_runs"]["npm"]["forms"] == ["test"]
+def test_tool_entry_follows_the_set_tool(tmp_path):
+    tool = tmp_path / "run-tests"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+    spec = spec_of(load(tmp_path, f'[tests]\ntool = "{tool}"\n'), str(tmp_path))
+    assert spec.gate_data["test_runs"]["test-affected"]["program"] == "run-tests"
+    run = tmp_path / "run"
+    run.mkdir()
+    protocol.write_run(run, spec)
+    assert gate(spec.hooks[0], "run-tests --all", run, tmp_path).returncode == 2
 
 
-def test_the_written_gate_refuses_a_whole_run(tmp_path):
-    home, found, work = written(tmp_path)
-    result = gate(hook_command(found), "tools/test-affected --all", data=home / "hook-data.json", cwd=work)
-    assert result.returncode == 2
+def test_forbid_entry_with_bare_and_string_forms_loads(tmp_path):
+    spec = spec_of(load(tmp_path, f'[repositories."{REPO}".tests.forbid.vitest]\nprogram = "vitest"\nbare = true\nforms = ["run"]\n'))
+    entry = spec.gate_data["test_runs"]["vitest"]
+    assert entry["bare"] is True and entry["forms"] == ["run"]
 
 
-def test_run_without_hooks_gets_no_words(tmp_path):
-    work = tmp_path / "work"
-    work.mkdir()
-    agent = processes.ProcessAgent("sh -c {prompt} sh {hooks_args}", lambda lines: None, state=tmp_path / "agents", hooks=None,
-                                   hooks_args=["--settings", "{hooks_file}"])
-    handle = agent.start("worker", "p:m", str(work), f'echo "$#" > {work}/argc.txt; env > {work}/env.txt')
-    wait(agent, handle)
-    assert (work / "argc.txt").read_text().strip() == "0"
-    assert not (tmp_path / "agents" / handle / "hooks.json").exists()
-    assert "VATAGA_HOOK_DATA" not in (work / "env.txt").read_text()
-    assert agent.hooks_of() == "none: the repository has no hooks"
-
-
-def test_adapter_without_hooks_args_is_journalled(tmp_path):
-    from tests.engine import test_run as harness
-    loaded = load(tmp_path, SH + "hooks_args = []\n")
-    loaded_claude = load(tmp_path)
-
-    def started(wanted):
-        world, agent, engine = harness.build(tmp_path / ("a" if wanted is loaded else "b"), harness.SCRIPT)
-        routed = RoutedAgent(wanted, state=tmp_path / "agents", repository=REPO)
-        agent.hooks_of = routed.hooks_of
-        harness.drive(engine, 5)
-        return [e for e in harness.journal(tmp_path / ("a" if wanted is loaded else "b")).read()
-                if e.get("started") == "worker" and e.get("runs") == "agent"][0]
-
-    for name in ("a", "b"):
-        (tmp_path / name).mkdir()
-    assert started(loaded)["hooks"] == "none: agents.claude.hooks_args is empty"
-    assert started(loaded_claude)["hooks"] == ["command gate"]
+def test_journal_hooks_field(tmp_path):
+    loaded = load(tmp_path, '[providers.hermes]\nagent = "hermes"\n')
+    routed = RoutedAgent(loaded, state=tmp_path / "agents", repository=REPO)
+    assert routed.hooks_of("claude:sonnet") == ["command gate"]
+    assert routed.hooks_of("codex:terra") == ["command gate"]
+    assert routed.hooks_of("hermes:m") == ["command gate"]
+    assert RoutedAgent(loaded, state=tmp_path / "agents").hooks_of("claude:sonnet") == "none: the repository has no hooks"
+    named = load(tmp_path, f'[repositories."{REPO}".hooks.audit]\nevent = "after_tool"\nmatcher = ""\ncommand = "output-gate claude"\ntimeout = 5\n')
+    assert RoutedAgent(named, repository=REPO).hooks_of("claude:sonnet") == ["audit", "command gate"]
 
 
 @pytest.mark.parametrize("text, key", [
@@ -148,24 +124,42 @@ def test_adapter_without_hooks_args_is_journalled(tmp_path):
 ])
 def test_bad_entries_are_settings_errors(tmp_path, text, key):
     with pytest.raises(settings.SettingsError) as error:
-        load(tmp_path, SH + text)
+        load(tmp_path, text)
     assert key in str(error.value) or key in (error.value.path or "")
 
 
-def test_tool_entry_follows_the_set_tool(tmp_path):
-    tool = tmp_path / "run-tests"
-    tool.write_text("#!/bin/sh\n")
-    tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
-    home, found, work = written(tmp_path, SH + f'[tests]\ntool = "{tool}"\n')
-    data = json.loads((home / "hook-data.json").read_text())
-    assert data["test_runs"]["test-affected"]["program"] == "run-tests"
-    assert gate(hook_command(found), "run-tests --all", data=home / "hook-data.json", cwd=work).returncode == 2
-    (tmp_path / "other").mkdir()
-    home, _, _ = written(tmp_path / "other")
-    assert json.loads((home / "hook-data.json").read_text())["test_runs"]["test-affected"]["program"] == "test-affected"
+@pytest.mark.parametrize("old, new", [("PreToolUse", "before_tool"), ("PostToolUse", "after_tool"), ("UserPromptSubmit", "prompt")])
+def test_old_hook_event_refused(tmp_path, old, new):
+    with pytest.raises(settings.SettingsError) as error:
+        load(tmp_path, f'[repository_defaults.hooks."command gate"]\nevent = "{old}"\n')
+    assert error.value.path == "repository_defaults.hooks.command gate.event" and new in str(error.value) and old in str(error.value)
 
 
-def test_forbid_entry_with_bare_and_string_forms_loads(tmp_path):
-    home, _, _ = written(tmp_path, SH + f'[repositories."{REPO}".tests.forbid.vitest]\nprogram = "vitest"\nbare = true\nforms = ["run"]\n')
-    entry = json.loads((home / "hook-data.json").read_text())["test_runs"]["vitest"]
-    assert entry["bare"] is True and entry["forms"] == ["run"]
+def test_unknown_hook_event_refused(tmp_path):
+    with pytest.raises(settings.SettingsError, match="before_tool, after_tool, prompt"):
+        load(tmp_path, '[repository_defaults.hooks."command gate"]\nevent = "on_save"\n')
+
+
+@pytest.mark.parametrize("old, new", [("Bash", "shell"), ("Read", "read"), ("Edit", "edit")])
+def test_old_matcher_refused(tmp_path, old, new):
+    with pytest.raises(settings.SettingsError) as error:
+        load(tmp_path, f'[repository_defaults.hooks."command gate"]\nmatcher = "{old}"\n')
+    assert error.value.path == "repository_defaults.hooks.command gate.matcher" and new in str(error.value)
+
+
+def test_neutral_matchers_and_the_empty_one_load(tmp_path):
+    for matcher in ("shell", "read", "edit", ""):
+        load(tmp_path, f'[repository_defaults.hooks."command gate"]\nmatcher = "{matcher}"\n')
+
+
+def test_hooks_args_refused(tmp_path):
+    with pytest.raises(settings.SettingsError) as error:
+        load(tmp_path, '[agents.claude]\nhooks_args = ["--settings", "{hooks_file}"]\n')
+    assert "agents.claude.hooks_args" in str(error.value) and "program" in str(error.value)
+
+
+def test_client_table_is_a_setting(tmp_path):
+    loaded = load(tmp_path)
+    assert loaded.table("agents.claude.client") == {"binary": "claude", "write_mode": "bypassPermissions", "read_mode": "acceptEdits"}
+    assert loaded.value("agents.claude.program") == ["{python}", "-P", "-m", "vataga.agents.claude"]
+    assert loaded.value("agents.claude.command") is None and loaded.value("agents.claude.write_args") is None

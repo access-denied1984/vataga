@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import run
+from tests.engine import claude_client
 from tests.engine.test_agents import env, run_agent  # noqa: F401  (fixture)
 
 
@@ -658,8 +659,9 @@ def test_order_split_rejects_anchor_closed_during_final_selection(tmp_path, monk
     assert not tracker.closed
 
 
-def test_splitter_session_label_is_splitter(env):
+def test_splitter_session_label_is_splitter(env, monkeypatch):
     tmp_path, folder = env
+    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "refuse", "data": {}}))
     _, argv = run_agent(tmp_path, folder, "", "splitter", "claude:sonnet")
     assert argv[argv.index("--name") + 1] == "splitter"
 
@@ -704,6 +706,17 @@ def test_missing_labels_part_made_without_and_notice(monkeypatch):
     assert result.result == "ok" and result.data["unlabelled"] == ["part 1"]
     assert said == ["size labels missing in r: size/l"]
     assert [task.get("labels") for task in tracker.calls[-1]] == [["size/s"], None]
+
+
+def test_missing_labels_part_made_without_behind_the_write_gate(tmp_path, monkeypatch):
+    from vataga.engine.writes import gate, ledger
+    tracker = LabelTracker(lacks={"size/l"})
+    monkeypatch.setattr(run, "notice", lambda ctx, text: None)
+    ctx = ctx_for(tracker, sized("s", "l"))
+    ctx.tracker = gate.protect(SimpleNamespace(repository="r", tracker=tracker, host=None, git=None), gate.LocalWriter(tmp_path)).tracker
+    result = run.run_split(ctx, "split task")
+    assert result.result == "ok" and result.data["unlabelled"] == ["part 1"]
+    assert ledger.open_ops(tmp_path, "r") == []
 
 
 def test_split_unknown_size_key_is_made_without_labels():

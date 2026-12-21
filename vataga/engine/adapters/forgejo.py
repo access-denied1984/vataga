@@ -249,6 +249,9 @@ class ForgejoTracker:
         parent = self._parent(self._issue(number))
         return None if parent is None else str(parent)
 
+    def parent_of(self, number):
+        return self._parent(self._issue(number))
+
     def set_epic_status(self, id, event):
         return self.set_status(int(id), event)
 
@@ -305,8 +308,8 @@ class ForgejoTracker:
         ids = []
         if labels:
             known = known or {label["name"]: label["id"] for label in self._list("/labels")}
-            if missing := [name for name in labels if name not in known]:
-                raise GitHubError(f"Forgejo: the label {missing[0]!r} does not exist in {self.repo}; it is not created from here", reason="invalid")
+            if missing := [name for name in dict.fromkeys(labels) if name not in known]:
+                raise MissingLabels(missing)
             ids = [known[name] for name in labels]
         row, _ = self.http.send("POST", self._path("/issues"), {"title": title, "body": body, **({"labels": ids} if ids else {})})
         return row

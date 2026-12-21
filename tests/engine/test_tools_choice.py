@@ -4,6 +4,8 @@ from dataclasses import replace
 
 from datetime import datetime, timezone
 
+import pytest
+
 from vataga.accounts.usage import Window, Windows
 from vataga.engine import providers, run
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
@@ -11,7 +13,8 @@ from tests.engine import test_live_check as live_check, test_run as base
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 MACHINE = ('[roles.qa]\ntools = ["browser"]\nmodels = ["claude:sonnet", "codex:terra"]\n'
-           '[agents.codex.tools.browser]\nargs = ["--x"]\ncheck = "true"\ninstall = "install it"\n')
+           '[agents.claude.tools.browser]\nserver = []\n'     # claude has no server here (the shipped one is emptied)
+           '[agents.codex.tools.browser]\nserver = ["--x"]\ncheck = "true"\ninstall = "install it"\n')
 
 
 class Engine:
@@ -29,10 +32,15 @@ class Engine:
         return self.pick(kwargs)
 
 
+@pytest.fixture(autouse=True)
+def skills_listed(monkeypatch):
+    """These tests choose models; the role's skills are not asked of a real client (`describe` of the machine's own program)."""
+    monkeypatch.setattr(run, "skills_missing", lambda ctx, step: None)
+
+
 def ctx_of(loaded, engine, round_=(), role="qa"):
     flow = base.flow("up", role)
-    node = flow.scheme.nodes["up"]
-    flow.scheme.nodes["up"] = replace(node, kind="action", role="", do="stands up", args={"role": role})
+    flow = base.with_node(flow, replace(flow.scheme.nodes["up"], kind="action", role="", do="stands up", args={"role": role}))
     return SimpleNamespace(engine=engine, loaded=loaded, flow=flow, round=list(round_), model=None, rules=(), commits=(), tools=(),
                            facts=SimpleNamespace(head=None), journal=SimpleNamespace(read=lambda: [], append=lambda entry: None))
 
@@ -46,7 +54,9 @@ def open_readers():
     return {client: (lambda *a, **k: reading) for client in ("claude", "codex")}
 
 
-def test_model_without_tool_skipped(home, tmp_path):
+def test_model_without_tool_skipped(home, tmp_path, monkeypatch):
+    from vataga.engine import describe
+    monkeypatch.setattr(describe, "of", lambda *args: {"capabilities": {"mcp": True, "events": ["before_tool", "after_tool", "prompt"], "isolates": True}})
     home.machine_layer(MACHINE)
     loaded = home.load()
     engine = Engine(tmp_path, lambda kwargs: providers.choose("qa", loaded, 100.0, readers=open_readers(), **kwargs))
@@ -76,13 +86,13 @@ def test_surface_tools_join_the_role_tools(home, tmp_path):
     assert ctx.tools == ["browser"] and "lacks" in engine.calls[0]
 
 
-def test_role_without_tools_unchanged(home, tmp_path):
-    home.machine_layer('[roles.qa]\nmodels = ["claude:sonnet"]\n')
+def test_role_without_tools_unchanged(home, tmp_path, monkeypatch):
+    home.machine_layer('[roles.qa]\nmodels = ["hermes:sonnet"]\n[providers.hermes]\nagent = "hermes"\n')
     loaded = home.load()
-    engine = Engine(tmp_path, lambda kwargs: providers.Pick("claude:sonnet"))
+    engine = Engine(tmp_path, lambda kwargs: providers.Pick("hermes:sonnet"))
     ctx = ctx_of(loaded, engine)
     run.role_ready(ctx, "qa")
-    assert engine.calls == [{}] and ctx.tools == []
+    assert [list(call) for call in engine.calls] == [["lacks"]] and ctx.tools == []          # the client's own capabilities
 
 
 def test_surfaces_of_round(home, tmp_path):
@@ -93,9 +103,9 @@ def test_surfaces_of_round(home, tmp_path):
 
 
 class ToolAgent(live_check.EnvAgent):
-    def start(self, role, model, folder, prompt, effort="medium", handle=None, env=None, tools=()):
-        super().start(role, model, folder, prompt, effort, handle, env)
-        self.started[-1]["tools"] = tools
+    def start(self, spec, handle=None, env=None):
+        super().start(spec, handle, env)
+        self.started[-1]["tools"] = spec.tools
         return handle
 
 
@@ -109,8 +119,23 @@ def started_with(tmp_path, text):
 
 
 def test_tools_reach_agent_start(tmp_path):
-    assert started_with(tmp_path, '[roles.worker]\ntools = ["browser"]\n')["tools"] == ["browser"]
+    assert started_with(tmp_path, '[roles.worker]\ntools = ["browser"]\n')["tools"] == ("browser",)
 
 
 def test_no_tools_start_as_before(tmp_path):
     assert not started_with(tmp_path, "")["tools"]
+
+
+def test_tool_role_skips_adapter_without_mcp(home, tmp_path, monkeypatch):
+    from vataga.engine import describe
+    home.machine_layer('[roles.qa]\ntools = ["browser"]\nmodels = ["hermes:sonnet", "codex:terra"]\n'
+                       '[providers.hermes]\nagent = "hermes"\n'
+                       '[agents.hermes.tools.browser]\nserver = ["echo"]\ncheck = "true"\n'
+                       '[agents.codex.tools.browser]\nserver = ["echo"]\ncheck = "true"\n')
+    monkeypatch.setattr(describe, 'of', lambda loaded, name, client, now: {'capabilities': {'mcp': name != 'hermes', 'events': ['before_tool', 'after_tool', 'prompt'], 'isolates': True}})
+    monkeypatch.setattr(run, 'hermes_gate_lack', lambda *args: None)
+    loaded = home.load()
+    engine = Engine(tmp_path, lambda kwargs: providers.Pick('codex:terra') if kwargs['lacks']('hermes:sonnet') else providers.Pick('hermes:sonnet'))
+    ctx = ctx_of(loaded, engine)
+    assert run.role_ready(ctx, 'qa') is None
+    assert ctx.model == 'codex:terra'

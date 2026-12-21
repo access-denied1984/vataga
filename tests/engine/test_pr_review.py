@@ -201,7 +201,8 @@ class ReviewAgent:
     def __init__(self, script):
         self.script, self.done, self.started = list(script), {}, []
 
-    def start(self, role, model, folder, prompt, effort="medium", handle=None):
+    def start(self, spec, handle=None):
+        role, folder, prompt = spec.role, spec.folder, spec.prompt
         verdict, data = self.script.pop(0)
         self.started.append({"role": role, "folder": folder, "prompt": prompt})
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
@@ -222,7 +223,7 @@ def build(tmp_path, script=((("draft", {"draft": DRAFT})),), text="", head=HEAD)
     world = World(tmp_path, head)
     agent = ReviewAgent(script)
     engine = run.Engine(machine(tmp_path, text), REPOSITORY, None, ReviewHost(world), ReviewGit(world), agent, state=tmp_path / "state",
-                        choose=lambda role, loaded, now: providers.Pick("claude:sonnet"))
+                        choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
     return world, agent, engine
 
 
@@ -379,5 +380,5 @@ def test_the_shipped_workflow_and_role_are_in_the_settings():
     assert sorted(n for n, node in scheme.nodes.items() if list(node.per) == ["head"]) == sorted(["review checkout", "pr reviewer", "owner yes on review", "post review"])
     assert (loaded.value("workflows.pr review.again_when"), loaded.value("workflows.pr review.starts_when")) == ("head", "unreviewed")
     assert loaded.value("roles.pr reviewer.verdicts") == ["draft", "skip"] and loaded.value("roles.pr reviewer.writes_code") is False
-    assert "pr review" in loaded.repository_value("o/r", "workflows")
+    assert "pr review" in refs.enabled(loaded, "o/r")
     assert run.ACTIONS["post review"].approved_by == "owner yes on review"

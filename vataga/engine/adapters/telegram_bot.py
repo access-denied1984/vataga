@@ -14,23 +14,33 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .. import look, notify, settings
+from .. import api, look, machine_settings, notify, settings
 from ..ports import NotifyError, Tap
 
 API = "https://api.telegram.org/bot{token}/{method}"
 PREFIX = "sp"
 PREFIX_CHOICES = "sp2"
+PREFIX_PROVIDERS = "sp3"            # `sp3:p:<index>:<action>`: a button of a `/providers` message
+PROVIDERS = "/providers"            # the owner's message that lists the managed providers
+PROVIDER_ACTIONS = ("after", "stop", "resume")
+PROVIDER_BUTTONS = (("after", "Not now \u2014 after the running role"), ("stop", "Not now \u2014 stop the running role"), ("resume", "Resume"))
+PAUSE = "always"                    # what the "Not now" buttons write to `paused_until`
 DONE = f"{PREFIX}:closed:0"         # the inert button a closed message shows
 NOT_MODIFIED = "message is not modified"
 RETRY_AFTER = 5                     # seconds before the poll thread asks again after a failure
 TEXT_LIMIT = 3500                   # of the output shown in a message
 MESSAGE_LIMIT = 4096                # characters of one Telegram message
+MACHINE = "/machine"                # the owner's message that reads or sets a machine's settings
+MACHINE_LIMIT = 1000                # of a refusal quoted back
+MACHINE_USAGE = "usage: /machine <machine> show [key] | /machine <machine> set <key>=<value> ..."
 
 
 def parse(data):
-    """`(short, g, k, v)` of a button's `callback_data`: `sp2:<short>:<g>:<k>` is `v` 2, the older `sp:<short>:<k>` is `v` 1 with no `g`; None
+    """`(short, g, k, v)` of a button's `callback_data`: `sp3:p:<index>:<action>` is `v` 3 (`short` `p`, `g` the index, `k` the action), `sp2:<short>:<g>:<k>` is `v` 2, the older `sp:<short>:<k>` is `v` 1 with no `g`; None
     when it is none of ours."""
     parts = str(data).split(":")
+    if len(parts) == 4 and parts[0] == PREFIX_PROVIDERS and parts[1] == "p" and parts[2].isdigit() and parts[3] in PROVIDER_ACTIONS:
+        return "p", int(parts[2]), parts[3], 3      # (kind, index, action, 3): handled by `provider_tap`
     if len(parts) == 4 and parts[0] == PREFIX_CHOICES and parts[1] and parts[2].isdigit() and parts[3].isdigit():
         return parts[1], int(parts[2]), int(parts[3]), 2
     if len(parts) == 3 and parts[0] == PREFIX and parts[1] and parts[2].isdigit():
@@ -54,12 +64,14 @@ def post(url, payload, timeout):
 
 
 class BotNotify:
-    def __init__(self, token, owners, http, sent, answer, poll_timeout=25, log=print, menu_url=None, items=None, translate=None, link=None):
+    def __init__(self, token, owners, http, sent, answer, poll_timeout=25, log=print, menu_url=None, items=None, translate=None, link=None, machine_settings=None):
         """`answer(qid, key, user)`: what a tap does (a key of the item's `choices`); `items(qid)`: the open `ItemJson` of `qid`, or None;
-        `translate(option)`: the label of an engine option in the language of `look.language`; `link(item)`: the Open button's URL."""
+        `translate(option)`: the label of an engine option in the language of `look.language`; `link(item)`: the Open button's URL;
+        `machine_settings(path, body, method)`: the local daemon's JSON for the owner's `/machine` messages (none: they are not answered)."""
         self.token, self.owners, self.http, self.sent, self.answer = token, list(owners), http, sent, answer
         self.poll_timeout, self.log, self.menu_url = poll_timeout, log, menu_url
         self.items, self.translate, self.link = items or (lambda qid: None), translate or str, link
+        self.machine_settings = machine_settings
         self.offset_file = Path(sent.path).parent.parent / "telegram.offset"
         self.stopped, self.thread = threading.Event(), None
 
@@ -213,6 +225,8 @@ class BotNotify:
         `already answered`. A refused answer raises."""
         if user not in self.owners:
             return "not allowed"
+        if v == 3:
+            return self.provider_tap(g, k, chat, message)
         qid = self.sent.qid(short)
         item = self.items(qid) if qid else None
         if item is None:
@@ -245,6 +259,10 @@ class BotNotify:
     def text_reply(self, message):
         """An owner's reply to the message of a question: its text, when the question takes one. Anything else is ignored."""
         user, chat, text = message.get("from", {}).get("id"), (message.get("chat") or {}).get("id"), message.get("text")
+        if text == PROVIDERS:
+            return self.providers_command(message, user, chat)
+        if text and text.split(None, 1)[:1] == [MACHINE]:
+            return self.machine_command(message, user, chat, text)
         replied = (message.get("reply_to_message") or {}).get("message_id")
         if user not in self.owners or not text or replied is None:
             return
@@ -267,6 +285,92 @@ class BotNotify:
             self.call("sendMessage", {"chat_id": chat, "text": said, "reply_parameters": {"message_id": message["message_id"]}})
         except NotifyError as error:
             self.log(f"engine: telegram: {error}")
+
+    def providers_command(self, message, user, chat):
+        """`/providers` of an owner: one message per managed provider of the fleet with the three buttons; the list they index into is
+        recorded with each message (`notify.Sent.add_providers`). Anyone else is told `not allowed`."""
+        reply = {"message_id": message["message_id"]}
+        if user not in self.owners:
+            return self.say(chat, "not allowed", reply)
+        if self.machine_settings is None:
+            return self.say(chat, "not available here", reply)
+        try:
+            found = api.managed_providers(self.machine_settings)
+        except OSError as error:
+            return self.say(chat, str(error)[:MACHINE_LIMIT] or "failed", reply)
+        if not found:
+            return self.say(chat, "no managed providers", reply)
+        listed = [(one["machine"], one["name"]) for one in found]
+        for index, one in enumerate(found):
+            until = one["paused_until"]
+            text = (f"{one['name']} on {one['machine'] or 'this machine'}: {one['state']}"
+                    + (f", paused until {until}" if until else ""))
+            keyboard = [[{"text": label, "callback_data": f"{PREFIX_PROVIDERS}:p:{index}:{action}"}] for action, label in PROVIDER_BUTTONS]
+            try:
+                sent = self.call("sendMessage", {"chat_id": chat, "text": text, "reply_markup": {"inline_keyboard": keyboard}})
+            except NotifyError as error:
+                return self.log(f"engine: telegram: {error}")
+            self.sent.add_providers(chat, sent["message_id"], listed)
+
+    def say(self, chat, text, reply):
+        try:
+            self.call("sendMessage", {"chat_id": chat, "text": text[:MESSAGE_LIMIT], "reply_parameters": reply})
+        except NotifyError as error:
+            self.log(f"engine: telegram: {error}")
+
+    def provider_tap(self, index, action, chat, message):
+        """A button of a `/providers` message: the entry at `index` of the list recorded with the message must still be the one the fleet lists
+        at `index` (else `changed`); `after` pauses it, `stop` pauses it and gives back its runs, `resume` unsets the pause."""
+        if self.machine_settings is None:
+            return "already answered"
+        recorded = self.sent.providers_of(chat, message)
+        if recorded is None or index >= len(recorded):
+            return "changed"
+        found = api.managed_providers(self.machine_settings)
+        if index >= len(found) or [found[index]["machine"], found[index]["name"]] != recorded[index]:
+            return "changed"
+        machine, name = recorded[index]
+        if action == "resume":
+            return "resumed" if api.pause_provider(self.machine_settings, machine, name, None) else "resume sent, not confirmed"
+        confirmed = api.pause_provider(self.machine_settings, machine, name, PAUSE)
+        if action == "after":
+            return "paused" if confirmed else "pause sent, not confirmed"
+        if not confirmed:
+            return "pause sent, not confirmed"
+        stopped = api.stop_provider_runs(self.machine_settings, name, machine)
+        return "paused, stop sent" if stopped is None else f"paused, {len(stopped)} runs stopped"
+
+    def machine_command(self, message, user, chat, text):
+        """`/machine <m> set <key>=<value> ...` and `/machine <m> show [key]` of an owner: relayed to the machine's settings route; the answer
+        quotes the machine's reply (or its refusal as it gave it). Anyone else is told `not allowed` and nothing is relayed."""
+        if user not in self.owners:
+            said = "not allowed"
+        elif self.machine_settings is None:
+            return
+        else:
+            try:
+                said = self.machine_settings_said(text.split()[1:])
+            except (ValueError, OSError) as error:
+                said = str(error)[:MACHINE_LIMIT] or "failed"
+        try:
+            self.call("sendMessage", {"chat_id": chat, "text": said[:MESSAGE_LIMIT], "reply_parameters": {"message_id": message["message_id"]}})
+        except NotifyError as error:
+            self.log(f"engine: telegram: {error}")
+
+    def machine_settings_said(self, words):
+        if len(words) < 2 or words[1] not in ("show", "set") or (words[1] == "show" and len(words) > 3):
+            raise ValueError(MACHINE_USAGE)
+        machine, action = words[0], words[1]
+        if action == "show":
+            lines = machine_settings.show(self.machine_settings, machine, words[2] if len(words) > 2 else None)
+            return f"{machine}:\n" + "\n".join(lines)
+        try:
+            changes = machine_settings.parse_assignments(words[2:])
+        except ValueError as error:
+            raise ValueError(f"{error}\n{MACHINE_USAGE}") from None
+        answer = machine_settings.write(self.machine_settings, machine, set_=changes)
+        shown = machine_settings.lines_of(answer, "")
+        return f"{machine}: set " + ", ".join(changes) + "\n" + "\n".join(line for line in shown if line.split(" = ")[0] in changes)
 
     def handle(self, update):
         query = update.get("callback_query")
@@ -308,7 +412,8 @@ def build(loaded, log=print, answer=None, sent=None, http=post, items=None, **_)
         raise NotifyError("telegram.token_file is empty")
     return BotNotify(token, loaded.value("telegram.owners"), http, sent or notify.Sent(), answer or (lambda *_: "already answered"),
                      loaded.value("telegram.poll_timeout"), log,
-                     notify.open_url(loaded, None, None) if loaded.value("web.api_url") else None, items, translator(loaded), link(loaded))
+                     notify.open_url(loaded, None, None) if loaded.value("web.api_url") else None, items, translator(loaded), link(loaded),
+                     lambda path, body=None, method=None: api.ask_local(loaded, path, body, method))
 
 
 notify.NOTIFIERS["bot"] = build

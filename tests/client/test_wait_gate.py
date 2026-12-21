@@ -96,25 +96,17 @@ class WaitGate(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_passes(command)
 
-    def run_after(self, history, command, agent=None):
+    def run_after(self, history, command, events=None):
+        """The gate for `command` after `history` (`(command, output_sha)` of earlier shell calls) in the run's own events."""
         with tempfile.TemporaryDirectory() as directory:
-            main = Path(directory) / "t.jsonl"
-            transcript = main if agent is None else Path(directory) / "t" / "subagents" / f"agent-{agent}.jsonl"
-            transcript.parent.mkdir(parents=True, exist_ok=True)
-            main.write_text("", encoding="utf-8")
-            lines = []
-            for index, (previous, output) in enumerate(history):
-                lines.append({"type": "assistant", "isSidechain": agent is not None, "message": {"content": [
-                    {"type": "tool_use", "id": f"t{index}", "name": "Bash", "input": {"command": previous}}]}})
-                lines.append({"type": "user", "isSidechain": agent is not None, "message": {"content": [
-                    {"type": "tool_result", "tool_use_id": f"t{index}", "content": output}]}})
-            transcript.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+            lines = events if events is not None else [
+                {"type": "tool", "name": "Bash", "kind": "shell", "input": {"command": previous}, "decision": "allow", "output_sha": sha}
+                for previous, sha in history]
+            (Path(directory) / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
             payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
-                       "session_id": "s-wait-gate", "transcript_path": str(main)}
-            if agent is not None:
-                payload["agent_id"] = agent
+                       "session_id": "s-wait-gate"}
             return subprocess.run([*HOOK, "wait"], input=json.dumps(payload), capture_output=True, text=True,
-                                  timeout=20, cwd=ROOT, env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+                                  timeout=20, cwd=ROOT, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "VATAGA_RUN_HOME": directory})
 
     def test_third_same_command_with_unchanged_output_is_refused(self):
         for command in ("echo wait", "pwd", "date +%F", "git status --short"):
@@ -123,10 +115,20 @@ class WaitGate(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("in a row", result.stderr)
 
-    def test_a_subagent_repeat_is_read_from_its_own_transcript(self):
-        result = self.run_after([("echo wait", "wait"), ("echo wait", "wait")], "echo wait", agent="a5248cf2")
+    def test_wait_rule_reads_events(self):
+        same = {"type": "tool", "name": "Bash", "kind": "shell", "input": {"command": "echo wait"}, "decision": "allow", "output_sha": "aa"}
+        result = self.run_after([], "echo wait", events=[same, same])
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("in a row", result.stderr)
+
+    def test_events_of_other_kinds_and_denied_calls_do_not_count(self):
+        same = {"type": "tool", "name": "Bash", "kind": "shell", "input": {"command": "echo wait"}, "decision": "allow", "output_sha": "aa"}
+        for noise in ({**same, "kind": "read"}, {**same, "decision": "deny", "output_sha": None}, {"type": "message", "text": "echo wait"}):
+            with self.subTest(noise=noise):
+                self.assertEqual(self.run_after([], "echo wait", events=[same, noise]).returncode, 0)
+
+    def test_without_events_the_repeat_rule_passes(self):
+        self.assertEqual(run("echo wait").returncode, 0)
 
     def test_repeats_that_learn_something_pass(self):
         for history, command in (

@@ -16,12 +16,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
-from ..agents import AGENTS
+from .. import branches, events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
+from ..agents import NAMES
 from ..journal import Journal
 from ..writes import context
 from ..writes import ledger as write_ledger
-from . import begun as begun_, clock, keys, ledger, reconcile, replica, store
+from . import begun as begun_, clock, keys, known as known_providers, ledger, reconcile, replica, store
 from .ports import Here, Hold
 
 STATE_FILE = "runner.json"
@@ -141,7 +141,8 @@ def handle_stop(daemon, args):
 
 def handle_restart(daemon, args):
     from .. import inbox
-    return owner_action(daemon, args, lambda engine, ref: inbox.restart_task(engine, ref) or {"ok": True}, 409)
+    keep = args.get("keep_branch") is True
+    return owner_action(daemon, args, lambda engine, ref: inbox.restart_task(engine, ref, keep_branch=keep) or {"ok": True}, 409)
 
 
 def handle_repin(daemon, args):
@@ -173,7 +174,11 @@ def handle_chat(daemon, args):
                 return "ok", {"status": 200, "body": chat.get(engine, ref, id)}
             except KeyError:
                 return "ok", {"status": 404, "body": {"error": "no such message"}}
-        sending = args["sending"] = daemon.pool.submit(chat.send, engine, ref, text, entry, args["command_id"])
+        def admit():
+            found = chat.send(engine, ref, text, entry, args["command_id"], flush_now=False)      # the daemon loop sends it under the slot check
+            daemon.ask_chat(ref)
+            return found
+        sending = args["sending"] = daemon.pool.submit(admit)
         sending.add_done_callback(lambda _: daemon.kick.set())
     if not sending.done():
         raise Pending()
@@ -238,6 +243,16 @@ def handle_settings_put(daemon, args):
         return "ok", {"status": 400, "body": {"path": refused.split(" ")[0], "error": refused}}
     body = json.dumps({"version": args.get("version"), "set": set_, "reset": reset}).encode("utf-8")
     status, found = api.put_settings(settings_server(daemon), {}, {":listener": api.LOCAL}, body)
+    return "ok", {"status": status, "body": found}
+
+
+def handle_provider_stop(daemon, args):
+    """`provider.stop {provider}` (C11): the hub's stop-runs of a provider this machine declares, answered as the local route answers."""
+    from .. import api
+    provider = args.get("provider")
+    if not (isinstance(provider, str) and provider):
+        return "refused", {"reason": "expected {provider}"}
+    status, found = api.post_stop_runs(settings_server(daemon), {}, {":name": provider}, b"")
     return "ok", {"status": status, "body": found}
 
 
@@ -355,7 +370,7 @@ def handle_update(daemon, args):
 
 HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
-            "update": handle_update, "settings.get": handle_settings_get, "settings.put": handle_settings_put, "chat": handle_chat}
+            "update": handle_update, "settings.get": handle_settings_get, "settings.put": handle_settings_put, "provider.stop": handle_provider_stop, "chat": handle_chat}
 
 
 def promotion(state):
@@ -618,6 +633,9 @@ class Runner:
         if isinstance(tokens, dict) and tokens != self.tokens and all(isinstance(k, str) and isinstance(v, str) for k, v in tokens.items()):
             self.tokens = tokens
             self.save()
+        elsewhere = answer.get("providers")
+        if known_providers.valid(elsewhere):
+            known_providers.write(self.machine_file.parent, elsewhere)        # before the keys, which may name a provider of another machine
         sent, sha = answer.get("keys"), answer.get("keys_sha")
         if isinstance(sent, dict) and sha != self.keys_sha and all(isinstance(v, str) for v in sent.values()):
             changed = keys.write(self.machine_file.parent, sent)
@@ -732,9 +750,10 @@ class Runner:
         return begun_.local_begun(daemon, self.state)
 
     def commits_ahead(self, engine, ref, entries):
-        """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names last;
+        """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names (`branches.branch_of`);
         None without such a branch or worktree, or when git cannot say."""
-        branch = next((entry["branch"] for entry in reversed(entries) if entry.get("branch")), None)
+        from .. import run      # run reads the fleet through the engine
+        branch = branches.branch_of(run.workflow_of(engine, ref), entries)
         if branch is None:
             return None
         made = next((data for entry in reversed(entries)
@@ -793,7 +812,7 @@ class Runner:
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
                  "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun, "commits_ahead": ahead,
                  "begun_offsets": self.begun_offsets(daemon),
-                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(AGENTS)}}
+                 "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(NAMES)}}
         if asks := list(self.asks):       # the hub asks what this machine's journals show unprotected, after the asks it names
             try:
                 found["unprotected"] = reconcile.sample(daemon, self.state, asks)

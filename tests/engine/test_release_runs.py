@@ -18,7 +18,7 @@ MODEL = {"now": "claude:sonnet"}        # what `choose` gives; a test moves it a
 def worker_run(tmp_path, running=50):
     """A task whose worker is started on `claude:sonnet` and still runs."""
     MODEL["now"] = "claude:sonnet"
-    world, agent, engine = build(tmp_path, SCRIPT, running=running, choose=lambda role, loaded, now: providers.Pick(MODEL["now"]))
+    world, agent, engine = build(tmp_path, SCRIPT, running=running, choose=lambda role, loaded, now, **_: providers.Pick(MODEL["now"]))
     while not agent.started:
         run.step(engine, TASK)
     return world, agent, engine

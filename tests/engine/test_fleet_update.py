@@ -106,10 +106,10 @@ def test_checks_are_not_read_when_the_setting_is_off(machine, monkeypatch):
         found.daemon.fleet.stop()
 
 
-def test_cli_posts_update(monkeypatch, capsys):
+def test_cli_posts_update(monkeypatch, capsys, tmp_path):
     calls = []
     monkeypatch.setattr(api, "ask_local", lambda loaded, path, body=None, method=None: calls.append((path, body, method)) or {"command": "abc"})
-    assert cli.main(["machine", "update", "beta"]) == 0
+    assert cli.main(["--config", str(tmp_path / "machine.toml"), "machine", "update", "beta"]) == 0
     assert calls == [("/api/machines/beta/update", {}, None)]
 
 
@@ -228,26 +228,18 @@ def test_idle_machine_updates_and_exits_with_the_restart_code(world):
     assert results(daemon) == [] and update_file(daemon) == {"id": "c-1", "commit": second, "state": "waiting"}
 
 
-def test_no_new_step_starts_after_the_command_and_a_running_step_ends_first(world):
+def test_no_new_step_starts_after_the_command_and_the_update_does_not_wait_for_a_run(world):
     origin, clone, first = world.repos
     daemon = updating(world)
     lease(world, daemon)
     daemon.fleet.sent = clock.elapsed()
-    daemon.tick()
-    world.pool.release()
-    daemon.harvest()
-    assert any(e.get("started") == "worker" for e in Journal(APP, 1, world.machine.state).read())      # an agent runs
+    daemon.tick()                   # the step of task 1 is in flight
     lease(world, daemon, 2)
     second = commit_file(origin, "a.txt", "a")
     send(daemon, second)
     assert daemon.exit_code is None and git(clone, "rev-parse", "HEAD") == first
     assert daemon.fleet.waiting["c-1"][0] == "update" and results(daemon) == []
-    for _ in range(3):
-        world.pool.release()
-        daemon.tick()
-    assert 2 not in world.machine.calls and not Journal(APP, 2, world.machine.state).read()      # no new step started
-    world.machine.finish(1)
-    for _ in range(10):
+    for _ in range(10):      # once the step in flight ends the update goes on: a run is not waited for
         world.pool.release()
         daemon.harvest()
         daemon.tick()

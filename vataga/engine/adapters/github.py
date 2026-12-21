@@ -293,6 +293,10 @@ class GitHubTracker:
         parent = issue.get("parent")
         return str(parent["number"]) if parent else None
 
+    def parent_of(self, number):
+        found = self.epic_of(number)
+        return None if found is None else int(found)
+
     def split(self, number, tasks):
         """The tasks as sub-issues of `number`; a sub-issue with the title of one is taken as made already."""
         have = {row.get("title"): row["number"] for row in self._members(number)}
@@ -316,6 +320,7 @@ class GitHubTracker:
                 raise MissingLabels(absent)
 
     def create_task(self, title, body, labels=()):
+        self._require_labels([{"labels": labels}])
         row, _ = self.http.send("POST", f"/repos/{self.repo}/issues", {"title": title, "body": body, **({"labels": list(labels)} if labels else {})})
         return row["number"]
 

@@ -1,7 +1,7 @@
 """Engine providers and limits: for a role, the first model of its settings whose provider is within its limits.
 
 What each kind of provider is checked by (all of it settings, `[providers.<name>]`):
-  subscription  the limit windows, read by `accounts/usage.py` for its `client` (claude: under `config_dir`; codex), judged by
+  subscription  the limit windows, read through its adapter (`accounts/adapter_limits.py`) for its `client` (claude: under `config_dir`; codex), judged by
                 `accounts/governor.py` against `limits` (`five_hour_max`, `weekly_max`, `weekly_buffer`); a codex
                 account past its plan goes on only if `credits` is "allow" (shipped: deny)
   local         its `url` answers (`accounts/endpoint.py`)
@@ -21,12 +21,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..accounts import endpoint, usage
+from ..accounts.adapter_limits import adapter_reading
 from ..accounts.governor import Limits, _blocking_window, pool_verdict
-from . import runtimes
+from . import holds, runtimes
 from .journal import state_root
 from .settings import SettingsError, pause_until
 
-READERS = {"claude": usage.claude_usage, "codex": usage.codex_usage, "local": endpoint.check}
+READERS = {"claude": adapter_reading("claude"), "codex": adapter_reading("codex"), "local": endpoint.check}
 
 
 def now():
@@ -58,7 +59,12 @@ def _lines(path):
 def tier_of(loaded, model):
     """The tier of `model` (`provider:name`): the last of `tiers` for a `local` provider, else `model_tiers.<name>`."""
     provider, _, name = model.partition(":")
-    if loaded.value(f"providers.{provider}.kind") == "local":
+    kind = loaded.value(f"providers.{provider}.kind")
+    if kind is None and provider not in loaded.names("providers"):
+        kind = (loaded.known_providers.get(provider) or {}).get("kind")     # C16: a provider another machine reported
+        if kind is None:
+            return None
+    if kind == "local":
         return loaded.value("tiers")[-1]
     found = loaded.table("model_tiers").get(name)
     if found is None:
@@ -70,7 +76,8 @@ def meets(loaded, role, model):
     """Whether `model` is at or above the floor of `role`; a role without `tier_min` has none."""
     floor = loaded.value(f"roles.{role}.tier_min")
     tiers = loaded.value("tiers")
-    return floor is None or tiers.index(tier_of(loaded, model)) <= tiers.index(floor)
+    tier = tier_of(loaded, model)
+    return tier is not None and (floor is None or tiers.index(tier) <= tiers.index(floor))
 
 
 def account_of(loaded, provider):
@@ -313,7 +320,7 @@ def _subscription(loaded, provider, now_, read, record=None, reuse=None, context
     config_dir = _need(loaded, provider, "config_dir", "where the Claude account's files are") if client == "claude" else None
     reading = reuse(provider, client) if reuse else None
     if reading is None:
-        reading = read(provider, client, config_dir) if client == "claude" else read(provider, client)
+        reading = read(provider, client, loaded, provider, f"{provider}:", config_dir)      # the adapter reader: settings, provider, any model of it, its config_dir
         if record:
             record(provider, reading if client == "claude" else reading.under(credits))
     if client != "claude":
@@ -470,11 +477,13 @@ def plan(role, loaded, now_, state=None, stored=None, task=None):
     return model_rules.evaluate(loaded, role, loaded.value(f"roles.{role}.models", []), env, state)
 
 
-def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None):
+def status(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None):
     """A `Verdict` for each model of `role` (after its model rules), in order. Each provider is read once; with a `state`, each
     subscription's reading is recorded there (`record_reading`), and a recorded one younger than `report.reading_reuse` seconds
     is taken instead of running its reader (`cached_reading`). With `stored` (`stored_readings`) no reader runs. `edited` is a
-    result of `plan`; None: it is computed here. A model with `lacks(model)` not None is closed with that reason, its provider unread."""
+    result of `plan`; None: it is computed here. A model with `lacks(model)` not None is closed with that reason, its provider unread.
+    A model with `held(model)` (a `holds.Hold`; with a `state` and no `held`, the holds of `<state>/holds.json`) is closed as
+    `held: <kind>: <reason>` until the hold ends, its provider unread."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
@@ -484,6 +493,8 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
         read, record, reuse = _only(stored), None, stored
     context = KindContext(Path(state) if state is not None else None, starting_of, bool(stored))
     banned = loaded.value("models.banned")
+    if held is None and state is not None:
+        held = lambda model: holds.held(state, model, now_)
     found = []
     for model in edited.models:
         provider = model.partition(":")[0]
@@ -493,7 +504,13 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
         if lacks is not None and (reason := lacks(model)) is not None:
             found.append(Verdict(model, False, reason))
             continue
+        if held is not None and (hold := held(model)) is not None:
+            found.append(Verdict(model, False, f"held: {hold.kind}: {hold.reason}" if hold.reason else f"held: {hold.kind}", hold.until))
+            continue
         kind = loaded.value(f"providers.{provider}.kind")
+        if kind is None and provider in loaded.known_providers and provider not in loaded.names("providers"):
+            found.append(Verdict(model, False, f"provider {provider} is not on this machine"))
+            continue
         if kind is None:
             raise SettingsError(f"no provider {provider!r} in the settings (known: {', '.join(loaded.names('providers'))})")
         if not meets(loaded, role, model):
@@ -503,13 +520,13 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
     return found
 
 
-def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None):
+def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None):
     """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
         edited = plan(role, loaded, now_, state, stored, task)
-    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of, task)
+    verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of, task, held)
     for verdict in verdicts:
         if verdict.open:
             return Pick(verdict.model, edited.matched, edited.commits)
@@ -538,21 +555,28 @@ def when(moment):
     return f"{moment:%Y-%m-%d %H:%M} UTC"
 
 
-def report(roles, loaded, out=print, readers=None, state=None):
+def report(roles, loaded, out=print, readers=None, state=None, at=None):
     """Print each model of `roles` with its state and the choice; 0 when every role has a pick, else 1. The model rules of a role are
-    evaluated once, over the readings recorded in `state` (none without one); they, and a line per note, are printed before the models."""
-    code, now_ = 0, now()
+    evaluated once, over the readings recorded in `state` (none without one); they, and a line per note, are printed before the models.
+    The holds in force in `state` (ADR 0009) are listed first, each with its reopening, and close their models. `at` is the moment (default: now)."""
+    code, now_ = 0, at or now()
     stored = stored_readings(state, now_, loaded) if state else None
+    held = None
+    if state is not None:
+        for one in holds.all_holds(state, now_):
+            ends = f"until {when(one.until)}" if one.until else "until released"
+            out(f"hold {one.key}  held for {one.kind} {ends}" + (f": {one.reason}" if one.reason else ""))
+        held = lambda model: holds.held(state, model, now_)
     for role in roles:
         edited = plan(role, loaded, now_, state, stored)
         if edited.matched:
             out(f"rules: {', '.join(edited.matched)}")
         for note in edited.notes:
             out(f"  {note}")
-        for verdict in status(role, loaded, now_, readers, edited=edited):
+        for verdict in status(role, loaded, now_, readers, edited=edited, held=held):
             again = f", reopens {when(verdict.reopens)}" if verdict.reopens else ""
             out(f"  {verdict.model}  {'open' if verdict.open else 'closed'}  {verdict.reason}{again}")
-        result = choose(role, loaded, now_, readers, edited=edited)
+        result = choose(role, loaded, now_, readers, edited=edited, held=held)
         if isinstance(result, Pick):
             out(f"{role}: {result.model}")
         else:

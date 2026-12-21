@@ -107,7 +107,7 @@ def test_unchanged_choice_starts_once(tmp_path):
 def test_a_changed_choice_records_no_start(tmp_path):
     answers = []
 
-    def choose(role, loaded, now):
+    def choose(role, loaded, now, **_):
         answers.append(role)
         return providers.Pick("claude:sonnet" if len(answers) == 1 else "codex:terra")
 
@@ -125,6 +125,7 @@ def test_the_second_choice_keeps_the_tools_lacked(tmp_path, monkeypatch):
     lacks = lambda model: None
     monkeypatch.setattr(run.tools, "needed", lambda *args: ["browser"])
     monkeypatch.setattr(run.tools, "lacking", lambda *args: lacks)
+    monkeypatch.setattr(run, "capability_lacks", lambda ctx, role=None: None)       # the client's own closures are tested in test_capability_lacks
     seen = []
 
     def choose(role, loaded, now, lacks=None):

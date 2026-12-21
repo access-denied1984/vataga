@@ -39,10 +39,12 @@ class TestRunGate(unittest.TestCase):
         (self.repo / "src/a.test.ts").touch()
         self.data = self.write_data(ENTRIES)
 
-    def write_data(self, entries, name="data.json"):
-        path = self.temp / name
-        path.write_text(json.dumps({"test_runs": entries}))
-        return path
+    def write_data(self, entries, name="data"):
+        """A run's folder whose `run.json` carries `entries` as the gate's data."""
+        home = self.temp / name
+        home.mkdir()
+        (home / "run.json").write_text(json.dumps({"protocol": 1, "gate_data": {"test_runs": entries}}))
+        return home
 
     def gate(self, command, cwd=None, workdir=None, data="default", env=None, hook=HOOK):
         tool_input = {"command": command}
@@ -53,7 +55,7 @@ class TestRunGate(unittest.TestCase):
         environ = {"PATH": os.environ["PATH"], **(env or {})}
         data = self.data if data == "default" else data
         if data is not None:
-            environ["VATAGA_HOOK_DATA"] = str(data)
+            environ["VATAGA_RUN_HOME"] = str(data)
         return subprocess.run(hook, input=json.dumps(payload), capture_output=True, text=True, timeout=20,
                               cwd=ROOT, env={**environ, "PYTHONPATH": str(ROOT)})
 
@@ -115,7 +117,7 @@ class TestRunGate(unittest.TestCase):
         self.allowed("pytest", "pytest .", cwd=self.repo / "tests" / "client")
 
     def test_without_the_entry_pytest_passes(self):
-        data = self.write_data({"tool": ENTRIES["tool"]}, "other.json")
+        data = self.write_data({"tool": ENTRIES["tool"]}, "other")
         self.allowed("pytest tests", data=data)
 
     def test_npm_test_refused_and_files_allowed(self):
@@ -138,20 +140,30 @@ class TestRunGate(unittest.TestCase):
     def test_without_data_nothing_is_refused(self):
         self.allowed("pytest", data=None)
 
+    def test_test_run_data_from_run_json(self):
+        done = self.gate("tools/test-affected --all")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("TOOL", done.stderr)
+        home = self.temp / "nogate"
+        home.mkdir()
+        (home / "run.json").write_text(json.dumps({"protocol": 1, "gate_data": {}}))
+        self.assertEqual(self.gate("ls", data=home).returncode, 2)       # a run.json without the table is unusable, not empty
+
     def test_unreadable_data_refuses_every_command(self):
-        done = self.gate("ls", data=self.temp / "missing.json")
+        done = self.gate("ls", data=self.temp / "missing")
         self.assertEqual(done.returncode, 2)
         self.assertIn("cannot be used", done.stderr)
 
     def test_bad_entry_refuses_with_its_name(self):
-        data = self.write_data({"broken": {"forms": "x"}}, "bad.json")
+        data = self.write_data({"broken": {"forms": "x"}}, "bad")
         done = self.gate("ls", data=data)
         self.assertEqual(done.returncode, 2)
         self.assertIn("broken", done.stderr)
 
     def test_crash_exits_2(self):
-        data = self.temp / "list.json"
-        data.write_text("[]")
+        data = self.temp / "list"
+        data.mkdir()
+        (data / "run.json").write_text("[]")
         self.assertEqual(self.gate("ls", data=data).returncode, 2)
 
     def test_unknown_rule_exits_2(self):

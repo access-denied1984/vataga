@@ -75,7 +75,7 @@ def reachable(loaded, role):
 
 
 def _models(loaded, path):
-    providers = loaded.names("providers")
+    providers = loaded.provider_names()
     for model in loaded.value(path, []):
         provider, _, name = model.partition(":")
         if not name:

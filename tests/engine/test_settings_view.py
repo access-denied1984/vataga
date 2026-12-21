@@ -56,7 +56,7 @@ def test_a_leaf_without_a_value_is_listed_with_no_layer(tmp_path):
     found = make(tmp_path)
     one = section(found, "api.port")
     assert one["segments"] == ["api", "port"] and one["machine_only"] is True
-    unset = section(found, "agents.claude.command")
+    unset = section(found, "telegram.token_file")
     assert unset["value"] is None or unset["layer"] in ("shipped", None)
 
 
@@ -67,6 +67,19 @@ def test_a_machine_value_shows_its_layer_and_the_one_below(tmp_path):
     assert one["below"]["layer"] == "shipped" and isinstance(one["below"]["value"], int)
     assert one["schema"]["type"] == "integer" and one["schema"]["minimum"] == 1
     assert section(found, "queue.mode")["below"] is None
+
+
+def test_the_page_shows_the_old_list_under_the_new_name(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nworkflows = [\"task\", \"mention\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "mention"] and one["layer"] == "machine"
+    assert all(s["path"] != "repository_defaults.workflows" for s in found["sections"])
+
+
+def test_the_page_shows_the_new_list_when_the_new_key_is_set(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nenabled_workflows = [\"task\", \"finding\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "finding"] and one["layer"] == "machine"
 
 
 def test_an_env_value_that_is_not_a_reference_is_masked_and_a_reference_is_shown(tmp_path):
@@ -262,3 +275,33 @@ def test_settings_show_lists_the_owner_as_the_shipped_answerer(tmp_path, capsys)
     (tmp_path / "engine.toml").write_text('[repositories.demo]\npath = "/x"\n')
     assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "settings", "show", "demo"]) == 0
     assert 'ask task "reviewer: round limit": decision, answered by owner' in capsys.readouterr().out.splitlines()
+
+
+ELSEWHERE = {"laptop": {"kind": "local", "models": ["qwen"], "machines": ["beta", "gamma"]},
+             "ghost": {"kind": "subscription", "models": ["x"], "machines": []}}
+FLEET = '[hub]\nport = 1\n[roles.worker]\nmodels = ["laptop:qwen"]\n'
+
+
+def fleet_make(tmp_path, found=None):
+    from vataga.engine.fleet import known
+    known.write(tmp_path, ELSEWHERE if found is None else found)
+    return make(tmp_path, FLEET)
+
+
+def test_view_lists_a_provider_of_another_machine_as_closed_here(tmp_path):
+    found = fleet_make(tmp_path)
+    laptop = provider(found, "laptop")
+    assert (laptop["kind"], laptop["models"], laptop["layers"], laptop["state"], laptop["machines"]) == \
+        ("local", ["qwen"], [], "closed", ["beta", "gamma"])
+    assert laptop["reason"] == "provider laptop is not on this machine" and laptop["used_by"] == ["worker"] and laptop["removable"] is False
+    assert provider(found, "ghost")["machines"] == [] and provider(found, "claude")["machines"] == []
+
+
+def test_settings_show_lists_machines(tmp_path, capsys):
+    from vataga.engine.fleet import known
+    known.write(tmp_path, ELSEWHERE)
+    (tmp_path / "engine.toml").write_text(FLEET + '[repositories.demo]\npath = "/x"\n')
+    assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "settings", "show", "demo"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "provider laptop (local): on beta, gamma" in lines
+    assert "provider ghost (subscription): on no machine" in lines

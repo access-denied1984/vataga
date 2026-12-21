@@ -12,8 +12,10 @@ An *interrupt* is a scheme-level rule by phase: `first` before any stop or quest
 `after` the chain unless it ended at a holding wait (a `wait` that is not `interruptible` and whose `until` is false), a question
 or the end. A step of a node tagged `releases` is taken as it is: no `before` or `after` interrupt and no stale `per` comes before it. The first true one by `(order, id)` wins; with `return` it is a `Step(to, via=<its via, else its id>)`, an excursion counted under that name, else `to` is entered as a node.
 A *return edge* leads to a node on the path; when the node it counts (`limit_of`, else its `from`) has used its `max_visits`
-(a role node's `rounds` by default), the chain takes that node's `on_limit` instead.
+(a role node's `rounds` by default), the chain takes that node's `on_limit` instead. A return edge with `counts = false`
+skips this limit check.
 """
+import json
 from dataclasses import replace
 
 from . import cel, journal_facts  # noqa: F401  (registers the journal facts)
@@ -24,11 +26,10 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
-from .scheme_check import answers_questions, is_route
+from .scheme_check import RUNS, answers_questions, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
-RUNS = ("role", "action", "command")
 
 
 class Env:
@@ -177,14 +178,16 @@ class _Chain:
             if is_route(self.scheme, edge) and _true(edge.when, env):
                 limit = self.limit(edge.to)
                 if limit is None or self.r.visits(edge.to) < limit:
-                    return Step(edge.to, answers=node)
+                    return Step(edge.to, answers=node, uncounted=not edge.counts)
         self.question = True
         return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
 
     def _owners_question(self, asker, entry):
         """The question of `asker` that the answering role (its `entry`) did not answer: the owner's, with the same options."""
         data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
-        reason = next((data[key] for key in ("reason", "question") if isinstance(data.get(key), str) and data[key]), "")
+        reason = f"{entry['step']}: {entry['result']}" if entry.get("step") and entry.get("result") else ""
+        if data:
+            reason += f" {json.dumps(data, ensure_ascii=False)}"
         self.question = True
         return Ask(asker, dict.fromkeys(self.scheme.nodes[asker].options, ""), reason=reason)
 
@@ -209,7 +212,7 @@ class _Chain:
 
     def route(self, edge):
         """Where `edge` leads: the `on_limit` of the node it counts when it is a return edge and that node has used its visits (no `on_limit`: the owner)."""
-        if self.is_return(edge):
+        if self.is_return(edge) and edge.counts:
             counted = edge.limit_of or edge.from_
             limit = self.limit(counted)
             if limit is not None and self.r.visits(counted) >= limit:
@@ -227,6 +230,8 @@ class _Chain:
         target = self.route(edge) if edge else OWNER
         entry = (self.r.latest(node) or {}) if self._answering(node) else {}
         asker = entry.get("answers")
+        if asker in self.scheme.nodes and target == node:
+            return Step(node, answers=asker, uncounted=not edge.counts)        # the answering role retries the same question; a spent limit routes elsewhere and the owner gets the question below
         if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") == "answer")):
             return self._owners_question(asker, entry)      # an ask's answer is recorded as the ask's own result: none was
         if target == OWNER:
@@ -234,7 +239,9 @@ class _Chain:
         self.source = node
         ahead = self.enter(target)
         if isinstance(ahead, Step) and ahead.name == edge.to and is_route(self.scheme, edge):
-            return replace(ahead, answers=node)
+            return replace(ahead, answers=node, uncounted=not edge.counts)
+        if isinstance(ahead, Step) and ahead.name == edge.to and not edge.counts:
+            return replace(ahead, uncounted=True)
         return ahead
 
 

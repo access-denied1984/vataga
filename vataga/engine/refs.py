@@ -40,9 +40,9 @@ def workflow_names(loaded, repository):
 
 
 def enabled(loaded, repository):
-    """The workflows the repository runs (its `workflows`) that the settings define, in the order listed; every defined one when none is listed."""
+    """The workflows the repository runs (its `enabled_workflows`) that the settings define, in the order listed; every defined one when none is listed."""
     defined = workflow_names(loaded, repository)
-    listed = loaded.repository_value(repository, "workflows")
+    listed = loaded.repository_value(repository, "enabled_workflows")
     return [name for name in (defined if listed is None else listed) if name in defined]
 
 

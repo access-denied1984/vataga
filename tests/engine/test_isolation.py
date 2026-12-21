@@ -27,7 +27,7 @@ def test_shipped_values(tmp_path):
     loaded = load(tmp_path)
     assert loaded.value("isolation.adapter") == "none" and loaded.value("isolation.require") == "shared"
     assert loaded.value("isolation.hide") == ["~/.config/gh", "~/.ssh", "~/.git-credentials", "~/.netrc", "~/.config/git/credentials",
-                                              "~/.docker/config.json", "~/.cache/git/credential", "/run/user/{uid}", "~/.hermes/profiles/*/.env"]
+                                              "~/.docker/config.json", "~/.cache/git/credential", "/run/user/{uid}"]
     assert loaded.value("isolation.expose") == [*SYSTEM, "/opt", "/snap", "~/.local", "~/.config", "~/.cache", "~/.claude",
                                                 "~/.claude.json", "~/.codex", "~/.hermes", "~/.npm", "~/.nvm", "~/.cargo",
                                                 "~/.rustup", "~/.pyenv", "~/.gitconfig"]
@@ -117,9 +117,10 @@ def test_no_adapter_changes_nothing(tmp_path):
 
 
 def test_bwrap_argv(tmp_path):
+    """The adapter's program is the path `shutil.which` finds: the one the availability check saw (`isolation._resolved`)."""
     argv, env = isolation.wrap(golden(tmp_path, "bwrap"), ARGV, ENV, ["/var/tmp"])
     assert env == {"PATH": "/usr/bin", "VATAGA_RUN": "a b"}
-    assert argv == ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--dev", "/dev", "--proc", "/proc",
+    assert argv == [shutil.which("bwrap") or "bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--dev", "/dev", "--proc", "/proc",
                     "--tmpfs", "/tmp",
                     "--ro-bind", "/etc", "/etc", "--ro-bind", "/usr", "/usr",
                     "--dir", "/var", "--bind", "/var/tmp", "/var/tmp",
@@ -135,7 +136,7 @@ def test_unshare_argv(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "getgid", lambda: 1002)
     argv, env = isolation.wrap(golden(tmp_path, "unshare"), ARGV, ENV, ["/var/tmp"])
     assert env == {"PATH": "/usr/bin", "VATAGA_RUN": "a b"}
-    assert argv[:11] == ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--mount-proc", "--propagation",
+    assert argv[:11] == [shutil.which("unshare") or "unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--mount-proc", "--propagation",
                          "private", "--kill-child", "sh"]
     assert argv[11] == "-c" and argv[13:] == ["sh", *ARGV]
     assert argv[12].splitlines() == [
@@ -257,10 +258,44 @@ def test_real_environment_folder_and_exit(boundary, tmp_path):
     assert done.stdout.split() == ["r", "unset", str(tmp_path / "work" / "sub"), str(os.getuid())]
 
 
-def test_shipped_hide_covers_a_hermes_profile_env(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    env = home / ".hermes" / "profiles" / "laptop" / ".env"
-    env.parent.mkdir(parents=True)
-    env.write_text("VATAGA_MODEL_KEY=synthetic\n")
-    monkeypatch.setenv("HOME", str(home))
-    assert str(env) in isolation.hidden(load(tmp_path))
+def test_program_paths_show_the_base_interpreter(tmp_path, monkeypatch):
+    """The interpreter that runs an adapter program or the output capture is visible inside, wherever it is installed
+    (CI's `/opt/hostedtoolcache`, uv's `~/.local/share/uv`), with or without a venv over it."""
+    base = tmp_path / "python"
+    venv = tmp_path / "venv"
+    base.mkdir()
+    venv.mkdir()
+    monkeypatch.setattr(isolation.sys, "base_prefix", str(base))
+    monkeypatch.setattr(isolation.sys, "prefix", str(base))
+    assert str(base) in isolation.program_paths()
+    monkeypatch.setattr(isolation.sys, "prefix", str(venv))
+    assert {str(base), str(venv)} <= set(isolation.program_paths())
+
+
+def test_program_paths_follow_interpreter_parent_symlinks_without_exposing_siblings(tmp_path, monkeypatch):
+    real = tmp_path / 'real'
+    real.mkdir()
+    interpreter = real / 'python'
+    interpreter.write_text('interpreter')
+    alias = tmp_path / 'alias'
+    alias.symlink_to(real, target_is_directory=True)
+    venv = tmp_path / 'venv'
+    venv.mkdir()
+    executable = venv / 'python'
+    executable.symlink_to(alias / 'python')
+    monkeypatch.setattr(isolation.sys, 'executable', str(executable))
+    monkeypatch.setattr(isolation.sys, 'prefix', str(venv))
+    monkeypatch.setattr(isolation.sys, 'base_prefix', str(venv))
+    paths = isolation.program_paths()
+    assert str(interpreter) in paths
+    assert str(real) not in paths and str(tmp_path) not in paths
+
+
+def test_provider_key_file_content_is_a_protected_value(tmp_path, monkeypatch):
+    """A keyed endpoint provider's key is a credential: it is masked inside, and a launch that holds it is refused."""
+    (tmp_path / "key").write_text("synthetic-endpoint-key\n")
+    loaded = load(tmp_path, f'[providers.box]\nkind = "local"\nruntime = "external"\nurl = "http://127.0.0.1:9"\nendpoint = true\nkey_file = "{tmp_path / "key"}"\n')
+    monkeypatch.setattr(isolation, "_outside", lambda *args, **kwargs: "")
+    assert "synthetic-endpoint-key" in isolation.credential_values(loaded)
+    assert str(tmp_path / "key") in isolation.hidden(loaded)
+    assert isolation.holding(loaded, {"A": "x", "B": "pre synthetic-endpoint-key post"}) == "B"

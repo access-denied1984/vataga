@@ -24,7 +24,10 @@ In the API a key is written in TOML dotted-key syntax: segments joined by `.`, a
 - `GET /api/settings` gives the list of sections; `?section=<path>` one of them, `?repository=<name>` everything of one
   repository (see "Reading by section").
 - `PUT /api/settings` takes `{"version", "repository"?, "set": {key: value}, "reset": [key]}`. A new provider is one
-  `set` of several leaves of one name.
+  `set` of several leaves of one name. It answers with the sections of the keys it set or reset, not the whole view:
+  `read` lists them by name (`[]` when no key is set or reset), `sections` and `tables` hold their keys and tables, and a write of a
+  `providers` or `roles` key also carries `providers` (and, for `roles`, `roles`), as the read of that section does
+  (`product/settings/save-answer.feature`). A key's section is its first segment, read in the merge of `repository` when the write names one. A write relayed to another machine answers as that machine's version does.
 - Keys the engine calls secret (a name with `token`, `key`, `secret` or `password`, and `agents.*.env` values that are
   not a single reference) are shown as `set` / `not set` and are not settable from the UI. `agents.*.env` entries are
   written as references only: `{word}`, `{env:NAME}` or `{file:PATH}`.
@@ -64,9 +67,9 @@ owner's `yes` or on a standing yes. A role's result never authorizes them. `push
 ask that approves them (`push` of `task` is not).
 
 - The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
-  e.g. `owner yes on merge`, `worker: split`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
+  e.g. `owner yes on merge`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
   node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
-- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`).
+- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`; no shipped workflow runs it, so the yes holds only in a repository's own workflow).
 - The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
   the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing. A `yes` to
   `<node>: approval` of the replies, resolving or a review also counts for one head only.
@@ -82,7 +85,10 @@ environment that ran the install does not break the unit or the hooks. A value w
 unit also sets `Environment=PYTHONPATH=<clone>`, which brings the engine's own code but not its dependencies. The QA scenario
 reader (`vataga/engine/walk/scenarios.py`) needs the third-party package `gherkin-official` (version 43.1 or newer): install
 it where the unit's interpreter, this one, can import it. An installed version does not install it either: its environment
-sees only the site directories of the Python that ran the install. `vataga doctor` (check `interpreters`) names a launcher or unit file whose interpreter does not exist.
+sees only the site directories of the Python that ran the install. The adapter programs (`agents.<a>.program`) need two more
+third-party packages, `jsonschema` (version 4 or newer) and `websockets` (version 12 or newer), declared as runtime dependencies of the package;
+install them where the unit's interpreter can import them too. An adapter whose interpreter lacks one reports it as the reason of its
+`describe` (`the engine's interpreter lacks jsonschema (<interpreter>)`), and a `run` without it ends `failed` with that reason. `vataga doctor` (check `interpreters`) names a launcher or unit file whose interpreter does not exist.
 
 ## `daemon.code_repository`, `daemon.code_ref`, `daemon.runtime_path`: the code the daemon runs
 
@@ -99,16 +105,18 @@ whose `PYTHONPATH` is the clone. An existing clone is left as it is. Changing `r
 `systemctl --user daemon-reload`.
 
 At each poll the daemon reads the ref's commit with `git ls-remote`. When it is not the commit the daemon started on, no new
-step starts; once the running steps have ended and no agent or command (a check, `setup`) is alive, the clone is brought to
+step starts; once the steps in flight have ended (at most `daemon.update_wait` seconds, shipped `120`, from the moment the code moved) the clone is brought to
 the ref (a branch is fast-forwarded, a tag checked out detached) and the daemon exits 75, which systemd starts again. A
 daemon that finds another commit at its start (first install, a manual checkout, a restart after the ref moved) dispatches
 nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
 
-A chat reply in flight is waited for too, whoever sent the message (a message that comes during the update stays queued for
-the next daemon; when the update fails and there is no restart, the running daemon sends it then), and the log names the runs
-waited for. While it waits, a `setup` run or a `command`
-node older than its timeout (`daemon.setup_timeout`, the node's `timeout`) is killed; a check has no timeout and is waited for
-until it ends. Turning `daemon.restart_on_update` off drops a due update.
+A chat turn in flight is a run like any other and is not waited for: the next daemon reads its reply, and the send gate covers
+only the start of the send (recording the turn's handle and starting its agent), not the turn itself. A step in flight is waited
+for at most `daemon.update_wait` seconds (shipped `120`, from the moment the code moved), then the daemon exits 75 with it cut
+off; a message that comes during the update stays queued for the next daemon, and when the update fails and there is no restart
+the running daemon sends it then. An agent or a command that outlives its step is not waited for either; the next daemon finds
+it by its handle, and a command past its timeout is killed by the recover of its step. Turning
+`daemon.restart_on_update` off drops a due update.
 
 `git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote`
 that fails or is cut off is logged, not put in the inbox, and tried again at the next poll. When it fails at the daemon's
@@ -266,13 +274,18 @@ Instructions of a role have their own routes, `GET|PUT|DELETE /api/roles/<name>/
 `GET /api/settings` answers the version and the list of sections (`path`, `title`) and nothing else.
 `GET /api/settings?section=<path>` answers that section's keys and tables; `providers` and `roles` also carry the state
 of the providers (and, for `roles`, the pick of each role). With `repository=<name>` and no `section` the answer is the
-whole merge of that repository, as a `PUT` answers for every section. Add `repository=` to a section read for that
+whole merge of that repository. Add `repository=` to a section read for that
 repository's values.
 
 The provider and role state of every answer comes from the readings the engine stored (`providers.jsonl`); reading the
 settings runs no probe. A `local` provider is shown by the engine's latest check of its current `url`
 (`<state>/local_checks.json`, written each time the engine chooses a model of a role that names it). A provider with
 nothing stored is closed as `not read yet`.
+
+With the fleet on, a provider that only other machines declare (`fleet-providers.json`) is listed too: kind and models as
+reported, no layers, closed as `provider <p> is not on this machine`, and `machines` names where it is. A provider the
+machine declares carries the same `machines` (empty when no other machine reports it). `engine settings show` prints a
+line `provider <p> (<kind>): on <machines>` for each (`on no machine` when none holds it).
 
 ## `roles.<r>.rejects` and `report.models.producers`: judging a producer run by its review
 
@@ -281,6 +294,12 @@ reviewed work back. `report.models.producers` (list of role names, shipped `["wo
 ended with a result is judged by the first later result of a step in `report.review_steps` on the commit it produced (`data.commit`, else the head of its
 result): `accepted` when the result is in that role's `passes`, `rejected` when it is in its `rejects`. Any other result of the reviewer (`failed`, `escalate`)
 is skipped and the next review of that head decides; none decides: the run is not judged. A review step with no `rejects` never rejects.
+
+The report (`GET /api/report`, `vataga engine report`) shows the result as two blocks, always present (empty lists without a run). `models`: one row per
+`(model, role, machine)` with a run started in the range (`machine` is `""` for this one): `runs`, `failed` (the agent's own `failed` result; a stop, an
+abort and a release are no failure), `stopped`, `aborted`, `released`, `going`, `accepted`, `rejected` (producer runs only), `rounds_per_task` (median of the
+row's runs per task), `run_minutes` (median of ended runs, start to end) and `tasks`; a figure with no data is `null`. `model_starts`: per provider and machine,
+the `runtime: start` entries in the range: `starts`, `failed`, `start_seconds` (median of the `ready` starts). `first_review` is computed as before.
 
 ## `web.first_screen_ms`
 
@@ -339,7 +358,7 @@ boundary. Do not enable an adapter for a repository that must be isolated yet.
 | `isolation.adapter` | `none` (shipped), `bwrap` (needs bubblewrap) or `unshare` (util-linux and unprivileged user namespaces) | the machine's |
 | `isolation.require` | `shared` (shipped): a repository whose `repositories.<r>.machines` names more than one machine must be isolated; `all`: every repository | the fleet's |
 | `isolation.expose` | paths visible read-only; `~` and `{uid}` expanded, a missing path is skipped | the machine's |
-| `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion, and `*` is matched (the shipped list masks `~/.hermes/profiles/*/.env`, where a keyed local model's key is kept for Hermes). Every file a `*_file` key of the machine names is masked too | the machine's |
+| `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion. Every file a `*_file` key of the machine names is masked too | the machine's |
 | `isolation.env` | names of the daemon's variables a role gets, besides the launch's own | the machine's |
 | `isolation.protected_env` | `fnmatch` patterns of names that never get inside, whatever their source | the machine's |
 | `isolation.timeout` | `30` (shipped): seconds one command that tries the boundary, or reads a credential for that, may take | the machine's |
@@ -382,9 +401,9 @@ environment filter, and `agents.<a>.env` can still set any of them for one adapt
 ## `hooks` and `tests.forbid`: what an agent run may not do
 
 Every agent run of a repository gets the client hooks of `repository_defaults.hooks.<name>` (a repository's `repositories.<r>.hooks.<name>`
-wins leaf by leaf): `event` (a client hook event, `PreToolUse`), `matcher` (the tools it applies to; empty: all), `command` (the words after
+wins leaf by leaf): `event` (`before_tool`, `after_tool` or `prompt`), `matcher` (`shell`, `read` or `edit`; empty: every tool), `command` (the words after
 `vataga hook`; the first is a client hook, and the hook's own check of the rest runs at load) and `timeout` (seconds). The shipped
-`command gate` runs `command-gate git-add wait test-run` on every `Bash` call.
+`command gate` runs `command-gate git-add wait test-run` on every `shell` call (`event = "before_tool"`, `matcher = "shell"`).
 
 `tests.forbid.<name>` (`repository_defaults.tests.forbid` and `repositories.<r>.tests.forbid`) is the data of the gate's `test-run` rule: a
 program an agent may not run as a whole suite. Keys: `program`, `forms`, `paths`, `value_options`, `pass_options`, `refuse_options`,
@@ -394,15 +413,21 @@ The shipped `test-affected` entry refuses the tool without `--range` and with `-
 (`npx vitest run src/actions`) is not judged by `forms` (only exact positional words are): the refusal text and the role's instructions
 steer to the tool.
 
-How a client receives the hooks is adapter data: `agents.<a>.hooks_args` is what `{hooks_args}` of `command` becomes when the run has
-hooks (`{hooks_file}` in a word is the settings file the engine writes as `hooks.json` in the run's folder; the gate's data is
-`hook-data.json`, named by `VATAGA_HOOK_DATA`). Shipped for claude: `["--settings", "{hooks_file}"]`, before `--`. An adapter with no
-`hooks_args`, a command without `{hooks_args}` or a repository without hooks starts with no hook words; the journal's `started` entry of
-the agent says which hooks the run carries (`hooks`: the names, or `none: <why>`).
+The words of a hook are the client's own no more: `event` is `before_tool`, `after_tool` or `prompt` (shipped `before_tool`), and `matcher` is
+`shell`, `read` or `edit` (shipped `shell`; empty: every tool). The old words are refused at load, naming the new one: `PreToolUse`,
+`PostToolUse`, `UserPromptSubmit` for `event`; `Bash`, `Read`, `Edit` for `matcher`. A client that does not take a hook's event is closed for
+the role with the reason `<adapter> cannot run hook <name> on <event>` (from the adapter's `describe`), and a client that cannot be described
+with `<adapter> is not usable: <reason>`.
 
-The hook runs the engine's own interpreter and package (`env PYTHONPATH=<engine root> python -P -m vataga hook`), never a `vataga`
-package of the worktree. Claude blocks a call only when a hook exits 2; any other exit does not block. The gate therefore fails closed: an
-unreadable data file, a bad entry, an unknown rule or a crash exits 2.
+How a client receives the hooks is the adapter's business: the engine puts the entries and the gate's data in the run's `run.json`
+(`hooks`, `gate_data`), and the adapter runs each hook at its event as `vataga hook <command words>` with the engine's own interpreter and package
+(`PYTHONPATH=<engine root>`, `python -P`), never a `vataga` package of the worktree, and the run's folder in `VATAGA_RUN_HOME`. The gate reads
+`gate_data` from `$VATAGA_RUN_HOME/run.json` and, for its `wait` rule, the last completed `shell` calls (`input.command`, `output_sha`) from
+`$VATAGA_RUN_HOME/events.jsonl`. `agents.<a>.hooks_args` is refused (`agents.claude.hooks_args is gone: ...`): the adapter hands the hooks to
+its client itself. The journal's `started` entry of the agent says which hooks the run carries (`hooks`: the names, or `none: <why>`).
+
+A hook that exits 2 denies the call with its stderr as the message; one that exits any other way, prints an answer that is not a decision, times
+out or crashes denies it too. The gate therefore fails closed: an unreadable `run.json`, a bad entry, an unknown rule or a crash exits 2.
 
 ## `token_file`: the key of the tracker
 
@@ -417,13 +442,41 @@ read with the machine's login (`gh auth token` in the repository's `path`).
 `ln -s ../../.venv .venv`. The step stands after `branch` in `task` and `task local`, after `epic branch` in `epic` and
 `epic local`; with no command it is skipped. It runs like the `check` command: a process of its own whose handle is
 journalled before it starts, found again after a daemon restart and never started twice. On exit 0 the engine writes
-`<worktree>/.vataga/setup` with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
+`<state_root>/setup/<sha256(realpath(worktree))[:16]>` (outside the worktree, removed with it) with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
 command makes that entry stale, and `setup` runs again before the next role (also before the worker a base conflict
 routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0, a lost process
 or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) record `failed` with the last
 `daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until it has failed `daemon.failures` times,
 then the inbox says `setup: gave up`. A Stop during `setup` stops its process group before anything is cleaned up. The
 public listener shows `setup` and does not write it.
+
+## `agents.<a>.program` and the adapter run settings
+
+An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude`, `codex` and `hermes`:
+`["{python}", "-P", "-m", "vataga.agents.<a>"]`) is its command: `{python}` is the engine's own interpreter (`sys.executable`), and the engine adds `run <home>`, `describe <client-json>`
+or `limits <client-json>`. The engine starts every such program with `PYTHONPATH` = the root of the running package, inside the isolation boundary
+too; inside it the package and the interpreter's virtual environment are bound read-only besides `isolation.expose`.
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `agents.<a>.client.binary` | claude: `claude`, codex: `codex`, hermes: `hermes` | The client's program (machine layer). The `client` table (`binary`, `write_mode`, `read_mode`, any other key the adapter reads) goes to the adapter as `RunSpec.client` and as the argument of `describe` and `limits`, with the provider's words (`provider`, `profile`, `config_dir`) laid over it; it holds no secret. |
+| `agents.<a>.client.write_mode`, `.read_mode` | claude: `bypassPermissions`, `acceptEdits`; codex: `danger-full-access`, `workspace-write` | The client's permission mode for a role that writes code (`roles.<r>.writes_code`) and for one that does not (machine layer). For Claude: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`; for Codex the sandbox: `read-only`, `workspace-write`, `danger-full-access`. |
+| `agents.codex.client.approval_policy` | codex: `untrusted` | Codex's `approvalPolicy` (a string such as `untrusted`, `on-request`, `on-failure`, `never`, or a table such as `{ granular = { ... } }`; machine layer; a table reaches the adapter as JSON text). The shipped `untrusted` makes `app-server` ask before each command, which is what lets the hooks (the command gate) judge it; a policy that never asks lets commands run unjudged. |
+| `agents.hermes.client.approval_answer` | hermes: `deny` | What the Hermes adapter answers when Hermes itself asks to approve a command (machine layer): `deny` or `allow`; anything else is refused at load. The hooks (the command gate) judge each command before Hermes asks, so `deny` stops a command the gate did not already refuse. |
+| `agents.<a>.models` | codex: `terra = "gpt-6.1-terra"` | The client's name of a model where it differs from the settings' name; the adapter gets the result in `RunSpec.client` as `model` (the model without its provider when the table has no entry). |
+| `agents.stop_grace` | `10` | Seconds after the first Stop of an adapter run during which only the adapter (the leader) gets SIGTERM, so it can interrupt its client and write the `stopped` outcome; after it every process of the run gets the signal. `daemon.stop_grace` then governs SIGKILL. |
+| `agents.<a>.command`, `.write_args`, `.read_args` | refused | Keys of the removed command-line path. A load that finds one fails naming it: `.command` names `agents.<a>.program`, `.write_args` names `client.write_mode`, `.read_args` names `client.read_mode`. A run that path had started and that is still recorded (its state folder has no `adapter` mark) reads as `failed` with `started by a removed agent path`. |
+| `agents.result_retries` | `1` | More turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors. |
+| `agents.hook_wait` | `20` | Seconds the vataga plugin's gate hooks in a Hermes gateway wait for the adapter's answer about one tool call (the socket timeout of `before_tool`, `after_tool` and `env`); a timeout refuses the call. `engine setup --host hermes` refuses a value at or above `plugins.hook_callback_timeout` of any profile in `agents.hermes.profiles` (read with `hermes -p <profile> config get plugins.hook_callback_timeout`), naming the profile and both values, because Hermes would then give up first. |
+| `agents.describe_ttl` | `3600` | Seconds a `describe` answer is kept (`<state>/describe/<adapter>-<sha1 of the client table>[:12].json`). A failure is not kept. |
+| `agents.describe_timeout` | `30` | Seconds a `describe` may take before it counts as failed (its reason is the text). |
+| `agents.limits_timeout` | `60` | Seconds an adapter's `limits` (the account's limit windows, read through the client's own interface) may take before the reading fails as unreadable. |
+| `agents.question_reply` | "Nobody answers questions during a run. Finish with the ask_owner verdict and put the question in it." | What a client's question during a run is answered with. |
+
+A run's temporary files live in `<state>/tmp/<sha256 of the folder's real path>[:16]`, outside the worktree; removing a task's worktree removes it.
+
+`roles.<r>.result_schema` (table, optional, none shipped) is a JSON Schema merged into the schema of the result's `data`: an adapter run's result
+must satisfy `{"verdict": one of roles.<r>.verdicts, "data": {"type": "object", ...result_schema}}`.
 
 ## `roles.<r>.effort`: the reasoning effort of a role
 
@@ -439,6 +492,10 @@ The names of the skills a role is told to load before it starts, of the set `ski
 `worker` `test-driven-development`, `systematic-debugging`, `verification-before-completion`; `fixer` the same and `receiving-code-review`;
 `triage` `systematic-debugging`, `verification-before-completion`; `qa` `verification-before-completion`; `reviewer`, `pr reviewer`,
 `orchestrator` and `splitter` `[]`. Why each pair is kept or dropped: [research/superpowers-by-role.md](research/superpowers-by-role.md).
+
+A skill is available when the agent's own client lists it (the `skills` of its `describe`): the listing holds the name, or an entry
+`<set>:<name>`. A failed `describe` counts every skill missing and the owner is told its reason. `skills.superpowers.<agent>.install` is the
+command shown with the missing skills. `skills.superpowers.<agent>.dirs` is gone and refused at load: the client's listing replaces the folders.
 
 ## `tiers`, `model_tiers` and `roles.<r>.tier_min`: a role's lowest model tier
 
@@ -500,23 +557,22 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 - `confirm` (shipped `owner`): `owner` means the owner confirms the cards a role proposes before they are filed; `none` means they are filed
   without asking. Any other value stops the load, naming the key. A scheme reads it as `setting('cards.confirm')`.
 - `size_labels` (table `{key: label}`, shipped `{s = "size/s", m = "size/m", l = "size/l"}`; any layer replaces the whole table): the splitter
-  gives each part of a `split` an optional `size`, a key of this table (the check `cards` refuses any other key), and `split task` makes the part with
-  the label the key names. The repository's labels are read once per split and no label is ever created: when one is absent the parts that wanted it
-  are made without labels, their titles are in `unlabelled` of the step's result, and one notice says `size labels missing in <repo>: <names>`.
-  A part without `size` is made as before.
+  gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` checks sizes only for the verdict `split`). The actions `split task`
+  and `add tasks` turn a `size` into a label; `add tasks`, which files the cards of the shipped workflow `remainder`, adds it to its own `args.labels`, and a
+  `size` other than `s`, `m` or `l`, whatever the table holds, is a problem of the card (nothing is filed), and a size the table does not name gives no
+  label. When the repository lacks the size label, `add tasks` makes the card without it, keeps its `args.labels` and notes the label. Where `split task`
+  runs (a repository's own workflow) the repository's labels are read once per split and no label is ever created: when
+  one is absent the parts that wanted it are made without labels, their titles are in `unlabelled` of the step's result, and one notice says
+  `size labels missing in <repo>: <names>`. A part without `size` is made without a label.
 
-### The role `splitter` in the scheme `task`
+### The role `splitter`
 
-A worker's `split` is a proposal. The node `splitter` (role `splitter`, shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts
-`split`, `refuse` and the check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) decides it:
-
-- `split` carries `data.tasks`, at least two parts `{title, body, result, needs}` (`needs`: 0-based indices of the parts it waits for, no self, no cycle).
-  With `cards.confirm = "owner"` the owner is asked at `worker: split` and sees one line `- <title> — <result>` per part; with `none` the step `split task` runs
-  at once. Each part's body starts with the line `Result: <result>`. While the split is pending (and until the owner says `no`) the interrupts `setup`,
-  `retarget`, `redo` and the conflict ones start nothing on the task.
-- `refuse` carries `data.reason` and returns to the worker, which names the reason in the PR `summary`.
-- An answer that does not keep to the shape (the check `cards`, `vataga/engine/cards_check`) is `invalid result`: the splitter runs again; over
-  `roles.splitter.rounds` the owner is asked (`splitter: round limit`).
+No shipped workflow cuts a task: a task is cut by whoever files it (ADR 0006), and the worker's verdicts are `done` and `ask_owner`. A worker that
+answers `split` anyway gives a result no edge routes; it goes on by the implicit `else` edge to the answering role (`questions.answered_by`), or to the
+owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
+check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) only turns a remainder into cards, in the workflow `remainder`
+(enabled by default): see below. The action `split task` stays in the engine for a repository's own workflow, which must then add `split` to the
+role's `verdicts`.
 
 ## The workflow `remainder`: leftover work becomes a card
 
@@ -524,7 +580,7 @@ A role's answer may carry `remainder` in its `data`: a text for work left over o
 work"). The answer reaches the asker at once whatever happens to the remainder; the engine enters the text once (`vataga/engine/remainders.py`), as the
 journal `remainder-<marker>` (the marker is the sha256 of the task and the text, spacing ignored: a retry enters none), with the epic of the task read when
 it is entered. With no enabled workflow that `works_on = "remainder"` the task's journal holds one note, `a remainder of <role> was not entered: <reason>`,
-and nothing else changes. `[workflows.remainder]` is shipped but not in `repository_defaults.workflows`: list `remainder` to enable it.
+and nothing else changes. `[workflows.remainder]` is shipped and enabled already: it is in `repository_defaults.enabled_workflows`, so a repository runs it without listing it.
 
 - `splitter` reads the remainder (and `open_cards`, which also lists the remainders still waiting in the same epic) and answers `remainder` with the cards in
   `data.tasks` (no `needs`), or `refuse` with a `reason`.
@@ -542,7 +598,9 @@ journal is migrated. A journal that is busy or cannot be read is logged with its
 stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
 holds every task of the repository.
 
-The shipped `[agents.claude].command` names the session after its role (`--name {role}`); the `codex` and `hermes` commands have no such flag.
+The Claude adapter names the session after its role (`--name`). A role on a provider whose adapter is `claude`, `codex` or `hermes` runs through `agents.<a>.program` (`codex` over `codex app-server`, `hermes` over the Hermes gateway, both with the command gate): its model ends with one JSON object, which the adapter validates, and `command`, `hooks_args`, `write_args` and `read_args` are refused (`agents.<a>.chat`, which opens a session for the owner, stays; `agents.hermes.profiles` names the profile of each provider, the provider's own name by default, and the adapter gets it as `client.profile`).
+
+A model of a Hermes provider is closed, with the reason, and the role takes its next model, when: its run must be isolated (`isolation.required`), because the gateway runs tools outside the isolation boundary (`hermes runs tools outside the isolation boundary`); the repository has hook entries or the role writes code and the vataga plugin is not enabled in the profile at the protocol number the adapter speaks (`the vataga plugin is not enabled in Hermes profile <p>: run vataga engine setup --host hermes`); or, in the same case, `agents.hook_wait` is at or above the profile's `plugins.hook_callback_timeout` (`describe` reports it as `hook_timeout`; a profile that disables the timeout never closes the model). A read-only role of a repository with no hooks runs without the plugin.
 
 ## `findings`: how the findings of a repository are found and decided
 
@@ -566,7 +624,8 @@ The shipped `[agents.claude].command` names the session after its role (`--name 
   finding). One that is not in `allowed` stops the load.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
-The shipped workflow `finding` (not enabled: list it in `workflows`; one workflow takes the findings of one source, so a copy with
+The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
+`finding` does not run it; one workflow takes the findings of one source, so a copy with
 `starts_from = "file"` or `"tracker label"` takes those) runs a finding through the role `orchestrator`, which answers `investigate` (with `outcome`
 and `reason`), `drop` (with `reason`: a duplicate of an open task or a known limit, or no defect) or `escalate`. `investigate` runs the role `triage`:
 `confirmed` files the tasks of its `tasks` by `add tasks` as the outcome says and closes the finding with a link, `disproved` closes it with its reason,
@@ -585,6 +644,39 @@ The epic of a finding is the epic of the task it was seen in (`origin`); a findi
 epic` or `standalone after epic` for it is an owner item. A closed finding that came as a tracker issue gets a comment with the reason and the tasks and is closed
 (`close finding`); for any other source the journal holds them. A refactoring epic (by its labels) takes no behaviour fix: the instruction of the orchestrator says so.
 
+## `rules`: a task does not change the rules
+
+`repositories.<r>.rules` (also a table of `repository_defaults`) says which files are the repository's rules: the examples of its
+designs (`.feature` files), their glossary, the ADRs. They change only through a design pull request the owner merges
+(`docs/adr/0007-a-task-does-not-change-the-rules.md`).
+
+- `paths` (shipped `[]`): the folders (an entry ending in `/`), files and globs of the rules (a glob is matched with `fnmatchcase`,
+  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing is checked and the roles are told
+  nothing of them. A path that is listed is guarded also while it does not exist: a task does not create the rules either.
+- `task_tag` (shipped `"@task-{number}"`): the tag that names a task's examples; `{number}` is the task's number (the engine's
+  reference, never the branch name).
+- `target_tag` (shipped `"@target"`): the tag that keeps an example that is not built yet out of the run.
+- `question_kind` (shipped `"product"`): the kind a role marks a question about a wrong rule with. For a repository with
+  `paths` set and `questions.answered_by` other than `owner`, the load stops when it is not in `questions.always_owner`
+  (the question would not reach the owner).
+
+The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
+their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its
+merge goes into (`merge`: the base; `merge locally`: the wanted branch or the target) and compares them with
+`git diff <branch>...<head>` (renames off: a moved file is its old path removed and its new path added). In the files of the rules a
+head may only take `target_tag` out of the tags of an example that carries a tag of its task or of the task it is a part of
+(`parent_of` of the tracker, walked up). Every other change is a problem: a new or removed example, a changed step, title, description
+or table row, a changed `Background` or description of a `Feature` or `Rule`, a tag added or taken out, `target_tag` added, `target_tag`
+taken out of an example of another task, a `.feature` that does not parse or holds two examples with one key, and any change of a
+file of the rules that is no `.feature` (compared whole). Each problem names its path and line.
+
+- `ok`: the node passes. `changed` in `task` and `task local`: the task goes back to its worker with the problems (the edge
+  `rules: changed`, counted as a round of the worker); in `epic` and `epic local` the owner is asked (`rules: changed`, options
+  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent holds the step (`Pending`).
+- For an epic the tags it may turn on are its own (when its id is a number), those of every member of `epic_tasks`, and their parents.
+- The scheme check warns, for a repository with `paths` set, of every workflow in which a `merge` or `merge locally` node is
+  reachable without passing a `rules` node that has `per = ["head"]` and the same merge in `args.merge`.
+
 ## `questions`: who answers the questions of a task
 
 `repositories.<r>.questions` (also a table of `repository_defaults`) says who answers a question raised inside the work of a
@@ -598,7 +690,7 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 - `always_owner` (shipped `["money", "keys", "infrastructure", "product"]`): the kinds a role marks on its question (`data.kind`)
   that go to the owner whatever `answered_by` says. For a decision ask the kind is that of the latest result on the path, the one that led to it (at a round limit,
   the one that used the last round).
-- `authorities` (shipped `"owner yes on cards" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
+- `authorities` (shipped `"owner yes on cards" = "approval"` and `"rules: changed" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
   name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
   `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask
   is a decision. `engine settings show <repository>` lists each ask with its authority and who is asked first.
@@ -662,7 +754,7 @@ In a repository with no surface the journal reads `stands up: none`, `qa`, `stan
 ### The workflow `epic close`
 
 For an epic whose tasks merge one by one into the target (no epic branch). It is not enabled: list `epic close` in the repository's
-`workflows` (instead of `epic` / `epic local`; one epic workflow per repository). It waits at `members gate` until the epic has a task and
+`enabled_workflows` (instead of `epic` / `epic local`; one epic workflow per repository). It waits at `members gate` until the epic has a task and
 none is open (`members_open == 0 && members != ''`). `qa gate` then sends an epic whose text has a `## QA` section (condition
 `'QA' in sections`, an edge setting) to `checkout target`, then `qa`; any other epic goes straight to `epic status: done` and `close task`.
 
@@ -721,14 +813,13 @@ environment of the agent process only (`Agent.start(..., env)`); the prompt, the
 adapter that cannot add variables raises `AgentError("env not supported")` and the step fails. The public listener shows these
 keys and does not write them.
 
-A process adapter starts a run that has such values under the output capture (`python -m vataga.engine.capture`, vataga/engine/capture.py):
-the values reach it over an inherited pipe, never the environment or a file, and the agent gets them in its environment. The
-capture writes `out.jsonl` and `err.txt` line by line, each complete line with the values (raw and JSON-escaped) replaced by
-`[redacted]` before it is written and flushed (a partial line waits in memory), and writes `exit`; it is the leader of the run,
-under its token, so launch, ownership, Stop and recovery are those of any run. Such a run is finished when its leader is gone and
-`exit` exists, or no process of its token is left. A capture gone without `exit` while processes of the run remain: they get
-SIGTERM, SIGKILL after `daemon.stop_grace`; nothing is recorded and nothing is retried or cleaned up until none is left (the
-daemon's start does the same on its first look), then the step fails with "the output capture ended before the agent".
+The values reach the adapter program in its stdin payload, never on its command line or in a file of the run; the adapter gives
+them to its client and replaces every one (raw and JSON-escaped) by `***` in what it writes (`events.jsonl`, `outcome.json`).
+The adapter is the leader of the run, under its token, so launch, ownership, Stop and recovery are those of any run, and it
+writes `exit` itself. A run is finished when its leader is gone and `exit` exists, or no process of its token is left. A leader
+gone without `exit` while processes of the run remain: they get SIGTERM, SIGKILL after `agents.stop_grace`; nothing is recorded
+and nothing is retried or cleaned up until none is left (the daemon's start does the same on its first look), then the step fails
+with "the output capture ended before the agent".
 
 ## `stands` and `live_check.surfaces`: what the live check runs against
 
@@ -743,8 +834,14 @@ All keys here are machine-layer keys and the machine's own: a settings-repositor
   the key and the name; unset: always), `tools` (keys of `tools.TOOLS`, shipped `[]`), `instructions` (`worktree:<relative path>`
   without `..`, or a path in the settings repository or the machine folder, as `live_check.instructions`) and `env.<NAME>` (only
   `{file:PATH}`, as `live_check.env`).
-- `roles.<r>.tools` (shipped `[]`): keys of `tools.TOOLS`. `agents.<a>.tools.<t>` (`args`, `check`, `install`) says how an adapter
-  starts and checks a tool; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
+- `roles.<r>.tools` (shipped `[]`): keys of `tools.TOOLS`. `agents.<a>.tools.<t>` (`server`, `check`, `install`) says how an adapter
+  gives a tool to a run and checks it. `server` (machine layer; a list) is the argv of the tool's MCP server (shipped for `browser` on `claude`, `codex` and `hermes`: `npx --yes @playwright/mcp@0.0.87 --browser chromium --headless --isolated --output-dir {run_dir}/browser --secrets {secrets_file} --image-responses omit`: a fresh in-memory profile per run, no image answers, the live-check values masked as `<secret>NAME</secret>` in the page snapshots; `server = []` removes it for a client); a role given
+  the tool gets the server as `vataga_<t>` for that run only, through the client's own API (Claude `--mcp-config`, Codex
+  `config.mcp_servers` of `thread/start` and `thread/resume`), never through a profile or configuration file. The words `{folder}`,
+  `{run_dir}` and `{secrets_file}` are replaced as plain text; `{secrets_file}` is replaced by the adapter program, not the engine: it is a path under `/proc` to `NAME=value` lines of the live-check
+  values held in the adapter's memory, never written to disk, readable while the adapter runs. `agents.<a>.tools.<t>.args` is refused at load
+  naming `.server`. An adapter whose `describe` reports `mcp: false` (Hermes: its gateway accepts `editor_mcp` only on `acp` sessions)
+  is refused a run with tools: `tools not supported`; the shipped `check` of `browser` is `{python} -P -m vataga.engine.browser_check` (`{python}` is the engine's interpreter), which starts the cached pinned server with `npx --no-install`, opens `about:blank` in its browser and fails when the browser is missing, never downloading anything, and the shipped `install` (`vataga engine tools install`) is `npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing`, which fetches the browser the pinned server uses; only a role that lists `browser` in `roles.<r>.tools` (or a live-check surface that does) is given the server; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
 
 `stands up` starts each claimed stand's `up`, one at a time in name order, in the worktree, without a shell; the words `{folder}`,
 `{head}`, `{branch}`, `{ref}`, `{stand}`, `{slot}`, `{file:PATH}` and `{env:NAME}` are replaced, the process gets only `RUN_DIR`, and
@@ -762,6 +859,23 @@ its own layer included, require it; while they cannot be read or the boundary ma
 frees the slot and wakes the tasks waiting for the stand. A `down` that fails, outlives `timeout` or cannot be started leaves the
 claim `dirty`: the slot stays taken and the reconcile does not touch it again. While it cannot be confirmed that the processes of
 `up` or `down` stopped, the slot stays taken as well.
+
+## `chat`: a message to a task's agent is a turn of its adapter
+
+A message the owner sends to a task's role (`POST /api/chat`) resumes the session of that role through the role's adapter program, as a run of its own:
+`RunSpec.kind = "chat"`, `resume` = the session, the repository's hooks, a handle the outbox records (the owner's Stop of the task reads it there and interrupts the client) and its own temporary folder. It holds a slot of
+`queue.parallel` (and of the repository's `parallel`) while it runs, and no result schema is sent: the reply is the last message the client said. A client that cannot
+run the turn (its `describe` fails, it cannot run a hook of the repository, it cannot be isolated where the repository requires it, the Hermes gate is not
+installed) fails the message with the reason, as it would close a model for a role. Inside the daemon (the API, the hub's relay to another machine) the call only
+admits the message and answers `202` `queued`; the daemon's loop sends it while a slot is free and `GET /api/chat` shows `replied` or `failed`. A message that finds every slot busy stays
+`queued` until one frees. The outbox line that marks a message `sending` records the handle of its turn: a daemon that restarts reads that run's outcome (or waits for the run) and never sends the message again. Such a turn goes on after a restart without asking for a slot (it holds one already), so chat runs can briefly exceed `queue.parallel` right after it.
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `chat.permission` | `read` | What the agent may do in a chat turn: `read` or `write` (the adapter's `read_mode` or `write_mode` of its client table). |
+| `chat.poll_interval` | `1` | Seconds between the engine's looks at a turn's run while it waits for the reply (0 or more). |
+
+`agents.<a>.chat_send` is gone: a load that finds it fails naming the key, and says to name the adapter in `agents.<a>.program`. `agents.<a>.chat` stays: it is the command that opens the session for the owner at the terminal.
 
 ## Stopping a task: what the engine can see
 
@@ -862,29 +976,26 @@ All are the machine's own keys, so a runner's machine file may set them.
 
 ### How the agent reaches the model
 
-A provider is an *endpoint provider* when its runtime is managed, or when it is `external` with `endpoint = true`. A run on its model uses
-the adapter's `agents.<a>.endpoint.command` instead of `command`, with the extra words `{url}` (a managed provider's server URL; an
-`external` provider's `url`) and `{model}` (the name the server serves). A role model on an endpoint provider whose adapter has no
-`endpoint.command` is refused at load (`roles.<r>.models <model>: the <a> agent has no endpoint.command (needed by provider <p>)`).
-`agents.<a>.endpoint.chat` and `chat_send` open and send to a session of such a provider (given a `{url}`, the chat reads them first).
+A provider is an *endpoint provider* when its runtime is managed, or when it is `external` with `endpoint = true`. A role on its model
+reaches it through its adapter's own API, with the provider's address and key: the run's `RunSpec.endpoint` holds `url` (a managed
+provider's server URL; an `external` provider's `url`) and `key_file` (`providers.<p>.key_file`, `~` expanded; none when it is unset).
+The adapter reads the key from that file at each start, so a changed key is used from the next start on, and masks it in everything it
+writes. The key is never on a command line, in `run.json`, the events, the outcome or the journal:
 
-Hermes runs it in the provider's own profile (`agents.hermes.profiles`, else the provider's name). A missing profile is created with
-`hermes profile create <name>`, and the skills install command of `skills.superpowers.hermes.install` is run under it (`-p <name>`).
-For a provider with `key_file`, `model.provider = custom`, `model.base_url = <url>` and `model.key_env = VATAGA_MODEL_KEY` are set with
-`hermes -p <name> config set`, and `VATAGA_MODEL_KEY=<key>` is written to the profile's `.env` (mode 600), again when the url or the key
-file's content changes. The key is never on a command line. A failed step fails the start (`AgentError`, the last line of stderr).
+- Hermes: the session is created with `base_url` and `api_key` (a resume gives the key again). Its profile is `agents.hermes.profiles.<p>`
+  when set, else Hermes's default profile; no profile is made for a provider and no key is written into a profile.
+- Codex: `thread/start` and `thread/resume` carry `modelProvider = "vataga"` and `config.model_providers.vataga` (`base_url`,
+  `wire_api`, and `env_key = "VATAGA_MODEL_KEY"` for a keyed provider); the key is in the app-server's environment only.
+- Claude cannot reach a model by address: the choice closes such a model with `claude cannot reach a model by address`, and the role takes
+  its next model.
 
-A run that must be inside the isolation boundary does not use a keyed managed model: the choice closes it with `a keyed local model cannot
-be reached inside the isolation boundary` and the role takes its next model.
+A run that must be inside the isolation boundary never sees a key: the choice closes a keyed endpoint model, managed or `external`, with
+`a keyed local model cannot be reached inside the isolation boundary`, and the role takes its next model. An endpoint model without
+`key_file` is open to it. The content of `key_file` is among the protected credential values the boundary checks launches against.
 
 | Key | Type | Shipped | Meaning |
 |---|---|---|---|
-| `agents.hermes.profile_lock_poll` | int | `1` | Seconds between attempts to acquire a Hermes profile lock. |
-| `agents.hermes.profile_timeout` | int | `120` | Maximum seconds for each Hermes profile setup command and for acquiring its profile lock. |
-| `provider_defaults.endpoint` / `providers.<p>.endpoint` | bool | `false` | `external` runtime: the agent reaches the model at `url` through the adapter's `endpoint.command`. A managed provider always does. |
-| `agents.<a>.endpoint.command` | str | hermes: `hermes -p {profile} chat -Q --in {folder} --format stream-json --provider custom --base-url {url} -m {model} --reasoning {effort} -q {prompt}` | The command of a run on an endpoint provider. |
-| `agents.<a>.endpoint.chat` / `chat_send` | str | hermes: `hermes -p {profile} --resume {session}` / `hermes -p {profile} chat -Q --resume {session} -q {text}` | `chat` and `chat_send` for an endpoint provider. |
-
+| `provider_defaults.endpoint` / `providers.<p>.endpoint` | bool | `false` | `external` runtime: the agent reaches the model at `url` and `key_file` through its adapter's own API. A managed provider always does. |
 
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
@@ -943,11 +1054,13 @@ A machine joins a hub by setting `hub.url` in its own `engine.toml`. The URL is 
 
 The runner loads shipped defaults, then the hub's `fleet/<repository>.toml`, then the hub's `fleet.toml`, then its own `engine.toml`. Missing hub files are empty until received. Its own settings repository is ignored. Machine-specific keys belong in its own file; fleet keys belong in the hub files. The loader rejects a misplaced key and identifies its file and key. A standalone machine keeps the existing settings repository layers.
 
+With the fleet on, a role, a model rule or a choice fact may name a provider that another machine of the fleet reported. The hub writes the map of those providers (`{provider: {kind, models, machines}}`) to `fleet-providers.json` beside `machine.toml` and sends it in every poll answer; a runner writes it before the hub's keys. Settings load reads that file (no network); a change of it reloads the settings. A provider no machine reported is refused as before. A model of such a provider is closed on a machine that does not declare it (`provider <p> is not on this machine`).
+
 `hub.poll_wait` and `hub.retry_wait` set runner polling and retry delays in seconds; `hub.request_timeout` limits a runner’s network wait and must exceed the hub’s `hub.poll_wait` plus network latency; `hub.lease_ttl` sets the lease lifetime. `hub.on_lost` is `ask` or `wait`; `hub.fallback` is `own`, `none` or `all`; `hub.follow` controls following a hub. `hub.join_code_ttl` sets the join-code lifetime, `hub.update_requires_checks` requires checks for updates, and `hub.result_keep` sets retained results. A runner keeps each command result in `<state>/fleet/results.json` until a poll delivers it, and remembers the last `hub.result_keep` delivered ones: a command delivered again is answered with the stored result and not run. `hub.replica_batch` limits journal bytes per poll (minimum 4096); one longer line is sent alone. `hub.relay_wait` (machine's own file, at least 1) is how many seconds the hub waits for another machine's result of an owner action, and of a writer's `admit`, `settle` and `fence`. Their shipped values are in `defaults.toml`.
 
 Stop, restart and repin of a task leased to another machine go to that machine, and the answer is what it answers. An offline machine gives 409 and nothing is sent. With no result within `hub.relay_wait` the answer is 202 `{"command": id, "state": "sent"}`; `GET /api/commands/{id}` then gives `{"state": "sent"}` or `{"state": "done", "status", "body"}`.
 
-A repository can set `machines`, `prefer`, and `on`; a repository workflow or role can set `machines`. These are lists of machine names, including names that have yet to join. When repository `machines` or `on` is unset, the hub machine is the default. `providers.<name>.account` identifies an account; when unset it is the provider name.
+A repository can set `machines`, `prefer`, and `on`; a repository workflow or role can set `machines`. These are lists of machine names, including names that have yet to join. When repository `machines` or `on` is unset, the hub machine is the default. `placement.rank` (any layer; shipped `["prefer", "slots"]`) is a non-empty list of unique keys; the machines that fit a task are sorted by the keys in order: `models` (for each role in workflow node order, the index in that role's model list of the first model the machine offers; none ranks last), `prefer` (position in the repository's `prefer`; unnamed machines last), `slots` (more free slots first, among machines `prefer` does not name). An unknown key is refused. `providers.<name>.account` identifies an account; when unset it is the provider name.
 
 ### Joining and revoking
 
@@ -962,3 +1075,17 @@ The owner makes a code with `POST /api/machines/join-code` (local listener only;
 `PUT /api/machines/{m}/repositories/{r} {"on": bool, "version": str}` (both names URL-encoded; `version` is that of `GET /api/settings`) puts the machine into `repositories.<r>.on` in the hub's `engine.toml`, or takes it out, and answers the machine's row of `GET /api/machines`. It is a settings edit, so `web.settings_edit` and `web.public_readonly` apply. It is refused with 409 when `repositories.<r>.machines` does not permit the machine (an unknown machine is not permitted either) or the file has changed since `version`, and with 404 for an unknown repository or for a permitted machine that has no row yet. Turning a machine off places no new task there; a task it already holds goes on. On the hub, `vataga machine switch <m> <repository> on|off` does the same.
 
 `POST /api/machines/{m}/update` queues `update <commit>` for the machine, the commit being the hub's own. It answers 202 `{"command": id}`; 409 when the machine is offline or, with `hub.update_requires_checks`, when the checks of that commit on the code host of `daemon.code_repository` do not read `passed` (`{"error": "checks of <commit> are <state>"}`; a read that fails is refused too); 404 for an unknown machine. On the hub, `vataga machine update <m>` calls it.
+
+## `run_failures`: what a refused run holds
+
+A run that ended without a valid result says why (its failure kind, ADR 0009). `[run_failures.<kind>]` says what each kind
+does; the kinds are `limit`, `unavailable`, `auth`, `"too large"`, `"no result"`, `client` and `lost`, and another name stops
+the load. `closes` (`provider`, `model` or `nothing`) is what the run holds when its adapter named no scope; `lasts` is `time`
+(until the reset time the client gave, else `pause` seconds, `backoff` times longer for each further hold of one key in a row,
+at most `pause_max`), `released` (until `vataga engine providers release <provider>[:<model>]`) or `step`. `again`, `resume`
+and `notice` say whether the step runs again, resumes the session, and when the owner is told; `notice` is read only for a
+kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`), else it must be absent. `continue_prompt` is the prompt
+of a resumed run (`{kind}`, `{detail}`).
+
+A hold is kept in `<state>/holds.json`. `providers.status` closes a held model as `held: <kind>: <reason>` until it
+reopens, and `vataga engine providers` lists each hold with its reopening.

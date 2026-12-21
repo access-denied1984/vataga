@@ -3,6 +3,7 @@ it is asked for: a handler through `api.ROUTES` or by its name in the module, `a
 `api.public`, `api.dispatch` and `api.route` (with the listeners' own refusals). A route a test registers for itself, and
 the event stream, have no schema and are not checked."""
 import functools
+import hashlib
 import json
 
 import jsonschema
@@ -26,12 +27,26 @@ def validator(section, name, status=None):
     return jsonschema.Draft202012Validator({**found, "$defs": schema()["$defs"]})
 
 
+_CHECKED = {}       # (key, status, digest of the answer) -> its problems
+
+
 def problems(key, status, body):
-    """What is wrong with the answer `status` with `body` (as it goes over the wire) of the route `key`; [] when nothing is."""
+    """What is wrong with the answer `status` with `body` (as it goes over the wire) of the route `key`; [] when nothing is.
+    One answer is checked once: each layer it passes (handler, `dispatch`, `public`, `route`) asks again, and a settings answer is
+    a few MB that takes seconds to check."""
     if str(status) not in schema()["routes"].get(key, {}):
         return [f"{key} {status}: no schema"]
-    return [f"{key} {status} at {error.json_path}: {error.message[:300]}"
-            for error in validator("routes", key, str(status)).iter_errors(body)]
+    seen = (key, str(status), hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest())
+    if seen not in _CHECKED:
+        _CHECKED[seen] = [f"{key} {status} at {error.json_path}: {error.message[:300]}"
+                          for error in validator("routes", key, str(status)).iter_errors(body)]
+    return list(_CHECKED[seen])
+
+
+@pytest.fixture(autouse=True)
+def engine_state_home(monkeypatch, tmp_path_factory):
+    """The engine's state root (TMPDIR of the runs, the setup markers) is a folder of the test, never the user's."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("xdg-state")))
 
 
 @pytest.fixture(autouse=True)

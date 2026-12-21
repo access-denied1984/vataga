@@ -56,6 +56,14 @@ class FakeHermes(unittest.TestCase):
         self.run_fake("kanban", "show", "t_missing", "--json")
         self.assertEqual(json.loads(self.log.read_text().splitlines()[0]), ["kanban", "show", "t_missing", "--json"])
 
+    def test_the_plugin_is_enabled_and_the_hook_timeout_read_as_recorded(self):
+        done = self.run_fake("-p", "work", "plugins", "enable", "vataga")
+        self.assertEqual((done.returncode, done.stdout), (0, "Plugin vataga enabled.\n"))
+        done = self.run_fake("-p", "work", "config", "get", "plugins.hook_callback_timeout")
+        self.assertEqual((done.returncode, done.stdout), (0, "30\n"))
+        self.env["FAKE_HERMES_HOOK_TIMEOUT"] = "45"
+        self.assertEqual(self.run_fake("-p", "work", "config", "get", "plugins.hook_callback_timeout").stdout, "45\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@ from vataga import shipped
 import ast
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -309,3 +310,33 @@ def test_a_stopped_run_leaves_no_secret_on_disk(tmp_path, monkeypatch, extra, ot
     wait_for(lambda: run.stop_handles(engine, journal(engine), stopping, True) == ["gone"])
     assert run.scrub_stopped(engine, journal(engine), stopping)
     assert GIVEN not in kept(tmp_path)
+
+
+def test_command_node_leaves_worktree_as_it_was(tmp_path):
+    """`git status --ignored --porcelain` of the worktree is the same after a command node runs: no engine file, no exclude entry."""
+    world, engine = command(tmp_path, python("print('ran')"))
+    folder = world.tmp / "sp-7"
+    folder.mkdir(exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+
+    from tests.engine.worktree_snapshot import snapshot
+    before = snapshot(folder)
+    entry = finish(engine)
+    assert entry["result"] == "ok"
+    assert snapshot(folder) == before
+    assert not (folder / ".vataga").exists()
+
+
+def test_a_commands_result_by_an_uncounted_edge_is_marked(tmp_path):
+    limit = 'max_visits = 5\non_limit = "limit"\n'
+    again = ('[workflows.cmd.nodes.limit]\nkind = "ask"\noptions = ["stop"]\n'
+             '[workflows.cmd.edges."limit: stop"]\nfrom = "limit"\nto = "done"\n'
+             '[workflows.cmd.edges.again]\nfrom = "run it"\nto = "run it"\nwhen = "result == \'failed\'"\ncounts = false\n')
+    world, engine = command(tmp_path, python("raise SystemExit(1)"), extra=limit, other=again)
+
+    def results():
+        run.step(engine, REF)
+        return [e for e in journal(engine) if e.get("step") == NODE and "result" in e]
+
+    wait_for(lambda: len(results()) >= 2)
+    assert [e.get("uncounted", False) for e in results()[:2]] == [False, True]

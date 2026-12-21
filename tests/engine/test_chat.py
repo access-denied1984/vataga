@@ -1,13 +1,12 @@
-"""Chat with a task's agent (vataga/engine/chat.py): the outbox, `agent.chat_send`, and who may talk when.
+"""Chat with a task's agent (vataga/engine/chat.py): the outbox, the turn through the adapter, and who may talk when.
 
-The outside is the fakes of test_run.py; `hermes` is a script on PATH that logs its argv and the agent's starts, in order.
+The outside is the fakes of test_run.py; `Chatty` is the fake agent that also runs the turns and logs them with the roles' starts, in order.
 """
 from vataga import shipped
 import copy
 import importlib.util
 import json
 import os
-import stat
 import sys
 import threading
 from concurrent.futures import Future
@@ -16,8 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import api, chat, daemon, inbox, run, settings
+from vataga.agents import protocol
+from vataga.engine import adapter_agent, agent_hooks, api, chat, daemon, describe, inbox, run, settings
 from vataga.engine.fleet.solo import Solo
+from vataga.engine import isolation
+from vataga.engine import journal as journal_module
 from vataga.engine.journal import Journal
 
 
@@ -31,35 +33,52 @@ def load(name, file):
 
 fakes = load("engine_test_run_fakes", "test_run.py")
 NUMBER, TASK, REPOSITORY, build, drive, engine_step, journal = fakes.NUMBER, fakes.TASK, fakes.REPOSITORY, fakes.build, fakes.drive, fakes.engine_step, fakes.journal
-HERMES = "#!{python}\nimport json, os, sys\nwith open(os.environ['CHAT_LOG'], 'a') as log:\n    log.write(json.dumps(sys.argv[1:]) + '\\n')\nprint('echo: ' + sys.argv[-1])\nprint()\nprint('session_id: ' + sys.argv[sys.argv.index('--resume') + 1])\n"
+ANSWER = {"protocol": 1, "capabilities": {"isolates": True, "endpoint": False, "mcp": False, "usage": True, "limits": False,
+                                          "events": ["before_tool", "after_tool", "prompt"]}, "skills": [], "plugin": 1, "hook_timeout": None, "version": "1"}
+
+
+class Chatty(fakes.Agent):
+    """The fake agent of test_run.py that also runs chat turns: a turn leaves its events in `<root>/<handle>` and replies `echo: <text>`.
+    `log` gets `["START", role]` for a role and `["TURN", session, text]` for a turn."""
+
+    def __init__(self, world, script, running, root, log):
+        super().__init__(world, script, running)
+        self.root, self.log, self.turns, self.chat_polls, self.reply = root, log, [], 0, None
+
+    def start(self, spec, handle=None, env=None, isolate=False):
+        with open(self.log, "a") as out:
+            out.write(json.dumps(["TURN", spec.resume, spec.prompt] if spec.kind == "chat" else ["START", spec.role]) + "\n")
+        if spec.kind != "chat":
+            return super().start(spec, handle)
+        home = self.root / handle
+        home.mkdir(parents=True)
+        protocol.append_event(home, {"type": "message", "text": "thinking"})
+        protocol.append_event(home, {"type": "message", "text": self.reply or "echo: " + spec.prompt})
+        self.done[handle] = {"verdict": "replied", "data": {}, "session": spec.resume, "usage": None}
+        self.waiting[handle] = self.chat_polls
+        # listed last: a test that waits for the turn to show and then stops it must not have its stop overwritten by the rest of the start
+        self.turns.append({"spec": spec, "handle": handle, "env": env, "isolate": isolate})
+        return handle
+
+    def home(self, handle):
+        return self.root / handle
 
 
 @pytest.fixture
 def hermes(tmp_path, monkeypatch):
-    """A `hermes` on PATH: logs its argv to `log`, answers `echo: <text>`. Returns the log's reader."""
-    bin_ = tmp_path / "bin"
-    bin_.mkdir()
-    script = bin_ / "hermes"
-    script.write_text(HERMES.format(python=sys.executable))
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    """The chat turns and role starts of the fake agent, in order: returns the log's reader. The adapter answers `describe` as a capable one."""
     log = tmp_path / "chat.log"
-    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(describe, "of", lambda *args: ANSWER)
     monkeypatch.setenv("CHAT_LOG", str(log))
     return lambda: [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
 def start(tmp_path, script=None, running=0):
     world, agent, engine = build(tmp_path, script or fakes.SCRIPT, running)
-    loaded = copy.copy(fakes.LOADED)                                        # the `hermes` fake on PATH answers the messages
-    loaded.values = {**loaded.values, "agent.adapter": ("hermes", "machine")}
+    loaded = copy.copy(fakes.LOADED)                                        # the fake agent runs the turns; hermes has a program
+    loaded.values = {**loaded.values, "agent.adapter": ("hermes", "machine"), "chat.poll_interval": (0, "machine")}
     engine.loaded = loaded
-    original = agent.start
-
-    def logged(*args, **kwargs):
-        with open(os.environ["CHAT_LOG"], "a") as log:
-            log.write(json.dumps(["START", args[0]]) + "\n")
-        return original(*args, **kwargs)
-    agent.start = logged
+    agent = engine.agent = Chatty(world, script or fakes.SCRIPT, running, tmp_path / "runs", os.environ["CHAT_LOG"])
     return world, agent, engine
 
 
@@ -71,24 +90,119 @@ def handle_of(agent, role):
     return [m["handle"] for m in agent.started if m["role"] == role][-1]
 
 
-def test_chat_runs_chat_send_with_the_session(tmp_path, hermes):
+def test_chat_resumes_session_through_adapter(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     drive(engine, 5)                                        # the worker is done and its session recorded
     found = chat.send(engine, TASK, "what did you do?")
-    assert hermes()[1:] == [["-p", "claude", "chat", "-Q", "--resume", sessions(tmp_path)[-1], "-q", "what did you do?"]]
-    assert found["state"] == "replied" and found["reply"] == "echo: what did you do?"        # the trailing session_id line is not the reply
+    assert hermes()[1:] == [["TURN", sessions(tmp_path)[-1], "what did you do?"]]
+    [turn] = agent.turns
+    assert turn["spec"].kind == "chat" and turn["spec"].resume == sessions(tmp_path)[-1] and turn["spec"].prompt == "what did you do?"
+    assert turn["spec"].result_schema is None and turn["spec"].verdicts == () and not turn["isolate"]
+    assert found["state"] == "replied" and found["reply"] == "echo: what did you do?"
     assert found["ref"] == f"{REPOSITORY}#{NUMBER}" and found["text"] == "what did you do?" and found["error"] is None
     assert chat.get(engine, TASK, found["id"]) == found
     lines = [json.loads(line) for line in (tmp_path / "state" / "chat" / REPOSITORY / f"{NUMBER}.jsonl").read_text().splitlines()]
     assert [(line["id"], line["state"]) for line in lines] == [(found["id"], s) for s in ("queued", "sending", "replied")]
+    assert lines[1]["handle"] == turn["handle"]             # the turn's handle is in the outbox before it is read
 
 
-def test_a_failing_command_is_a_failed_message(tmp_path, hermes, monkeypatch):
+def test_chat_reply_is_last_message(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     drive(engine, 5)
-    broken = replace(engine, loaded=Over({"agent.adapter": "hermes", "agents.hermes.chat_send": "false {profile} {session} {text}"}))
-    found = chat.send(broken, TASK, "hi")
-    assert found["state"] == "failed" and found["error"] and found["reply"] is None
+    agent.reply = "the last word"
+    assert chat.send(engine, TASK, "hi")["reply"] == "the last word"          # an earlier `message` event is not the reply
+
+
+def test_chat_permission_read_shipped(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    assert fakes.LOADED.value("chat.permission") == "read"
+    chat.send(engine, TASK, "hi")
+    assert agent.turns[-1]["spec"].permission == "read"
+    engine.loaded.values = {**engine.loaded.values, "chat.permission": ("write", "machine")}
+    chat.send(engine, TASK, "again")
+    assert agent.turns[-1]["spec"].permission == "write"
+
+
+def test_chat_hooks_apply(tmp_path, hermes, monkeypatch):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    entry = agent_hooks.HookEntry("deny-rm", "before_tool", "shell", "gate rm", 5)
+    monkeypatch.setattr(agent_hooks, "entries", lambda loaded, repository: {"deny-rm": entry})
+    chat.send(engine, TASK, "hi")
+    assert agent.turns[-1]["spec"].hooks == (entry,)
+
+
+def test_chat_spec_tmpdir_is_kept_out_of_the_folder(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    chat.send(engine, TASK, "hi")
+    spec = agent.turns[-1]["spec"]
+    assert spec.tmpdir == str(adapter_agent.tmp_of(journal_module.state_root(), spec.folder)) and spec.role == "chat"
+
+
+def test_chat_isolated_on_hermes_refused(tmp_path, hermes, monkeypatch):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    monkeypatch.setattr(isolation, "required", lambda *args: True)
+    monkeypatch.setattr(isolation, "check", lambda *args, **kw: None)
+    monkeypatch.setattr(describe, "of", lambda *args: {**ANSWER, "capabilities": {**ANSWER["capabilities"], "isolates": False}})
+    found = chat.send(engine, TASK, "hi")
+    assert found["state"] == "failed" and found["error"] == "hermes runs tools outside the isolation boundary" and agent.turns == []
+
+
+def test_chat_isolated_is_started_isolated(tmp_path, hermes, monkeypatch):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    monkeypatch.setattr(isolation, "required", lambda *args: True)
+    monkeypatch.setattr(isolation, "check", lambda *args, **kw: None)
+    assert chat.send(engine, TASK, "hi")["state"] == "replied" and agent.turns[-1]["isolate"] is True
+
+
+def test_chat_client_that_is_not_usable_fails_with_its_reason(tmp_path, hermes, monkeypatch):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    monkeypatch.setattr(describe, "of", lambda *args: "the engine's interpreter lacks jsonschema")
+    found = chat.send(engine, TASK, "hi")
+    assert found["state"] == "failed" and found["error"] == "hermes is not usable: the engine's interpreter lacks jsonschema"
+
+
+def test_chat_turn_stoppable(tmp_path, hermes):
+    """The owner's Stop finds a turn through the outbox: `stop_turns` asks the agent to stop its handle, and the turn ends `stopped`."""
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    agent.chat_polls = 10 ** 6
+
+    def stop(handle, force=False):
+        agent.stopped = getattr(agent, "stopped", []) + [(handle, force)]
+        agent.done[handle] = {"verdict": "stopped", "data": {}, "session": None, "usage": None}
+        agent.waiting[handle] = 0
+        return "gone"
+    agent.stop = stop
+    box = {}
+    thread = threading.Thread(target=lambda: box.update(found=chat.send(engine, TASK, "long one")))
+    thread.start()
+    while not agent.turns:
+        thread.join(0.01)
+    assert chat.stop_turns(engine, TASK) == ["gone"]
+    thread.join(10)
+    assert box["found"]["state"] == "failed" and box["found"]["error"] == "stopped"
+    assert agent.stopped == [(agent.turns[0]["handle"], False)]
+    assert chat.stop_turns(engine, TASK) == []          # a settled message is no turn
+
+
+def test_a_failing_run_is_a_failed_message(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    original = agent.start
+
+    def failing(spec, handle=None, **kw):
+        found = original(spec, handle, **kw)
+        agent.done[handle] = {"verdict": "failed", "data": {"reason": "exit code 3"}, "session": None, "usage": None}
+        return found
+    agent.start = failing
+    found = chat.send(engine, TASK, "hi")
+    assert found["state"] == "failed" and found["error"] == "exit code 3" and found["reply"] is None
 
 
 class Over:
@@ -116,7 +230,7 @@ def test_while_agent_runs_is_queued_then_flushed(tmp_path, hermes):
     engine_step(engine)                                     # recovery records the reviewer's result and its session
     settled = chat.flush(engine, TASK)
     assert [m["state"] for m in settled] == ["replied"] and settled[0]["session"] == "s-" + handle_of(agent, "reviewer")
-    assert hermes()[-1][4:6] == ["--resume", "s-" + handle_of(agent, "reviewer")]
+    assert hermes()[-1][1] == "s-" + handle_of(agent, "reviewer")
 
 
 def test_next_role_waits_for_pending_chat(tmp_path, hermes):
@@ -132,8 +246,8 @@ def test_next_role_waits_for_pending_chat(tmp_path, hermes):
     started = engine_step(engine)                           # the next worker: the message goes first, with the reviewer's session
     assert started.result == "started"
     log = hermes()
-    assert log[-2][:2] == ["-p", "claude"] and log[-1] == ["START", "worker"]
-    assert log[-2][5] == "s-" + handle_of(agent, "reviewer") and not chat.pending(engine, TASK)
+    assert log[-2][0] == "TURN" and log[-1] == ["START", "worker"]
+    assert log[-2][1] == "s-" + handle_of(agent, "reviewer") and not chat.pending(engine, TASK)
 
 
 def test_chat_admitted_during_dispatch_race(tmp_path, hermes):
@@ -162,16 +276,64 @@ def test_chat_admitted_during_dispatch_race(tmp_path, hermes):
     assert sent[0]["state"] == "queued" and ["START", "reviewer"] in hermes() and len(hermes()) == 2     # the step decided; the message waits
 
 
-def test_restart_resends_sending_without_reply(tmp_path, hermes):
+def test_restart_resends_sending_without_handle(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
-    box.append({"id": "m1", "state": "sending"})            # the daemon died while it was being sent
+    box.append({"id": "m1", "state": "sending"})            # the daemon died before the turn's handle was written
     assert chat.pending(engine, TASK)
     settled = chat.flush(engine, TASK)
     assert [(m["id"], m["state"], m["reply"]) for m in settled] == [("m1", "replied", "echo: again")]
-    assert len(hermes()) == 2 and chat.flush(engine, TASK) == []         # sent again, once: at least once, no more
+    assert len(hermes()) == 2 and chat.flush(engine, TASK) == []
+
+
+def test_the_send_gate_is_free_while_a_turn_runs(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    agent.chat_polls = 3                                    # the turn runs for a few polls
+    held, poll = [], agent.poll
+
+    def polling(handle):
+        if handle in agent.waiting and agent.waiting[handle]:
+            gate = chat.hold_sends(engine.state)            # the daemon replacing its code takes the gate whole
+            held.append(gate is not None)
+            if gate:
+                gate.close()
+        return poll(handle)
+
+    agent.poll = polling
+    found = chat.send(engine, TASK, "hi")
+    assert found["state"] == "replied" and held and all(held)
+
+
+def test_a_new_daemon_records_the_reply_of_a_turn_in_flight_once(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    agent.chat_polls = 3
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    agent.start(fakes.agents.spec_of(engine.loaded, REPOSITORY, "chat", "claude:sonnet", tmp_path, "again", None, kind="chat", resume="S"),
+                handle="turn-1")                            # the old daemon's turn, still running when it was replaced
+    assert [m["state"] for m in chat.flush(engine, TASK)] == ["replied"]
+    assert chat.flush(engine, TASK) == [] and [e for e in hermes() if e[0] == "TURN"] == [["TURN", "S", "again"]]
+    assert [json.loads(l)["state"] for l in box.path.read_text().splitlines() if json.loads(l)["id"] == "m1"].count("replied") == 1
+
+
+def test_restart_reads_running_turn_not_resend(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 5)
+    agent.chat_polls = 2                                    # the turn started by the old daemon is still running
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    agent.start(fakes.agents.spec_of(engine.loaded, REPOSITORY, "chat", "claude:sonnet", tmp_path, "again", None, kind="chat", resume="S"),
+                handle="turn-1")
+    assert chat.resuming(engine, TASK)
+    settled = chat.flush(engine, TASK)
+    assert [(m["id"], m["state"], m["reply"]) for m in settled] == [("m1", "replied", "echo: again")]
+    assert [e for e in hermes() if e[0] == "TURN"] == [["TURN", "S", "again"]]          # started once, by the old daemon
 
 
 def test_no_session_409(tmp_path, hermes):
@@ -199,7 +361,7 @@ def test_first_agent_running_queues_then_uses_its_session(tmp_path, hermes):
     assert chat.get(engine, TASK, found["id"])["state"] == "queued"
     settled = chat.flush(engine, TASK)
     assert settled[0]["state"] == "replied" and settled[0]["session"] == sessions(tmp_path)[0]
-    assert hermes()[-1][4:6] == ["--resume", sessions(tmp_path)[0]]
+    assert hermes()[-1][1] == sessions(tmp_path)[0]
 
 
 def test_step_without_session_fails_queued_message(tmp_path, hermes):
@@ -229,7 +391,8 @@ def test_the_daemon_flushes_after_a_step_and_at_start(tmp_path, hermes):
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "left behind", "state": "queued"})
     found = daemon.Daemon.__new__(daemon.Daemon)
-    found.state, found.chatting, found.log = engine.state, {}, print
+    found.state, found.chatting, found.chat_waiting, found.log = engine.state, {}, {}, print
+    found.free_for = lambda repository: 1
     found.kick = threading.Event()
     found.fleet = Solo(None, engine.state, None)
     found.engine = lambda repository: engine
@@ -239,13 +402,14 @@ def test_the_daemon_flushes_after_a_step_and_at_start(tmp_path, hermes):
     found.journal = lambda engine, ref: Journal(REPOSITORY, ref.name(), engine.state)
     found.flush_chats()
     assert submitted == [(chat.flush, (engine, TASK))]
+    assert list(found.chatting) == [TASK.text()]
 
 
-def test_chat_send_must_hold_its_placeholders(tmp_path):
+def test_chat_send_key_refused(tmp_path):
     machine = tmp_path / "machine.toml"
     machine.write_text("")
-    (tmp_path / "engine.toml").write_text('[agents.hermes]\nchat_send = "hermes --resume {session}"\n')
-    with pytest.raises(settings.SettingsError, match="agents.hermes.chat_send.*text"):
+    (tmp_path / "engine.toml").write_text('[agents.hermes]\nchat_send = "hermes --resume {session} {text}"\n')
+    with pytest.raises(settings.SettingsError, match="agents.hermes.chat_send is gone.*agents.<a>.program"):
         settings.load(None, machine_file=machine, shipped=shipped.DIR)
 
 
@@ -262,25 +426,20 @@ def test_finished_but_unrecovered_role_keeps_the_message_queued(tmp_path, hermes
     assert chat.flush(engine, TASK)[0]["session"] == sessions(tmp_path)[0]
 
 
-def test_chat_send_gets_tmpdir(tmp_path, monkeypatch):
-    seen = []
-    monkeypatch.setattr(chat.agents, "chat_argv", lambda *args: ["true"])
-    monkeypatch.setattr(chat.agents, "agent_env", lambda *args: {})
-    monkeypatch.setattr(chat.subprocess, "run", lambda argv, **kw: seen.append(kw["env"]) or type("Done", (), {"returncode": 0, "stdout": "hi", "stderr": ""})())
-    monkeypatch.delenv("TMPDIR", raising=False)
-    engine = type("E", (), {"loaded": None})()
-    chat.run_command(engine, "p:m", "s", str(tmp_path), "hello")
-    chat.run_command(engine, "p:m", "s", None, "hello")
-    assert seen[0]["TMPDIR"] == str(tmp_path / ".vataga" / "tmp") and (tmp_path / ".vataga" / "tmp").is_dir()
-    assert "TMPDIR" not in seen[1]
-
-
 def server_of(engine):
-    return type("S", (), {"daemon": type("D", (), {"engines": lambda self: {REPOSITORY: engine}})()})()
+    asked = []
+    daemon_ = type("D", (), {"engines": lambda self: {REPOSITORY: engine}, "ask_chat": lambda self, ref: asked.append(ref)})()
+    return type("S", (), {"daemon": daemon_, "asked": asked})()
 
 
 def post(engine, **body):
-    return api.post_chat(server_of(engine), {}, {}, json.dumps({"ref": f"{REPOSITORY}#{NUMBER}", "text": "hi", **body}).encode())
+    """The API inside the daemon only admits the message and asks the daemon's loop to send it (`chat.flush` stands for the loop)."""
+    server = server_of(engine)
+    status, found = api.post_chat(server, {}, {}, json.dumps({"ref": f"{REPOSITORY}#{NUMBER}", "text": "hi", **body}).encode())
+    if status == 202 and server.asked:
+        chat.flush(engine, TASK)
+        return 200, chat.get(engine, TASK, found["id"])
+    return status, found
 
 
 def recorded(tmp_path):
@@ -294,7 +453,7 @@ def test_an_earlier_session_is_chatted_by_its_entry(tmp_path, hermes):
     (first, earlier), (_, latest) = recorded(tmp_path)[0], recorded(tmp_path)[-1]
     assert earlier != latest
     found = chat.send(engine, TASK, "why?", entry=first)
-    assert (found["state"], found["session"]) == ("replied", earlier) and hermes()[-1][4:6] == ["--resume", earlier]
+    assert (found["state"], found["session"]) == ("replied", earlier) and hermes()[-1][1] == earlier
     assert chat.send(engine, TASK, "and now?")["session"] == latest                     # no entry: the last one
 
 

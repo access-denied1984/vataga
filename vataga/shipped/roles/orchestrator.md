@@ -40,6 +40,8 @@ do here - the worker is told to leave it, and the work is not lost: add it to th
 and why. The engine enters it once as a card of its own workflow, and the asker gets your answer at once. Before you write one, read the block
 `open_cards`: it lists the open cards of the task's epic and the remainders still waiting there; do not write a remainder an open card or a waiting
 remainder already covers.
+When a worker asks because its task is too big by the size of a task (one mechanism, one result, its code and examples in one pull request), answer which
+part to do now and leave the rest as a `remainder`; the engine files it as tasks of their own.
 
 ## The answer
 Finish with the verdict `answer` and the data:

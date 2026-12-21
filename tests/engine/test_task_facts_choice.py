@@ -6,7 +6,7 @@ from vataga.engine.ports import Task
 from vataga.engine.refs import Ref
 from tests.engine.test_settings import home  # noqa: F401  (fixture)
 from tests.engine import test_tools_choice as base_tools
-from tests.engine.test_tools_choice import open_readers
+from tests.engine.test_tools_choice import open_readers, skills_listed  # noqa: F401  (fixture)
 
 MACHINE = ('[roles.qa]\nmodels = ["claude:sonnet", "codex:terra"]\n'
            '[model_rules.small]\nwhen = "\'small\' in labels && repository == \'owner/app\'"\naction = "prepend"\nmodels = ["codex:terra"]\nroles = ["qa"]\n'

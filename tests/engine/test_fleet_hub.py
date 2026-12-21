@@ -376,9 +376,171 @@ def test_here_offers_only_local_providers(machine, monkeypatch):
     from vataga.engine.fleet import placement
     machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
     found = known(machine)
-    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref: {"worker": ["claude:sonnet", "box:q"]})
+    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref, daemon=None: {"worker": ["claude:sonnet", "box:q"]})
     given = []
     monkeypatch.setattr(placement, "choose", lambda loaded, hub, ref, roles, candidates: given.extend(candidates) or Hold("x"))
     found.fleet.place(found, REF, False, 1)
     [here] = [c for c in given if c.name == "alpha"]
     assert here.models == frozenset({"claude:sonnet"})
+
+
+def test_hub_place_not_held_by_runner_provider(machine):
+    """A role naming a provider only a runner declares is no `SettingsError` on the hub: the place is the runner's."""
+    from vataga.engine.fleet import known as providers_known
+    providers_known.write(machine.machine.parent, {"box": {"kind": "local", "models": ["q"], "machines": ["beta"]}})
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB + '[roles.worker]\nmodels = ["box:q"]\n')
+    FakeRunner(machine, caps=managed_caps()).poll()
+    found = known(machine)
+    assert found.fleet.place(found, REF, False, 1) == Elsewhere("beta")
+
+
+RULES = BOX.partition("[roles.worker]")[0] + """[roles.worker]
+models = ["claude:sonnet", "box:q"]
+[model_rules.small]
+when = "'small' in labels"
+action = "replace"
+models = ["box:q"]
+roles = ["worker"]
+[model_rules.retry]
+when = "failures('box') > 0"
+action = "replace"
+models = ["claude:sonnet"]
+roles = ["worker"]
+"""
+
+
+def ruled(machine):
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB + RULES)
+    FakeRunner(machine, caps=managed_caps()).poll()
+    found = known(machine)
+    return found, found.engine(REPOSITORY), found.known[REF].ref
+
+
+def test_roles_models_sees_labels_from_facts_store(machine):
+    from dataclasses import replace
+    found, engine, ref = ruled(machine)
+    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet", "box:q"]
+    task = replace(found.known[REF].facts.task, labels=("small",))
+    found.known[REF].facts = replace(found.known[REF].facts, task=task)
+    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["box:q"]
+
+
+def test_roles_models_failures_from_replica_journal(machine):
+    from vataga.engine.journal import Journal
+    found, engine, ref = ruled(machine)
+    assert found.fleet.journal_entries(ref, REF) == []
+    store.grant(machine.state, REF, "beta", found.fleet.term())
+    assert found.fleet.journal_entries(ref, REF) == []
+    entries = [{"started": "worker", "handle": "h1", "runs": "agent", "model": "box:q", "head": "h0", "role": "worker"},
+               {"step": "worker", "result": "done", "head": "h0"}, {"step": "reviewer", "result": "no_go", "head": "h0"}]
+    for entry in entries:
+        Journal(REPOSITORY, ref.name(), replica.root_of(machine.state, "beta")).append(entry)
+    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet"]
+
+
+def test_journal_entries_without_lease_from_latest_journal(machine):
+    from vataga.engine.journal import Journal
+    found, engine, ref = ruled(machine)
+    assert found.fleet.journal_entries(ref, REF) == []
+    store.grant(machine.state, REF, "beta", found.fleet.term())
+    Journal(REPOSITORY, ref.name(), replica.root_of(machine.state, "beta")).append({"step": "worker", "result": "done", "head": "h0"})
+    store.drop_lease(machine.state, REF)
+    assert store.leases(machine.state).get(REF) is None
+    entries = found.fleet.journal_entries(ref, REF)
+    assert [entry["step"] for entry in entries] == ["worker"]
+
+
+def test_journal_entries_without_lease_picks_latest_and_settles_ties(machine):
+    import json
+    from vataga.engine.journal import Journal
+    found, engine, ref = ruled(machine)
+    own, beta = machine.state, replica.root_of(machine.state, "beta")
+
+    def write(root, *steps):
+        path = Journal(REPOSITORY, ref.name(), root).path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps({"step": step, "at": at}) + "\n" for step, at in steps))
+
+    def steps():
+        return [entry["step"] for entry in found.fleet.journal_entries(ref, REF)]
+
+    write(own, ("own", "2026-01-01T10:00:00+00:00"))
+    write(beta, ("beta", "2026-01-01T10:00:05+00:00"))
+    assert steps() == ["beta"]
+    write(own, ("own", "2026-01-01T10:00:00+00:00"), ("own2", "2026-01-01T10:00:09+00:00"))
+    assert steps() == ["own", "own2"]
+    same = "2026-01-01T10:00:09+00:00"
+    write(beta, ("beta", same), ("beta2", same), ("beta3", same))   # equal seconds: the longer journal wins
+    assert steps() == ["beta", "beta2", "beta3"]
+    write(own, ("a", same), ("b", same), ("c", same))               # equal length too: the machine name decides, every call
+    assert steps() == ["beta", "beta2", "beta3"] == steps()
+
+
+def test_move_respects_label_rule(machine, monkeypatch):
+    from dataclasses import replace
+    from vataga.engine.fleet import placement
+    found, engine, ref = ruled(machine)
+    task = replace(found.known[REF].facts.task, labels=("small",))
+    found.known[REF].facts = replace(found.known[REF].facts, task=task)
+    seen = []
+    monkeypatch.setattr(placement, "permitted_for", lambda loaded, hub, ref, roles, candidates=None: seen.append(roles) or [])
+    status, body = found.fleet.move(found, engine, ref, "alpha", 0)
+    assert status == 409 and seen[0]["worker"] == ["box:q"]
+
+
+def move_setup(machine, monkeypatch, caps):
+    from vataga.engine import refs
+    machine.set('machines = ["alpha", "beta"]\non = ["alpha", "beta"]\n' + HUB)
+    FakeRunner(machine, caps=caps).poll()
+    found = known(machine)
+    found.fleet.start(found)
+    store.grant(machine.state, REF, "alpha", (1, "alpha"))
+    engine = found.engine(REPOSITORY)
+    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref, daemon=None: {"reviewer": ["box:q"]})
+    return found, engine, refs.parse(found.loaded, REF)
+
+
+def test_move_refused_without_model_for_role(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, {**CAPS, "providers": {}})
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "no model for role reviewer on beta"})
+    assert holder(machine) == "alpha"
+
+
+def test_move_refused_to_closed_model(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps(open=False))
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "no model for role reviewer on beta"})
+
+
+def test_move_allowed_with_models(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    assert found.fleet.move(found, engine, ref, "beta", 0)[0] == 200
+    assert holder(machine) == "beta"
+
+
+def test_lost_options_skip_machine_without_model(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, {**CAPS, "providers": {}})
+    lease = store.leases(machine.state)[REF]
+    assert "move:beta" not in found.fleet.lost_options(found, lease, store.machines(machine.state))
+
+
+def test_move_refused_to_joined_hub_without_candidate(machine, monkeypatch):
+    from dataclasses import replace
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    beta = store.machines(machine.state)["beta"]
+    store.save_machine(machine.state, replace(beta, hub=True))
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "no model for role reviewer on beta"})
+    assert holder(machine) == "alpha"
+
+
+def test_move_to_unjoined_machine_reports_join_first(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    monkeypatch.setattr(found.fleet, "model_candidates", lambda engine, roles: [])
+    machines = store.machines(machine.state)
+    monkeypatch.setattr(store, "machines", lambda state: {name: value for name, value in machines.items() if name != "beta"})
+    assert found.fleet.move(found, engine, ref, "beta", 0) == (409, {"error": "beta has not joined"})
+
+
+def test_lost_options_offer_machine_with_open_model(machine, monkeypatch):
+    found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
+    lease = store.leases(machine.state)[REF]
+    assert "move:beta" in found.fleet.lost_options(found, lease, store.machines(machine.state))

@@ -10,6 +10,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 FAKES = Path(__file__).resolve().parent / "fakes"
+PRIVATE_NAME_CHECK = "test_deny_terms.py"
+ROLE_SKILLS = ("test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_describe: the test runs the real `describe` of the agent adapters")
 
 if importlib.util.find_spec("pytest_timeout"):     # an environment installed before the `test` extra had it still runs
     import timeout_stacks  # noqa: E402, F401
@@ -37,3 +43,48 @@ def node_binary() -> str:
     if not installs:
         raise FileNotFoundError("node: not on PATH and no nvm install under ~/.nvm/versions/node")
     return str(installs[-1])
+
+
+@pytest.fixture(autouse=True)
+def own_engine_state(tmp_path_factory, monkeypatch):
+    """No test reads or writes the engine state of the machine it runs on (`journal.state_root`, the `describe` cache
+    among it): each test has its own. A test that sets XDG_STATE_HOME itself overrides it."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+
+
+@pytest.fixture(autouse=True)
+def own_forbidden_words(request, tmp_path_factory, monkeypatch):
+    """No test reads the machine's forbidden-word list: a guarded write refuses everything when the list cannot be read,
+    so a test that passes only where the list exists fails on CI. Each test has its own empty list; a test sets
+    VATAGA_DENY_TERMS itself to check words. The check that the repository names no private term
+    (tests/test_deny_terms.py) keeps the machine's list."""
+    if request.path.name == PRIVATE_NAME_CHECK:
+        return
+    words = tmp_path_factory.mktemp("deny") / "deny_terms.txt"
+    words.write_text("")
+    monkeypatch.setenv("VATAGA_DENY_TERMS", str(words))
+
+
+@pytest.fixture(autouse=True)
+def describe_starts_no_client(request, monkeypatch):
+    """No test starts a real client to describe it: for an adapter whose program is a shipped one (`vataga.agents.<name>`),
+    `describe.of` answers what that client with the shipped roles' skills installed would; an adapter a test points at
+    its own program is described for real. A test of the real clients' `describe` is marked `real_describe`."""
+    if request.node.get_closest_marker("real_describe") or os.environ.get("HARNESS_LIVE") == "1":
+        return
+    from vataga.engine import adapter_agent, describe
+    real = describe.of
+
+    def stand_in(loaded, adapter, client, now, *args, **kwargs):
+        try:
+            words = adapter_agent.program_of(loaded, adapter)
+        except adapter_agent.AgentError:
+            words = []
+        shipped = next((word.removeprefix("vataga.agents.") for word in words if word.startswith("vataga.agents.")), None)
+        if shipped is None:
+            return real(loaded, adapter, client, now, *args, **kwargs)
+        module = importlib.import_module(f"vataga.agents.{shipped}")
+        return {"protocol": 1, "capabilities": dict(module.CAPABILITIES), "skills": [f"superpowers:{name}" for name in ROLE_SKILLS],
+                "plugin": None, "hook_timeout": None, "version": "stand-in"}
+
+    monkeypatch.setattr(describe, "of", stand_in)

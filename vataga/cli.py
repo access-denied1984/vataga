@@ -360,6 +360,19 @@ def run_engine_chat(args):
     return subprocess.run(argv, env={**os.environ, **env}, cwd=folder if folder and os.path.isdir(folder) else None).returncode
 
 
+def run_engine_release(words, state):
+    """`engine providers release <provider>[:<model>]`: remove the hold on the key; 1 when nothing was held."""
+    from .engine import holds
+    if len(words) != 2 or words[0] != "release":
+        print("engine providers: say `release <provider>[:<model>]`", file=sys.stderr)
+        return 2
+    if not holds.release(state, words[1]):
+        print(f"engine providers: no hold on {words[1]!r}", file=sys.stderr)
+        return 1
+    print(f"released {words[1]}")
+    return 0
+
+
 def run_engine_runtime(args):
     """`engine runtime check|ensure|unload <provider>`: the runtime of a `local` provider, by hand."""
     from datetime import datetime, timedelta, timezone
@@ -416,19 +429,19 @@ def running_refs(loaded, state, engines):
     return found
 
 
-def owner_action(engine, ref, path, direct, doing):
+def owner_action(engine, ref, path, direct, doing, **given):
     """An owner's action on a task: `POST path` to the running daemon's local listener, else `direct(engine, ref)` on the state.
     Whether it only went to the task's machine, which has not answered yet."""
     from .engine import api, daemon
     if daemon.running(engine.state):
         try:
-            answer = api.ask_local(engine.loaded, path, {"ref": ref.text()})
+            answer = api.ask_local(engine.loaded, path, {"ref": ref.text(), **given})
             return bool(answer) and answer.get("state") == "sent"
         except api.LocalRefused:
             raise
         except OSError as error:
             print(f"engine: the daemon is running but does not answer ({error}): {doing} {ref.text()} on the state", file=sys.stderr)
-    direct(engine, ref)
+    direct(engine, ref, **given)
     return False
 
 
@@ -446,7 +459,8 @@ def run_engine_restart(args):
         if engine is None:
             return 2
         try:
-            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting")
+            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting",
+                                **({"keep_branch": True} if args.keep_branch else {}))
         except (inbox.AnswerError, api.LocalRefused) as error:
             print(f"engine: {ref.text()}: {error}", file=sys.stderr)
             return 1
@@ -729,6 +743,29 @@ def run_machine_update(args):
     return 0
 
 
+def run_machine_settings(args):
+    """`machine settings <m> show [key] | set <key>=<value> ... | reset <key> ...`: the machine's own settings, read and written through the
+    local daemon (a hub, which asks the machine). A refusal (`<m> offline`, a stale version, an unknown key) is printed as the hub gave it."""
+    from .engine import api, machine_settings, settings
+    try:
+        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        ask = lambda path, body=None, method=None: api.ask_local(loaded, path, body, method)
+        if args.settings_action == "show":
+            print("\n".join(machine_settings.show(ask, args.name, args.key)))
+            return 0
+        if args.settings_action == "set":
+            changes = machine_settings.parse_assignments(args.assignments)
+            machine_settings.write(ask, args.name, set_=changes)
+            print(f"{args.name}: set {len(changes)} key(s)")
+        else:
+            machine_settings.write(ask, args.name, reset=args.keys)
+            print(f"{args.name}: reset {len(args.keys)} key(s)")
+    except (settings.SettingsError, ValueError, OSError) as error:
+        print(f"machine: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def run_machine_move(args):
     """`machine move <ref> <machine> [--yes]`: move a leased task to another machine, which starts it at once (the local daemon, a
     hub, answers). It prints the commits the task's worktree holds that the remote has not (they stay on the old machine) and
@@ -795,13 +832,43 @@ def run_engine_install(args):
     return 0
 
 
+HERMES_HOOK_TIMEOUT = 30.0              # Hermes' own default of plugins.hook_callback_timeout (recorded)
+
+
+def hermes_profiles(host, loaded):
+    """Prepare each Hermes profile of `agents.hermes.profiles` for the vataga plugin's gate: the plugin is enabled in it, and
+    `agents.hook_wait` must stay under the profile's `plugins.hook_callback_timeout`. The refusals as text (empty: all fine)."""
+    wait, refused = loaded.value("agents.hook_wait"), []
+    for profile in dict.fromkeys(loaded.table("agents.hermes.profiles").values()):
+        enabled = subprocess.run([host, "-p", profile, "plugins", "enable", "vataga"], capture_output=True, text=True)
+        if enabled.returncode != 0:
+            raise OSError(f"{host} -p {profile} plugins enable vataga failed: {(enabled.stderr or enabled.stdout).strip()[-300:]}")
+        read = subprocess.run([host, "-p", profile, "config", "get", "plugins.hook_callback_timeout"], capture_output=True, text=True)
+        text = read.stdout.strip()
+        if read.returncode != 0 and "not set" in (read.stdout + read.stderr).lower():
+            limit, text = HERMES_HOOK_TIMEOUT, f"{HERMES_HOOK_TIMEOUT:g} (Hermes' default)"
+        else:
+            try:
+                limit = float(text)
+            except ValueError:
+                raise OSError(f"{host} -p {profile} config get plugins.hook_callback_timeout gave no number: {(read.stdout or read.stderr).strip()[-300:]}")
+        if 0 < limit <= wait:          # a value <= 0 disables Hermes' timeout
+            refused.append(f"profile {profile}: agents.hook_wait = {wait} is not under its plugins.hook_callback_timeout = {text}; "
+                           "set agents.hook_wait lower or raise the profile's timeout")
+    return refused
+
+
 def run_engine_setup(args):
-    """`engine setup --host hermes`: `telegram.via = "hermes"` into the machine's engine.toml, only when the file does not set
-    `telegram.via` yet; an explicit value is never overwritten."""
+    """`engine setup --host hermes`: the vataga plugin enabled in each profile of `agents.hermes.profiles` (and `agents.hook_wait`
+    checked against each profile's hook timeout), then `telegram.via = "hermes"` into the machine's engine.toml, only when the
+    file does not set `telegram.via` yet; an explicit value is never overwritten."""
     import tomllib
     from .engine import machine_file, settings
     try:
         loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        if refused := hermes_profiles(args.host, loaded):
+            print("engine: " + "\nengine: ".join(refused), file=sys.stderr)
+            return 1
         file = settings.engine_file(args.config)
         try:
             present = "via" in tomllib.loads(file.read_text()).get("telegram", {})
@@ -987,13 +1054,15 @@ def run_engine_command(args):
             from .engine import providers
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
             from .engine.journal import state_root
+            if args.release:
+                return run_engine_release(args.release, state_root())
             return providers.report([args.role] if args.role else loaded.names("roles"), loaded, state=state_root())
         if args.action == "runtime":
             return run_engine_runtime(args)
         if args.action == "settings":
             from .engine import scheme_cli
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
-            print("\n".join([*loaded.lines(), *scheme_cli.asks(loaded, args.repository)]))
+            print("\n".join([*loaded.lines(), *loaded.elsewhere_lines(), *scheme_cli.asks(loaded, args.repository)]))
             return 0
         if args.action == "scheme":
             from .engine import scheme_cli
@@ -1096,6 +1165,7 @@ def run(argv=None):
     eng_stop.add_argument("--all", action="store_true", help="every reference with a running agent or check")
     eng_restart = eng_actions.add_parser("restart", help="start a task that ended by the owner's stop again, from its first node")
     eng_restart.add_argument("reference", metavar="REPOSITORY#TASK")
+    eng_restart.add_argument("--keep-branch", action="store_true", help="work on the old branch (its pull request stays), not on a fresh one")
     eng_finding = eng_actions.add_parser("finding", help="findings: add one (`finding add`), entered once; the workflow of the settings starts on it")
     eng_finding.add_argument("finding_action", choices=["add"])
     eng_finding.add_argument("repository")
@@ -1107,6 +1177,7 @@ def run(argv=None):
     eng_providers = eng_actions.add_parser("providers", help="for each role, which model is within its provider's limits (read-only)")
     eng_providers.add_argument("--role", default=None, help="one role (default: every role)")
     eng_providers.add_argument("--repository", default=None, help="the settings repository's layer to read too")
+    eng_providers.add_argument("release", nargs="*", metavar="release PROVIDER[:MODEL]", help="release: remove the hold on a provider or a model")
     eng_settings = eng_actions.add_parser("settings", help="the engine's settings")
     eng_settings.add_argument("settings_action", choices=["show"], help="show: every value with its layer")
     eng_settings.add_argument("repository")
@@ -1146,6 +1217,12 @@ def run(argv=None):
     machine_move.add_argument("--yes", action="store_true", help="move after seeing the commits that stay behind")
     machine_update = machine_actions.add_parser("update", help="have a machine install the hub's commit, when its checks passed (the local daemon, a hub, answers)")
     machine_update.add_argument("name", metavar="machine")
+    machine_settings = machine_actions.add_parser("settings", help="a machine's own settings: show, set <key>=<value> ..., reset <key> ... (the local daemon, a hub, answers)")
+    machine_settings.add_argument("name", metavar="machine")
+    settings_actions = machine_settings.add_subparsers(dest="settings_action", required=True)
+    settings_actions.add_parser("show", help="the keys of a section (default providers), with their layer").add_argument("key", nargs="?", default=None, help="a section or a key prefix")
+    settings_actions.add_parser("set", help="set keys; a value is a TOML value (3, true, \"a b\", [\"x\"]), else a string").add_argument("assignments", nargs="*", metavar="key=value")
+    settings_actions.add_parser("reset", help="drop the machine's own value of keys").add_argument("keys", nargs="+", metavar="key")
     hub = commands.add_parser("hub", help="this machine's place in the fleet: promote it to the hub, show its role")
     hub_actions = hub.add_subparsers(dest="hub_action", required=True)
     hub_actions.add_parser("promote", help="make this machine the hub with a higher term (needs hub.port and hub.listen_url; the daemon restarts)")
@@ -1156,7 +1233,7 @@ def run(argv=None):
     if args.command == "engine":
         return run_engine_command(args)
     if args.command == "machine":
-        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update}[args.machine_action](args)
+        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update, "settings": run_machine_settings}[args.machine_action](args)
     if args.command == "hub":
         return {"promote": run_hub_promote, "status": run_hub_status}[args.hub_action](args)
     if args.command == "hook":

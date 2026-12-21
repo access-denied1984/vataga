@@ -153,7 +153,7 @@
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "PUT /api/machines/{m}/settings": {
-      "200": {"$ref": "#/$defs/settings"}, "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/refused"},
+      "200": {"anyOf": [{"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_saved"}]}, "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/refused"},
       "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"},
       "409": {"$ref": "#/$defs/refused"}, "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"},
       "503": {"$ref": "#/$defs/error"}
@@ -172,6 +172,13 @@
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
       "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
+    "POST /api/providers/{p}/stop-runs": {
+      "200": {"type": "object", "additionalProperties": false, "required": ["stopped"],
+              "properties": {"stopped": {"type": "array", "items": {"type": "string"}}}},
+      "202": {"$ref": "#/$defs/relayed"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
+      "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
+      "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
+    },
     "GET /api/settings": {
       "200": {
         "anyOf": [
@@ -184,7 +191,7 @@
       "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "PUT /api/settings": {
-      "200": {"$ref": "#/$defs/settings"}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
+      "200": {"anyOf": [{"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_saved"}]}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
       "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/refused"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
@@ -555,6 +562,22 @@
         "providers": {"$ref": "#/$defs/settings_providers"}
       }
     },
+    "settings_saved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "repository", "listener", "editable", "read", "sections", "tables"],
+      "properties": {
+        "version": {"type": "string"},
+        "repository": {"type": ["string", "null"]},
+        "listener": {"enum": ["local", "public"]},
+        "editable": {"type": "boolean"},
+        "read": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "sections": {"$ref": "#/$defs/settings_sections"},
+        "tables": {"$ref": "#/$defs/settings_tables"},
+        "providers": {"$ref": "#/$defs/settings_providers"},
+        "roles": {"$ref": "#/$defs/settings_roles"}
+      }
+    },
     "settings_section_roles": {
       "type": "object",
       "additionalProperties": false,
@@ -618,7 +641,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "kind", "models", "layers", "state", "reason", "reopens", "used_by", "removable"],
+        "required": ["name", "kind", "models", "layers", "state", "reason", "reopens", "used_by", "removable", "machines"],
         "properties": {
           "name": {"type": "string"},
           "kind": {"type": "string"},
@@ -628,7 +651,8 @@
           "reason": {"type": ["string", "null"]},
           "reopens": {"type": ["string", "null"]},
           "used_by": {"type": "array", "items": {"type": "string"}},
-          "removable": {"type": "boolean"}
+          "removable": {"type": "boolean"},
+          "machines": {"type": "array", "items": {"type": "string"}}
         }
       }
     },
@@ -706,7 +730,7 @@
     },
     "report": {
       "type": "object", "additionalProperties": false,
-      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck", "commit"],
+      "required": ["week", "from", "to", "merged", "ended", "rounds", "owner_answers", "orchestrator_answers", "gave_up", "done", "limits", "stuck", "models", "model_starts", "commit"],
       "properties": {
         "week": {"type": ["string", "null"]}, "commit": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"},
         "merged": {
@@ -757,6 +781,31 @@
                   "added": {"type": "integer"}, "added_known": {"type": "boolean"}
                 }
               }
+            }
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["model", "role", "machine", "runs", "failed", "stopped", "aborted", "released", "going", "accepted", "rejected",
+                         "rounds_per_task", "run_minutes", "tasks"],
+            "properties": {
+              "model": {"type": "string"}, "role": {"type": "string"}, "machine": {"type": "string"}, "runs": {"type": "integer"},
+              "failed": {"type": "integer"}, "stopped": {"type": "integer"}, "aborted": {"type": "integer"}, "released": {"type": "integer"},
+              "going": {"type": "integer"}, "accepted": {"type": "integer"}, "rejected": {"type": "integer"},
+              "rounds_per_task": {"type": ["number", "null"]}, "run_minutes": {"type": ["number", "null"]},
+              "tasks": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "model_starts": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["provider", "machine", "starts", "failed", "start_seconds"],
+            "properties": {
+              "provider": {"type": "string"}, "machine": {"type": "string"}, "starts": {"type": "integer"}, "failed": {"type": "integer"},
+              "start_seconds": {"type": ["number", "null"]}
             }
           }
         },

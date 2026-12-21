@@ -1,16 +1,18 @@
 """Steps of the inbox features, over the application layer (C3) and the fake world (C4); `scene` comes from conftest."""
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application
-from tests.product.steps.workflow_steps import journal, serve
+from vataga.engine import application, vocabulary
+from tests.product.steps.workflow_steps import ctx_of, journal
 from tests.product.world import REPOSITORY, go
 
 
 @given(parsers.parse('the worker of task 1 asks "{text}" with the options "{first}" and "{second}", recommending the first'))
 def _asks(scene, text, first, second):
-    options = [{"id": "retry", "label": first, "recommended": True}, {"id": "other", "label": second}]
-    scene.ctx = serve(scene.tmp, {("worker", 1): ("ask_owner", {"question": text, "options": options})})
-    go(scene.ctx.engine, 1, None)
+    options = [{"id": "by-hand", "label": first, "recommended": True}, {"id": "other-way", "label": second}]   # never an option of the engine
+    ctx = ctx_of(scene)
+    ctx.engine.agent.verdicts[("worker", 1)] = ("ask_owner", {"question": text, "options": options})
+    if not ctx.answered:        # the answering role is run in the scenario's own steps, after it was told what it does
+        go(ctx.engine, 1, None)
 
 
 @when("the owner opens the inbox")
@@ -24,12 +26,18 @@ def asked(scene):
 
 @then(parsers.parse('the inbox holds the question "{text}" of task 1'))
 def _holds(scene, text):
-    assert [(item["ref"], item["question"]["text"]) for item in scene.items] == [(f"{REPOSITORY}#1", text)]
+    if not scene.items:
+        scene.items = application.list_inbox(scene.ctx)
+    # a role's question has its text in `question`; the engine's own (a round limit) has none and names its step
+    assert [(item["ref"], item["question"]["text"] if item["question"] else item["step"]) for item in scene.items] == [(f"{REPOSITORY}#1", text)]
 
 
 @then(parsers.parse('its options are "{first}" and "{second}"'))
 def _options(scene, first, second):
-    assert [option["label"] for option in asked(scene)["options"]] == [first, second]
+    item = scene.items[0]
+    # a role's question has options with labels; the engine's own question (a round limit) has those of its ask, then the owner's actions (retry)
+    labels = [option["label"] for option in item["question"]["options"]] if item["question"] else [o for o in item["options"] if o != vocabulary.RETRY]
+    assert labels == [first, second]
 
 
 @then(parsers.parse('"{label}" is marked as recommended'))

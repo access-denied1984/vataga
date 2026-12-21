@@ -32,13 +32,14 @@ Step `checks` follows the setting `checks_from`: the code host's checks, the rep
 worktree as a process of its own (adapters/command_check.py; its result is journalled with `data: {exit, head, tail}`), or both.
 A task whose blocker has an open PR is stacked on it (`ports.stacking`): its branch starts from the blocker's branch and its PR
 is opened against it; when the blocker's PR is no longer open the engine retargets the task's PR onto the repository's base
-(step `retarget`) and merges the base in. A role's verdict `split` with `data.tasks` is asked of the owner (`worker: split`); on
-yes the step `split task` creates them as sub-tasks through the tracker and the task ends.
+(step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
+through the tracker; no shipped workflow runs it, a repository's own may.
 When the task ends (any `End`), the engine's own work on it is cleaned up once (`cleanup`, a git action).
 """
 import fcntl
 import hashlib
 import json
+import threading
 import types
 import uuid
 from contextlib import contextmanager
@@ -48,10 +49,15 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from ..agents.protocol import Endpoint
+from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
-from .agent import FINISHED, RESULT_FILE, UNKNOWN, AgentError
+from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
+from . import rules as rules_module
+from . import trackers as trackers_module
+from ..plan.domain import SIZES
+from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
@@ -64,7 +70,7 @@ from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
-from . import ports
+from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
@@ -191,7 +197,8 @@ class Ctx:
         self.works = works_on_of(engine, ref)
         self.task, self.subject, self.branch, self.model = facts.task, facts.subject, self.works.branch(engine, facts), None
         self.rules, self.commits = (), ()
-        self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None: no tool and no keyed managed model under isolation)
+        self.lacks = None   # what `role_ready` passed to `choose` as `lacks` (None: nothing can close a model)
+        self.role = None    # the role `role_ready` chose a model for
         self.endpoint = None    # `{"url", "model"}` of the model server `role_run` started for a managed provider (None: none)
         self.tools = []     # the tools the role being started needs (`role_ready` sets them): handed to `Agent.start`
         self.args = {}      # the arguments of the node being run (the scheme runner sets them)
@@ -199,6 +206,7 @@ class Ctx:
         self.via = ""       # the interrupt the step being run is an excursion for
         self.token = ""     # the token the step being run is for ("" = main): its entries carry it
         self.answers = ""   # the node whose question the answering role is being run for
+        self.uncounted = False      # the step being run is a visit that does not count toward its node's limit
 
     def source(self):
         """`(base_from, fetch)` of this reference's workflow: passed to every git call that reads the base."""
@@ -409,6 +417,27 @@ def tracker_id(value):
     return int(value) if str(value).isdigit() else value      # an adapter takes the id as the tracker names it
 
 
+def card_size_labels(ctx):
+    """`{size: label}` of the repository's `cards.size_labels`; empty without a settings view."""
+    loaded = getattr(ctx, "loaded", None)
+    sizes = loaded.repository_value(ctx.engine.repository, "cards.size_labels") if loaded is not None else None
+    return {key: label for key, label in sizes.items() if isinstance(label, str) and label.strip()} if isinstance(sizes, dict) else {}
+
+
+def create_card(ctx, title, body, labels, size_label):
+    """The task made with `labels` and the card's size label. A size label the repository lacks (`MissingLabels`, nothing made yet) is left off with a
+    notice; a node label it lacks is an error as before."""
+    if not size_label or size_label in labels:
+        return ctx.tracker.create_task(title, body, labels)
+    try:
+        return ctx.tracker.create_task(title, body, (*labels, size_label))
+    except MissingLabels as error:
+        if set(error.names) != {size_label}:
+            raise
+        notice(ctx, f"size labels missing in {ctx.engine.repository}: {size_label}")
+        return ctx.tracker.create_task(title, body, labels)
+
+
 def run_add_tasks(ctx, node):
     """Each item of the list `args.field` (default `findings`) of the last verdict of the role `args.from` becomes a task, with the status of the event
     `args.status`; the subject stays open. `args.parent`: `subject` (default; a sub-task of the subject), `none` (standing alone) or `epic` (a sub-task of the
@@ -442,6 +471,11 @@ def run_add_tasks(ctx, node):
         if not isinstance(value, list) or not all(isinstance(one, str) for one in value):
             return Aborted(f"add tasks: `{name}` must be a list of strings")
     labels, body_fields = tuple(labels), tuple(body_fields)
+    size_labels = card_size_labels(ctx)
+    wrong = [f"card {index + 1}: size is one of {', '.join(SIZES)}, not {card['size']!r}" for index, card in enumerate(findings)
+             if isinstance(card, dict) and "size" in card and card["size"] not in SIZES]
+    if wrong:
+        return Aborted("add tasks: " + "; ".join(wrong))
     placed = placed_note(ctx, ctx.args["placed_by"]) if ctx.args.get("placed_by") else ""
     subject = subject_id(ctx.subject) if ctx.subject is not None else ctx.ref.name()
     parent = tracker_id(subject) if parent_of == "subject" else None      # an adapter takes the epic's id as the tracker names it
@@ -476,7 +510,7 @@ def run_add_tasks(ctx, node):
                 number = min(found)
             else:
                 with context.item(f"{index} create"):
-                    number = ctx.tracker.create_task(title, f"{marker}\n\n{body}", labels)
+                    number = create_card(ctx, title, f"{marker}\n\n{body}", labels, size_labels.get(finding.get("size")) if isinstance(finding, dict) else None)
             tasks.append(number)
             what = f"#{number}"
             if parent is not None:
@@ -574,7 +608,7 @@ def workspace(ctx, base=None):
     if ctx.subject is not None:
         folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else None
         if folder is None:
-            return ctx.git.prepare(ctx.task, base or ctx.facts.base, *ctx.source())
+            return ctx.git.prepare(ctx.branch, ctx.facts.folder, base or ctx.facts.base, *ctx.source())
         base_from, fetch = ctx.source()
         return ctx.git.worktree(ctx.branch, folder, targets.ref_of(repository_value(ctx, "remote"), base or ctx.facts.base, base_from), fetch=fetch)
     if ctx.branch is None and ctx.facts.pr is not None:      # a PR of somebody else: a detached worktree at exactly the head the facts read
@@ -600,8 +634,19 @@ def git_branch(ctx, step, journal=True):
         target = ctx.facts.target or targets.of_settings(ctx.loaded, ctx.engine.repository, ctx.ref.workflow, ctx.git, ctx.host)
     except targets.NoTarget as error:
         return Done("no target", note=f"{error}: set repositories.{ctx.engine.repository}.base to a branch, or to a glob that matches one")
-    workspace(ctx, ctx.facts.wanted or target)
-    return Done("ok", {"target": target})
+    base = ctx.facts.wanted or target
+    workspace(ctx, base)
+    return Done("ok", {"target": target, **branch_data(ctx, base)})
+
+
+def branch_data(ctx, base):
+    """What the step `branch` journals about the round's branch: its `name`, the `base` it starts on and, for a fresh round's branch, its `n`."""
+    n = 1
+    if branches.cut_of(ctx.entries) is not None:        # only after a restart on a fresh branch is there a round number to tell
+        # the number the facts gave the branch and its folder: the remote is not asked again, it may have changed since
+        number = int(ctx.ref.id)
+        n = next((found for found in range(1, 1000) if ctx.git.folder(number, found) == ctx.facts.folder), 1)
+    return {"name": ctx.branch, "base": base, **({"n": n} if n > 1 else {})}
 
 
 def git_pr_branch(ctx, step):
@@ -631,8 +676,9 @@ def epic_member_branch(ctx):
         return made
     target, name = made
     stacked = ctx.facts.wanted not in ("", target, name)        # on a blocker's PR: outside the epic (today's rule), or a member's with `stack_in_epic`
-    workspace(ctx, ctx.facts.wanted if stacked else name)
-    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name})
+    base = ctx.facts.wanted if stacked else name
+    workspace(ctx, base)
+    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, **branch_data(ctx, base)})
 
 
 def git_epic_branch(ctx, step):
@@ -771,9 +817,10 @@ def draft_payload(ctx):
 
 def expected_remote(ctx):
     """The remote branch head the push goes over: the one the earliest step that changed the worktree since the last `push: ok`
-    saw; for a result recorded before `data.remote` existed (the old code pushed it), the remote branch head now."""
+    saw; for a result recorded before `data.remote` existed (the old code pushed it), the remote branch head now. A restart on a fresh
+    branch starts the search anew: what an earlier round saw is the head of another branch."""
     published = max((i for i, e in enumerate(ctx.entries) if flow_module.tagged(ctx.flow, [e], "publishes", "ok")), default=-1)
-    since = [e for e in ctx.entries[published + 1:] if "step" in e]
+    since = [e for e in ctx.entries[max(published + 1, branches.cut_of(ctx.entries) or 0):] if "step" in e]
     first = next((e for e in since if "remote" in (e.get("data") or {})), None)
     return first["data"]["remote"] if first else ctx.host.branch_head(ctx.branch)
 
@@ -825,7 +872,7 @@ def git_cleanup(ctx, step):
             return Done(KEPT, where)
         ctx.git.remove(ctx.branch, ctx.works.folder(ctx.engine, ctx.facts))
     elif ctx.subject is not None:
-        ctx.git.cleanup(ctx.task)
+        ctx.git.remove(ctx.branch, ctx.facts.folder)
     elif ctx.branch or ctx.facts.pr is not None or not has_mention(ctx):      # a reference with neither has its detached worktree at the base; a mention has no worktree
         ctx.git.remove(ctx.branch, ctx.folder_name())
     return Done("ok")
@@ -857,7 +904,7 @@ def merged_locally(ctx, target, merged, head):
 def git_merge_locally(ctx, step):
     """C5: under the integration lock, the checked head becomes a merge commit on the target (a compare-and-swap of the ref) and the main
     checkout's files follow. The journal gets `{started, old, new, checkout}` between the plan and the swap, so a kill is settled by `git_recover`."""
-    target, head = ctx.facts.wanted or ctx.facts.target, ctx.facts.head
+    target, head = merge_target(ctx, "merge locally"), ctx.facts.head
     if not target or not head:
         return Aborted("there is no target or no checked head to merge")
     wait = ctx.loaded.value("daemon.lock_wait")
@@ -1004,6 +1051,51 @@ def command_check(ctx):
     return command_runner(ctx.engine)
 
 
+NEWER_RUNS = "a newer release started runs here"
+_NEWER_LOCK = threading.Lock()      # the steps of two tasks may add to one notice
+
+
+def newer_format(engine, handle):
+    """Whether the run `handle`, an agent's or a command's, was started by a release newer than this one."""
+    homes = []
+    if home := getattr(getattr(engine, "agent", None), "home", None):
+        homes.append(home(handle))
+    if state := getattr(getattr(engine, "command", None) or command_runner(engine), "state", None):
+        homes.append(Path(state) / handle)
+    return any(processes.format_of(one) > processes.FORMAT for one in homes)
+
+
+def newer_handles(engine, ref, entries):
+    """The runs a newer release started that the unfinished starts of `ref` wait on: those the journal names, and the `up` and `down`
+    of the stands they record (`ref` None: no claims are read)."""
+    handles = []
+    for started in unfinished(entries).values():
+        handles += [entry["handle"] for entry in started if entry.get("handle")]
+        if ref is not None and any("stands" in entry for entry in started):
+            handles += stand_actions.handles_of_claims(engine, ref, entries, started)
+    return [handle for handle in dict.fromkeys(handles) if newer_format(engine, handle)]
+
+
+def newer_run(ctx, handle):
+    """One open notice of the repository, in its journal 0, names every run a newer release started."""
+    from . import inbox         # the inbox imports this module
+    with _NEWER_LOCK:
+        journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
+        ask = inbox.open_ask(journal.read())
+        named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
+        if handle in named:
+            return
+        named = [*(one for one in named if newer_format(ctx.engine, one)), handle]
+        journal.append({"asked": NEWER_RUNS, "options": {}, "head": None, "handles": named, "source": "daemon",
+                        "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
+
+
+def newer_wait(ctx, handle):
+    """The recover of a step whose run a newer release started: nothing is recorded, the step waits."""
+    newer_run(ctx, handle)
+    return Pending(f"a newer release started the run {handle}")
+
+
 def isolated(ctx):
     """The keyword of a start: `isolate` when the repository's runs must be inside the boundary."""
     return {"isolate": True} if isolation.required(ctx.loaded, ctx.engine.repository) else {}
@@ -1083,6 +1175,8 @@ def command_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
@@ -1102,7 +1196,7 @@ def pr_body(ctx):
     value = lambda key: ctx.loaded.repository_value(ctx.engine.repository, key)
     number = subject_id(ctx.subject)
     closing = "" if ctx.facts.in_epic_branch or not number.isdigit() else ctx.tracker.closing_reference(int(number))       # what makes the tracker close the task on merge: not into an epic branch
-    folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else ctx.git.folder(ctx.task)
+    folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else ctx.facts.folder
     return pr_body_text.render(value("pr_body"), ctx.entries, ctx.facts.head, ctx.subject, closing, value("pr_body_check_lines"), folder, str(Path.home()), ctx.flow)
 
 
@@ -1151,14 +1245,67 @@ def host_merge(ctx, step):
         return stopped if stopped is not None else host_merge_now(ctx, step)
 
 
+def merge_target(ctx, action):
+    """The branch the action `action` merges into: `merge` the PR's base, `merge locally` the branch wanted, else the target."""
+    return ctx.facts.base if action == "merge" else ctx.facts.wanted or ctx.facts.target
+
+
 def host_merge_now(ctx, step):
-    with merge_lock(ctx.engine, ctx.facts.base):        # one merge into a target at a time: the next reads the target the last one left
+    with merge_lock(ctx.engine, merge_target(ctx, "merge")):        # one merge into a target at a time: the next reads the target the last one left
         return merge_one(ctx, step)
+
+
+def run_rules(ctx, step):
+    """ADR 0007: the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
+    a part of; for an epic, of its members). `ok`, or `changed` with the problems. A parent the tracker cannot read holds the step."""
+    paths = repository_value(ctx, "rules.paths")
+    head = ctx.facts.head
+    if not paths or not head:
+        return Done("ok", head=head)
+    base_from, fetch = ctx.source()
+    branch = merge_target(ctx, ctx.args["merge"])
+    target = targets.ref_of(repository_value(ctx, "remote"), branch, base_from)
+    if fetch:
+        ctx.git.fetch(branch, head)
+    try:
+        numbers = numbers_of_rules(ctx)
+    except Unreadable as why:
+        return Pending(str(why))
+    fork = ctx.git.fork_point(target, head)
+    changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
+    found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
+                                  {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    return Done("changed", {"problems": found}, head=head) if found else Done("ok", head=head)
+
+
+class Unreadable(Exception):
+    """A read of the tracker that the `rules` step needs failed: the step waits."""
+
+
+def parents_of(ctx, number):
+    try:
+        return trackers_module.parents(ctx.tracker, number)
+    except TrackerError as error:
+        raise Unreadable(f"the parent of #{number} is not readable: {error}") from error
+
+
+def numbers_of_rules(ctx):
+    """The numbers whose tags the head may turn on: a task's own and its parents'; an epic's own (when its id is a number), those of its members, and their parents'."""
+    if ctx.works is not WORKS_ON["epic"]:
+        return [int(ctx.ref.id), *parents_of(ctx, int(ctx.ref.id))]
+    try:
+        members = [int(n) for n in ctx.tracker.epic_tasks(ctx.ref.id)]
+    except TrackerError as error:
+        raise Unreadable(f"the tasks of epic {ctx.ref.id} are not readable: {error}") from error
+    found = [int(ctx.ref.id)] if str(ctx.ref.id).isdigit() else []
+    for number in members:
+        found += [number, *parents_of(ctx, number)]
+    return found
 
 
 def merge_one(ctx, step):
     pull = ctx.host.pr_for_branch(ctx.branch)           # read before the merge: its URL goes into the journal
-    target, head = ctx.facts.base, ctx.facts.head
+    target, head = merge_target(ctx, "merge"), ctx.facts.head
     fetch = ctx.source()[1]
     if repository_value(ctx, "merge_via") == "push":
         return host_push_merge(ctx, step, pull, target, head, fetch)
@@ -1458,8 +1605,7 @@ metadata, the task and the answer below are what count.
 {inputs}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
-When you have finished, write the file {result} in the folder (create .vataga/) with exactly
-{{"verdict": "<one of: {verdicts}>", "data": {{...}}}} and nothing else in it. Never commit that file."""
+{finish}"""
 MERGE = ("The worktree holds an unfinished merge of the base with conflicts: resolve it. Edit the conflicting files so the "
          "task's change and the base's both stay, `git add` them and commit the merge (`git commit --no-edit`); do not "
          "abort the merge. ")
@@ -1483,7 +1629,7 @@ def marks(ctx, step):
     role = ctx.flow.role_of_node(step)
     per = asked_per(ctx) if ctx.answers and ctx.flow.node_kind(ctx.answers) == "ask" else {}
     return {**({"role": role} if role else {}), **({"via": ctx.via} if ctx.via else {}),
-            **({"answers": ctx.answers} if ctx.answers else {}),
+            **({"answers": ctx.answers} if ctx.answers else {}), **({"uncounted": True} if ctx.uncounted else {}),
             **({"per": per} if per else {}), **token}
 
 
@@ -1660,7 +1806,7 @@ def role_prompt(ctx, role, folder, selection=None):
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
-                         result=RESULT_FILE, verdicts=", ".join(loaded.value(f"roles.{role}.verdicts", ["done"])),
+                         finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
                          qa=check_text(ctx, role, selection),
@@ -1717,29 +1863,75 @@ def task_keyword(ctx, role):
     return {"task": task} if task is not None else {}
 
 
+def either(first, second):
+    """The `lacks` closure that holds when either does (the first reason wins); None when both are None."""
+    if first is None or second is None:
+        return first or second
+    return lambda model: first(model) or second(model)
+
+
+def seconds(moment):
+    """`moment` (a datetime, or seconds already) as seconds since the epoch."""
+    return moment.timestamp() if hasattr(moment, "timestamp") else float(moment)
+
+
 KEYED_LOCAL_REASON = "a keyed local model cannot be reached inside the isolation boundary"
 
 
-def local_lacks(ctx):
-    """`lacks(model)` of the isolation closure (C8): a model of a managed provider with a `key_file` is closed when the run must be inside the
-    boundary, since the key would have to be handed in; its reason says so. The model server itself is not touched."""
+def capability_lacks(ctx, role=None, models=None, writes=None):
+    """`lacks(model)`: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter> cannot reach a model by address` for a model
+    on an endpoint provider (`agents.endpoint_of`) when its client cannot, `a keyed local model cannot be reached inside the isolation
+    boundary` (C8) for one with a `key_file` when the run must be isolated, `<adapter>
+    cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks, `<adapter> runs tools outside the
+    isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`).
+    None itself when the role's list has no model, so `choose` is given nothing to ask. `describe` is read inside the closure.
+    A chat turn asks for its one model (`models`) and says whether it `writes`."""
+    role = role or ctx.role
+    loaded = ctx.loaded
+
+    if not (models if models is not None else loaded.value(f"roles.{role}.models", [])):
+        return None
+    repository = ctx.engine.repository
+    hooks = agent_hooks.entries(loaded, repository) if repository else {}
+
     def lacks(model):
+        name = agents.adapter_name(loaded, model.partition(":")[0])
+        from . import describe
+        found = describe.of(loaded, name, agents.client_of(loaded, model), seconds(ctx.engine.now()))
+        if isinstance(found, str):
+            return f"{name} is not usable: {found}"
+        capabilities = found["capabilities"]
         provider = model.partition(":")[0]
-        if isolated(ctx) and agents.runtimes_managed(ctx.loaded, provider) and ctx.loaded.value(f"providers.{provider}.key_file"):
-            return KEYED_LOCAL_REASON
+        if agents.endpoint_of(loaded, provider):
+            if not capabilities.get("endpoint", False):
+                return f"{name} cannot reach a model by address"
+            if isolated(ctx) and loaded.value(f"providers.{provider}.key_file"):
+                return KEYED_LOCAL_REASON
+        if getattr(ctx, "tools", ()) and not capabilities.get("mcp", False):
+            return f"no tool {ctx.tools[0]}"
+        events = capabilities.get("events", [])
+        if lack := next((f"{name} cannot run hook {entry.name} on {entry.event}" for entry in hooks.values() if entry.event not in events), None):
+            return lack
+        if not capabilities.get("isolates", True) and isolated(ctx):
+            return f"{name} runs tools outside the isolation boundary"
+        if name == "hermes" and (hooks or (loaded.value(f"roles.{role}.writes_code", False) if writes is None else writes)):
+            return hermes_gate_lack(loaded, model, found)
         return None
     return lacks
 
 
-def lacks_of(ctx, role, tools_lacks=None):
-    """The `lacks` closure `choose` gets: the tools' and the isolation closure composed, each only where it applies (None: neither does)."""
-    closures = [] if tools_lacks is None else [tools_lacks]
-    if isolated(ctx) and any(agents.runtimes_managed(ctx.loaded, model.partition(":")[0]) and ctx.loaded.value(f"providers.{model.partition(':')[0]}.key_file")
-                             for model in ctx.loaded.value(f"roles.{role}.models", [])):
-        closures.append(local_lacks(ctx))
-    if len(closures) < 2:
-        return closures[0] if closures else None
-    return lambda model: next((reason for reason in (closure(model) for closure in closures) if reason is not None), None)
+def hermes_gate_lack(loaded, model, found):
+    """Why the Hermes gateway cannot gate a run of `model` (its command gate lives in the vataga plugin), or None: the plugin is not
+    enabled in the profile at the protocol number the adapter speaks, or `agents.hook_wait` is not under the profile's hook timeout."""
+    from ..agents import hermes
+    profile = agents.client_of(loaded, model).get("profile", "")
+    if found.get("plugin") != hermes.PLUGIN:
+        return f"the vataga plugin is not enabled in Hermes profile {profile}: run vataga engine setup --host hermes"
+    timeout, wait = found.get("hook_timeout"), loaded.value("agents.hook_wait", 20)
+    if timeout is not None and wait >= timeout:
+        return (f"agents.hook_wait = {wait} is not under plugins.hook_callback_timeout = {timeout} of Hermes profile {profile}: "
+                "set agents.hook_wait lower or raise the profile's timeout")
+    return None
 
 
 def role_ready(ctx, step):
@@ -1751,9 +1943,10 @@ def role_ready(ctx, step):
     except LiveCheckError as error:
         return Pending(str(error))
     ctx.tools = tools.needed(ctx.loaded, role, selected, ctx.engine.repository)
+    ctx.role = role
     now = ctx.engine.now()
     state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
-    ctx.lacks = lacks_of(ctx, role, tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None)
+    ctx.lacks = either(tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None, capability_lacks(ctx, role))
     pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
@@ -1786,23 +1979,17 @@ def skills_missing(ctx, step):
     role = ctx.flow.role_of_node(step)
     port, names = skills.connect(ctx.loaded), role_skills(ctx.loaded, role)
     adapter = agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])
-    missing = port.ready(adapter, names)
+    words = agents.client_of(ctx.loaded, ctx.model)
+    missing, failed = port.check(adapter, names, words)
     if not missing:
         return None
     how = port.install(adapter)
-    reason = f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." + (f" Install: {how}" if how else "")
+    reason = (f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." if not failed else
+              f"{role} needs skills ({', '.join(missing)}) but the {adapter} agent's skill listing failed: {failed}") + (f" Install: {how}" if how else "")
     if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)
         return Pending(reason)
     question(ctx, f"{step}: missing skills", {}, source="skills", reason=reason)
     return Pending(reason)
-
-
-def keep_result_out_of_git(folder):
-    exclude = Path(folder) / run_git(folder, "rev-parse", "--git-path", "info/exclude")
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    text = exclude.read_text() if exclude.exists() else ""
-    if ".vataga/" not in text.split():
-        exclude.write_text(text + ("" if text.endswith("\n") or not text else "\n") + ".vataga/\n")
 
 
 def replying(ctx):
@@ -1854,7 +2041,6 @@ def enter_remainder(ctx, role, data):
 def role_run(ctx, step):
     role = ctx.flow.role_of_node(step)
     folder = workspace(ctx)
-    keep_result_out_of_git(folder)
     remote = remote_head(ctx) if ctx.branch else None
     handle = uuid.uuid4().hex
     snapshot = snapshot_of(ctx, role)
@@ -1877,7 +2063,8 @@ def role_run(ctx, step):
     root = ctx.engine.state if ctx.engine.state is not None else state_root()
     provider = ctx.model.partition(":")[0]
     managed = runtimes.managed(ctx.loaded, provider)
-    ctx.endpoint = external_endpoint(ctx, provider)
+    if not managed:
+        ctx.endpoint = external_endpoint(ctx, provider)
     if managed:
         with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
             if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
@@ -1912,10 +2099,9 @@ def role_run(ctx, step):
             ctx.journal.append(entry)
             model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
         try:
-            ctx.agent.start(role, ctx.model, folder, prompt,
-                            entry["effort"], handle=handle, **({"env": env} if env else {}),
-                            **({"tools": ctx.tools} if ctx.tools else {}), **isolated(ctx),
-                            **({"endpoint": ctx.endpoint} if ctx.endpoint else {}))
+            endpoint = Endpoint(ctx.endpoint["url"], agents.key_file_of(ctx.loaded, provider)) if ctx.endpoint else None
+            spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, prompt, entry["effort"], ctx.tools, endpoint=endpoint)
+            ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
             return Done("failed", {"reason": str(error)})
         return Pending(f"agent {handle} on {ctx.model}", started=True)
@@ -1944,7 +2130,7 @@ def start_model(ctx, root, provider):
 
 def external_endpoint(ctx, provider):
     """`ctx.endpoint` of an `external` provider with `endpoint = true`: its own `url` and the model's name (None for any other provider)."""
-    if runtimes.managed(ctx.loaded, provider) or not agents.endpoint_of(ctx.loaded, provider):
+    if not agents.endpoint_of(ctx.loaded, provider):
         return None
     return {"url": ctx.loaded.value(f"providers.{provider}.url", ""), "model": ctx.model.partition(":")[2]}
 
@@ -1972,7 +2158,7 @@ def untouched_start(ctx, role, folder):
     outside `.vataga/`, which the role is not blamed for."""
     if ctx.loaded.value(f"roles.{role}.writes_code") or not Path(folder).is_dir():
         return {}
-    return {"local": ctx.git.commit(ctx.branch), "dirty": ctx.git.status_outside(folder, MARKER_DIR)}
+    return {"local": ctx.git.commit(ctx.branch), "dirty": ctx.git.status_outside(folder, STATUS_EXCLUSION)}
 
 
 def untouched(ctx, info):
@@ -1980,7 +2166,7 @@ def untouched(ctx, info):
     `.vataga/` that the role did not find; `{}` when it left the worktree as it got it (the folder gone: nothing to check)."""
     folder = info["folder"]
     now = ctx.git.commit(ctx.branch)
-    paths = [p for p in ctx.git.status_outside(folder, MARKER_DIR) if p not in info.get("dirty", [])] if Path(folder).is_dir() else []
+    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in info.get("dirty", [])] if Path(folder).is_dir() else []
     return {"head": now, "paths": paths} if now != info["local"] or paths else {}
 
 
@@ -1997,6 +2183,8 @@ def role_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     if releasing_of(ctx.entries, step, entries_module.token_of(info)) is not None:
         return Pending("releasing")         # the owner paused its provider: the daemon ends the run; no result is recorded for it
     state = ctx.agent.poll(info["handle"])
@@ -2015,7 +2203,7 @@ def role_recover(ctx, step, started):
         if not scrub_folder(ctx, info["handle"], None):
             return Pending(f"agent {info['handle']} is being scrubbed")
         return Done("failed", {"reason": WITHHELD_REASON}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))     # nothing of the output is read
-    if values and not scrub_folder(ctx, info["handle"], values):        # the role's own result file is redacted before it is read
+    if values and not scrub_folder(ctx, info["handle"], values):        # the files of the run are redacted before the result is read
         return Pending(f"agent {info['handle']} is being scrubbed")
     try:
         found = ctx.agent.result(info["handle"], hidden=list(values.values())) if values else ctx.agent.result(info["handle"])
@@ -2034,9 +2222,9 @@ def role_recover(ctx, step, started):
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
-    if check and not moved and verdict != processes.FAILED and (wrong := check.problems(verdict, data, info["check"])):
+    if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
-    if verdict != processes.FAILED:
+    if verdict != FAILED:
         _, problems = enter_noticed(ctx.engine, data, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
         for problem in problems:
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
@@ -2044,14 +2232,13 @@ def role_recover(ctx, step, started):
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
 
 
-SETUP, MARKER_DIR = "setup", ".vataga"      # the step, and the folder of the worktree whose file `setup` holds the digest of the command that ran
+SETUP, STATUS_EXCLUSION = "setup", ".vataga"      # setup step name and worktree status exclusion
 
 
 def setup_run(ctx, step):
     """The repository's `setup` command, run in the worktree as a process of its own (journalled by its handle before it starts, as the `check` command)."""
     command = repository_value(ctx, "setup")
     folder = workspace(ctx)
-    keep_result_out_of_git(folder)
     if stop := boundary_wait(ctx, folder):
         return stop
     handle = uuid.uuid4().hex
@@ -2069,6 +2256,8 @@ def setup_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
@@ -2081,7 +2270,7 @@ def setup_recover(ctx, step, started):
     if found.get("timeout") and runner.kill(info["handle"]) != "gone":
         return Pending(f"command {info['handle']} is being killed")      # no result while a process of its group runs
     if found["exit"] == 0:
-        marker = Path(info["folder"]) / MARKER_DIR / SETUP
+        marker = adapter_agent.setup_marker_of(state_root(), info["folder"])
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(info.get("digest") or setup_digest(repository_value(ctx, "setup")))
         return Done("ok", head=info.get("head"))
@@ -2179,6 +2368,7 @@ ACTIONS = {      # the actions a node's `do` names
                             approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
+    "rules": action("git", run_rules, "ok", "changed"),
     "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
@@ -2353,6 +2543,8 @@ def record(ctx, step, done):
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
     entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
+    if any(e.get("uncounted") for e in begun):      # a kind's own start entry (a command's process) need not repeat the mark of the step's
+        entry["uncounted"] = True
     if "role" in entry:         # started before a migration renamed the role
         entry["role"] = entries_module.role_of(entry, (), entries_module.renames(journal))
     if token := getattr(ctx, "token", ""):
@@ -2457,6 +2649,9 @@ def only_waited(entries, start):
     return {key: value for key, value in last.items() if key != "at"} == start
 
 
+WAITING_STARTS = ("stands up", "rules")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
+
+
 def run_step(ctx, step):
     kind = executor(ctx, step)
     if kind is None:
@@ -2483,7 +2678,7 @@ def run_step(ctx, step):
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
         entry = stand_actions.mask_record(hide, entry)
-        if not (ctx.do == "stands up" and only_waited(ctx.journal.read(), entry)):
+        if not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
             ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:
@@ -2553,7 +2748,7 @@ def setup_digest(command):
 def setup_folder(engine, works, facts):
     """The worktree `setup` runs in, else None while there is none: a reference with a `folder` setting has the one its branch is checked out in."""
     if not works.folder:
-        return engine.git.folder(facts.task)
+        return facts.folder
     branch = works.branch(engine, facts)
     return engine.git.worktree_of(branch) if branch else None
 
@@ -2563,7 +2758,7 @@ def setup_mark(engine, works, facts):
     folder = setup_folder(engine, works, facts)
     if folder is None:
         return ""
-    marker = Path(folder) / MARKER_DIR / SETUP
+    marker = adapter_agent.setup_marker_of(state_root(), folder)
     try:
         held = marker.read_text()
     except OSError:
@@ -2785,7 +2980,7 @@ def advance_step(ctx):
             return replace(busy, tokens=tokens)
         if kind_of(ctx, decision.name) == "role":
             wait_for_chat(engine, ref)
-        ctx.via, ctx.token, ctx.answers = decision.via, decision.token, decision.answers
+        ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)

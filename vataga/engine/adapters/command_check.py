@@ -1,18 +1,17 @@
 """A command run apart from the engine like an agent, one process per run: the repository's check command (`start`: `sh -c <command>`)
 or a program and its arguments that no shell parses (`start_argv`).
 
-State of a run, in `<state>/<handle>/`: `run.json` (pid, start time of the process, folder; the command of `start`), `out.txt` (stdout and
+State of a run, in `<state>/<handle>/`: `run.json` (format, pid, start time of the process, folder; the command of `start`), `out.txt` (stdout and
 stderr together) and `exit` (written by the wrapper when the command ends: its exit code). The engine keeps nothing in
 memory, so a new engine reads a run an old one started, and a run that is still going is not started again.
 """
-import json
 import os
 import subprocess
 import time
 from pathlib import Path
 
 from .. import isolation, processes, test_runs
-from ..processes import LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, launching, new_launch, stop_run, wrapper, write_json
+from ..processes import FORMAT, LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, format_of, launching, new_launch, read_launch, stop_run, wrapper, write_json
 
 FINISHED, RUNNING, UNKNOWN = "finished", "running", "unknown"
 STATE = Path.home() / ".local" / "state" / "vataga" / "checks"
@@ -58,7 +57,7 @@ class CommandCheck:
         write_json(home / "run.json", info)
         script, environment = argv_command_for(self.launch_wait, env), {**env, "RUN_DIR": str(home)}
         if isolate:        # what the outer shell would take out of the environment is not there: the boundary sets it
-            argv, environment = isolation.launch(self.loaded, ["/usr/bin/nice", "-n", "0", "--", *argv], environment, [folder, home], daemon={})
+            argv, environment = isolation.launch(self.loaded, ["/usr/bin/nice", "-n", "0", "--", *argv], environment, [folder, home, processes.tmp_in_state(folder)], daemon={})
             script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:
             process = subprocess.Popen(["sh", "-c", script, "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,
@@ -73,10 +72,11 @@ class CommandCheck:
         info = {"pid": None, "started": None, "folder": str(folder), "command": command,
                 **new_launch(self.launch_wait, self.launch_grace, self.clock)}
         write_json(home / "run.json", info)
-        own = {**processes.task_tmpdir(folder), **self.env, "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]}
+        tmp = processes.tmp_in_state(folder)
+        own = {**self.env, "TMPDIR": str(tmp), "RUN_DIR": str(home), TOKEN_ENV: info["run_token"]}
         script, words, environment = command_for(self.launch_wait), [command], {**test_runs.inherited(os.environ), **own}
         if isolate:
-            words, environment = isolation.launch(self.loaded, ["sh", "-c", command], own, [folder, home],
+            words, environment = isolation.launch(self.loaded, ["sh", "-c", command], own, [folder, home, tmp],
                                                   daemon=test_runs.inherited(os.environ))
             script = processes.wrapper("RUN_DIR", '"$@"', self.launch_wait)
         with (home / "out.txt").open("wb") as out:
@@ -88,11 +88,13 @@ class CommandCheck:
 
     def poll(self, handle):
         home = self.state / handle
+        if format_of(home) > FORMAT:
+            return RUNNING
         if (home / "exit").exists():
             return FINISHED
         if not (home / "run.json").exists():
             return UNKNOWN
-        info = json.loads((home / "run.json").read_text())
+        info = read_launch(home)
         child = self.children.get(handle)
         if child is not None:
             child.poll()
@@ -103,22 +105,24 @@ class CommandCheck:
     def stop(self, handle, force=False):
         """`gone`, `signalled` or `unknown`, as `Agent.stop` (vataga/engine/agent.py)."""
         try:
-            info = json.loads((self.state / handle / "run.json").read_text())
+            info = read_launch(self.state / handle)
         except (OSError, ValueError):
             return "gone"
+        if info is None:
+            return "unknown"
         return stop_run(info, force, self.clock())
 
     def age(self, handle):
-        """Seconds since the run was started (0 when it is not known)."""
+        """Seconds since the run was started (0 when it is not known, or a newer release started it)."""
         try:
-            return self.clock() - json.loads((self.state / handle / "run.json").read_text())["created"]
-        except (OSError, ValueError, KeyError):
+            return self.clock() - read_launch(self.state / handle)["created"]
+        except (OSError, ValueError, KeyError, TypeError):
             return 0
 
     def kill(self, handle):
         """Every process of the run gets SIGKILL (the timeout of a step): the run's `timeout` file records why, so its result says so. `gone`, `signalled` or `unknown` as `stop`."""
         home = self.state / handle
-        if home.is_dir():
+        if home.is_dir() and format_of(home) <= FORMAT:
             (home / "timeout").touch()
         return self.stop(handle, force=True)
 

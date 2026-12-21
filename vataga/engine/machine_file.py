@@ -15,6 +15,7 @@ closed with a rename.
 """
 import copy
 import fcntl
+import functools
 import hashlib
 import os
 import re
@@ -55,6 +56,12 @@ class Change:
 
 
 def key_text(segments):
+    return _key_text(tuple(segments))
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _key_text(segments):
+    """Made once per key: a load names every key of every layer, the same few thousand each time."""
     return ".".join(part if BARE.fullmatch(part) else string(part) for part in segments)
 
 

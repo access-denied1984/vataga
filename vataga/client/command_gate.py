@@ -1,4 +1,4 @@
-"""PreToolUse hook for Bash: `vataga hook command-gate <rule>...`, the hook's JSON on stdin.
+"""before_tool hook for shell calls: `vataga hook command-gate <rule>...`, the hook's JSON on stdin.
 
 A refusal exits 2 with the reason on stderr, which the agent sees. Rules judge the commands
 shell_command.py finds, so quoted text, heredoc bodies and arguments of other commands never trigger them.
@@ -6,8 +6,10 @@ A command that cannot be parsed is refused.
 
     git-add  stage explicit paths only: no -A/--all, -f/--force or whole-tree pathspecs
     wait     no waiting on a timer (sleep, usleep, watch, read -t), no empty command run to pass time,
-             no third identical command in a row whose output did not change
-    test-run no whole-suite test run, judged by data: the JSON file named by $VATAGA_HOOK_DATA,
+             no third identical command in a row whose output did not change: judged by the run's own events,
+             the last completed `tool` events of kind `shell` in $VATAGA_RUN_HOME/events.jsonl (`input.command`,
+             `output_sha`)
+    test-run no whole-suite test run, judged by data: `gate_data` of $VATAGA_RUN_HOME/run.json,
              {"test_runs": {<name>: {program, value_options, forms, bare, paths, pass_options, refuse_options,
              need_options, instead}}}. Without the variable nothing is refused; with an unusable file every
              command is. The folder judged is tool_input.workdir, else cwd, moved by `cd`. Known limit: for a
@@ -74,58 +76,40 @@ def waiting(name, args, env):
 
 IDLE = re.compile(r"(?:true|:|echo(?:\s+[^\w\s]{1,3})?)")
 REPEATS = 2
-TRANSCRIPT_TAIL = 262144
+EVENTS_TAIL = 262144
+RUN_HOME = "VATAGA_RUN_HOME"      # the run's state folder, set by the adapter's hook runner (C5)
 
 
-def own_transcript(payload):
-    """A subagent's calls are in its own file next to the main transcript."""
-    transcript, agent = payload.get("transcript_path"), payload.get("agent_id")
-    if isinstance(transcript, str) and isinstance(agent, str) and re.fullmatch(r"[\w-]+", agent):
-        candidate = os.path.join(transcript[:-len(".jsonl")] if transcript.endswith(".jsonl") else transcript,
-                                 "subagents", "agent-%s.jsonl" % agent)
-        if os.path.isfile(candidate):
-            return candidate
-    return transcript
-
-
-def recent_bash(transcript):
+def recent_shell(home):
+    """The `(command, output_sha)` of the last completed shell calls of the run, oldest first, read from the run's own events."""
     try:
-        with open(transcript, "rb") as handle:
+        with open(os.path.join(home, "events.jsonl"), "rb") as handle:
             handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - TRANSCRIPT_TAIL))
+            handle.seek(max(0, handle.tell() - EVENTS_TAIL))
             lines = handle.read().decode("utf-8", "replace").splitlines()
     except (OSError, TypeError):
         return []
-    calls, outputs = [], {}
+    calls = []
     for line in lines:
         try:
-            record = json.loads(line)
+            event = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(record, dict):
-            continue
-        content = (record.get("message") or {}).get("content")
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "tool_use" and block.get("name") == "Bash":
-                calls.append((block.get("id"), (block.get("input") or {}).get("command") or ""))
-            elif block.get("type") == "tool_result":
-                outputs[block.get("tool_use_id")] = json.dumps(block.get("content"), ensure_ascii=False)
-    return [(command, outputs.get(tool_id)) for tool_id, command in calls if tool_id in outputs]
+        if isinstance(event, dict) and event.get("type") == "tool" and event.get("kind") == "shell" and event.get("output_sha") is not None:
+            calls.append(((event.get("input") or {}).get("command") or "", event["output_sha"]))
+    return calls
 
 
 def idle(command, payload):
     if IDLE.fullmatch(command.strip()):
         raise Refused("An empty command run to pass time: end the turn instead; a background command, a message or "
                       f"a notification wakes the session. To wait for a state, use {RUN_UNTIL}.")
-    last = recent_bash(own_transcript(payload))[-REPEATS:]
+    last = recent_shell(os.environ.get(RUN_HOME))[-REPEATS:]
     if len(last) == REPEATS and all(previous == command for previous, _ in last) and len({out for _, out in last}) == 1:
         raise Refused(f"The same command for the {REPEATS + 1}rd time in a row with unchanged output learns nothing: "
                       f"end the turn, or wait for the state with {RUN_UNTIL}.")
 
 
-DATA_VAR = "VATAGA_HOOK_DATA"
 CWD = "cwd:"  # like UNDER_XARGS, not a shell variable name
 ENTRY_LISTS = ("value_options", "forms", "paths", "pass_options", "refuse_options", "need_options")
 ENTRY_KEYS = {"program", "bare", "instead", *ENTRY_LISTS}
@@ -157,9 +141,10 @@ def load_entries(path):
             data = json.load(handle)
     except (OSError, ValueError) as error:
         raise Refused(f"Blocked: the test-run data {path} cannot be used: {error}")
-    runs = data.get("test_runs") if isinstance(data, dict) else None
+    gate = data.get("gate_data") if isinstance(data, dict) else None
+    runs = gate.get("test_runs") if isinstance(gate, dict) else None
     if not isinstance(runs, dict):
-        raise Refused(f"Blocked: the test-run data {path} cannot be used: not an object with a test_runs table")
+        raise Refused(f"Blocked: the test-run data {path} cannot be used: no gate_data with a test_runs table")
     problems = [problem for name, entry in runs.items() for problem in entry_problems(name, entry)]
     if problems:
         raise Refused(f"Blocked: the test-run data {path} cannot be used: {'; '.join(problems)}")
@@ -301,8 +286,8 @@ def run(rules):
 
     checks = {"git-add": git_add, "wait": waiting}
     if "test-run" in rules:
-        path = os.environ.get(DATA_VAR)
-        checks["test-run"] = test_run(load_entries(path) if path else [])
+        home = os.environ.get(RUN_HOME)
+        checks["test-run"] = test_run(load_entries(os.path.join(home, "run.json")) if home else [])
     folder = command_folder(payload)
 
     def visit(name, args, env):

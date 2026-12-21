@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import api_json, daemon, epics, inbox, ports, refs, run, settings
+from vataga.engine import api_json, daemon, epics, inbox, ports, refs, run, settings, works_on
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 from vataga.engine.works_on import SOURCES, WORKS_ON, QueueRead, Source, WorksOn
@@ -86,8 +86,26 @@ def test_the_task_entry_reads_todays_facts_plus_title_and_url(tmp_path):
     world, agent, engine = base.build(tmp_path, SCRIPT)
     found = WORKS_ON["task"].facts(engine, TASK, [])
     today = ports.read_facts(engine.tracker, engine.host, NUMBER, world.branch, None, engine.git, True, True, True)
-    assert found == replace(today, title="calc: add power", url="https://t/7")
+    assert found == replace(today, title="calc: add power", url="https://t/7", branch=world.branch, folder=engine.git.folder(NUMBER))
     assert WORKS_ON["task"].branch(engine, found) == world.branch
+
+
+def test_a_task_works_on_the_branch_its_journal_names_whatever_its_title_says_now(tmp_path):
+    world, agent, engine = base.build(tmp_path, SCRIPT)
+    entries = [{"step": "branch", "result": "ok", "data": {"target": "main", "name": "feat/sp-7/old-title", "base": "main"}, "source": "engine"}]
+    assert WORKS_ON["task"].facts(engine, TASK, []).branch == world.branch                 # no name journalled yet: the title's
+    found = WORKS_ON["task"].facts(engine, TASK, entries)
+    assert found.branch == WORKS_ON["task"].branch(engine, found) == "feat/sp-7/old-title"
+    assert found.folder == engine.git.folder(NUMBER)
+
+
+def test_the_branches_of_the_journals_are_the_names_they_hold_else_the_names_of_the_titles(tmp_path):
+    world, agent, engine = base.build(tmp_path, SCRIPT)
+    assert works_on.task_branches(engine) == set()
+    base.journal(tmp_path).append({"step": "branch", "result": "ok", "data": {"target": "main", "name": "feat/sp-7/old-title", "base": "main"}})
+    assert works_on.task_branches(engine) == {"feat/sp-7/old-title"}
+    Journal(REPOSITORY, 8, tmp_path / "state").append({"step": "take task", "result": "ok"})
+    assert works_on.task_branches(engine) == {"feat/sp-7/old-title", "feat/sp-8/calc-add-power"}
 
 
 def test_the_prompt_of_a_task_is_todays_text_without_format_notes(tmp_path):
@@ -102,9 +120,8 @@ def test_the_prompt_of_a_task_is_todays_text_without_format_notes(tmp_path):
         "Write code, code comments and repository documentation in English; commit messages in English; "
         "tracker text (tasks, their comments, tasks you create) in English; "
         "pull request titles, bodies and review replies in English; questions and answers to the owner in English.\n\n"
-        "When you have finished, write the file .vataga/result.json in the "
-        'folder (create .vataga/) with exactly\n{"verdict": "<one of: done, split, ask_owner>", "data": {...}} and nothing '
-        'else in it. Never commit that file.')
+        "When you have finished, end with your result as one JSON object "
+        '{"verdict": "<one of: done, ask_owner>", "data": {...}} and nothing after it.')
 
 
 def test_the_fingerprint_of_a_task_is_todays_tuple(tmp_path):
@@ -174,7 +191,7 @@ def test_a_reference_waits_while_another_on_its_branch_has_a_role_started_and_un
 
 def test_the_branch_is_free_again_when_the_round_ends_or_waits_on_an_ask(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, THREE_WORKERS)
-    drive(engine, TASK, 15)
+    drive(engine, TASK, 16)
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")           # A waits on the owner
     assert run.branch_users(engine, world.branch) == [] and run.worktree_keepers(engine, world.branch) == [TASK]
     assert label(run.step(engine, other)) == ("worker", "started")                  # B takes the branch
@@ -206,7 +223,7 @@ def test_a_reference_waits_while_the_round_of_another_runs_its_reviewer(tmp_path
 
 def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_changed_again(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, {"worker": [("done", {})] * 3, "reviewer": [("go", {})]})
-    drive(engine, TASK, 10)                                          # worker, push, reviewer, checks, open PR
+    drive(engine, TASK, 11)                                          # worker, push, reviewer, rules, checks, open PR
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")
     assert label(run.step(engine, other)) == ("worker", "started")   # B runs on the branch while A waits
     head = world.remote[world.branch]
@@ -220,7 +237,7 @@ def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_cha
 
 def test_the_cleanup_of_a_reference_keeps_the_worktree_another_still_uses(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, THREE_WORKERS)
-    drive(engine, TASK, 15)
+    drive(engine, TASK, 16)
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")           # A waits on the owner: the branch is free
     assert label(run.step(engine, other)) == ("worker", "started")
     assert label(run.step(engine, other)) == ("worker", "done")

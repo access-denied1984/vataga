@@ -38,10 +38,10 @@ def test_ref_with_slash_round_trips():
 
 def engine_of(tmp_path, monkeypatch, state="closed"):
     task = SimpleNamespace(state=state, title="done thing")
-    facts = SimpleNamespace(task=task, title=task.title, closed=state == "closed")
+    facts = SimpleNamespace(task=task, title=task.title, closed=state == "closed", branch="br")
     monkeypatch.setattr(run, "read", lambda engine, ref, entries=None: facts)       # what the registry entry reads is not under test here
     return SimpleNamespace(repository="a/b", state=tmp_path, loaded=LOADED, workflow=None, tracker=SimpleNamespace(task=lambda n: task),
-                           host=SimpleNamespace(pr_for_branch=lambda b: None), git=SimpleNamespace(branch=lambda t: "br"))
+                           host=SimpleNamespace(pr_for_branch=lambda b: None), git=SimpleNamespace())
 
 
 def test_detail_of_a_closed_task(tmp_path, monkeypatch):
