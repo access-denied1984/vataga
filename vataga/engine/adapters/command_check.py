@@ -5,7 +5,6 @@ State of a run, in `<state>/<handle>/`: `run.json` (format, pid, start time of t
 stderr together) and `exit` (written by the wrapper when the command ends: its exit code). The engine keeps nothing in
 memory, so a new engine reads a run an old one started, and a run that is still going is not started again.
 """
-import json
 import os
 import subprocess
 import time
