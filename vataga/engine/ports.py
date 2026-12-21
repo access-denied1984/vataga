@@ -145,7 +145,7 @@ class Facts:
     closed: bool                # the task is closed
     base_ahead: int = 0         # commits the base has that the branch has not (0 without git or branch)
     conflict: bool = False      # the branch's worktree holds an unfinished base merge with conflicts
-    wanted: str = ""            # the base the task should be on now: its blocker's branch while that has an open PR, else the repository's ("": not read)
+    wanted: str = ""            # the base the task should be on now: the branch of the blocker that holds the others, or the one it began on, else the repository's ("": not read)
     blocked: tuple = ()         # what holds the task back: the open blockers with no open PR (numbers), or why they cannot be read (text)
     threads: tuple = ()         # Thread values of the PR's unresolved threads, all of them
     needs_work: tuple = ()      # sorted (thread id, comment id, updated) of the comments needing work
@@ -398,7 +398,8 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
 def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, host_checks=True, wait=None,
                target=None, base_from="remote", fetch=True, epic=None, subject=None, stack_in_epic=False, branch_of=None, begun_on=None):
     """The facts of task `number` and of the PR of `branch` (None: the task has no branch yet), read now. `stack`: a task
-    whose blocker has an open PR is based on that PR's branch (the setting `stack_on_blockers`); `wait` (default: as `stack`)
+    not begun yet is based on the branch of the blocker whose open PR holds the heads of the other blockers' open PRs; a begun one
+    keeps its base (the setting `stack_on_blockers`); `wait` (default: as `stack`)
     holds a task back while a blocker has no open PR (the setting `wait_for_blockers`). `target`: the task's target branch as its
     journal holds it ("" when not resolved yet); None reads the repository's `base`, else the code host's default branch as before.
     `base_from` and `fetch` go to every git call that reads the base (not to the ancestry read of stacking: a head not fetched yet is not held). `epic`: the task is delivered into its epic's branch (epics.Route).
