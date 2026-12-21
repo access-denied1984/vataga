@@ -95,10 +95,14 @@ tail), `{review}` (the reviewer's verdict and its findings that are not `must`),
 with nothing behind it reads `none`. The code host port's `edit_pr(pr, body)` writes it again when the text changed (a new head,
 checks or review); the journal entry `{pr_body: <digest>}` remembers the last text written. The write passes the forbidden-words guard.
 
-A task whose blocker has an open PR is stacked on it (setting `stack_on_blockers`, shipped true): the engine reads the blocker's
+A task with one open blocker that has a PR is stacked on it (setting `stack_on_blockers`, shipped true; several blockers: below): the engine reads the blocker's
 branch from the code host, so the plugin holds nothing for it. A task whose open blocker has no PR yet waits (`wait blocked by #N`; setting
 `wait_for_blockers`, shipped true); `blockers` raises when a blocker is not readable or is in another repository, and the task then
 waits with that reason.
+
+A task stacks on the one blocker whose open PR holds the heads of the PRs of its other open blockers; when none does, it waits (with `wait_for_blockers = false` it starts on the target instead). The heads are
+compared as they are fetched locally, so a head not fetched yet waits too. A begun task keeps the base it started on (a blocker's branch while that blocker's PR is open). It still reads its blockers and
+names in `blocked` those whose code that base does not hold, without stopping the round under way.
 
 **The name of a task's branch** is made once, by the round's step `branch` (`branch`, shipped `feat/sp-{number}/{slug}`), and journalled in its
 result (`data.name`, with `data.base` the branch the round starts on); every later read takes it from the journal, so a title renamed in the tracker
@@ -109,8 +113,8 @@ does not move the branch, its PR or its worktree. A title has a slug only when i
 that works on it; a runner has no journal of a blocker another machine works on and looks for the name its title gives.
 
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
-`merge_method = "merge"`) a member whose one undelivered member blocker has an open PR is stacked on it and retargeted onto the epic branch when
-the blocker merges. With two such blockers, or another blocker beside it, it waits.
+`merge_method = "merge"`) a member is stacked on the blocker whose open PR holds the heads of the PRs of its other open blockers and,
+when that blocker merges, retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest. It waits when no blocker holds the others or a blocker has no PR.
 
 A failure is raised as a subclass of `vataga.ports.tracker.TrackerError`, so the commands report it instead of
 failing with a traceback.

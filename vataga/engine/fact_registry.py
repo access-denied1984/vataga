@@ -102,7 +102,7 @@ _live("checks", "string", enum=ports.CHECKS, ports=("host.checks",), cost=Cost(1
 _live("closed", "bool", ports=("tracker.task",), cost=Cost(1, _POLL))                                           # ports.py:315, works_on.py:79
 _live("base_ahead", "int", ports=("git.base_ahead",), cost=Cost(1, _POLL))                                      # ports.py:329
 _live("conflict", "bool", ports=("git.conflict",), cost=Cost(1, _POLL))                                         # ports.py:330
-_live("wanted", "string", ports=("tracker.blockers", "host.pr_for_branch"), cost=Cost(2, _POLL))                # ports.py:287,297
+_live("wanted", "string", ports=("tracker.blockers", "host.pr_for_branch", "git.contains"), cost=Cost(2, _POLL))  # ports.py: _stack
 _live("commit", "string", nullable=True, ports=("git.commit",), cost=Cost(1, _POLL),                            # ports.py:331
       per=PerKind(now=per.PER["commit"], recorded=per.PER["commit"].recorded_value))
 _live("reviewed", "bool", ports=("host.reviews_by",), cost=Cost(1, _POLL))                                      # works_on.py:334
