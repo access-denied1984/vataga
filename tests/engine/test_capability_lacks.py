@@ -30,22 +30,18 @@ def answering(monkeypatch, answer):
     return calls
 
 
-def test_capability_lacks_none_without_program(tmp_path, monkeypatch):
+def test_capability_lacks_none_without_a_model(tmp_path, monkeypatch):
     calls = answering(monkeypatch, ANSWER)
-    monkeypatch.setattr(run.agents, "has_program", lambda loaded, name: False)     # every shipped client has one; the ledger's C0 test of the check
-    ctx = ctx_of(tmp_path, '[roles.worker]\nmodels = ["hermes:sonnet"]\n[providers.hermes]\nagent = "hermes"\n')
-    assert run.capability_lacks(ctx, "worker") is None and calls == []
+    assert run.capability_lacks(ctx_of(tmp_path), models=[]) is None and calls == []
 
 
 def test_a_closure_is_lazy_and_asks_only_for_its_model(tmp_path, monkeypatch):
     calls = answering(monkeypatch, ANSWER)
     ctx = ctx_of(tmp_path, '[roles.worker]\nmodels = ["claude:sonnet", "hermes:sonnet"]\n[providers.hermes]\nagent = "hermes"\n')
-    monkeypatch.setattr(run.agents, "has_program", lambda loaded, name: name == "claude")
     lacks = run.capability_lacks(ctx)
     assert callable(lacks) and calls == []                          # nothing is described until the choice asks
-    assert lacks("hermes:sonnet") is None and calls == []             # a command-path model is not described
     assert lacks("claude:sonnet") is None
-    assert calls[0][0] == "claude" and calls[0][1]["binary"] == "claude" and calls[0][1]["provider"] == "claude"
+    assert len(calls) == 1 and calls[0][0] == "claude" and calls[0][1]["binary"] == "claude" and calls[0][1]["provider"] == "claude"
 
 
 def test_failed_describe_closes_the_model(tmp_path, monkeypatch):

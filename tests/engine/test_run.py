@@ -1480,7 +1480,7 @@ def test_role_run_passes_run_spec(tmp_path):
     assert spec.tool_env.items() >= test_runs.run_env(loaded, engine.repository).items()
     assert all("{" not in value for value in spec.tool_env.values())        # words formatted, no `{env:}`/`{file:}` left
     assert spec.question_reply == loaded.value("agents.question_reply") and spec.result_retries == loaded.value("agents.result_retries")
-    assert spec.prompt.endswith(agents.finish_text(loaded, spec.model, spec.verdicts))
+    assert spec.prompt.endswith(agents.finish_text(spec.verdicts))
     reviewer = next(s for s in agent.started if s["role"] != "worker")["spec"]
     assert reviewer.permission == "read"
 

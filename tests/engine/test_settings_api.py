@@ -423,6 +423,7 @@ def test_check_edit_raises_the_refusals(folder):
     assert settings_view.check_edit(settings_view.Context("local", loaded), {"queue.parallel": 3}, []) is None
 
 
+@pytest.mark.timeout(120)      # each answer is the whole settings view (~4 MB), checked against the API schema: ~2 s a check
 def test_every_look_key_is_written_through_the_public_listener(server, folder):
     for key, value in (("theme", "linear"), ("appearance", "dark"), ("font", "Roboto"), ("language", ""), ("mode", "md")):
         status, answer = put(server, folder, {f"look.{key}": value}, listener="public")
