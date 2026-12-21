@@ -364,3 +364,11 @@ def test_task_of_branch_uses_the_latest_started_entry(tmp_path):
     _started(engine, 12, "feat/sp-13/x", step="reviewer")
     assert works_on.task_of_branch(engine, "feat/sp-12/x") is None
     assert works_on.task_of_branch(engine, "feat/sp-13/x") == 12
+
+
+def test_task_of_branch_skips_started_entries_without_a_branch(tmp_path):
+    """A stand record is a `started` entry with no branch; it must not hide the branch of the worker's start before it."""
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    Journal(REPOSITORY, "12", engine.state).append({"started": "stands down", "source": "engine"})
+    assert works_on.task_of_branch(engine, "feat/sp-12/x") == 12

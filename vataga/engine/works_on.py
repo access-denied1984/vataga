@@ -465,7 +465,7 @@ def task_of_branch(engine, branch: str) -> int | None:
             TypeError,
         ):  # a journal that is no task's, or cannot be read now, names no task for this branch
             continue
-        started = next((entry for entry in reversed(entries) if "started" in entry), None)
+        started = next((entry for entry in reversed(entries) if "started" in entry and entry.get("branch")), None)
         if started is not None and started.get("branch") == branch:
             try:
                 return int(ref.id)
