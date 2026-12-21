@@ -56,14 +56,14 @@ vataga is open source: the design is for any number of machines; one machine is 
      them again. A pulled repository must be handed over
      (`repositories.<r>.engine = "new"`, `settings.py:40`); one that is not is refused at load with
      `repositories.<r>.core = "pull" needs repositories.<r>.engine = "new"`.
-   - The owner pulls a repository only after the tasks of this design up to `@task-intake-budget` are on `master`, and
-     a repository whose tracker is CtrlN only after `@task-ctrln` too (until then its adapter sleeps on a 429, now in a
+   - The owner pulls a repository only after the tasks of this design up to #1296 are on `master`, and
+     a repository whose tracker is CtrlN only after access-denied1984/vataga-ctrln#12 too (until then its adapter sleeps on a 429, now in a
      thread of the core's pool); the order of the tasks makes the core complete for one repository before then.
-   - An interim limit of `@task-core-serve`, lifted by `@task-fleet-pull` as this design says: a repository that a runner
+   - An interim limit of #1291, lifted by #1297 as this design says: a repository that a runner
      is on for (`repositories.<r>.on` names a machine other than the hub) is refused when pulled, with
      `repositories.<r>.core = "pull" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision
      10)`, so the fleet's leases and the core's never hold one repository. It is no rule of the product: no example
-     keeps it, and a unit test of `@task-core-serve` checks it until `@task-fleet-pull` removes it with the test.
+     keeps it, and a unit test of #1291 checks it until #1297 removes it with the test.
    - Two processes never step one task: `run.step` takes the task's lock without waiting (`run.py:2929-2931`), and
      the ledger admits a write under its own lock (`writes/ledger.py:175`).
 2. **While the daemon still runs, it is the core's front door, and the core does the rest.**
@@ -87,19 +87,19 @@ vataga is open source: the design is for any number of machines; one machine is 
 
    | Duty | In the loop | In the core | Task |
    |---|---|---|---|
-   | find the tasks to work (`find`, `daemon.py:322-339`) | the poll | a **discovery pass** of the repository: `find` run on the core's pool, on the repository's interval and on a `hook` or `changed` event of a list; new references are ready | @task-core-serve (reads the ports directly), @task-intake-cache (from the cache) |
-   | the owner's answers and wakes (`read_wakes`, `:1275`) | wake files | `answered` events | @task-core-door |
-   | chats (`flush_chat`, `ask_chat`, `:1721-1752`) | after a harvest | a `chat` event, and after each step of the task, runs `chat.flush` on the pool | @task-core-door |
-   | the owner's stop and release (`finish_stops`, `release_rounds`, `stop_round`, `:1402-1473`) | every loop | a `stop` event runs `stop_round` for the task, moved to `vataga/engine/stopping.py` | @task-core-door |
-   | journal migrations (`migrate`, `:520-544`) | every loop | once at the core's start for each pulled repository, before any step | @task-core-door |
-   | settings changes (`reload`, `:470-496`) | every loop | the core looks at the settings files' signature every `core.watch_interval`; a change is a `settings` event that makes every task of the changed repositories ready | @task-core-door |
-   | the open writes (`recheck_writes`, `notice_writes`, `:1891-1925`) | every `writes.recheck_after` | a timed job per repository, on the pool | @task-core-door |
-   | an idle queue, newer runs (`watch_idle`, `close_newer`, `:660-699`, `:1660-1683`) | every loop | timed jobs per repository after each discovery pass | @task-core-door |
-   | an adapter's `changed` (`read_adapter_events`, `:1287`) | every loop | a `changed` event of the references it names, or a discovery pass | @task-intake-events |
-   | the end of runs (`watch_agents`, `:1329-1349`) | every loop | decision 7 | @task-core-runs |
-   | the chats the daemon flushes by itself (`flush_chats`, `:1752-1761`, called at `:812`, `:1569`, `:2051`) | at start, after an update, in a dispatch | they iterate `looped()`; a pulled repository's chats are flushed only by the core | @task-core-door |
-   | the safety sweep (`wake_all`, every `daemon.safety_interval`, `:1848-1850`) | every loop | a timed job that makes every begun task of the repository ready | @task-core-door |
-   | the stands (`reconcile_stands`, `:1475-1496`), the local models (`tend_models`, `:1870-1880`), the leftovers of runs (`scrub_leftovers`, `:1385-1400`), the legacy writes (`sweep_legacy_runs`, `:1903-1915`) | every loop, for the whole machine | the daemon keeps them for the whole machine while it runs; `scrub_leftovers` keeps every handle of a pulled repository's journals (not only `known`); the core takes them over as timed jobs when it serves alone | @task-core-door (the scrub), @task-core-alone |
+   | find the tasks to work (`find`, `daemon.py:322-339`) | the poll | a **discovery pass** of the repository: `find` run on the core's pool, on the repository's interval and on a `hook` or `changed` event of a list; new references are ready | #1291 (reads the ports directly), #1294 (from the cache) |
+   | the owner's answers and wakes (`read_wakes`, `:1275`) | wake files | `answered` events | #1292 |
+   | chats (`flush_chat`, `ask_chat`, `:1721-1752`) | after a harvest | a `chat` event, and after each step of the task, runs `chat.flush` on the pool | #1292 |
+   | the owner's stop and release (`finish_stops`, `release_rounds`, `stop_round`, `:1402-1473`) | every loop | a `stop` event runs `stop_round` for the task, moved to `vataga/engine/stopping.py` | #1292 |
+   | journal migrations (`migrate`, `:520-544`) | every loop | once at the core's start for each pulled repository, before any step | #1292 |
+   | settings changes (`reload`, `:470-496`) | every loop | the core looks at the settings files' signature every `core.watch_interval`; a change is a `settings` event that makes every task of the changed repositories ready | #1292 |
+   | the open writes (`recheck_writes`, `notice_writes`, `:1891-1925`) | every `writes.recheck_after` | a timed job per repository, on the pool | #1292 |
+   | an idle queue, newer runs (`watch_idle`, `close_newer`, `:660-699`, `:1660-1683`) | every loop | timed jobs per repository after each discovery pass | #1292 |
+   | an adapter's `changed` (`read_adapter_events`, `:1287`) | every loop | a `changed` event of the references it names, or a discovery pass | #1295 |
+   | the end of runs (`watch_agents`, `:1329-1349`) | every loop | decision 7 | #1293 |
+   | the chats the daemon flushes by itself (`flush_chats`, `:1752-1761`, called at `:812`, `:1569`, `:2051`) | at start, after an update, in a dispatch | they iterate `looped()`; a pulled repository's chats are flushed only by the core | #1292 |
+   | the safety sweep (`wake_all`, every `daemon.safety_interval`, `:1848-1850`) | every loop | a timed job that makes every begun task of the repository ready | #1292 |
+   | the stands (`reconcile_stands`, `:1475-1496`), the local models (`tend_models`, `:1870-1880`), the leftovers of runs (`scrub_leftovers`, `:1385-1400`), the legacy writes (`sweep_legacy_runs`, `:1903-1915`) | every loop, for the whole machine | the daemon keeps them for the whole machine while it runs; `scrub_leftovers` keeps every handle of a pulled repository's journals (not only `known`); the core takes them over as timed jobs when it serves alone | #1292 (the scrub), #1298 |
 
    A timed job or a pass runs as a step does: on the core's pool (decision 6), one at a time per repository and kind,
    and it holds no lease.
@@ -200,7 +200,7 @@ vataga is open source: the design is for any number of machines; one machine is 
       `start` commands and `leases`) go; `/api/hub/poll` keeps the settings, the writers, the replicas, the commands
       that are no start and the readings.
     - These tasks come after every repository of the owner's machine is pulled, and before the daemon's loop goes
-     (`@task-core-alone`): the fleet runs inside that loop today (`daemon.py:1857`, `fleet/runner.py`), so a repository
+     (#1298): the fleet runs inside that loop today (`daemon.py:1857`, `fleet/runner.py`), so a repository
      a runner is on for is pulled, and its runner takes leases from the hub's store, before the loop is deleted.
    - Each grant of the hub's store raises the fence at the repository's writer, as `admission.on_grant` does today
      (`hub.fence_writer`, `hub.py:153,603-614`), so a write of the old holder is refused even before the new one
