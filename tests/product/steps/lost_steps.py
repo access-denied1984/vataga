@@ -167,11 +167,6 @@ def _child_unknown(scene, monkeypatch):
     monkeypatch.setattr(processes, "environ_of", environ_of)
 
 
-@when("the daemon steps task 1 until it waits")
-def _until_it_waits(scene):
-    steps_until_it_waits(scene.update)
-
-
 @when("the daemon steps task 1")
 def _steps(scene):
     steps_until_it_waits(scene.update)

@@ -351,12 +351,16 @@ def _worker_of_a_newer_release(scene):
     home = world.agent.home(scene.handle)
     home.mkdir(parents=True, exist_ok=True)
     (home / "agent.json").write_text(json.dumps({"format": processes.FORMAT + 1}))
+    scene.newer_release = True
     world.restart()
 
 
 @when("the daemon steps task 1 until it waits")
 def _steps_until_waiting(scene):
     world = scene.update
+    if not getattr(scene, "newer_release", False):      # the same words in the lost-run examples: a run that was lost
+        from tests.product.steps.lost_steps import steps_until_it_waits
+        return steps_until_it_waits(world)
     journal = world.daemon.journal(world.engine("alpha"), world.ref("alpha", 1))
     drive(world, lambda: any("waiting" in e and "newer release" in e["reason"] for e in journal.read())
           and "alpha#1" not in world.daemon.busy, "task 1 to wait")
