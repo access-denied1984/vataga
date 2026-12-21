@@ -1,7 +1,7 @@
 """The agent port over an adapter program (`agents.<name>.program`, vataga/agents/protocol.py): a run is a detached process the
 engine starts, reads and stops through the files of its state folder.
 
-`<STATE>/<handle>/`: `agent.json` (pid, start time of the process, folder, `adapter`), `run.json` (the spec), `hidden.json`, `events.jsonl`,
+`<STATE>/<handle>/`: `agent.json` (`format`, pid, start time of the process, folder, `adapter`), `run.json` (the spec), `hidden.json`, `events.jsonl`,
 `outcome.json`, `err.txt`, `exit` (written by the adapter itself) and, once read, `result.json`. The adapter is the leader of the
 run, so a leader gone without `exit` falls under the capture-lost rule of `AdapterAgent.capture_lost`.
 A home without the `adapter` mark was left by a removed agent path: its run reads as `failed`.

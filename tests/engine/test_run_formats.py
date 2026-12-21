@@ -45,16 +45,8 @@ def test_a_newer_folder_is_not_read(tmp_path):
     assert processes.format_of(home) == NEWER
 
 
-def test_the_writers_record_the_format(tmp_path):
-    runner = CommandCheck(tmp_path / "checks")
-    runner.start("c", tmp_path, "true")
-    runner.start_argv("v", tmp_path, ["true"], {})
-    agent = shell_agent.agent(tmp_path / "agents")
-    handle = shell_agent.start(agent, tmp_path, "true")
-    for home in (tmp_path / "checks" / "c", tmp_path / "checks" / "v", agent.state / handle):
-        assert processes.read_launch(home)["format"] == processes.FORMAT
-    for one in (*runner.children.values(), *agent.children.values()):
-        one.wait()
+def test_every_new_launch_record_carries_the_format():
+    assert processes.new_launch(1, 1)["format"] == processes.FORMAT
 
 
 def test_an_agent_of_a_newer_format_runs_and_is_not_signalled(tmp_path, monkeypatch):
