@@ -153,7 +153,7 @@
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "PUT /api/machines/{m}/settings": {
-      "200": {"$ref": "#/$defs/settings"}, "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/refused"},
+      "200": {"anyOf": [{"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_saved"}]}, "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/refused"},
       "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"},
       "409": {"$ref": "#/$defs/refused"}, "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"},
       "503": {"$ref": "#/$defs/error"}
@@ -191,7 +191,7 @@
       "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "PUT /api/settings": {
-      "200": {"$ref": "#/$defs/settings"}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
+      "200": {"anyOf": [{"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_saved"}]}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
       "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/refused"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
@@ -560,6 +560,22 @@
         "sections": {"$ref": "#/$defs/settings_sections"},
         "tables": {"$ref": "#/$defs/settings_tables"},
         "providers": {"$ref": "#/$defs/settings_providers"}
+      }
+    },
+    "settings_saved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "repository", "listener", "editable", "read", "sections", "tables"],
+      "properties": {
+        "version": {"type": "string"},
+        "repository": {"type": ["string", "null"]},
+        "listener": {"enum": ["local", "public"]},
+        "editable": {"type": "boolean"},
+        "read": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "sections": {"$ref": "#/$defs/settings_sections"},
+        "tables": {"$ref": "#/$defs/settings_tables"},
+        "providers": {"$ref": "#/$defs/settings_providers"},
+        "roles": {"$ref": "#/$defs/settings_roles"}
       }
     },
     "settings_section_roles": {
