@@ -19,7 +19,7 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
   finding was entered: 114 by the test's name and file, 31 by its name only (the location is a step file or the line of
   the test's subject, e.g. `tests/product/steps/fleet_steps.py:199` for `test_the_former_hub_returns`), 33 by the test's
   file only. The output of each command check is kept whole in `<state>/checks/<handle>/out.txt`
-  (`adapters/command_check.py:18`, `:53`, `:63`); the `started` entry of the step `checks` names the handle
+  (`adapters/command_check.py:71`, `:83`); the `started` entry of the step `checks` names the handle
   (`run.py:1107-1109`).
 - **The same places come back.** Of the 68 findings in the owner's queue on 21 December, 57 were stopped by the owner; 14
   were at `fleet_steps.py:199` or two other lines of the same test, 9 at two lines of one paragraph of an ADR, 9 at two
@@ -30,8 +30,8 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
   marker the owner stopped stays stopped. A test that stays the task's goes back to the task's worker.
 - **Where a role's finding is read.** `run.role_recover` calls `enter_noticed` when the run's verdict is not `failed`,
   with the task's number, else the reference's origin (`run.py:2155-2158`). The commit the role ended on is
-  `data["commit"]` for a role that writes code (`changed`, `run.py:710-713`, merged at `:2145`); the `head` of the
-  started entry is the remote head when the run started (`run.py:2019-2023`). `findings.enter_all` enters each item
+  `data["commit"]` for a role that writes code (`changed`, `run.py:710-713`, merged at `:2145`); the started entry
+  holds only the facts' `head` and the remote head when the run started (`run.py:2019-2023`). `findings.enter_all` enters each item
   (`findings.py:271-286`); `vataga engine finding add` (`cli.py:315`) and the sources `file` and `tracker label`
   (`findings.py:239`, `:267`) call `enter`. `Git.text_at(rev, path)` reads a file at a commit (`ports.py:314`);
   `targets.of_settings` gives a repository's target (`targets.py:66-79`); `rounds.stopped_round` says whether a journal's
@@ -82,7 +82,9 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
    one it keeps. The text changed, the place gone from the target, or a finding whose place was not on the target when
    it was entered (its digest is none): it covers nothing, and the next finding there is entered. A finding that ended
    any other way covers nothing, as today. A finding ADR 0012 entered keeps its own rule: stopped, it stays stopped,
-   and as a cover of a role's finding it counts while open or with an open task only.
+   and as a cover of a role's finding it counts while open or with an open task only. A finding ADR 0012 enters is
+   covered only by a finding that is open or has an open task, never by a stopped one: a failed test is always looked
+   into once.
    A journal entered before places were recorded gets them the first time it is read as a cover: its place from its
    location and its digest from the target then, one entry `{"place", "digest", "backfilled": true}`.
 4. **The rule of what a finding is lives in a context of its own.** Deciding an item's place, whether it restates a
@@ -124,8 +126,9 @@ class Known:                         # a finding of the repository at the same p
     digest: str | None               # of its place on the target when it was entered
     engine_test: bool                # entered by ADR 0012: decision 3 does not apply to it
 
-def cover(digest_now: str | None, known: list[Known]) -> Known | None: ...
-    # the first that is open, or has an open task, or (not engine_test) was stopped with digest == digest_now, both set
+def cover(digest_now: str | None, known: list[Known], for_engine_test: bool = False) -> Known | None: ...
+    # the first that is open, or has an open task, or (not engine_test, and not `for_engine_test`) was stopped with
+    # digest == digest_now, both set
 
 # domain/restated.py
 def restated_test(place: Place, seen: str, why: str, failed: dict[str, Place | None]) -> str | None: ...
@@ -135,7 +138,8 @@ def restated_test(place: Place, seen: str, why: str, failed: dict[str, Place | N
 # application/intake.py
 def restates(path: str, text_seen: str | None, line: int, seen: str, why: str, failed: list[str],
              patterns: list[str], test_place_from: str) -> str | None: ...      # decision 1: the test id, or None
-def covered_by(place: Place, text_target: str | None, known: list[Known], patterns: list[str]) -> Known | None: ...
+def covered_by(place: Place, text_target: str | None, known: list[Known], patterns: list[str],
+               for_engine_test: bool = False) -> Known | None: ...
     # decisions 2 and 3: `digest_of` the place on the target, then `cover`
 ```
 
@@ -144,10 +148,13 @@ def covered_by(place: Place, text_target: str | None, known: list[Known], patter
 - The entry that holds a finding's record gains two keys beside `marker`, outside `finding`:
   `{"finding": {...}, "marker": ..., "place": "<key>", "digest": "<12 hex>" | null, ...}`; an ADR 0012 finding also
   `"engine_test": true`. `record_of` and `make` are unchanged.
-- `enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None) -> (Ref, entered)`:
-  the place is `place` when given (ADR 0012 passes `place_of_test(id)`), else `place_of` the file at `seen_at`, else at
-  the target. The target is `targets.of_settings(loaded, repository, workflow or "task", git, host)` read at its
-  remote-tracking ref as last fetched (no fetch); `NoTarget` or a code host error leaves no target text (digest none). It
+- `enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None, engine_test=False)
+  -> (Ref, entered)`: the place is `place` when given, else `place_of` the file at `seen_at`, else at the target. ADR
+  0012's caller passes `place=place_of_test(id)` and `engine_test=True`; the record, and the record its `again` appends,
+  carry `"engine_test": true`, and `covered_by` is called with `for_engine_test=True`. The target is
+  `targets.of_settings(loaded, repository, workflow or "task", git, host)` (which fetches as it does today for a glob
+  `base` and asks the code host with none), read at `targets.ref_of(remote, target, base_from)`; `NoTarget` or a code
+  host error leaves no target text (digest none). It
   calls `covered_by` with the known findings, then writes the `covered` line of the cover (`link_if_covered`) or the
   record. `again` of ADR 0012 (#1231) is kept beside these by whichever task lands second. The callers that unpack two
   values (`cli.py:315`, `findings.py:239`, `:267`) do not change.
@@ -169,14 +176,14 @@ def covered_by(place: Place, text_target: str | None, known: list[Known], patter
 "places": Leaf("table", description="`{glob: regex}`: in a file whose path (from the repository's root; `*` matches `/` too, as "
                                     "`fnmatch`) matches the glob, the place of a finding is the nearest line at or above it that the regex "
                                     "matches, named by the regex's first group that matched. Python and Markdown files have places of "
-                                    "their own and take no entry. A layer that sets it replaces the shipped table."),
+                                    "their own and ignore it. A layer that sets it replaces the shipped table."),
 # the `checks` table of ADR 0012
 "test_place_from": Leaf("str", description="A regex with the groups `file` and `name` over a test id: the place of the test; `::` in "
                                            "`name` is read as `.`."),
 ```
 
-A regex that does not compile or has no group, and a glob that matches a `.py` or `.md` path, stop the load naming the
-key.
+A regex that does not compile or has no group stops the load naming the key. A `.py` or `.md` file ignores
+`findings.places`, whatever glob matches it.
 
 ```toml
 [repository_defaults.findings.places]
