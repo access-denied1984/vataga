@@ -431,6 +431,8 @@ def down_recover(ctx, step, started):
     where = stands.folder(ctx.loaded)
     owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
     wanted = {(item["stand"], item["slot"]) for item in record["stands"]}
+    aborted = waiting = None
+    # every lost `down` before the return: an `Aborted` closes the start, and the reconcile would mark one left over `dirty`
     for claim in stands.claims_of(where, owner):
         if (claim.stand, claim.slot) not in wanted or not claim.down or claim.state != "stopping":
             continue
@@ -440,8 +442,10 @@ def down_recover(ctx, step, started):
             if isinstance(loss, run.Aborted):
                 tail_of(ctx.loaded, claim, "down", run_state(ctx))         # scrubs what it printed
                 stands.update(where, claim.stand, claim.slot, owner=owner, states=("stopping",), down=None)
-            return loss
-    return _down(ctx, record)
+                aborted = loss
+            else:
+                waiting = loss
+    return waiting or aborted or _down(ctx, record)
 
 
 def _down(ctx, record):

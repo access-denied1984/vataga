@@ -564,3 +564,47 @@ def test_the_recover_of_down_leaves_a_dirty_claim_to_the_owner(context):
                   state="dirty")
     recover(ctx, "take down", "stands down")
     assert claims(ctx) == {"app": "dirty"} and claim(ctx).down == handle
+
+
+def lose_two_downs(context):
+    """Two stands whose `down`s, launched under one `stands down`, are both lost: the context and `{stand: handle}`."""
+    ctx = context(down="sleep 300", extra='[stands.db]\nup = "true"\ndown = "sleep 300"\n'
+                                          '[repositories."owner/app".live_check.surfaces.data]\nstand = "db"\n')
+    bring_up(ctx)
+    assert isinstance(start(ctx, "take down", "stands down"), run.Pending)
+    reconcile(ctx)
+    handles = {c.stand: c.down for c in stands.read(where(ctx))}
+    assert sorted(handles) == ["app", "db"] and all(handles.values())
+    for handle in handles.values():
+        kill_run(ctx, handle)
+    return ctx, handles
+
+
+def lost_and_run_again(ctx, handles, found):
+    """`found` closes the start, then the reconcile runs before the step starts again: both `down`s run again."""
+    assert isinstance(found, run.Aborted) and found.lost == "process gone"
+    ctx.journal.append({"aborted": "take down", "lost": found.lost, "handle": found.handle, "source": "engine"})
+    reconcile(ctx)
+    again = {c.stand: (c.state, c.down) for c in stands.read(where(ctx))}
+    for stand, (state, handle) in again.items():
+        assert state == "stopping" and handle not in (None, handles[stand]), again
+        ctx.engine.command.kill(handle)
+
+
+def test_every_lost_down_of_one_step_is_run_again_not_dirty(context):
+    ctx, handles = lose_two_downs(context)
+    lost_and_run_again(ctx, handles, recover(ctx, "take down", "stands down"))
+
+
+@pytest.mark.parametrize("left", ["app", "db"])
+def test_the_start_stays_open_while_a_lost_down_is_still_being_stopped(context, monkeypatch, left):
+    ctx, handles = lose_two_downs(context)
+    real, leftover = ctx.engine.command.stop, {handles[left]}
+    monkeypatch.setattr(ctx.engine.command, "stop",
+                        lambda handle, force=False: "signalled" if handle in leftover else real(handle, force=force))
+    found = recover(ctx, "take down", "stands down")
+    assert isinstance(found, run.Pending) and found.wait == {"leftover": handles[left]}
+    assert {c.stand: c.down for c in stands.read(where(ctx))} == {
+        stand: handle if stand == left else None for stand, handle in handles.items()}
+    leftover.clear()
+    lost_and_run_again(ctx, handles, recover(ctx, "take down", "stands down"))
