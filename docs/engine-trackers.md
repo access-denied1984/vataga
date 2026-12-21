@@ -67,6 +67,7 @@ The settings check refuses an `id_pattern` that can match `/`, start with `.` or
 - `split(number, tasks) -> list[int]`: create `tasks` (`{title, body}` and, only when set, `labels`: names) as sub-tasks of `number` and return their numbers; a sub-task
   with the same title is not made again. Look before writing. Read the repository's labels once, and when a wanted label is absent raise
   `MissingLabels(names)` before making anything; a label is never created.
+- `create_task(title, body, labels=())` follows the same rule: a wanted label the repository lacks raises `MissingLabels(names)` before the task is made.
 
 Two further reads are optional (`trackers.OPTIONAL`); a plugin without them loads as before, and its open comment and issue
 writes are not settled by `engine writes recheck` or the daemon:

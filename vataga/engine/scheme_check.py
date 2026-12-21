@@ -11,6 +11,8 @@ from .replay import ROLE_SETTING, role_of
 from .vocabulary import OWNER as NO_ROLE
 
 OWNER = "@owner"
+RUNS = ("role", "action", "command")      # the node kinds that run a step
+VIRTUAL = ("xor", "wait", "fork", "join")      # the node kinds the token passes or holds at without a step
 ANSWERING = "{setting:questions.answered_by}"      # the `role` of the node that answers questions before the owner
 APPROVAL, DECISION = "approval", "decision"        # the authority of an ask
 
@@ -105,6 +107,11 @@ def check_graph(scheme, live):
             err(path, "to", f"names no node: {e.to}")
         if e.when and e.from_ in nodes and nodes[e.from_].kind == "fork":
             err(path, "when", f"an edge of the fork {e.from_} carries no when")
+        # the mark goes from the edge to the step it leads to: neither a passed node nor a node without a step carries it
+        if not e.counts and e.from_ in nodes and nodes[e.from_].kind in VIRTUAL:
+            err(path, "counts", f"an edge of the {nodes[e.from_].kind} node {e.from_} cannot be uncounted")
+        elif not e.counts and (e.to == OWNER or e.to in nodes and nodes[e.to].kind not in RUNS):
+            err(path, "counts", f"an uncounted edge leads to a node that runs a step, {e.to} is none")
 
     for id in sorted(nodes):
         node, path = nodes[id], f"{top}.nodes.{id}"
