@@ -92,8 +92,10 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
        "fetch", refs)])`, and the refs join the next pass;
      - a call whose commit or branch the local refs do not hold raises `NeedsFacts([Key("git", "fetch", (<ref>,))])` the
        same way.
-     After the step's first write every call is made with the caller's `fetch`. `exists` (`ls-remote`) and the pushes go
-     through the git source; local git reads are never cached.
+     - `exists(name)` (`ls-remote`, `works_on.py:107`, `branches.fresh_name`) is answered from the pass's
+       `refs/remotes/<remote>/<name>`, else `NeedsFacts([Key("git", "fetch", ())])` when no pass has run yet.
+     After the step's first write every call is made with the caller's `fetch`, and `exists` asks the remote. The pushes
+     go through the git source; local git reads are never cached.
    - A pass runs every `sources.<adapter>.poll_interval` seconds (shipped 60), or every
      `sources.<adapter>.webhook_poll_interval` (shipped 900) for a repository whose webhook is on; an event that marks
      a list stale brings the next pass forward.
@@ -145,8 +147,9 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      `github.py:225,382,634`) and the gate's own reads (`gate.py:79-81,164`) included, is metered as a write:
      `_Gate.write` marks the call `writing` (`writes.context`), and the meter takes its kind from it, not from the HTTP
      method.
-   - The meter counts the requests it let through for the current gated call (`writes.context.call_requests()`). A
-     `RateLimited` raised by the meter at the call's first request has sent nothing: `_Gate.write`
+   - The meter counts the requests that change something (any method but `GET`) it let through for the current gated
+     call (`writes.context.call_changes()`). A `RateLimited` raised by the meter before the call's first such request
+     has written nothing, whatever it read: `_Gate.write`
      (`writes/gate.py:147-155`) settles the operation `failed` (`NOTHING_WRITTEN`) and lets it through, so the retry of
      the step admits the same write again. Raised later in the call (`split` posts the issue, then its link,
      `github.py:300-312`; `set_status` deletes, then posts, `:386-390`), part of the write may be done: the operation
@@ -252,16 +255,17 @@ class Answers(Protocol):         # optional on a tracker or a host
                                                                      # the single reads a list read answers
 
 class Metered(Protocol):         # optional on an adapter whose transport counts its own requests
-    def set_meter(self, meter: Callable[[], None]) -> None: ...     # called before each request; it takes the kind from
-                                                                     # `writes.context.writing()`, counts the request for
-                                                                     # the gated call, returns or raises RateLimited; never waits
+    def set_meter(self, meter: Callable[[str], None]) -> None: ...  # called with the HTTP method before each request; it
+                                                                     # takes the kind from `writes.context.writing()`, counts
+                                                                     # a method other than GET for the gated call, returns
+                                                                     # or raises RateLimited; never waits
 ```
 
 - `GitHubTracker`, `GitHubCodeHost`, `ForgejoTracker` and `ForgejoCodeHost` implement `answers` (what `Listed` holds
   today, and `queue`/`open_labelled` of `ForgejoTracker`, `forgejo.py:142,181`) and `set_meter`; `from_lists` and
   `Listed` go with the daemon's poll.
-- `Transport.send` (`vataga/adapters/github/issues_transport.py:136`) calls `self.meter()` before each request when a
-  meter is set; its `GitHubError` for what `:52-57` classifies `rate_limited` carries `rate_limited_until`.
+- `Transport.send` (`vataga/adapters/github/issues_transport.py:136`) calls `self.meter(method)` before each request
+  when a meter is set; its `GitHubError` for what `:52-57` classifies `rate_limited` carries `rate_limited_until`.
 - The bridge (`bridge.py:26`) gains the error kind `rate_limited` with `until`; `TrackerProxy` and `HostProxy` raise
   their errors with `rate_limited_until` for it, and forward `lists` and `answers` when the adapter lists them at
   `hello`.
@@ -284,10 +288,10 @@ class Cached:                    # wraps a Tracker, a CodeHost or a Git for one 
 
 - `context.sent() -> bool`: a write of the current step was granted and sent; `context.mark_sent()` is called by
   `_Gate.write` before the call.
-- `context.writing() -> bool`: true inside a gated call and the gate's own reads; `context.call_requests() -> int`: the
-  requests the meter let through in the current gated call.
+- `context.writing() -> bool`: true inside a gated call and the gate's own reads; `context.call_changes() -> int`: the
+  requests other than `GET` the meter let through in the current gated call.
 - `_Gate.write` settles `failed` with `NOTHING_WRITTEN` on a `RateLimited` raised by the call while
-  `call_requests() == 0`, leaves the operation open when it is above 0, and re-raises it in both cases.
+  `call_changes() == 0`, leaves the operation open when it is above 0, and re-raises it in both cases.
 
 ### Git (`vataga/engine/ports.py` `Git`, `vataga/engine/adapters/git.py`)
 

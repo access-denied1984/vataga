@@ -14,18 +14,19 @@ Feature: A source reads within its budget
 
     @target @task-intake-budget
     Scenario: Each page and each request of one call is spent
-      Given sources.github.budget is 10 requests in 60 seconds
-      When the pass of alpha reads a queue of three pages and a step sets the status of task 1 with a read, a delete and a post
-      Then six requests were spent from the budget of alpha's account
+      Given sources.github.budget is 100 requests in 60 seconds
+      When the pass of alpha reads a queue of three pages and a step sets the status of task 1
+      Then the budget of alpha's account counts one request for each page of the queue
+      And one request for each request the write made, the gate's and the adapter's reads included
 
     @target @task-intake-budget
     Scenario: The last requests of a window are kept for writes
-      Given sources.github.budget is 10 requests in 60 seconds with a writes_reserve of 2
-      And 8 requests were spent in this window
+      Given sources.github.budget is 40 requests in 60 seconds with a writes_reserve of 20
+      And 20 requests were spent in this window
       When the pass of alpha would read the queue
       And the step of task 1 closes its task
       Then the pass made no request and comes again when the window frees room
-      And the step's write was made
+      And the step's write was made, with every read it makes before it
 
     @target @task-intake-budget
     Scenario: A step whose account is full gives its slot back
@@ -41,11 +42,11 @@ Feature: A source reads within its budget
       Given the account of alpha is full until 14:05
       When the step of task 1 closes its task
       Then nothing was sent and the write is not held as unknown
-      And at 14:05 the step closes task 1 with one request
+      And at 14:05 the step closes task 1, and task 1 was closed once
 
     @target @task-intake-budget
     Scenario: A write refused in its middle is not written twice
-      Given the account of alpha has room for one more request
+      Given the account of alpha has room for the requests of a split up to and including the post of the new task
       When the step of task 1 splits it, which posts the new task and then its link
       Then the new task was posted and its link was refused by the budget
       And the write is held as unknown, not settled as failed
@@ -55,12 +56,13 @@ Feature: A source reads within its budget
 
     @target @task-intake-budget
     Scenario: The reads inside a write are spent as the write
-      Given sources.github.budget is 10 requests in 60 seconds with a writes_reserve of 2
-      And 8 requests were spent in this window
+      Given sources.github.budget is 40 requests in 60 seconds with a writes_reserve of 20
+      And 20 requests were spent in this window
       When the step of task 1 merges its pull request, which reads it before it merges
-      Then the read and the merge were both made
+      Then the reads and the merge were all made
+      And each of them was spent as a write
 
-        @target @task-intake-budget
+    @target @task-intake-budget
     Scenario: Below the reserve GitHub reports, a source only writes
       Given GitHub answered with 400 requests remaining and a reset in 10 minutes
       And daemon.rate_reserve is 500
