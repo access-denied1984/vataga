@@ -138,6 +138,9 @@ class ControlledAgent(Agent):
     def lost(self, handle):
         return self.real[handle].lost(handle) if handle in self.real else None
 
+    def leftover(self, handle):
+        return self.real[handle].leftover(handle) if handle in self.real else None
+
     def stop(self, handle, force=False):
         return self.real[handle].stop(handle, force) if handle in self.real else "gone"
 

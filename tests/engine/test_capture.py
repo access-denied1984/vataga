@@ -3,11 +3,16 @@ out of out.jsonl and err.txt line by line, and the death of the capture is not t
 import json
 import os
 import signal
+import subprocess
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import processes
+from vataga.engine import processes, run
+from vataga.engine.adapter_agent import AdapterAgent
+from vataga.engine.agents import RoutedAgent
 
 SECRET = 'zq"7-secret'
 
@@ -31,8 +36,11 @@ def setup(tmp_path):
         made.append(found)
         return found
 
-    make.work, make.clock, make.tmp = work, clock, tmp_path
+    make.work, make.clock, make.tmp, make.children = work, clock, tmp_path, []
     yield make
+    for child in make.children:
+        child.kill()
+        child.wait()
     for found in made:
         for home in (tmp_path / "agents").glob("*"):
             info = json.loads((home / "agent.json").read_text())
@@ -131,3 +139,106 @@ def test_capture_death_silent_child(setup):
 def test_capture_death_child_ignores_sigpipe(setup):
     adapter, info = lost(setup, "touch ready; trap '' PIPE TERM; while :; do echo tick; sleep 0.1; done")
     finish(setup, adapter, info)
+
+
+def recovering(monkeypatch, adapter):
+    """One pass of the step's recover over the run `h`, over a journal that keeps the waits."""
+    monkeypatch.setattr(run, "live_check_env", lambda ctx, role: {"LC_TOKEN": SECRET})
+    entries = []
+    ctx = SimpleNamespace(entries=entries, agent=adapter, flow=SimpleNamespace(role_of_node=lambda step: step))
+
+    def step():
+        found = run.role_recover(ctx, "worker", [{"started": "worker", "handle": "h"}])
+        if isinstance(found, run.Pending) and found.wait:
+            entries.append({"waiting": "worker", **found.wait})
+        return found
+
+    return step
+
+
+def blind_to(monkeypatch, token):
+    """The environment of the run's processes cannot be read: their owner cannot be told."""
+    real = processes.environ_of
+
+    def environ_of(pid):
+        found = real(pid)
+        if processes.has_token(found, token):
+            raise PermissionError(pid)
+        return found
+
+    monkeypatch.setattr(processes, "environ_of", environ_of)
+
+
+def adapter_run(setup, outcome=False):
+    """A run of an adapter agent (`capture`) whose leader is gone with no exit code while a child of it goes on."""
+    adapter = AdapterAgent.__new__(AdapterAgent)
+    adapter.state, adapter.children, adapter.clock, adapter.stop_grace = setup.tmp / "agents", {}, setup.clock, 10
+    home(setup).mkdir(parents=True)
+    token = "adapter-run-" + setup.tmp.name
+    info = {"pid": 2 ** 22 + 1, "started": processes.boot_ticks(time.time()) - 100, "folder": str(setup.work), "run_token": token, "created": 0, "capture": True}
+    (home(setup) / "agent.json").write_text(json.dumps(info))
+    if outcome:
+        (home(setup) / "outcome.json").write_text(json.dumps({"verdict": "done", "data": {}}))
+    child = subprocess.Popen(["sleep", "60"], env={**os.environ, processes.TOKEN_ENV: token}, start_new_session=True)
+    setup.children.append(child)
+    until(lambda: processes.has_token(processes.environ_of(child.pid), token))
+    return adapter, info
+
+
+@pytest.fixture(params=["command", "adapter"])
+def orphaned(request, setup):
+    if request.param == "command":
+        return lost(setup, "trap '' TERM; touch ready; sleep 60")       # it outlives the capture's own SIGTERM
+    return adapter_run(setup)
+
+
+def untouched_output(setup):
+    assert not (home(setup) / "result.json").exists() and not (home(setup) / "scrubbed").exists()
+
+
+def test_recover_gives_up_on_a_leftover_whose_owner_cannot_be_told(setup, orphaned, monkeypatch):
+    adapter, info = orphaned
+    blind_to(monkeypatch, info["run_token"])
+    step = recovering(monkeypatch, adapter)
+    for _ in range(3):
+        with pytest.raises(processes.LeftoverUnknown):
+            step()
+    assert adapter.poll("h") == "running"        # only the recover raises
+    untouched_output(setup)
+
+
+def test_recover_gives_up_on_a_leftover_that_outlives_sigkill(setup, orphaned, monkeypatch):
+    adapter, info = orphaned
+    monkeypatch.setattr(signal, "pidfd_send_signal", lambda fd, sent: None)
+    step = recovering(monkeypatch, adapter)
+    assert [step().wait for _ in range(2)] == [{"leftover": "h"}, {"leftover": "h", "forced": True}]
+    for _ in range(2):
+        with pytest.raises(processes.LeftoverUnknown):
+            step()
+    assert adapter.poll("h") == "running"
+    untouched_output(setup)
+
+
+def test_recover_stops_a_leftover_and_records_the_loss(setup, orphaned, monkeypatch):
+    adapter, info = orphaned
+    step = recovering(monkeypatch, adapter)
+    setup.clock.now += 1000                               # past `daemon.stop_grace`
+    for child in setup.children:
+        threading.Thread(target=child.wait, daemon=True).start()     # reaped, so a killed one is no zombie
+    found = until(lambda: isinstance(done := step(), run.Aborted) and done)
+    assert (found.lost, found.handle) == ("process gone", "h")
+
+
+def test_an_adapter_run_with_an_outcome_is_not_lost_while_a_child_runs(setup, monkeypatch):
+    adapter, _ = adapter_run(setup, outcome=True)
+    assert adapter.leftover("h") is None
+    assert recovering(monkeypatch, adapter)().note == "agent h is running"
+
+
+def test_the_routed_agent_tells_a_leftover(setup):
+    adapter, _ = adapter_run(setup)
+    routed = RoutedAgent.__new__(RoutedAgent)
+    routed.of = lambda handle: adapter
+    assert routed.leftover("h") == "process gone"
+    routed.of = lambda handle: None
+    assert routed.leftover("h") is None

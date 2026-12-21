@@ -510,6 +510,22 @@ def test_a_lost_up_is_recorded_as_lost_and_started_again(context):
     ctx.engine.command.kill(claim(ctx).up)
 
 
+def test_an_up_that_dies_after_the_recover_looked_is_lost_not_failed(context, monkeypatch):
+    ctx = context(up="sleep 300")
+    start(ctx)
+    handle = claim(ctx).up
+    kill_run(ctx, handle)
+    seen, real = [], ctx.engine.command.poll
+
+    def poll(asked):
+        seen.append(asked)
+        return "running" if len(seen) == 1 else real(asked)       # alive at the first look, gone at the next
+
+    monkeypatch.setattr(ctx.engine.command, "poll", poll)
+    found = recover(ctx)
+    assert (found.lost, found.handle) == ("process gone", handle) and claims(ctx) == {"app": "starting"}
+
+
 def test_a_lost_down_is_recorded_as_lost_and_asked_for_again(context, tmp_path):
     ctx = context(down="sleep 300")
     bring_up(ctx)

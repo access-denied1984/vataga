@@ -2114,9 +2114,13 @@ def role_recover(ctx, step, started):
     if releasing_of(ctx.entries, step, entries_module.token_of(info)) is not None:
         return Pending("releasing")         # the owner paused its provider: the daemon ends the run; no result is recorded for it
     state = ctx.agent.poll(info["handle"])
+    orphaned = None
     if state not in (UNKNOWN, FINISHED):
-        return Pending(f"agent {info['handle']} is running")
-    if info.get("answers") and owner_answered(ctx, info["answers"], info):
+        leftover = getattr(ctx.agent, "leftover", None)      # a capture run stays `running` while something of it is left
+        orphaned = leftover(info["handle"]) if leftover is not None else None
+        if not orphaned:
+            return Pending(f"agent {info['handle']} is running")
+    if not orphaned and info.get("answers") and owner_answered(ctx, info["answers"], info):
         return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
@@ -2125,7 +2129,8 @@ def role_recover(ctx, step, started):
     except LiveCheckError:
         values = None
     lost = getattr(ctx.agent, "lost", None)
-    if lost is not None and (why := lost(info["handle"])):     # before the scrub, which waits for every process of the run to end
+    why = orphaned or (lost(info["handle"]) if lost is not None else None)
+    if why:     # before the scrub, which waits for every process of the run to end
         found = lost_run(ctx, step, info["handle"], why, ctx.agent.stop)
         if isinstance(found, Aborted) and not scrub_folder(ctx, info["handle"], values):
             return Pending(f"agent {info['handle']} is being scrubbed")

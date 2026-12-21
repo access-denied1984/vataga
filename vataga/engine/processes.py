@@ -554,7 +554,8 @@ class ProcessAgent:
 
     def capture_lost(self, home, info):
         """A capture that ended without `exit` while processes of the run remain: they get SIGTERM, SIGKILL after `daemon.stop_grace` from
-        the first, nothing is recorded and the run is running until none is left (then `result` fails it)."""
+        the first, nothing is recorded and the run is running until none is left (then `result` gives `lost`). It stays
+        running while their owner cannot be told or they outlive that; the bound on it is the step's recover (`leftover`)."""
         found = owned(info["run_token"], launch_start(info))
         try:
             if not found.certain:
@@ -574,6 +575,24 @@ class ProcessAgent:
             return RUNNING
         finally:
             found.close()
+
+    def leftover(self, handle):
+        """Why a run that `poll` still calls running is lost all the same, else None: its capture is gone with no exit code and it is
+        kept running only for what is left of it (`capture_lost`)."""
+        home = self.state / handle
+        try:
+            info = json.loads((home / "agent.json").read_text())
+        except (OSError, ValueError):
+            return None
+        if not info.get("capture") or info.get("pid") is None or alive(info):
+            return None
+        if (home / "exit").exists() or (home / "result.json").exists():      # read after the leader is seen gone
+            return None
+        return self.loss_without_exit(home)
+
+    def loss_without_exit(self, home):
+        """Why a run whose leader wrote no exit code is lost, else None."""
+        return lost_reason(home)
 
     @staticmethod
     def hide(done, hidden):
@@ -637,7 +656,7 @@ class ProcessAgent:
             done = json.loads(stored.read_text())
             return done["data"]["reason"] if done["verdict"] == LOST else None
         if code is None:
-            return lost_reason(home)
+            return self.loss_without_exit(home)
         if code not in KILLED or run_result_file(json.loads((home / "agent.json").read_text())).exists():
             return None
         return lost_reason(home)

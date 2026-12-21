@@ -75,11 +75,12 @@ def steps_until_it_waits(world):
 
 # ---- the processes of a run
 
-def real_worker(world, handle):
-    """The run `handle` of the fake agent becomes a real one: a wrapper, a shell and a sleep under the run's token."""
+def real_worker(world, handle, env=None):
+    """The run `handle` of the fake agent becomes a real one: a wrapper, a shell and a sleep under the run's token; with `env`
+    under the output capture, as every run of an adapter agent is."""
     agent = ProcessAgent("sh -c 'sleep 300; :'", lambda lines: None, state=world.tmp / "agents")
     folder = next(e["folder"] for e in entries(world) if e.get("handle") == handle)
-    agent.start("worker", "claude:sonnet", folder, "work", handle=handle)
+    agent.start("worker", "claude:sonnet", folder, "work", handle=handle, env=env)
     world.agent.real[handle] = agent
     info = json.loads((agent.state / handle / "agent.json").read_text())
     wait_for(lambda: len(descendants(info["pid"])) >= 2, "the processes of the worker")
@@ -121,11 +122,11 @@ def lose(world, handle):
     reap(agent, handle, info["pid"])
 
 
-def orphan_child(scene):
+def orphan_child(scene, env=None):
     """The leader of the worker is killed; its children go on."""
     world = scene.update
     scene.handle = world.worker("alpha", 1)
-    agent, info = real_worker(world, scene.handle)
+    agent, info = real_worker(world, scene.handle, env)
     scene.children = descendants(info["pid"])
     kill([info["pid"]])
     reap(agent, scene.handle, info["pid"])
@@ -156,7 +157,7 @@ def _child_runs(scene):
 
 @given("the leader of the worker is gone but a child process of it runs whose owner cannot be told")
 def _child_unknown(scene, monkeypatch):
-    orphan_child(scene)
+    orphan_child(scene, env={"LC_TOKEN": "a-value"})
     real = processes.environ_of
 
     def environ_of(pid):

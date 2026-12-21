@@ -233,6 +233,8 @@ def _advance(ctx, step, record, started, data):
                     runner.kill(handle)
                 return run.Pending(f"command {handle} is running")
             found = runner.result(handle)
+            if why := found.get("lost"):       # it died after `up_recover` looked
+                return _lost_up(ctx, step, claim, why, runner)
             if (found["exit"] is None or found.get("timeout")) and runner.stop(handle, force=True) != "gone":
                 return run.Pending(f"command {handle} is being killed")
             outputs, tail = _output(ctx, claim)
@@ -250,6 +252,15 @@ def _advance(ctx, step, record, started, data):
         if claim.stand in failed and claim.state != "dirty":
             return run.Pending(mask(ctx, ctx.args["role"])(f"waiting for stand {claim.stand} to be taken down"))
     return done("failed", {"failed": [failed[name] for name in sorted(failed)]})
+
+
+def _lost_up(ctx, step, claim, why, runner):
+    """A lost `up`: what is left of it is stopped, then the loss is recorded (`run.lost_run`); the claim stays `starting`."""
+    from . import run
+    loss = run.lost_run(ctx, step, claim.up, why, runner.stop)
+    if isinstance(loss, run.Aborted):
+        _output(ctx, claim)         # scrubs what it printed
+    return loss
 
 
 def _retire(ctx, owner):
@@ -388,10 +399,7 @@ def up_recover(ctx, step, started):
             continue
         runner = run.command_check(ctx)
         if runner.poll(claim.up) == FINISHED and (why := runner.result(claim.up).get("lost")):
-            loss = run.lost_run(ctx, step, claim.up, why, runner.stop)
-            if isinstance(loss, run.Aborted):
-                _output(ctx, claim)         # scrubs what it printed
-            return loss
+            return _lost_up(ctx, step, claim, why, runner)
     base = {key: value for key, value in record.items() if key not in ("handle", "failed", "isolation")}
     return _advance(ctx, step, base, started, data)
 

@@ -47,6 +47,11 @@ def program_of(loaded, name: str) -> list[str]:
     return [sys.executable if word == "{python}" else word for word in words]
 
 
+def has_outcome(outcome):
+    """Whether what `outcome.json` holds is the run's answer: a verdict and its data."""
+    return bool(outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict))
+
+
 class AdapterAgent(ProcessAgent):
     def __init__(self, loaded, name: str, state: Path | None = None, clock=time.time):
         super().__init__("", lambda lines: None, state=state, loaded=loaded, clock=clock, adapter=name,
@@ -146,12 +151,15 @@ class AdapterAgent(ProcessAgent):
         if stored.exists():
             done = json.loads(stored.read_text())
             return done["data"]["reason"] if done["verdict"] == LOST else None
-        outcome, code = protocol.read_outcome(home), processes.exit_code(home)
-        if outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict):
+        code = processes.exit_code(home)
+        if has_outcome(protocol.read_outcome(home)):
             return None
         if code is None or (code in processes.KILLED and not (home / protocol.OUTCOME_FILE).exists()):
             return processes.lost_reason(home)
         return None
+
+    def loss_without_exit(self, home):
+        return None if has_outcome(protocol.read_outcome(home)) else processes.lost_reason(home)
 
     def result(self, handle, hidden=()) -> AgentResult:
         hidden = [text for text in hidden if text]
@@ -163,7 +171,7 @@ class AdapterAgent(ProcessAgent):
             raise RuntimeError(f"agent {handle} is still running")
         outcome = protocol.read_outcome(home)
         code = processes.exit_code(home)
-        if outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict):
+        if has_outcome(outcome):
             done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": outcome.get("session"), "usage": outcome.get("usage")}
         elif why := self.lost(handle):
             done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)}, "session": None, "usage": None}
