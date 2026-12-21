@@ -7,6 +7,7 @@ import pytest
 from vataga.engine import guard, run, scheme
 from vataga.engine.ports import Epic
 from vataga.engine.scheme_flow import SchemeFlow
+from vataga.engine.writes import gate, ledger
 
 FLOW = SchemeFlow(scheme.parse("w", {"start": "walk", "nodes": {
     "walk": {"kind": "role", "role": "walker"}, "file": {"kind": "action", "do": "add tasks", "args": {"from": "walker"}}}}), None, False)
@@ -426,3 +427,76 @@ def test_placed_by_a_role_that_said_neither_adds_nothing():
     ctx = remainder_ctx(tracker, verdict(finding()))
     ctx.args["placed_by"] = "walker"
     assert add(ctx).result == "ok" and tracker.issues[100]["body"].endswith("press it")
+
+
+# ---- a card's `size` becomes its label through `cards.size_labels`
+
+from vataga.engine.ports import MissingLabels
+
+SIZES = {"s": "size/s", "m": "size/m", "l": "size/l"}
+
+
+class LabelTracker(Tracker):
+    """`absent`: label names the repository lacks; `create_task` raises `MissingLabels` before it makes anything when one is wanted."""
+
+    def __init__(self, absent=(), **kwargs):
+        super().__init__(**kwargs)
+        self.absent = set(absent)
+
+    def create_task(self, title, body, labels=()):
+        if missing := [name for name in labels if name in self.absent]:
+            raise MissingLabels(missing)
+        return super().create_task(title, body, labels)
+
+
+def sized_ctx(tracker, *cards, labels=(), sizes=SIZES):
+    ctx = ctx_for(tracker, verdict(*cards))
+    ctx.args["labels"] = list(labels)
+    ctx.loaded = SimpleNamespace(repository_value=lambda repository, key: sizes if key == "cards.size_labels" else None)
+    ctx.engine = SimpleNamespace(repository="r")
+    notices = []
+    ctx.notices = notices
+    return ctx
+
+
+def test_a_cards_size_is_its_label_beside_the_node_labels():
+    tracker = LabelTracker()
+    done = add(sized_ctx(tracker, {**finding(), "size": "m"}, finding("plain"), labels=("from-triage",)))
+    assert done.result == "ok"
+    assert tracker.issues[100]["labels"] == ("from-triage", "size/m") and tracker.issues[101]["labels"] == ("from-triage",)
+
+
+def test_a_size_label_the_repository_lacks_is_left_off_with_a_notice(monkeypatch):
+    noted = []
+    monkeypatch.setattr(run, "notice", lambda ctx, text: noted.append(text))
+    tracker = LabelTracker(absent=["size/m"])
+    done = add(sized_ctx(tracker, {**finding(), "size": "m"}, labels=("from-triage",)))
+    assert (done.result, done.data) == ("ok", {"tasks": [100]})
+    assert tracker.issues[100]["labels"] == ("from-triage",) and any("size/m" in text for text in noted)
+
+
+def test_a_size_label_the_repository_lacks_is_left_off_behind_the_write_gate(tmp_path, monkeypatch):
+    noted = []
+    monkeypatch.setattr(run, "notice", lambda ctx, text: noted.append(text))
+    tracker = LabelTracker(absent=["size/m"])
+    ctx = sized_ctx(tracker, {**finding(), "size": "m"}, labels=("from-triage",))
+    engine = gate.protect(SimpleNamespace(repository="r", tracker=tracker, host=None, git=None), gate.LocalWriter(tmp_path))
+    ctx.tracker = engine.tracker
+    done = add(ctx)
+    assert (done.result, done.data) == ("ok", {"tasks": [100]})
+    assert tracker.issues[100]["labels"] == ("from-triage",) and noted == ["size labels missing in r: size/m"]
+    assert ledger.open_ops(tmp_path, "r") == []
+
+
+def test_a_node_label_the_repository_lacks_is_not_left_off(monkeypatch):
+    monkeypatch.setattr(run, "notice", lambda ctx, text: None)
+    tracker = LabelTracker(absent=["from-triage"])
+    done = add(sized_ctx(tracker, finding(), labels=("from-triage",)))
+    assert done.result == "partial" and tracker.issues == {}
+
+
+def test_a_size_that_is_no_key_of_the_setting_is_a_problem_of_the_card():
+    tracker = LabelTracker()
+    done = run.run_add_tasks(sized_ctx(tracker, finding(), {**finding("b"), "size": "xl"}), "file")
+    assert isinstance(done, run.Aborted) and "card 2" in done.reason and "xl" in done.reason
+    assert tracker.issues == {}
