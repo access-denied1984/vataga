@@ -2500,6 +2500,8 @@ def record(ctx, step, done):
         entry["commit"] = done.commit
     journal = ctx.journal.read()
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
+    if not begun and isinstance(ctx.flow, SchemeFlow) and ctx.flow.role_of_node(step):
+        begun = [marks(ctx, step)]      # a role that ended before its launch has no start: the result says what the start would have
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
     entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
     if "role" in entry:         # started before a migration renamed the role
@@ -2633,6 +2635,14 @@ def run_step(ctx, step):
             else:
                 question(ctx, ctx.answers, {}, **shown(ctx, ctx.answers))
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
+    try:
+        return perform_step(ctx, step, kind)
+    except Exception as error:      # a role has no start yet while it is prepared (ADR 0010): the error itself says what raised it
+        error.failed_step = (step, getattr(ctx, "token", ""))
+        raise
+
+
+def perform_step(ctx, step, kind):
     masked = stand_action(ctx)
     role = ctx.flow.role_of_node(step) if kind is KINDS['role'] else None
     role_hide = stand_actions.mask(ctx, role) if role and protect_stand_role(ctx, role) else None

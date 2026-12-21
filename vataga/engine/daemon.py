@@ -1756,7 +1756,8 @@ class Daemon:
         known = self.known[reference]
         engine = self.engine(known.repository)
         journal = self.journal(engine, known.ref)
-        begun = list(run.unfinished(journal.read()))
+        raised = getattr(error, "failed_step", None)      # the step `run.run_step` was in, which may have journalled no start yet
+        begun = [raised] if raised else list(run.unfinished(journal.read()))
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
             node, token = begun[-1]
