@@ -215,9 +215,9 @@ has the same rows in `repositories`; `vataga engine queue` prints them (without 
 ## `stack_in_epic`
 
 `repository_defaults.stack_in_epic` / `repositories.<r>.stack_in_epic` (bool, shipped `false`, next to `stack_on_blockers`). With `epic_branch`
-on, a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers; its own PR is
-retargeted onto the epic branch when the blocker merges, and the `merge gate` holds it until then. A member waits when no blocker holds
-the others or a blocker has no PR. `task local` ignores it. The setting needs
+on, a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers; when the blocker merges,
+its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest, and the
+`merge gate` holds it until it is on the epic branch. A member waits when no blocker holds the others or a blocker has no PR. `task local` ignores it. The setting needs
 `merge_method = "merge"`: squash and rebase rewrite the blocker's commits, so the settings check refuses the pair, naming both keys.
 
 ## `daemon.queue_refresh`
