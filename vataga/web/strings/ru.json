@@ -152,6 +152,8 @@
   "button.answer": "Ответить",
   "button.stop": "Остановить",
   "button.restart": "Запустить снова",
+  "restart.fresh": "На новой ветке",
+  "restart.keep": "На старой ветке, пулреквест остаётся",
   "button.top": "В начало",
   "task.stop_confirm": "Остановить задачу?",
   "page.task": "Задача",

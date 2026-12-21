@@ -50,10 +50,11 @@ from pathlib import Path
 from ..adapters.github.git_tools import git as run_git
 from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
-from .agent import FINISHED, UNKNOWN, AgentError
+from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
+from ..plan.domain import SIZES
 from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
@@ -67,7 +68,7 @@ from .decisions import Ask, End, Step, Wait
 from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
-from . import ports
+from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
@@ -203,6 +204,7 @@ class Ctx:
         self.via = ""       # the interrupt the step being run is an excursion for
         self.token = ""     # the token the step being run is for ("" = main): its entries carry it
         self.answers = ""   # the node whose question the answering role is being run for
+        self.uncounted = False      # the step being run is a visit that does not count toward its node's limit
 
     def source(self):
         """`(base_from, fetch)` of this reference's workflow: passed to every git call that reads the base."""
@@ -413,6 +415,27 @@ def tracker_id(value):
     return int(value) if str(value).isdigit() else value      # an adapter takes the id as the tracker names it
 
 
+def card_size_labels(ctx):
+    """`{size: label}` of the repository's `cards.size_labels`; empty without a settings view."""
+    loaded = getattr(ctx, "loaded", None)
+    sizes = loaded.repository_value(ctx.engine.repository, "cards.size_labels") if loaded is not None else None
+    return {key: label for key, label in sizes.items() if isinstance(label, str) and label.strip()} if isinstance(sizes, dict) else {}
+
+
+def create_card(ctx, title, body, labels, size_label):
+    """The task made with `labels` and the card's size label. A size label the repository lacks (`MissingLabels`, nothing made yet) is left off with a
+    notice; a node label it lacks is an error as before."""
+    if not size_label or size_label in labels:
+        return ctx.tracker.create_task(title, body, labels)
+    try:
+        return ctx.tracker.create_task(title, body, (*labels, size_label))
+    except MissingLabels as error:
+        if set(error.names) != {size_label}:
+            raise
+        notice(ctx, f"size labels missing in {ctx.engine.repository}: {size_label}")
+        return ctx.tracker.create_task(title, body, labels)
+
+
 def run_add_tasks(ctx, node):
     """Each item of the list `args.field` (default `findings`) of the last verdict of the role `args.from` becomes a task, with the status of the event
     `args.status`; the subject stays open. `args.parent`: `subject` (default; a sub-task of the subject), `none` (standing alone) or `epic` (a sub-task of the
@@ -446,6 +469,11 @@ def run_add_tasks(ctx, node):
         if not isinstance(value, list) or not all(isinstance(one, str) for one in value):
             return Aborted(f"add tasks: `{name}` must be a list of strings")
     labels, body_fields = tuple(labels), tuple(body_fields)
+    size_labels = card_size_labels(ctx)
+    wrong = [f"card {index + 1}: size is one of {', '.join(SIZES)}, not {card['size']!r}" for index, card in enumerate(findings)
+             if isinstance(card, dict) and "size" in card and card["size"] not in SIZES]
+    if wrong:
+        return Aborted("add tasks: " + "; ".join(wrong))
     placed = placed_note(ctx, ctx.args["placed_by"]) if ctx.args.get("placed_by") else ""
     subject = subject_id(ctx.subject) if ctx.subject is not None else ctx.ref.name()
     parent = tracker_id(subject) if parent_of == "subject" else None      # an adapter takes the epic's id as the tracker names it
@@ -480,7 +508,7 @@ def run_add_tasks(ctx, node):
                 number = min(found)
             else:
                 with context.item(f"{index} create"):
-                    number = ctx.tracker.create_task(title, f"{marker}\n\n{body}", labels)
+                    number = create_card(ctx, title, f"{marker}\n\n{body}", labels, size_labels.get(finding.get("size")) if isinstance(finding, dict) else None)
             tasks.append(number)
             what = f"#{number}"
             if parent is not None:
@@ -606,7 +634,17 @@ def git_branch(ctx, step, journal=True):
         return Done("no target", note=f"{error}: set repositories.{ctx.engine.repository}.base to a branch, or to a glob that matches one")
     base = ctx.facts.wanted or target
     workspace(ctx, base)
-    return Done("ok", {"target": target, "name": ctx.branch, "base": base})
+    return Done("ok", {"target": target, **branch_data(ctx, base)})
+
+
+def branch_data(ctx, base):
+    """What the step `branch` journals about the round's branch: its `name`, the `base` it starts on and, for a fresh round's branch, its `n`."""
+    n = 1
+    if branches.cut_of(ctx.entries) is not None:        # only after a restart on a fresh branch is there a round number to tell
+        # the number the facts gave the branch and its folder: the remote is not asked again, it may have changed since
+        number = int(ctx.ref.id)
+        n = next((found for found in range(1, 1000) if ctx.git.folder(number, found) == ctx.facts.folder), 1)
+    return {"name": ctx.branch, "base": base, **({"n": n} if n > 1 else {})}
 
 
 def git_pr_branch(ctx, step):
@@ -638,7 +676,7 @@ def epic_member_branch(ctx):
     stacked = ctx.facts.wanted not in ("", target, name)        # on a blocker's PR: outside the epic (today's rule), or a member's with `stack_in_epic`
     base = ctx.facts.wanted if stacked else name
     workspace(ctx, base)
-    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, "name": ctx.branch, "base": base})
+    return Done("ok", {"target": target, "epic": ctx.facts.epic, "epic_branch": name, **branch_data(ctx, base)})
 
 
 def git_epic_branch(ctx, step):
@@ -777,9 +815,10 @@ def draft_payload(ctx):
 
 def expected_remote(ctx):
     """The remote branch head the push goes over: the one the earliest step that changed the worktree since the last `push: ok`
-    saw; for a result recorded before `data.remote` existed (the old code pushed it), the remote branch head now."""
+    saw; for a result recorded before `data.remote` existed (the old code pushed it), the remote branch head now. A restart on a fresh
+    branch starts the search anew: what an earlier round saw is the head of another branch."""
     published = max((i for i, e in enumerate(ctx.entries) if flow_module.tagged(ctx.flow, [e], "publishes", "ok")), default=-1)
-    since = [e for e in ctx.entries[published + 1:] if "step" in e]
+    since = [e for e in ctx.entries[max(published + 1, branches.cut_of(ctx.entries) or 0):] if "step" in e]
     first = next((e for e in since if "remote" in (e.get("data") or {})), None)
     return first["data"]["remote"] if first else ctx.host.branch_head(ctx.branch)
 
@@ -1541,7 +1580,7 @@ def marks(ctx, step):
     role = ctx.flow.role_of_node(step)
     per = asked_per(ctx) if ctx.answers and ctx.flow.node_kind(ctx.answers) == "ask" else {}
     return {**({"role": role} if role else {}), **({"via": ctx.via} if ctx.via else {}),
-            **({"answers": ctx.answers} if ctx.answers else {}),
+            **({"answers": ctx.answers} if ctx.answers else {}), **({"uncounted": True} if ctx.uncounted else {}),
             **({"per": per} if per else {}), **token}
 
 
@@ -1718,7 +1757,7 @@ def role_prompt(ctx, role, folder, selection=None):
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
-                         finish=agents.finish_text(loaded, ctx.model, loaded.value(f"roles.{role}.verdicts", ["done"])),
+                         finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
                          qa=check_text(ctx, role, selection),
@@ -1788,28 +1827,21 @@ def seconds(moment):
 
 
 def capability_lacks(ctx, role=None, models=None, writes=None):
-    """`lacks(model)` for a model whose adapter runs through a program: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
+    """`lacks(model)`: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
     cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks, `<adapter> runs tools outside the
-    isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`); None
-    for a model of the command path.
-    None itself when no model of the role's list has a program, so `choose` is given nothing to ask. `describe` is read inside the closure.
+    isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`).
+    None itself when the role's list has no model, so `choose` is given nothing to ask. `describe` is read inside the closure.
     A chat turn asks for its one model (`models`) and says whether it `writes`."""
     role = role or ctx.role
     loaded = ctx.loaded
 
-    def adapter_of(model):
-        name = agents.adapter_name(loaded, model.partition(":")[0])
-        return name if agents.has_program(loaded, name) else None
-
-    if not any(adapter_of(model) for model in (models if models is not None else loaded.value(f"roles.{role}.models", []))):
+    if not (models if models is not None else loaded.value(f"roles.{role}.models", [])):
         return None
     repository = ctx.engine.repository
     hooks = agent_hooks.entries(loaded, repository) if repository else {}
 
     def lacks(model):
-        name = adapter_of(model)
-        if name is None:
-            return None
+        name = agents.adapter_name(loaded, model.partition(":")[0])
         from . import describe
         found = describe.of(loaded, name, agents.client_of(loaded, model), seconds(ctx.engine.now()))
         if isinstance(found, str):
@@ -2099,7 +2131,7 @@ def role_recover(ctx, step, started):
         if not scrub_folder(ctx, info["handle"], None):
             return Pending(f"agent {info['handle']} is being scrubbed")
         return Done("failed", {"reason": WITHHELD_REASON}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))     # nothing of the output is read
-    if values and not scrub_folder(ctx, info["handle"], values):        # the role's own result file is redacted before it is read
+    if values and not scrub_folder(ctx, info["handle"], values):        # the files of the run are redacted before the result is read
         return Pending(f"agent {info['handle']} is being scrubbed")
     try:
         found = ctx.agent.result(info["handle"], hidden=list(values.values())) if values else ctx.agent.result(info["handle"])
@@ -2118,9 +2150,9 @@ def role_recover(ctx, step, started):
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
-    if check and not moved and verdict != processes.FAILED and (wrong := check.problems(verdict, data, info["check"])):
+    if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
-    if verdict != processes.FAILED:
+    if verdict != FAILED:
         _, problems = enter_noticed(ctx.engine, data, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
         for problem in problems:
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
@@ -2437,6 +2469,8 @@ def record(ctx, step, done):
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
     entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
+    if any(e.get("uncounted") for e in begun):      # a kind's own start entry (a command's process) need not repeat the mark of the step's
+        entry["uncounted"] = True
     if "role" in entry:         # started before a migration renamed the role
         entry["role"] = entries_module.role_of(entry, (), entries_module.renames(journal))
     if token := getattr(ctx, "token", ""):
@@ -2872,7 +2906,7 @@ def advance_step(ctx):
             return replace(busy, tokens=tokens)
         if kind_of(ctx, decision.name) == "role":
             wait_for_chat(engine, ref)
-        ctx.via, ctx.token, ctx.answers = decision.via, decision.token, decision.answers
+        ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)

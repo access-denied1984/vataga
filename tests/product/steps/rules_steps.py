@@ -32,7 +32,7 @@ def plan_of(scene):
     if getattr(scene, "plan", None) is None:
         scene.plan = SimpleNamespace(paths=None, task_tag=None, repo=[], answered_by=None, always_owner=None, workflow="task", base={}, head={},
                                      no_folders=[], parts=[], apart=False, listed=True, unreadable=set(), owner_yes=True, own_workflow=None,
-                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None)
+                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None, verdicts=None)
     return scene.plan
 
 
@@ -386,7 +386,7 @@ def world_of(scene):
     (folder / "machine.toml").write_text("")
     (folder / "engine.toml").write_text(engine_toml(plan))
     loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
-    ctx = serve_with(folder, loaded, parents=plan.listed, apart=plan.apart and plan.epic is not None)
+    ctx = serve_with(folder, loaded, parents=plan.listed, apart=plan.apart and plan.epic is not None, verdicts=plan.verdicts)
     world = ctx.world
     world.rules_base, world.rules_head = files_of(plan)
     for number in (12, 13, 14):
@@ -401,10 +401,10 @@ def world_of(scene):
     return ctx
 
 
-def serve_with(folder, loaded, parents=True, apart=False):
+def serve_with(folder, loaded, parents=True, apart=False, verdicts=None):
     """`workflow_steps.serve` over settings of the plan."""
     from vataga.engine import daemon
-    world, engine = build(folder, None, loaded=loaded, parents=parents, apart=apart)
+    world, engine = build(folder, verdicts, loaded=loaded, parents=parents, apart=apart)
     found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=lambda text: None)
     found.poll()
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder)
@@ -631,6 +631,17 @@ def _ack_tracker_notice(scene, answer, number):
 def _until_worker_started(scene, number, worker):
     assert int(number) == int(worker)
     step_until_worker_started(scene, "task", int(worker))
+
+
+@when(parsers.parse('the engine steps task {number:d} until the reviewer of task {reviewed:d} answered "go"'))
+def _until_reviewer_go(scene, number, reviewed):
+    assert number == reviewed
+    ctx, ref = world_of(scene), reference("task", number)
+    for _ in range(80):
+        application.step_task(ctx, ref)
+        if any(entry.get("step") == "reviewer" and entry.get("result") == "go" for entry in entries_of(scene, "task", number)):
+            return
+    pytest.fail(f"the reviewer of {ref} did not answer go")
 
 
 @then(parsers.parse("the worker of task {number:d} was not started"))

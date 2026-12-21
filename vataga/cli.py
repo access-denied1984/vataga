@@ -360,6 +360,19 @@ def run_engine_chat(args):
     return subprocess.run(argv, env={**os.environ, **env}, cwd=folder if folder and os.path.isdir(folder) else None).returncode
 
 
+def run_engine_release(words, state):
+    """`engine providers release <provider>[:<model>]`: remove the hold on the key; 1 when nothing was held."""
+    from .engine import holds
+    if len(words) != 2 or words[0] != "release":
+        print("engine providers: say `release <provider>[:<model>]`", file=sys.stderr)
+        return 2
+    if not holds.release(state, words[1]):
+        print(f"engine providers: no hold on {words[1]!r}", file=sys.stderr)
+        return 1
+    print(f"released {words[1]}")
+    return 0
+
+
 def run_engine_runtime(args):
     """`engine runtime check|ensure|unload <provider>`: the runtime of a `local` provider, by hand."""
     from datetime import datetime, timedelta, timezone
@@ -416,19 +429,19 @@ def running_refs(loaded, state, engines):
     return found
 
 
-def owner_action(engine, ref, path, direct, doing):
+def owner_action(engine, ref, path, direct, doing, **given):
     """An owner's action on a task: `POST path` to the running daemon's local listener, else `direct(engine, ref)` on the state.
     Whether it only went to the task's machine, which has not answered yet."""
     from .engine import api, daemon
     if daemon.running(engine.state):
         try:
-            answer = api.ask_local(engine.loaded, path, {"ref": ref.text()})
+            answer = api.ask_local(engine.loaded, path, {"ref": ref.text(), **given})
             return bool(answer) and answer.get("state") == "sent"
         except api.LocalRefused:
             raise
         except OSError as error:
             print(f"engine: the daemon is running but does not answer ({error}): {doing} {ref.text()} on the state", file=sys.stderr)
-    direct(engine, ref)
+    direct(engine, ref, **given)
     return False
 
 
@@ -446,7 +459,8 @@ def run_engine_restart(args):
         if engine is None:
             return 2
         try:
-            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting")
+            sent = owner_action(engine, ref, "/api/task/restart", inbox.restart_task, "restarting",
+                                **({"keep_branch": True} if args.keep_branch else {}))
         except (inbox.AnswerError, api.LocalRefused) as error:
             print(f"engine: {ref.text()}: {error}", file=sys.stderr)
             return 1
@@ -1040,6 +1054,8 @@ def run_engine_command(args):
             from .engine import providers
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
             from .engine.journal import state_root
+            if args.release:
+                return run_engine_release(args.release, state_root())
             return providers.report([args.role] if args.role else loaded.names("roles"), loaded, state=state_root())
         if args.action == "runtime":
             return run_engine_runtime(args)
@@ -1149,6 +1165,7 @@ def run(argv=None):
     eng_stop.add_argument("--all", action="store_true", help="every reference with a running agent or check")
     eng_restart = eng_actions.add_parser("restart", help="start a task that ended by the owner's stop again, from its first node")
     eng_restart.add_argument("reference", metavar="REPOSITORY#TASK")
+    eng_restart.add_argument("--keep-branch", action="store_true", help="work on the old branch (its pull request stays), not on a fresh one")
     eng_finding = eng_actions.add_parser("finding", help="findings: add one (`finding add`), entered once; the workflow of the settings starts on it")
     eng_finding.add_argument("finding_action", choices=["add"])
     eng_finding.add_argument("repository")
@@ -1160,6 +1177,7 @@ def run(argv=None):
     eng_providers = eng_actions.add_parser("providers", help="for each role, which model is within its provider's limits (read-only)")
     eng_providers.add_argument("--role", default=None, help="one role (default: every role)")
     eng_providers.add_argument("--repository", default=None, help="the settings repository's layer to read too")
+    eng_providers.add_argument("release", nargs="*", metavar="release PROVIDER[:MODEL]", help="release: remove the hold on a provider or a model")
     eng_settings = eng_actions.add_parser("settings", help="the engine's settings")
     eng_settings.add_argument("settings_action", choices=["show"], help="show: every value with its layer")
     eng_settings.add_argument("repository")

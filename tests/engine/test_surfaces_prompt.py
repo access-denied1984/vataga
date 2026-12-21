@@ -30,7 +30,7 @@ QA_PASSWORD = "{{file:{tmp_path / 'password'}}}"
     result = {'surfaces': ['web'], 'stands': [{'stand': 'app', 'slot': 1, 'outputs': {'url': 'http://127.0.0.1:41873'}}],
               'unavailable': list(unavailable)}
     flow = base.shipped_task()
-    flow.scheme.nodes['stand preparation'] = SimpleNamespace(id='stand preparation', kind='action', do='stands up', args={'role': 'worker'})
+    flow = base.with_node(flow, replace(flow.scheme.nodes['stands up'], id='stand preparation', kind='action', role='', do='stands up', args={'role': 'worker'}))
     return SimpleNamespace(loaded=loaded, engine=SimpleNamespace(repository='owner/app'), flow=flow,
                            round=[{'step': 'stand preparation', 'result': 'ok', 'data': result}])
 
@@ -166,7 +166,7 @@ def test_latest_stand_failure_does_not_reuse_older_surfaces(home, tmp_path, word
 def test_unrelated_action_does_not_override_stand_result(home, tmp_path):
     ctx = context(home, tmp_path)
     expected = ctx.round[0]['data']
-    ctx.flow.scheme.nodes['other'] = SimpleNamespace(id='other', kind='action', do='other action', args={})
+    ctx.flow = base.with_node(ctx.flow, replace(ctx.flow.scheme.nodes['stand preparation'], id='other', do='other action', args={}))
     ctx.round.append({'step': 'other', 'result': 'ok', 'data': {'surfaces': []}})
     assert run.stands_of_round(ctx) == expected
 
@@ -181,8 +181,8 @@ QA_PASSWORD = "{{file:{secret}}}"
 '''
     found, agent = live.engine(tmp_path, config, script=script)
     found.workflow = base.flow('take task', 'branch', 'stand preparation', 'worker')
-    node = found.workflow.scheme.nodes['stand preparation']
-    found.workflow.scheme.nodes['stand preparation'] = replace(node, kind='action', role='', do='stands up', args={'role': 'worker'})
+    found.workflow = base.with_node(found.workflow, replace(found.workflow.scheme.nodes['stand preparation'], kind='action', role='', do='stands up',
+                                                            args={'role': 'worker'}))
     base.engine_step(found)
     base.engine_step(found)
     base.journal(tmp_path).append({'step': 'stand preparation', 'result': 'ok', 'source': 'engine',

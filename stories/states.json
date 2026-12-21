@@ -18,6 +18,10 @@
     "GroupedByEpic": [
       "tasks/grouped_by_epic.json"
     ],
+    "StoppedTaskRestart": [
+      "task/stopped.json",
+      "task/restart_ok.json"
+    ],
     "TwoRepositories": [
       "tasks/grouped_by_epic.json",
       "tasks/queue_two_repositories.json",
@@ -54,6 +58,22 @@
     "RefusedValue": [
       "settings/section_queue.json",
       "settings/refused.json"
+    ],
+    "SavedSection": [
+      "settings/section_queue.json",
+      "settings/saved_queue.json"
+    ],
+    "SavedRoles": [
+      "settings/section_roles.json",
+      "settings/saved_roles.json"
+    ],
+    "SavedFromSearch": [
+      "settings/look.json",
+      "settings/section_index.json",
+      "settings/section_look.json",
+      "settings/section_queue.json",
+      "settings/section_roles.json",
+      "settings/saved_queue.json"
     ]
   }
 }

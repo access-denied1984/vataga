@@ -177,7 +177,13 @@ export function register(PAGES, { el, button, guard, notice, refresh, show, foot
 
   function footerOf(found, ref) {
     const row = found.row;
-    if ((found.actions || []).includes("restart")) return action(t("button.restart"), () => guard(async () => { await SP.post("/api/task/restart", { ref }); await refresh(); }));
+    if ((found.actions || []).includes("restart")) {
+      const restart = (more) => () => guard(async () => { await SP.post("/api/task/restart", { ref, ...more }); await refresh(); });
+      return action(t("button.restart"), () => sheet(t("button.restart"), [
+        { text: t("restart.fresh"), handler: restart({}) },
+        { text: t("restart.keep"), handler: restart({ keep_branch: true }) },
+        { text: t("button.cancel"), role: "cancel", handler: () => {} }]));
+    }
     if (!row || found.closed || row.kind === "done") return null;
     if (asking(row)) return action(t("button.answer"), () => show("inbox"));
     if (row.kind === "queued" || row.state === "queued") {

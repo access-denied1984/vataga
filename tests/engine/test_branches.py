@@ -1,7 +1,8 @@
 """The name of a task's branch: made once by the step `branch`, read from the journal after (vataga/engine/branches.py)."""
 import pytest
 
-from vataga.engine import branches, ports
+from vataga import shipped
+from vataga.engine import branches, ports, settings
 
 TEMPLATE, FALLBACK = "feat/sp-{number}/{slug}", "feat/sp-{number}"
 
@@ -113,6 +114,71 @@ def test_a_restart_that_does_not_keep_the_branch_starts_the_count_again():
     assert branches.n_of(FLOW, [named("a"), RESTART, named("a-r2", n=2), RESTART]) == 1
 
 
+# ---- the name of a fresh round
+
+def fresh(entries, taken=()):
+    return branches.fresh_name(FLOW, entries, "{name}-r{n}", 1, lambda name: name in taken)
+
+
+def test_the_first_fresh_round_is_number_two():
+    assert fresh([named("a"), RESTART]) == ("a-r2", 2)
+
+
+def test_a_later_fresh_round_counts_from_the_first_name():
+    assert fresh([named("a"), RESTART, named("a-r2", n=2), RESTART]) == ("a-r3", 3)
+
+
+def test_a_round_that_kept_the_branch_does_not_count():
+    assert fresh([named("a"), KEEP, named("a"), RESTART]) == ("a-r2", 2)
+
+
+def test_a_name_on_the_remote_is_skipped():
+    assert fresh([named("a"), RESTART], taken={"a-r2", "a-r3"}) == ("a-r4", 4)
+
+
+def test_the_first_name_of_an_old_task_is_the_branch_its_entries_name():
+    assert fresh([{"started": "worker", "branch": "a"}, RESTART]) == ("a-r2", 2)
+
+
+def test_an_old_task_keeps_its_first_name_across_two_fresh_restarts():
+    entries = [{"started": "worker", "branch": "a"}, RESTART, named("a-r2", n=2), {"started": "worker", "branch": "a-r2"}, RESTART]
+    assert fresh(entries) == ("a-r3", 3)
+
+
+def test_a_journalled_name_beats_the_branch_of_an_entry_before_it():
+    assert fresh([{"started": "worker", "branch": "other"}, named("a"), RESTART]) == ("a-r2", 2)
+
+
+def test_a_round_that_named_nothing_before_the_first_fresh_restart_takes_the_first_name_after_it():
+    assert fresh([{"step": "take task", "result": "ok"}, RESTART, named("a"), RESTART]) == ("a-r2", 2)
+
+
+def test_a_template_without_the_number_still_finds_a_free_name():
+    asked = []
+
+    def taken(name):
+        asked.append(name)
+        assert len(asked) < 10, "the search for a free name does not end"
+        return name == "again/a"
+    assert branches.fresh_name(FLOW, [named("a"), RESTART], "again/{name}", 1, taken) == ("again/a-r2", 2)
+
+
+def test_a_keep_restart_of_a_fresh_round_that_never_named_a_branch_keeps_the_last_name():
+    assert branches.branch_of(FLOW, [named("a"), RESTART, KEEP]) == "a"
+    assert branches.branch_of(FLOW, [named("a"), RESTART, RESTART, KEEP]) == "a"
+    entries = [named("a"), RESTART, named("a-r2", n=2), RESTART, KEEP, KEEP]
+    assert (branches.branch_of(FLOW, entries), branches.n_of(FLOW, entries)) == ("a-r2", 2)
+
+
+def test_a_fresh_restart_leaves_the_round_without_a_name():
+    assert branches.branch_of(FLOW, [named("a"), KEEP, RESTART]) is None
+    assert branches.branch_of(FLOW, [named("a"), KEEP, RESTART, {"step": "take task", "result": "ok"}]) is None
+
+
+def test_a_task_that_never_had_a_branch_has_no_fresh_name():
+    assert fresh([{"step": "take task", "result": "ok"}, RESTART]) is None
+
+
 # ---- a blocker is looked for by the name `branch_of` gives
 
 class Blockers:
@@ -135,3 +201,24 @@ def test_a_blocker_is_stacked_on_by_the_name_its_journal_gives_not_by_its_title(
 def test_a_blocker_with_no_name_to_look_for_is_waited_for():
     assert ports.stacking(Blockers(), Host("x"), None, 2, "main") == ("main", (1,))
     assert ports.stacking(Blockers(), Host("x"), None, 2, "main", branch_of=lambda n: None) == ("main", (1,))
+
+
+def test_begun_since_restart_ignores_previous_round_but_counts_new_work():
+    from vataga.engine import branches
+
+    old = [{"step": "worker"}, {"action": "stop"}, {"restart": True}]
+    assert not branches.begun_since_restart(old, "cleanup")
+    assert branches.begun_since_restart(old + [{"started": "worker"}], "cleanup")
+    assert not branches.begun_since_restart(old + [{"step": "cleanup"}], "cleanup")
+    assert branches.begun_since_restart([{"step": "worker"}], "cleanup")
+
+
+@pytest.mark.parametrize("value, problem", [("{name}-r{n}", ""), ("again/{name}", ""), ("r{n}", "must contain {name}"), ("{name}-{slug}", "unknown placeholders")])
+def test_the_template_of_a_fresh_name_needs_the_first_name(tmp_path, value, problem):
+    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nbranch_restart = "{value}"\n')
+    load = lambda: settings.load("demo", tmp_path / "machine.toml", shipped=shipped.DIR)
+    if not problem:
+        assert load().repository_value("demo", "branch_restart") == value
+        return
+    with pytest.raises(settings.SettingsError, match=problem.replace("{", r"\{").replace("}", r"\}")):
+        load()

@@ -5,6 +5,7 @@ Everything outside is a fake: tracker, code host, git and agent. The journal is 
 from vataga import shipped
 import fcntl
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 import subprocess
 import sys
@@ -140,6 +141,7 @@ class Git:
         self.w = world
 
     def folder(self, number, n=1): return str(self.w.tmp / "sp-7") + (f"-r{n}" if n > 1 else "")
+    def exists(self, branch): return branch == getattr(self, "on_remote", None)
 
     def prepare(self, branch, folder, base=None, *_):
         Path(folder).mkdir(exist_ok=True)
@@ -806,6 +808,12 @@ def test_text_without_paths_is_unchanged():
 def flow(*names, per=None, on=None, again_on="", **more):
     """The linear scheme of `names` (tests/engine/schemes.py) as a flow over the live settings of the fakes."""
     return SchemeFlow(schemes.linear("w", names, on=on, per=per, again_when=again_on, **more), settings.SettingsLive(LOADED, REPOSITORY), False)
+
+
+def with_node(flow, node):
+    """`flow` with `node` in place of its node of that id (or beside them): a scheme's nodes are read-only, since a load shares its
+    schemes with every other load of the same settings, so a test that needs another node builds its own scheme."""
+    return SchemeFlow(replace(flow.scheme, nodes={**flow.scheme.nodes, node.id: node}), flow.live, flow.pinned)
 
 
 PUSHING = ("take task", "branch", "worker", "push")
@@ -1478,7 +1486,7 @@ def test_role_run_passes_run_spec(tmp_path):
     assert spec.tool_env.items() >= test_runs.run_env(loaded, engine.repository).items()
     assert all("{" not in value for value in spec.tool_env.values())        # words formatted, no `{env:}`/`{file:}` left
     assert spec.question_reply == loaded.value("agents.question_reply") and spec.result_retries == loaded.value("agents.result_retries")
-    assert spec.prompt.endswith(agents.finish_text(loaded, spec.model, spec.verdicts))
+    assert spec.prompt.endswith(agents.finish_text(spec.verdicts))
     reviewer = next(s for s in agent.started if s["role"] != "worker")["spec"]
     assert reviewer.permission == "read"
 

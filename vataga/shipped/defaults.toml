@@ -7,14 +7,11 @@ sol = "strongest"
 sonnet = "standard"
 terra = "standard"
 
-# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below
-# holding its command lines as data. One argument per word; the words {model} {effort} {folder} {prompt} {role} {provider}
-# are replaced in each argument, so a prompt needs no quoting. `{permission_mode}` is the role's `write_args` (a role that
-# writes code) or `read_args` as one word, the argument `{sandbox_args}` those arguments split into words. `command` runs in
-# `{folder}`. `--` ends the options: a role's text starts with `---` and would be read as one. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`) (a chat message is a turn of the adapter's program). `env` is added to the command's environment ({config_dir}: the provider's). `models` maps the settings' model name
-# to the CLI's where they differ. `write_args` / `read_args` are recorded from each CLI's --help (claude 2.1.306, codex-cli
-# 0.169.0); a role that must write `.vataga/result.json` cannot be given a sandbox that forbids it, so `read_args` is the
-# narrowest that still lets it.
+# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below.
+# `program` is the adapter program that runs a role (one argument per word; `{python}` is the engine's interpreter) and `client`
+# what it needs of its client. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`) (a chat message is
+# a turn of the adapter's program). `env` is added to a run's environment ({config_dir}: the provider's). `models` maps the
+# settings' model name to the client's where they differ.
 [agent]
 adapter = "claude"                       # the adapter for every provider that has no `[providers.<p>] agent` of its own
 
@@ -131,6 +128,7 @@ launch_grace = 5                 # seconds after `launch_wait` a run with no rec
 setup_timeout = 600              # seconds the step `setup` may run; then its process group is killed and the step fails
 output_tail_lines = 20           # lines of a failed command's output kept in its journal entry
 restart_on_update = true         # the code's ref (of `code_repository`, a machine setting; unset = off) moved: no new steps; after the running ones the daemon updates its checkout and exits 75, systemd starts it again
+stop_wait = 60                   # seconds a stopping daemon waits for steps in flight
 update_wait = 120                # seconds an update waits for the steps in flight, counted from the moment the code moved; then the daemon exits 75 anyway
 code_ref = ""                    # the branch or tag the daemon runs (machine layer); "" = the base of `code_repository`
 runtime_path = ""                # the clone the daemon runs from, made by `engine install` (machine layer); "" = the checkout the package is in
@@ -1155,7 +1153,7 @@ order = 3
 return = true
 via = "conflict"
 
-# The workflow "task -> merged into the target branch, locally": the same task, with no PR and no code host. It is not enabled (`workflows` of the
+# The workflow "task -> merged into the target branch, locally": the same task, with no PR and no code host. It is not enabled (`enabled_workflows` of the
 # repository lists `task` instead); a repository enables it in place of `task` (the two share the empty prefix, and a journal of one is continued by the other).
 # The checks are the repository's `check` command run on the committed work; the owner's yes approves the local head `merge locally` merges.
 # A scheme (see `pr review`). To publish the target afterwards, add the nodes `owner yes on push target` (an ask, `passes = ["yes"]`) and `push target`
@@ -1906,7 +1904,7 @@ return = true
 via = "conflict"
 
 # The workflow "epic -> merged PR into the target": an epic whose tasks were delivered into its branch (the setting `epic_branch`) is checked and merged
-# whole. It is not enabled (list `epic` in the repository's `workflows`, next to `task`). It waits, with its row naming them, while an open task of the
+# whole. It is not enabled (list `epic` in the repository's `enabled_workflows`, next to `task`). It waits, with its row naming them, while an open task of the
 # epic is not in its branch; the owner's yes and the checks are for the exact head of the epic branch, and a task delivered meanwhile gives a new head.
 # A scheme (see `pr review`): the waits for the tasks are the nodes `checks gate`, `open PR gate` and `merge gate`.
 [workflows.epic]
@@ -3618,7 +3616,7 @@ to = "base conflict"
 order = 2
 
 # The workflow "epic -> closed": an epic whose tasks merge one by one into the target (no epic branch) is closed when its last task is, after a walk of
-# its QA scenarios on the head of the target when its text has a `## QA` section. It is not enabled: list `epic close` in the repository's `workflows`
+# its QA scenarios on the head of the target when its text has a `## QA` section. It is not enabled: list `epic close` in the repository's `enabled_workflows`
 # instead of `epic` or `epic local` (one epic workflow per repository). A scheme (see `pr review`).
 # A `pass`, and the owner's `close anyway`, count for the epic's member set (`per = ["members"]`): a task added, removed or reopened since sends the run
 # back to the node `members gate`, then to `checkout target`, and `qa` walks the new head. A target that moved by other work does not walk it again.
@@ -4686,7 +4684,8 @@ phase = "first"
 when = "closed"
 to = "task closed"
 
-# The workflow "finding -> tasks" (#412). Not enabled: list `finding` in the repository's `workflows`. It takes the findings of the source `command`
+# The workflow "finding -> tasks" (#412). Enabled by default (`enabled_workflows`); a repository that lists its own
+# `enabled_workflows` without `finding` does not run it. It takes the findings of the source `command`
 # (`engine finding add`, a role's `findings`); a copy with another `starts_from` takes those of `file` or `tracker label`.
 # The role `orchestrator` decides whether a finding is looked into and where its tasks go: `investigate` (with `outcome`, `reason`, and `task`
 # for `comment on task`), `drop` (with `reason`) or `escalate`. `triage` reproduces it: `confirmed` files the tasks as the outcome says, `disproved`
@@ -5055,7 +5054,7 @@ order = 1
 from = "owner decides place"
 to = "stopped"
 
-# The workflow "remainder -> cards" (B2). Enabled by default (`repository_defaults.workflows`). A role's `remainder` (work left over outside its task,
+# The workflow "remainder -> cards" (B2). Enabled by default (`repository_defaults.enabled_workflows`). A role's `remainder` (work left over outside its task,
 # in the data of any answer; the answer itself goes on to the asker at once) is entered once as a reference of this workflow. The splitter cuts it into
 # cards (`remainder`, the cards in `data.tasks`) or refuses it (`refuse`, `data.reason`). With `cards.confirm = "owner"` the owner is shown the cards first.
 # Each card is made in the epic of the task the remainder came from (standalone when it has none, or the epic is closed), blocked by that task.
@@ -5220,10 +5219,11 @@ check_event = "taken"   # `adapter check --write`: the status event set on the s
 
 # The shipped value of each setting a repository may override as `[repositories.<name>]` (read by Settings.repository_value).
 [repository_defaults]
-workflows = ["task", "pr comments", "pr review", "mention", "remainder"]   # the workflows the daemon runs for a repository
+enabled_workflows = ["task", "pr comments", "pr review", "mention", "remainder", "finding"]   # the workflows the daemon runs for a repository, in order
 code_host = "github"                 # github | process:<name>: which code host serves the repository
 branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (of the title)
 branch_fallback = "feat/sp-{number}"   # the branch when the title gives no slug (a letter outside a-z, or no letter): {number} of the task
+branch_restart = "{name}-r{n}"       # the branch of a task started again on a fresh one: {name} (its first branch) and {n} (2, then one more)
 folder = "sp-{number}"               # the task's worktree folder under the worktrees directory
 forgejo.parent_line = "Part of #{number}"   # Forgejo: the whole body line that names a task's epic; {number} is the epic's
 webhooks.github = false              # true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it at `daemon.webhook_poll_interval`
@@ -5290,7 +5290,7 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
-size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` makes for a card `size` (only `split task` reads a `size`; `add tasks` files a card with its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
+size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`
@@ -5387,3 +5387,75 @@ update_requires_checks = true
 result_keep = 200
 relay_wait = 20
 replica_batch = 262144
+
+# What a run that ended for a cause outside the model does (ADR 0009). closes: provider | model | nothing; lasts: time | released | step;
+# pause, pause_max: seconds; backoff: the factor of each further hold of a key in a row; again: the step runs again at once and the run is no
+# failure of the role; resume: the run that starts again resumes the session; notice (only where a hold is kept): held | always.
+[run_failures]
+continue_prompt = "Your last turn was cut off ({kind}: {detail}). Go on from where you were; the task and its rules are as before."
+
+[run_failures.limit]
+closes = "provider"
+lasts = "time"
+pause = 600
+backoff = 2
+pause_max = 3600
+again = true
+resume = true
+notice = "held"
+
+[run_failures.unavailable]
+closes = "provider"
+lasts = "time"
+pause = 120
+backoff = 2
+pause_max = 1800
+again = true
+resume = true
+notice = "held"
+
+[run_failures.auth]
+closes = "provider"
+lasts = "released"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = false
+notice = "always"
+
+[run_failures."too large"]
+closes = "model"
+lasts = "step"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = false
+
+[run_failures."no result"]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = false
+resume = false
+
+[run_failures.client]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = false
+resume = false
+
+[run_failures.lost]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = true

@@ -13,7 +13,7 @@ from . import branches, epics, findings, queue_tree, remainders, targets
 from .flow import tagged
 from .journal import Journal, state_root
 from .ports import Facts, IncompleteRead, read_facts
-from .refs import Ref, of_name
+from .refs import Ref, enabled, of_name
 from .settings import EVERYONE, machine_name
 from .vocabulary import TOUCHED
 
@@ -96,12 +96,26 @@ def journal_entries(engine, ref):
     return roots.journal_of(source).read() if source is not None else []
 
 
+def round_of(engine, flow, entries, number, title, local):
+    """`(name, n)` of the branch of the round task `number` is in: the journalled one; after a restart that did not keep the branch, until the
+    step `branch` has journalled it, the fresh name (`branches.fresh_name`; a `local` workflow has no remote to skip a name of); else the name
+    the title gives (`title()`, read only then)."""
+    if name := branches.branch_of(flow, entries):
+        return name, branches.n_of(flow, entries)
+    if branches.cut_of(entries) is not None:
+        template = engine.loaded.repository_value(engine.repository, "branch_restart")
+        if found := branches.fresh_name(flow, entries, template, number, (lambda name: False) if local else engine.git.exists):
+            return found
+    return title_name(engine, number, title()), 1
+
+
 def blocker_branch(engine, ref, flow):
     """`branch_of` of `ports.stacking`: the branch of the blocker `number`, as the journal this machine reads for it names it, else the name its title
     gives (a blocker another machine works on has no journal here, and a runner takes the name its title gives)."""
     def of(number):
         entries = journal_entries(engine, Ref(ref.repository, ref.workflow, str(number), ref.prefix))
-        return branches.branch_of(flow, entries) or title_name(engine, number, engine.tracker.task(number).title)
+        local = engine.loaded.workflow_value(engine.repository, ref.workflow, "base_from", "remote") == "local"
+        return round_of(engine, flow, entries, number, lambda: engine.tracker.task(number).title, local)[0]
     return of
 
 
@@ -114,7 +128,7 @@ def task_facts(engine, ref, entries):
     task = engine.tracker.task(number)
     base_from = loaded.workflow_value(repository, ref.workflow, "base_from", "remote")
     route = epics.route(engine, ref, number, base_from == "local")
-    branch = branches.branch_of(flow, entries) or title_name(engine, number, task.title)
+    branch, n = round_of(engine, flow, entries, number, lambda: task.title, base_from == "local")
     found = read_facts(engine.tracker, engine.host, number, branch, loaded.value(f"repositories.{repository}.base"),
                        engine.git, loaded.repository_value(repository, "stack_on_blockers"),
                        checks_from(loaded, repository, ref.workflow) != "command",
@@ -122,7 +136,7 @@ def task_facts(engine, ref, entries):
                        target=known_target(loaded, repository, ref.workflow, entries, flow),
                        base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route,
                        stack_in_epic=loaded.repository_value(repository, "stack_in_epic"), branch_of=blocker_branch(engine, ref, flow))
-    found = replace(found, title=found.task.title, url=found.task.url, branch=branch, folder=engine.git.folder(number, branches.n_of(flow, entries)))
+    found = replace(found, title=found.task.title, url=found.task.url, branch=branch, folder=engine.git.folder(number, n))
     if route is not None:
         found = replace(found, epic=route.epic, in_epic_branch=bool(route.branch) and found.wanted == route.branch, epic_branch_ready=route.ready(),
                         earlier_members_pending=route.earlier_pending(number))
@@ -219,7 +233,7 @@ def tracker_queue(engine, workflow, since, queue):
 def member_text(engine, number):
     """The reference text of task `number` as the workflow that reads the tracker's queue names it, or None when no workflow does."""
     loaded = engine.loaded
-    for workflow in loaded.repository_value(engine.repository, "workflows"):
+    for workflow in enabled(loaded, engine.repository):
         if loaded.workflow_value(engine.repository, workflow, "starts_from") == "tracker queue":
             prefix = loaded.workflow_value(engine.repository, workflow, "prefix") or ""
             return Ref(engine.repository, workflow, str(number), prefix).text()
@@ -425,8 +439,9 @@ def task_branches(engine):
             ref = of_name(loaded, repository, name)
             if loaded.workflow_value(repository, ref.workflow, "works_on") != "task":
                 continue
-            named = branches.branch_of(workflow_of(engine, ref), Journal(repository, name, engine.state).read())
-            found.add(named or title_name(engine, int(ref.id), engine.tracker.task(int(ref.id)).title))
+            local = loaded.workflow_value(repository, ref.workflow, "base_from", "remote") == "local"
+            found.add(round_of(engine, workflow_of(engine, ref), Journal(repository, name, engine.state).read(), int(ref.id),
+                               lambda: engine.tracker.task(int(ref.id)).title, local)[0])
         except Exception:       # a journal that is no task's or a task that cannot be read now names no branch
             continue
     return found

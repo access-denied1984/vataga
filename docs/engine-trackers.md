@@ -67,6 +67,7 @@ The settings check refuses an `id_pattern` that can match `/`, start with `.` or
 - `split(number, tasks) -> list[int]`: create `tasks` (`{title, body}` and, only when set, `labels`: names) as sub-tasks of `number` and return their numbers; a sub-task
   with the same title is not made again. Look before writing. Read the repository's labels once, and when a wanted label is absent raise
   `MissingLabels(names)` before making anything; a label is never created.
+- `create_task(title, body, labels=())` follows the same rule: a wanted label the repository lacks raises `MissingLabels(names)` before the task is made.
 
 Two further reads are optional (`trackers.OPTIONAL`); a plugin without them loads as before, and its open comment and issue
 writes are not settled by `engine writes recheck` or the daemon:
@@ -99,7 +100,8 @@ waits with that reason.
 result (`data.name`, with `data.base` the branch the round starts on); every later read takes it from the journal, so a title renamed in the tracker
 does not move the branch, its PR or its worktree. A title has a slug only when it has at least one letter and every letter in it is one of `a-z` and
 `A-Z`; any other title gives `branch_fallback` (shipped `feat/sp-{number}`). A task begun before names were journalled keeps the branch its first
-`started` entry names. The blocker of a task is looked for by the name its journal gives, on this machine or, on a hub, in the replica of the machine
+`started` entry names. An owner's restart starts on a fresh branch
+(`branch_restart`) in a folder of its own, unless `--keep-branch` (or the page's keep choice) is given. The blocker of a task is looked for by the name its journal gives, on this machine or, on a hub, in the replica of the machine
 that works on it; a runner has no journal of a blocker another machine works on and looks for the name its title gives.
 
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
@@ -137,7 +139,7 @@ A workflow is a table `[workflows.<name>]` in the settings (shipped values: `vat
 `settings.schema.json`). The engine knows no workflow or step by name: the steps, their order and what happens after each result
 are settings. A repository changes one key with `[repositories.<r>.workflows.<name>]`; a list or table value (`steps`,
 `per.head`, `on."<key>"`) replaces the whole value, an empty list is a value. The workflows a repository runs are
-`workflows` in `[repository_defaults]` or `[repositories.<r>]`.
+`enabled_workflows` in `[repository_defaults]` or `[repositories.<r>]`.
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
@@ -164,10 +166,10 @@ the task goes back to `merge base` and is checked again. Enable it in place of `
 
 ```toml
 [repository_defaults]
-workflows = ["task local", "pr comments", "pr review", "mention"]
+enabled_workflows = ["task local", "pr comments", "pr review", "mention"]
 ```
 
-(The list of enabled workflows is the `workflows` of `[repository_defaults]`; under `[repositories."owner/name"]` the name `workflows`
+(The list of enabled workflows is the `enabled_workflows` of `[repository_defaults]`; under `[repositories."owner/name"]` the name `workflows`
 holds the tables that change one workflow, as below.)
 
 Both share the empty prefix: a journal begun by one is continued by the other. A journal of a workflow that is no longer enabled
@@ -255,7 +257,7 @@ epic. The epic is delivered whole through the workflow `epic` (a PR) or `epic lo
 
 ```toml
 [repository_defaults]
-workflows = ["task", "epic", "pr comments", "pr review", "mention"]
+enabled_workflows = ["task", "epic", "pr comments", "pr review", "mention"]
 
 [repositories."owner/name"]
 epic_branch = true
@@ -312,7 +314,7 @@ removed only when the last reference that keeps it ends its round.
 
 | Setting | Shipped | Meaning |
 |---|---|---|
-| `workflows` | all four | the workflows run for a repository |
+| `enabled_workflows` | all five, including `remainder` | the workflows run for a repository |
 | `pr_comments_on` | `engine` | `engine`: PRs of branches the engine works on; `mine`: every open PR by me |
 | `reply_template` | `{text}\n\n(commit {commit})` | the reply in a thread |
 | `merge_waits_for_threads` | true | the task's merge waits for threads that need work |
@@ -383,6 +385,6 @@ rounds, skills, prompt file).
 ### Replace a workflow
 
 Copy its table into your settings under a new name or the same name, change `steps`, `passes`, `on` and `per` together
-(each step listed in `per` or `on` must be in `steps`), and add the name to `workflows`. Each workflow needs a unique
+(each step listed in `per` or `on` must be in `steps`), and add the name to `enabled_workflows`. Each workflow needs a unique
 `prefix` and `id_pattern`. The settings loader refuses an invalid workflow with a message naming the key.
 A file that still has `per_head` is refused with a message naming `per.head`.

@@ -29,6 +29,19 @@ def later(seconds=30):
     return datetime.now(timezone.utc) + timedelta(seconds=seconds)
 
 
+class Clock:
+    """`system._now` that stands still until the test passes the deadline: a test of what happens at the deadline does not race
+    a deadline some milliseconds away, which a slow machine passes before the unit is even started."""
+
+    def __init__(self, monkeypatch):
+        self.now = datetime.now(timezone.utc)
+        self.deadline = self.now + timedelta(seconds=30)
+        monkeypatch.setattr(system, "_now", lambda: self.now)
+
+    def pass_deadline(self):
+        self.now = self.deadline + timedelta(seconds=1)
+
+
 class Machine:
     """What `run` sees: one unit that `systemd-run` starts and `systemctl stop` ends, as recorded."""
 
@@ -343,11 +356,12 @@ def test_starter_timeout_keeps_unit_for_other_waiter(tmp_path, machine, monkeypa
             found["starting"]["other"] = {"since": datetime.now(timezone.utc).isoformat()}
             return found
         runtimes.update(state, "box", add, loaded)
-        time.sleep(0.04)
+        clock.pass_deadline()
         return False
 
+    clock = Clock(monkeypatch)
     monkeypatch.setattr(system, "health", other_waiter)
-    result = system.System().ensure(loaded, "box", state, later(0.03))
+    result = system.System().ensure(loaded, "box", state, clock.deadline)
     assert isinstance(result, Failed)
     assert machine.active
     assert runtimes.read(state, "box")["state"] == "starting"
@@ -378,10 +392,12 @@ def test_expired_handle_stops_timed_out_unit(tmp_path, machine, monkeypatch):
                 entry["since"] = later(-10).isoformat()
             return found
         runtimes.update(state, "box", age)
+        clock.pass_deadline()
         return False
 
+    clock = Clock(monkeypatch)
     monkeypatch.setattr(system, "health", expired)
-    result = system.System().ensure(loaded, "box", state, later(0.03))
+    result = system.System().ensure(loaded, "box", state, clock.deadline)
     assert isinstance(result, Failed)
     assert not machine.active
     assert runtimes.read(state, "box")["state"] == "failed"
@@ -396,8 +412,9 @@ def test_failed_timeout_stop_preserves_unit(tmp_path, machine, monkeypatch):
             return subprocess.CompletedProcess(argv, 1, "", "stop failed")
         return real_run(argv, timeout)
     monkeypatch.setattr(system, "run", run)
-    monkeypatch.setattr(system, "health", lambda url, timeout: False)
-    result = system.System().ensure(loaded, "box", state, later(0.03))
+    clock = Clock(monkeypatch)
+    monkeypatch.setattr(system, "health", lambda url, timeout: clock.pass_deadline() or False)
+    result = system.System().ensure(loaded, "box", state, clock.deadline)
     found = runtimes.read(state, "box")
     assert isinstance(result, Failed)
     assert machine.active and found["unit"] and found["engine"]
@@ -405,11 +422,12 @@ def test_failed_timeout_stop_preserves_unit(tmp_path, machine, monkeypatch):
 
 def test_health_cannot_succeed_after_deadline(tmp_path, machine, monkeypatch):
     loaded = load(tmp_path)
+    clock = Clock(monkeypatch)
     def late_health(url, timeout):
-        time.sleep(0.04)
+        clock.pass_deadline()
         return True
     monkeypatch.setattr(system, "health", late_health)
-    result = system.System().ensure(loaded, "box", tmp_path / "state", later(0.02))
+    result = system.System().ensure(loaded, "box", tmp_path / "state", clock.deadline)
     assert isinstance(result, Failed)
     assert not machine.active
 

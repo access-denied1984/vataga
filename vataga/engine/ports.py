@@ -13,7 +13,8 @@ CHECKS = ("passed", "failed", "pending", "none")
 
 
 class MissingLabels(TrackerError):
-    """`Tracker.split` wanted labels the repository lacks (`names`, in the order asked); nothing was created, no label either."""
+    """`Tracker.split` or `Tracker.create_task` wanted labels the repository lacks (`names`, in the order asked); nothing was created, no label either."""
+    write = "none"
 
     def __init__(self, names):
         self.names = list(names)
@@ -172,7 +173,7 @@ class Facts:
     setup_mark: str = ""            # the sha256 of the current `setup` command when the worktree's marker holds exactly that, else ""
     origin: int | None = None       # the number of the task a reference that is no task came from (a remainder's source task, the task whose role gave a finding); None otherwise
     origin_epic: str | None = None  # the epic of the origin task when the reference recorded it; None: not recorded
-    branch: str | None = None       # a task's branch: the name its journal holds (`branches.branch_of`), else the name its title gives; None for a reference that is no task
+    branch: str | None = None       # a task's branch: the journal's name, else a fresh restart's new name, else the title's (`works_on.round_of`); None for a reference that is no task
     folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
@@ -240,7 +241,7 @@ class Tracker(Protocol):
     def set_epic_status(self, id: str, event: str) -> bool: ...      # as `set_status`, for an epic
     def close_epic(self, id: str, reason: str) -> bool: ...          # as `close`, for an epic
     def split(self, number: int, tasks: list[dict]) -> list[int]: ...   # create `tasks` ({title, body, labels?: [name]}) as sub-tasks of `number`; one already there (same title) is not made again; their numbers; MissingLabels(names) before anything is made when the repository lacks a wanted label (one read of its labels; none is created)
-    def create_task(self, title: str, body: str, labels: tuple = ()) -> int: ...   # create a task with these label names, whatever tasks have this title; its number; TrackerError on failure (a label the tracker does not know too)
+    def create_task(self, title: str, body: str, labels: tuple = ()) -> int: ...   # create a task with these label names, whatever tasks have this title; its number; MissingLabels(names) before anything is made when the repository lacks a wanted label; TrackerError on failure
     def attach(self, parent: int | str, child: int) -> bool: ...           # make `child` a sub-task of `parent`; False when it is one already; TrackerError on failure
     def mentions(self, me: str, since: str) -> list[Mention]: ...     # the comments changed since `since` that name `@me`, not mine, not bots'
     def mention(self, id: str) -> Mention | None: ...                 # None when deleted; TrackerError on a failed read
@@ -283,6 +284,7 @@ def supports_of(host):
 
 class Git(Protocol):
     def folder(self, number: int, n: int = 1) -> str: ...             # the folder of the task's worktree: the folder template for `n` = 1, with "-r{n}" after it for a fresh round
+    def exists(self, branch: str) -> bool: ...        # the branch is on the remote
     def prepare(self, branch: str, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the worktree of `branch` (made at `folder`, started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
     def branches(self, pattern: str, where: str, fetch: bool) -> list[tuple[str, int]]: ...   # (name, commit unix time) of the branches matching `pattern` on the remote or the local ones
     def branch_head(self, branch: str, where: str) -> str | None: ...   # the commit of a local or remote-tracking branch, no worktree involved

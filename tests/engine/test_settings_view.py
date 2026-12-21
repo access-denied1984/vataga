@@ -56,7 +56,7 @@ def test_a_leaf_without_a_value_is_listed_with_no_layer(tmp_path):
     found = make(tmp_path)
     one = section(found, "api.port")
     assert one["segments"] == ["api", "port"] and one["machine_only"] is True
-    unset = section(found, "agents.claude.command")
+    unset = section(found, "telegram.token_file")
     assert unset["value"] is None or unset["layer"] in ("shipped", None)
 
 
@@ -67,6 +67,19 @@ def test_a_machine_value_shows_its_layer_and_the_one_below(tmp_path):
     assert one["below"]["layer"] == "shipped" and isinstance(one["below"]["value"], int)
     assert one["schema"]["type"] == "integer" and one["schema"]["minimum"] == 1
     assert section(found, "queue.mode")["below"] is None
+
+
+def test_the_page_shows_the_old_list_under_the_new_name(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nworkflows = [\"task\", \"mention\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "mention"] and one["layer"] == "machine"
+    assert all(s["path"] != "repository_defaults.workflows" for s in found["sections"])
+
+
+def test_the_page_shows_the_new_list_when_the_new_key_is_set(tmp_path):
+    found = make(tmp_path, "[repository_defaults]\nenabled_workflows = [\"task\", \"finding\"]\n")
+    one = section(found, "repository_defaults.enabled_workflows")
+    assert one["value"] == ["task", "finding"] and one["layer"] == "machine"
 
 
 def test_an_env_value_that_is_not_a_reference_is_masked_and_a_reference_is_shown(tmp_path):

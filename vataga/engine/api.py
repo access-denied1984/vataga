@@ -142,13 +142,19 @@ def listed_rows(server):
 
 
 def with_holds(daemon_, rows):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
+    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
     waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
     from .ports import blocked_reason
+    from . import rounds, run
     found = []
     for row in rows:
         known = getattr(daemon_, "known", {}).get(row.reference)
-        blocked = known.held if known is not None and row.kind == "queued" else ()
+        restarted = False
+        if known is not None and known.held and row.kind == "now" and row.state == "waiting":
+            engine = daemon_.engine(known.repository)
+            entries = daemon_.journal(engine, known.ref).read()
+            restarted = bool(rounds.restart_cut(entries)) and not rounds.begun(entries[rounds.restart_cut(entries):], run.workflow_of(engine, known.ref).on_end())
+        blocked = known.held if known is not None and (row.kind == "queued" or restarted) else ()
         if blocked:
             row = replace(row, state="waiting", step=blocked_reason(blocked))
         if row.reference in waits:
@@ -381,20 +387,22 @@ def post_stop(server, query, headers, body):
 
 
 def post_restart(server, query, headers, body):
-    """`POST /api/task/restart {ref}`: the owner starts a stopped task again (`inbox.restart_task`); 409 unless its last round ended by their stop."""
+    """`POST /api/task/restart {ref, keep_branch?}`: the owner starts a stopped task again (`inbox.restart_task`), on a fresh branch unless
+    `keep_branch`; 409 unless its last round ended by their stop."""
     try:
         given = json.loads(body or b"{}")
-        if not isinstance(given["ref"], str):
+        keep = given.get("keep_branch", False)
+        if not isinstance(given["ref"], str) or not isinstance(keep, bool):
             raise TypeError
         engine, ref = locate(server, given["ref"])
     except UnknownRepository as error:
         return 404, {"error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError):
-        return 400, {"error": "expected {ref}"}
+        return 400, {"error": "expected {ref, keep_branch?}"}
     if machine := relay.owner_of(server.daemon, ref.text()):
-        return relay.call(server, machine, "restart", {"reference": ref.text()})
+        return relay.call(server, machine, "restart", {"reference": ref.text(), "keep_branch": keep})
     try:
-        inbox.restart_task(engine, ref)
+        inbox.restart_task(engine, ref, keep)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
     server.daemon.kick.set()
@@ -925,6 +933,14 @@ def apply_changes(text, changes):
         raise settings.SettingsError(str(error)) from None
 
 
+def _is_default_workflows(key):
+    """`True` for `repository_defaults.enabled_workflows` in TOML key text: a write of it must remove the old key of the same layer too."""
+    try:
+        return tuple(settings.parse_key(key)) == ("repository_defaults", "enabled_workflows")
+    except ValueError:
+        return False
+
+
 def put_settings(server, query, headers, body):
     """`PUT /api/settings {version, repository?, set?, reset?}` (C5): the keys go into the machine's engine.toml when the edited
     layer passes every check `settings.load` runs; the answer is the whole view, every section."""
@@ -945,6 +961,10 @@ def put_settings(server, query, headers, body):
         def build(text):
             changes = [machine_file.Change(settings.parse_key(key), value) for key, value in set_.items()]
             changes += [machine_file.Change(settings.parse_key(key), remove=True) for key in reset]
+            if any(_is_default_workflows(key) for key in [*set_, *reset]):
+                # setting or resetting the new key of the machine layer removes the old key of the same layer in the same write, so the
+                # move from one to the other is one edit
+                changes.append(machine_file.Change(settings.parse_key("repository_defaults.workflows"), remove=True))
             new = apply_changes(text, changes)
             settings.validate(server.daemon.machine_file, new)
             return new

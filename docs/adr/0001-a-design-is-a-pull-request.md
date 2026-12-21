@@ -21,7 +21,8 @@ each read a task's text their own way. The repository already runs every `produc
    - an ADR in `docs/adr/` for each architectural decision.
 2. **The owner's merge is the decision.** Only the owner merges a design pull request.
 3. **The description holds two tables.** `Decisions`: each decision of the design with the owner's answer.
-   `Tasks`: a key, a title, the examples and contract parts the task turns green, and the keys it follows.
+   `Tasks`: a key, a title, the examples and contract parts the task turns green, the keys it follows, its size and
+   its steps (ADR 0013).
    Publishing files one task per row and replaces each key in the `.feature` files with the task's number in the
    same pull request. Until then the check of the features fails on the key: `@target` takes only `@task-<n>`.
 4. **Tasks are handed to the engine after the merge**, so that a worker starts from a base that holds the examples.

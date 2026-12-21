@@ -12,6 +12,7 @@ from vataga.engine import isolation, processes, settings, test_runs
 from vataga.engine.adapters import command_check
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.run import command_runner
+from tests.engine import shell_agent
 
 REPO = "acme/app"
 BASE = f'[repositories."{REPO}"]\npath = "/x"\n'
@@ -44,16 +45,19 @@ def wait(runner, handle):
         time.sleep(0.05)
 
 
-def agent_run(tmp_path, loaded, **more):
-    from vataga.engine import processes as p
+def role_start(tmp_path, loaded, script, name="claude", isolate=False, **more):
+    """A shell run of the `RunSpec` the engine makes for a worker of `REPO` on the adapter `name`."""
     (tmp_path / "work").mkdir(exist_ok=True)
-    agent = p.from_settings(loaded, "claude", lambda lines: None, state=tmp_path / "agents", repository=REPO)
-    handle = agent.start("worker", "p:m", str(tmp_path / "work"), f"env > {tmp_path}/work/seen.txt", **more)
+    agent = shell_agent.agent(tmp_path / "agents", loaded, name=name)
+    model = "p:m" if name == "claude" else f"{name}:m"
+    spec = agents_module.spec_of(loaded, REPO, "worker", model, str(tmp_path / "work"), script, "medium")
+    return agent, agent.start(spec, isolate=isolate, **more)
+
+
+def agent_run(tmp_path, loaded, **more):
+    agent, handle = role_start(tmp_path, loaded, f"env > {tmp_path}/work/seen.txt", **more)
     wait(agent, handle)
     return handle
-
-
-SH = '[agents.claude]\ncommand = "sh -c {prompt} sh"\n'
 
 
 def test_shipped_queue_is_in_the_run_env(tmp_path, home):
@@ -126,12 +130,12 @@ def test_command_runner_passes_the_run_env(tmp_path):
 
 
 def test_agent_process_sees_the_variables(tmp_path):
-    handle = agent_run(tmp_path, load(tmp_path, SH))
+    handle = agent_run(tmp_path, load(tmp_path))
     assert any(line.startswith("TEST_AFFECTED_QUEUE=") for line in seen(tmp_path))
 
 
 def test_captured_agent_sees_the_variables_and_hides_nothing_of_them(tmp_path):
-    handle = agent_run(tmp_path, load(tmp_path, SH), env={"SECRET": "x"})
+    handle = agent_run(tmp_path, load(tmp_path), env={"SECRET": "x"})
     lines = seen(tmp_path)
     assert any(line.startswith("TEST_AFFECTED_QUEUE=") for line in lines) and "SECRET=x" in lines
     assert "TEST_AFFECTED_QUEUE" not in (tmp_path / "agents" / handle / "hidden.json").read_text()
@@ -157,12 +161,12 @@ def test_inherited_variables_do_not_reach_a_check(tmp_path, monkeypatch):
 @pytest.mark.parametrize("env", [None, {"SECRET": "x"}])
 def test_inherited_variables_do_not_reach_an_agent(tmp_path, monkeypatch, env):
     pollute(monkeypatch)
-    agent_run(tmp_path, load(tmp_path, SH + '[tests]\nqueue = ""\n'), **({"env": env} if env else {}))
+    agent_run(tmp_path, load(tmp_path, '[tests]\nqueue = ""\n'), **({"env": env} if env else {}))
     assert not [line for line in seen(tmp_path) if line.split("=")[0] in POLLUTED]
 
 
 def test_agent_env_setting_still_applies(tmp_path):
-    agent_run(tmp_path, load(tmp_path, SH + '[agents.claude.env]\nTEST_AFFECTED_CAPACITY = "2"\n'))
+    agent_run(tmp_path, load(tmp_path, '[agents.claude.env]\nTEST_AFFECTED_CAPACITY = "2"\n'))
     assert "TEST_AFFECTED_CAPACITY=2" in seen(tmp_path)
 
 
@@ -180,12 +184,11 @@ def test_isolated_start_gets_the_filtered_daemon_environment(tmp_path, monkeypat
 
     monkeypatch.setattr(isolation, "launch", launch)
     (tmp_path / "work").mkdir()
-    loaded = load(tmp_path, SH)
+    loaded = load(tmp_path)
     check = CommandCheck(state=tmp_path / "checks", env=test_runs.run_env(loaded, REPO))
     check.start("h", tmp_path / "work", "true", isolate=True)
     wait(check, "h")
-    agent = processes.from_settings(loaded, "claude", lambda lines: None, state=tmp_path / "agents", repository=REPO)
-    wait(agent, agent.start("worker", "p:m", str(tmp_path / "work"), "true", isolate=True))
+    wait(*role_start(tmp_path, loaded, "true", isolate=True))
     assert len(calls) == 2
     for daemon, own in calls:
         assert daemon is not None and "TEST_AFFECTED_QUEUE" not in daemon and "PATH" in daemon
@@ -194,10 +197,8 @@ def test_isolated_start_gets_the_filtered_daemon_environment(tmp_path, monkeypat
 
 
 def test_hermes_run_sees_the_variables_and_its_env(tmp_path):
-    (tmp_path / "work").mkdir()
-    loaded = load(tmp_path, '[agents.hermes]\ncommand = "sh -c {prompt} sh"\n[agents.hermes.env]\nB = "1"\n')
-    agent = agents_module.build(loaded, "hermes", state=tmp_path / "agents", repository=REPO)
-    wait(agent, agent.start("worker", "p:m", str(tmp_path / "work"), f"env > {tmp_path}/work/seen.txt"))
+    loaded = load(tmp_path, '[providers.hermes]\nagent = "hermes"\n[agents.hermes.env]\nB = "1"\n')
+    wait(*role_start(tmp_path, loaded, f"env > {tmp_path}/work/seen.txt", name="hermes"))
     lines = seen(tmp_path)
     assert any(line.startswith("TEST_AFFECTED_QUEUE=") for line in lines) and "B=1" in lines
 

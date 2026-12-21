@@ -5,7 +5,7 @@ stands for its open tasks. A name is `<repository>#<id>` (a task or an epic), or
 """
 from . import queue_tree
 from .ports import QueueEntry
-from .refs import Ref, workflow_names
+from .refs import Ref, enabled, workflow_names
 
 STATUS, ORDER = "status", "order"
 CLOSED, UNKNOWN, NO_TASK = "closed", "unknown", "no open task"      # why a name resolves to nothing
@@ -55,7 +55,7 @@ def from_queue(loaded, repository, workflow):
 
 def text_of(loaded, repository, id):
     """The reference of the card `id` as the workflow of the tracker's queue names it."""
-    for workflow in loaded.repository_value(repository, "workflows"):
+    for workflow in enabled(loaded, repository):
         if loaded.workflow_value(repository, workflow, "starts_from") == "tracker queue":
             return Ref(repository, workflow, str(id), loaded.workflow_value(repository, workflow, "prefix") or "").text()
     return f"{repository}#{id}"

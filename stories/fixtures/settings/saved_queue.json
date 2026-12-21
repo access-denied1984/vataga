@@ -1,0 +1,57 @@
+{
+  "route": "PUT /api/settings",
+  "status": 200,
+  "schema": "c221e8a787e7a0ceea5cd7d70ed15b92628232f06ad971bbba559d363dee45dd",
+  "body": {
+    "version": "5b0d4ef52ced9984a01b270b4d2b47a1f610f2a6486f0918b86e98c0ce93e88f",
+    "repository": null,
+    "listener": "local",
+    "editable": true,
+    "read": [
+      "queue"
+    ],
+    "sections": [
+      {
+        "path": "queue.parallel",
+        "segments": [
+          "queue",
+          "parallel"
+        ],
+        "value": 2,
+        "layer": "machine",
+        "below": {
+          "value": 2,
+          "layer": "shipped"
+        },
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "machine_only": false,
+        "secret": false,
+        "readonly": false
+      },
+      {
+        "path": "queue.schedule",
+        "segments": [
+          "queue",
+          "schedule"
+        ],
+        "value": [],
+        "layer": "shipped",
+        "below": null,
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "machine_only": true,
+        "secret": false,
+        "readonly": false
+      }
+    ],
+    "tables": []
+  }
+}

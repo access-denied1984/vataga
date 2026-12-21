@@ -861,16 +861,16 @@ def restartable(engine, ref, entries):
     return run.runs_something(engine, ref) and stopped_round(entries, workflow_of(engine, ref).on_end())
 
 
-def restart_task(engine, ref):
+def restart_task(engine, ref, keep_branch=False):
     """The owner's restart of a stopped task, under the step lock: the entry `{"restart": true, "source": "owner"}` closes the round the stop ended,
-    and the next decision starts a new one from the first node; the old rounds stay in the journal. `AnswerError` unless the last round ended by the stop."""
+    and the next decision starts a new one from the first node, on a fresh branch unless `keep_branch`; the old rounds stay in the journal. `AnswerError` unless the last round ended by the stop."""
     from . import daemon        # the daemon imports this module
     journal = journal_of(engine, ref)
     with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         entries = journal.read()
         if not restartable(engine, ref, entries):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
-        journal.append({"restart": True, "source": "owner"})
+        journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
     daemon.wake(engine.state, ref.text())
 
 
