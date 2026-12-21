@@ -267,6 +267,9 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
     for name in ("PYTHONPATH", "AGENT_DIR", "RUN_DIR", "VATAGA_RUN", "TMPDIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GH_TOKEN", TOKEN)
+    dropped = {"TEST_AFFECTED_QUEUE": "q", "TEST_AFFECTED_RESERVE_MIB": "1", "VATAGA_TEST_AFFECTED": "1", "VATAGA_HOOK_DATA": "{}"}
+    for name, value in dropped.items():
+        monkeypatch.setenv(name, value)
     agent = shell_agent.agent(tmp_path / "agents")
     shell_agent.start(agent, tmp_path, "go", handle="plain")
     shell_agent.start(agent, tmp_path, "go", handle="valued", env={"LIVE_VALUE": "synthetic-live-value"})
@@ -285,6 +288,7 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
         ["sh", "-c", waits("AGENT_DIR") + 'exec "$@"', "sh", *program, str(valued)],
         ["sh", "-c", exits("RUN_DIR", 'sh -c "$1"'), "sh", "true"],
         ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"]]
+    assert not [name for _, env in launched for name in env if name in dropped]
     assert [env for _, env in launched] == [
         *[{**test_runs.inherited(os.environ), "TMPDIR": tmp, "PYTHONPATH": adapter_agent.pythonpath(), "AGENT_DIR": str(home), "VATAGA_RUN": token(home / "agent.json")}
           for home in (plain, valued)],
