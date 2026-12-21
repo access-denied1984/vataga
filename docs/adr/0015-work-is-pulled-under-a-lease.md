@@ -51,7 +51,9 @@ vataga is open source: the design is for any number of machines; one machine is 
    - The core is a process of its own, `vataga engine core`, one per machine, under its own lock
      (`<state>/core/lock`) and its own unit.
    - A repository is **pulled** when `repositories.<r>.core = "pull"`: the core steps it and reads for it; the daemon's
-     loop skips it in every phase. Taking it back is removing the key. A pulled repository must be handed over
+     loop skips it in every phase. Taking it back is removing the key: at that `settings` event the core releases its leases
+     of the repository and removes the `<run folder>/core` marks of its runs, so the daemon's run handling applies to
+     them again. A pulled repository must be handed over
      (`repositories.<r>.engine = "new"`, `settings.py:40`); one that is not is refused at load with
      `repositories.<r>.core = "pull" needs repositories.<r>.engine = "new"`.
    - The owner pulls a repository only after the tasks of this design up to `@task-intake-budget` are on `master`, and
@@ -140,17 +142,15 @@ vataga is open source: the design is for any number of machines; one machine is 
 7. **A run's end is an event; the core reaps only the leaders of runs.**
    - A run's end reaches the core by the first of three ways, each a `run ended` event of the task whose journal holds
      the handle:
-     1. **the end mark** `<state>/core/ended/<handle>`, written after `exit` by the command wrapper
-        (`processes.wrapper`, used by `command_for` and `argv_command_for`, `adapters/command_check.py:18-29`) and by
-        vataga's own agent program after it wrote the agent's `exit` (`vataga/agents/cli.py:112`); an adapter agent's
-        wrapper `exec`s its program (`processes.py:45-48`) and writes none. An isolated run may write the folder:
-        `<state>/core/ended` is added to the writable paths `isolation.launch` is given for a command and for an adapter
-        agent. The core learns of a mark at once (inotify on Linux, else a look at the folder every
-        `core.watch_interval`);
+     1. **the `exit` file in the run's own folder** (`<state>/agents/<handle>/exit`, `<state>/checks/<handle>/exit`),
+        which the command wrapper (`processes.wrapper`, used by `command_for` and `argv_command_for`,
+        `adapters/command_check.py:18-29`) and vataga's own agent program (`vataga/agents/cli.py:112`) already write; the
+        run's folder is writable inside the isolation boundary today, so nothing is widened. The core watches the folders
+        of the runs of the tasks it holds (inotify on Linux, else a look every `core.watch_interval`);
      2. **a leader of `processes.LEADERS` that exited**, seen when the core polls them every `core.watch_interval`;
      3. **the run check** below, for a run of an earlier epoch or a plugin's agent.
    - Every `core.run_check_interval` seconds the core looks at each run of a task it holds: a run whose leader is
-     gone with no end mark is a `run ended` event too (its step then records it lost, ADR 0004 decision 4).
+     gone with no `exit` is a `run ended` event too (its step then records it lost, ADR 0004 decision 4).
    - The leaders a process started are kept in one registry of the process, `processes.LEADERS` (handle → `Popen`),
      filled by `command_check` (`:63,83`) and `adapter_agent` (`:125`) instead of each object's `children`; the core
      polls each of them every `core.watch_interval`, so a leader whose engine object was dropped is reaped too. No
@@ -222,7 +222,7 @@ vataga is open source: the design is for any number of machines; one machine is 
 | `lease.ttl` | int ≥ 10 | `120` | seconds a lease lasts without a renewal; renewed every third of it. Replaces `hub.lease_ttl` (read as this key while it is set) |
 | `core.step_timeout` | int ≥ 60 | `1800` | seconds after which a step in flight is hung (decision 6) |
 | `core.spare_threads` | int ≥ 1 | `4` | threads of the core's pool beyond `queue.parallel`, for passes, timed jobs and hung steps |
-| `core.watch_interval` | int ≥ 1 | `1` | seconds between looks at `<state>/core/ended/` where inotify is not there, at the leaders, the settings and the checkout's `HEAD` |
+| `core.watch_interval` | int ≥ 1 | `1` | seconds between looks at the run folders of the held tasks where inotify is not there, at the leaders, the settings and the checkout's `HEAD` |
 | `core.run_check_interval` | int ≥ 5 | `30` | seconds between looks at the leaders of the runs of the held tasks |
 | `core.events_keep` | int ≥ 100 | `10000` | the events kept in the store; the oldest go first |
 | `hub.on_lost`, `hub.fallback` | — | removed | a settings file that sets them is refused with `<key> is gone: a lease that expires returns its task (docs/adr/0015-work-is-pulled-under-a-lease.md)` |
@@ -337,15 +337,11 @@ keeps its meaning for the daemon.
 
 ### Run end (`vataga/engine/processes.py`, `vataga/agents/cli.py`, `vataga/engine/orphans.py`)
 
-- `processes.wrapper` appends, after it moved `exit` into place, and `vataga/agents/cli.py` does the same after it wrote
-  the agent's `exit`:
-  `mkdir -p "$VATAGA_ENDED" && : > "$VATAGA_ENDED/$HANDLE.tmp" && mv "$VATAGA_ENDED/$HANDLE.tmp" "$VATAGA_ENDED/$HANDLE"`,
-  with `VATAGA_ENDED=<state>/core/ended` and `HANDLE` in the run's environment. A run of an older format writes none;
-  the run check covers it.
+- No new file is written by a run: the core watches `exit` in the folder of each run of a held task.
 - `LEADERS: dict[str, subprocess.Popen]`: the leaders this process started, by handle.
 - `reap_leaders() -> list[str]`: polls each leader of `LEADERS`, drops and returns the handles of those that exited.
-- `<run folder>/core`: an empty file the core writes into the state folder of each run of a task it holds;
-  `orphans.candidates` skips a folder that holds it.
+- `<run folder>/core`: an empty file the core writes into the state folder of each run of a task it holds, and removes
+  when the task's repository is taken back; `orphans.candidates` skips a folder that holds it.
 
 ### Hub (`vataga/engine/fleet/routes.py`)
 

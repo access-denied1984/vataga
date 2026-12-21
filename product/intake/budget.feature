@@ -44,6 +44,23 @@ Feature: A source reads within its budget
       And at 14:05 the step closes task 1 with one request
 
     @target @task-intake-budget
+    Scenario: A write refused in its middle is not written twice
+      Given the account of alpha has room for one more request
+      When the step of task 1 splits it, which posts the new task and then its link
+      Then the new task was posted and its link was refused by the budget
+      And the write is held as unknown, not settled as failed
+      When the open writes are rechecked
+      Then the write is settled from what the tracker shows
+      And no second task was posted
+
+    @target @task-intake-budget
+    Scenario: The reads inside a write are spent as the write
+      Given sources.github.budget is 10 requests in 60 seconds with a writes_reserve of 2
+      And 8 requests were spent in this window
+      When the step of task 1 merges its pull request, which reads it before it merges
+      Then the read and the merge were both made
+
+        @target @task-intake-budget
     Scenario: Below the reserve GitHub reports, a source only writes
       Given GitHub answered with 400 requests remaining and a reset in 10 minutes
       And daemon.rate_reserve is 500

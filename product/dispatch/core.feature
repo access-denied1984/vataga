@@ -21,6 +21,7 @@ Feature: The core serves the repositories that are pulled
       And the core and the daemon each run for a while
       Then the daemon steps task 1 of alpha from its journal
       And the core steps nothing of alpha
+      And the core holds no lease of alpha and no run of task 1 is marked as the core's
 
     @target @task-core-serve
     Scenario: The daemon's death does not stop the runs of a pulled repository
@@ -181,7 +182,7 @@ Feature: The core serves the repositories that are pulled
     @target @task-core-runs
     Scenario: A run whose leader is gone with no end is found by the run check
       Given task 1 is in work and its worker runs
-      When the leader of the worker is killed and leaves no exit code and no end mark
+      When the leader of the worker is killed and leaves no exit code
       And the run check comes
       Then the journal of task 1 records the worker as lost because its process was gone
       And the worker of task 1 is started again

@@ -78,14 +78,22 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      `branches.begun_since_restart(entries, flow.on_end())` is false (`branches.py:112`), so neither `pr_for_branch`
      nor `branch_head` is asked (`ports.py:413-414`); `Facts.branch` still holds the name the step `branch` will take.
      A 404 of `branch_head` is the answer `None` and is cached as one.
-   - The git remote's pass is one `git fetch` of the repository. A step fetches nothing: `Cached` calls every git port
-     method that takes `fetch` (`branches`, `worktree`, `checkout_detached`, `prepare`, `base_ahead`, `merge_base`,
-     `contains`; `vataga/engine/adapters/git.py:98,160,176,193,219,249,401`) with `fetch=False`, whatever the caller
-     passed (`run.py:613,620`, `merge_one`); `checkout_commit`, which fetches always today (`git.py:425`), gains
-     `fetch: bool = True` and is called with `False`. When the local refs lack what a call needs (the commit or the
-     branch is unknown), `Cached` raises `NeedsFacts([git.fetch()])` before the step's first write, and the git source
-     fetches in its next pass; after the first write the call is made with the caller's `fetch`. `fetch`, `exists`
-     (`ls-remote`) and the pushes go through the git source; local git reads are never cached.
+   - The git remote's pass is one `git fetch` of the repository: its branches, and every refspec a step wants (a PR's
+     `pull/<N>/head`), each fetched into a local ref of its own, `refs/vataga/fetched/<refspec>`. A step fetches nothing
+     before its first write:
+     - every git port method that takes `fetch` (`branches`, `sync_branch`, `worktree` and `prepare` through it,
+       `checkout_detached`, `base_ahead`, `merge_base`, `contains`; `vataga/engine/adapters/git.py:98,132,152,190,203,
+       219,249,401`) is called with `fetch=False`, whatever the caller passed (`run.py:613,620`, `merge_one`,
+       `works_on.py:360`);
+     - `checkout_commit` (`git.py:170-182`), which fetches its ref every time (`:176`), gains `fetch: bool = True`; with
+       `False` it checks the commit against `refs/vataga/fetched/<fetch_ref>` instead of `FETCH_HEAD`;
+     - a step's own `git.fetch(*refs)` (`run.py:1019,1269,1341,1516`, `works_on.py:308`) is answered by the git
+       source: done when a pass that began after the step wanted those refs has fetched them, else `NeedsFacts([Key("git",
+       "fetch", refs)])`, and the refs join the next pass;
+     - a call whose commit or branch the local refs do not hold raises `NeedsFacts([Key("git", "fetch", (<ref>,))])` the
+       same way.
+     After the step's first write every call is made with the caller's `fetch`. `exists` (`ls-remote`) and the pushes go
+     through the git source; local git reads are never cached.
    - A pass runs every `sources.<adapter>.poll_interval` seconds (shipped 60), or every
      `sources.<adapter>.webhook_poll_interval` (shipped 900) for a repository whose webhook is on; an event that marks
      a list stale brings the next pass forward.
@@ -132,11 +140,19 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
    - `RateLimited` and `NeedsFacts` are `BaseException`s raised by `Cached`, so every `except Exception` of a step or a
      pass around a port call (`works_on.py:197,446`, `ports.py:378,394`, `take.py:74`, `run.py:307,351,535`,
      `writes/verify.py:155`, and any added later) lets them through, with no edit of the handler.
-   - The write gate wraps the adapter and `Cached` wraps the gate (`Cached(Gated(adapter))`). A `RateLimited` the meter
-     raises inside a granted write has sent nothing: `_Gate.write` (`writes/gate.py:147-155`) settles the operation
-     `failed` (`NOTHING_WRITTEN`) for it and lets it through, so the retry of the step admits the same write again
-     instead of holding it as unknown. A 429 to a write is the adapter's error with `write="none"`, which the gate settles
-     `failed` as today; `Cached`, outside the gate, then turns it into `RateLimited`.
+   - The write gate wraps the adapter and `Cached` wraps the gate (`Cached(Gated(adapter))`). Every request made inside
+     a gated write, the adapter's reads before its write (`close`'s `_issue`, `merge`'s `_pr`, `set_status`'s read,
+     `github.py:225,382,634`) and the gate's own reads (`gate.py:79-81,164`) included, is metered as a write:
+     `_Gate.write` marks the call `writing` (`writes.context`), and the meter takes its kind from it, not from the HTTP
+     method.
+   - The meter counts the requests it let through for the current gated call (`writes.context.call_requests()`). A
+     `RateLimited` raised by the meter at the call's first request has sent nothing: `_Gate.write`
+     (`writes/gate.py:147-155`) settles the operation `failed` (`NOTHING_WRITTEN`) and lets it through, so the retry of
+     the step admits the same write again. Raised later in the call (`split` posts the issue, then its link,
+     `github.py:300-312`; `set_status` deletes, then posts, `:386-390`), part of the write may be done: the operation
+     stays open, as a write whose outcome is unknown does today, and `recheck_writes` proves it before anything is
+     written again. A 429 to a write is the adapter's error with `write="none"` or `"unknown"`, which the gate settles as
+     today; `Cached`, outside the gate, then turns it into `RateLimited`.
    - `run.step` catches `RateLimited` wherever it is raised and returns `Outcome(Wait("source <name> busy until
      <HH:MM>"), retry_at=until)`. When it was raised after the journal was read (a `Ctx` exists) it journals the wait
      as today (`journal_waiting`, `run.py:2643-2661`); in `run.read`, before any `Ctx`, it writes nothing. The step has
@@ -236,16 +252,16 @@ class Answers(Protocol):         # optional on a tracker or a host
                                                                      # the single reads a list read answers
 
 class Metered(Protocol):         # optional on an adapter whose transport counts its own requests
-    def set_meter(self, meter: Callable[[str], None]) -> None: ...  # called with "read" | "write" before each request;
-                                                                     # it returns, or raises RateLimited; it never waits
+    def set_meter(self, meter: Callable[[], None]) -> None: ...     # called before each request; it takes the kind from
+                                                                     # `writes.context.writing()`, counts the request for
+                                                                     # the gated call, returns or raises RateLimited; never waits
 ```
 
 - `GitHubTracker`, `GitHubCodeHost`, `ForgejoTracker` and `ForgejoCodeHost` implement `answers` (what `Listed` holds
   today, and `queue`/`open_labelled` of `ForgejoTracker`, `forgejo.py:142,181`) and `set_meter`; `from_lists` and
   `Listed` go with the daemon's poll.
-- `Transport.send` (`vataga/adapters/github/issues_transport.py:136`) calls `self.meter("write" if method != "GET"
-  else "read")` before each request when a meter is set; its `GitHubError` for what `:52-57` classifies `rate_limited`
-  carries `rate_limited_until`.
+- `Transport.send` (`vataga/adapters/github/issues_transport.py:136`) calls `self.meter()` before each request when a
+  meter is set; its `GitHubError` for what `:52-57` classifies `rate_limited` carries `rate_limited_until`.
 - The bridge (`bridge.py:26`) gains the error kind `rate_limited` with `until`; `TrackerProxy` and `HostProxy` raise
   their errors with `rate_limited_until` for it, and forward `lists` and `answers` when the adapter lists them at
   `hello`.
@@ -268,13 +284,19 @@ class Cached:                    # wraps a Tracker, a CodeHost or a Git for one 
 
 - `context.sent() -> bool`: a write of the current step was granted and sent; `context.mark_sent()` is called by
   `_Gate.write` before the call.
-- `_Gate.write` settles `failed` with `NOTHING_WRITTEN` on a `RateLimited` raised by the call, then re-raises it.
+- `context.writing() -> bool`: true inside a gated call and the gate's own reads; `context.call_requests() -> int`: the
+  requests the meter let through in the current gated call.
+- `_Gate.write` settles `failed` with `NOTHING_WRITTEN` on a `RateLimited` raised by the call while
+  `call_requests() == 0`, leaves the operation open when it is above 0, and re-raises it in both cases.
 
 ### Git (`vataga/engine/ports.py` `Git`, `vataga/engine/adapters/git.py`)
 
-- `checkout_commit(..., fetch: bool = True)`.
-- `Cached` for git: every method with `fetch` is called with `fetch=False` before the step's first write; an unknown
-  commit or branch raises `NeedsFacts([Key("git", "fetch", ())])`.
+- `checkout_commit(fetch_ref, commit, folder, fetch: bool = True)`; with `fetch=False` the commit is checked against
+  `refs/vataga/fetched/<fetch_ref>`.
+- The git source's pass: `git fetch <remote>` of the branches, then `git fetch <remote> +<ref>:refs/vataga/fetched/<ref>`
+  for each wanted ref; the store's `facts` keeps `Key("git", "fetch", (<ref>,))` with the pass's time.
+- `Cached` for git: before the step's first write, every method with `fetch` is called with `fetch=False`, `fetch(*refs)`
+  is answered from those keys, and an unknown commit, branch or ref raises `NeedsFacts([Key("git", "fetch", refs)])`.
 
 ### Notice (journal 0)
 
