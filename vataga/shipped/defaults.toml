@@ -5246,7 +5246,7 @@ epic_folder = "epic-{number}"        # the worktree folder of the epic branch, u
 close_reason = "completed"           # why a merged task is closed (step `close task`); GitHub: completed | not_planned
 stack_in_epic = false             # true: a member of an epic starts on the member blocker whose open PR holds the heads of the other blockers' PRs; it waits when none does (needs merge_method = "merge")
 stack_on_blockers = true          # a task branches from the blocker whose open PR holds the other blockers' open PRs, and is retargeted when it merges
-wait_for_blockers = true          # a task whose blocker is open and has no PR yet waits for it (a blocker with an open PR is stacked on)
+wait_for_blockers = true          # a task whose blocker is open and has no PR yet waits for it (which PR it stacks on: stack_on_blockers)
 review_authors = "everyone"        # whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is always taken
 review_skip_drafts = true          # a draft PR is not taken for review
 review_reviewed_by_owner_counts = true   # a head I reviewed by hand counts as reviewed

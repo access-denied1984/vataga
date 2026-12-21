@@ -90,7 +90,7 @@ tail), `{review}` (the reviewer's verdict and its findings that are not `must`),
 with nothing behind it reads `none`. The code host port's `edit_pr(pr, body)` writes it again when the text changed (a new head,
 checks or review); the journal entry `{pr_body: <digest>}` remembers the last text written. The write passes the forbidden-words guard.
 
-A task whose blocker has an open PR is stacked on it (setting `stack_on_blockers`, shipped true): the engine reads the blocker's
+A task with one open blocker that has a PR is stacked on it (setting `stack_on_blockers`, shipped true; several blockers: below): the engine reads the blocker's
 branch from the code host, so the plugin holds nothing for it. A task whose open blocker has no PR yet waits (`wait blocked by #N`; setting
 `wait_for_blockers`, shipped true); `blockers` raises when a blocker is not readable or is in another repository, and the task then
 waits with that reason.
