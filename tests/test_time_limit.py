@@ -29,7 +29,7 @@ def run_pytest(folder, source, *args, env=None):
 def test_timeout_is_set_in_pytest_options():
     meta = tomllib.loads((ROOT / "pyproject.toml").read_text())
     options = meta["tool"]["pytest"]["ini_options"]
-    assert (options["timeout"], options["timeout_method"]) == (120, "signal")
+    assert (options["timeout"], options["timeout_method"]) == (30, "signal")
     assert "pytest-timeout" in meta["project"]["optional-dependencies"]["test"]
 
 
