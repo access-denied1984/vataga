@@ -51,6 +51,14 @@ Feature: A finding is entered once per place
       Then a finding at "tests/b.py:4" was entered with task 1 as its origin
 
     @target @task-finding-restated
+    Scenario: A finding of the fixer is checked against the failed tests of its pull request
+      Given the repository runs the workflows "task", "pr comments" and "finding"
+      And the test "tests/a.py::test_t1" failed in the checks of the pull request 7 in "pr comments"
+      And the fixer of the pull request 7 answers and notices "tests/b.py:4" with "test_t1 is flaky" and "a time limit"
+      When the engine steps the pull request 7 until it waits
+      Then no finding was entered
+
+    @target @task-finding-restated
     Scenario: A role of a finding is checked against no task's tests
       Given the repository runs the workflows "task" and "finding"
       And the test "tests/a.py::test_t1" failed in the checks of task 1

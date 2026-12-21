@@ -40,20 +40,21 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
 ## Decision
 
 1. **A failed test of the task's checks is not a role's finding** (the owner's decision). An item of `noticed` from a
-   role run on a task (a reference whose `ctx.task` is set) is dropped, before any journal is made, when it restates a
-   test that failed in a check of that task: its place (decision 2) is that test's place, or its `seen` or `why` names
+   role run is dropped, before any journal is made, when it restates a test that failed in a check of the role's own
+   reference (a task, or the pull request `pr comments` works on, which runs the check command too,
+   `shipped/defaults.toml:4287-4315`): its place (decision 2) is that test's place, or its `seen` or `why` names
    the test's id or the test's name (the last part of the place's name) as a whole word (the owner's decision: the place
    or the text).
    - **The failed tests of a task** are read from the journal of the role's reference, every round: the `tests` of each
      `checks` result (ADR 0012: `task`, `flaky` and `base`, so a test that passed only when run again counts), and the
      ids `checks.failures_from` (ADR 0012) finds in the whole output (`out.txt`) of each command run the step `checks`
      started (the check and its reruns). The step `step tests` of ADR 0013 runs a step's own tests and does not count.
-   - **What remains of it.** The task's journal notes `a finding of <role> was not entered: it restates the failed test
-     <id> of the checks of this task`. It is not one of the findings not looked into (ADR 0008 decision 6): it reaches
-     neither journal 0 nor the owner. The texts of the roles that run on a task (`worker`, `reviewer`, `fixer`, `qa`) say a failed test of the checks
+   - **What remains of it.** The reference's journal notes `a finding of <role> was not entered: it restates the failed
+     test <id> of the checks of this task`. It is not one of the findings not looked into (ADR 0008 decision 6): it reaches
+     neither journal 0 nor the owner. The texts of the roles that run where a check runs (`worker`, `reviewer`, `fixer`, `qa`) say a failed test of the checks
      is not `noticed`.
-   - **What is not checked.** A role of a reference with no task (the roles of a finding, `pr review`, `mention`), the
-     command `vataga engine finding add`, the sources `file` and `tracker label` and the findings ADR 0012 enters are
+   - **What is not checked.** A role whose reference's journal holds no check (the roles of a finding, `pr review`,
+     `mention`) has no failed tests to restate; the command `vataga engine finding add`, the sources `file` and `tracker label` and the findings ADR 0012 enters are
      checked against no task's tests.
    - Why: a test the task broke goes back to its worker through the check; one it did not break is the engine's
      finding by ADR 0012, or with no rerun command the task's. Either way someone already looks into it.
@@ -88,7 +89,8 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
    A finding is open when no `ended` entry follows its last restart (`rounds.restart_cut`), so one that ADR 0012's
    `again` or the owner restarted is open again.
    A journal entered before places were recorded gets them the first time it is read as a cover: its place from its
-   location and its digest from the target then, one entry `{"place", "digest", "backfilled": true}`.
+   location and its digest from the target then, one entry `{"place", "digest", "backfilled": true}`. A place that is a
+   line (no name) is read on the target at that line's number, which may have moved since.
 4. **The rule of what a finding is lives in a context of its own.** Deciding an item's place, whether it restates a
    failed test and which known finding covers it is new code without I/O: it goes into the context `findings`, module
    `vataga/findings` (ADR 0002), as `domain` and two `application` use cases. The legacy `findings.py` and `run.py` read
@@ -167,11 +169,12 @@ def covered_by(place: Place, text_target: str | None, known: list[Known], patter
   those asks the tracker whether a filed task is open.
 - `enter_all(engine, items, task=None, seen_at=None, failed=(), workflow=None) -> (new, problems, restated)`:
   `restated` is `[(location, test id)]`; an item `restates` finds is not passed to `enter`.
-- `failed_tests(engine, entries, output) -> list[str]`: decision 1, over the entries of the role's reference;
+- `failed_tests(entries, output) -> list[str]`: decision 1, over the entries of the role's reference;
   `output(handle) -> str | None` reads the whole output of a command run through the command runner that started it
   (its `state`, `command_check.py:18`, `:44`), not a path under `engine.state`.
-- `run.enter_noticed(ctx, data) -> (new, problems, restated)`: `failed = failed_tests(engine, ctx.entries)` when
-  `ctx.task` is set, else `()`; `seen_at` as decision 2; `workflow = ctx.flow.name`. `role_recover` writes the note of
+- `run.enter_noticed(ctx, data) -> (new, problems, restated)`: `failed = failed_tests(ctx.entries, output)` with
+  `output` reading through `command_check(ctx)` (`run.py:1048-1049`); `task` as today, the task's number else the
+  reference's origin (`run.py:2156`); `seen_at` as decision 2; `workflow = ctx.flow.name`. `role_recover` writes the note of
   decision 1 for each of `restated`. Whichever of this task and #1154 lands second keeps `restated` out of
   `record_not_entered`.
 
@@ -206,8 +209,8 @@ test_place_from = '''^(?P<file>[^:\s]+)::(?P<name>[^\[\s]+)'''
 
 ### Texts
 
-- The texts of the roles that run on a task (`worker.md`, `reviewer.md`, `fixer.md`, `qa.md`, the paragraph of
-  `noticed`): "A test that failed in the checks of this task is not `noticed`: the engine has its failure already."
+- The texts of the roles that run where a check runs (`worker.md`, `reviewer.md`, `fixer.md`, `qa.md`, the paragraph
+  of `noticed`): "A test that failed in the checks of this task is not `noticed`: the engine has its failure already."
   `pr-reviewer` and `splitter` run with no task (`pr review`, `remainder`) and are not told.
 - `docs/engine-settings.md`, the `findings` section: the place of a finding, `findings.places`,
   `checks.test_place_from`, what covers a place.
