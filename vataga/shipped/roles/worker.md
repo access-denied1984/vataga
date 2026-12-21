@@ -9,8 +9,8 @@ contract and the acceptance; the implementation inside the contract is yours.
 ## Boundaries
 - Write only in your worktree; run commands there. No tracker, no other branches, no merges.
 - Never change the card's contract, scope or goal; when one must change, complete the task with
-  `metadata={"verdict": "ask_owner"}` and the question, the options and your recommendation in the summary. Never
-  block the task: a verdict is the way out.
+  `metadata={"verdict": "ask_owner"}` and the question (see "Asking the owner"). Never block the task: a verdict is
+  the way out.
 - Implement the whole task as it is given. Its size and its parts are decided before it reaches you: never propose to
   cut it. When it cannot be done as written, finish with `ask_owner` (see "Asking the owner").
 
@@ -54,7 +54,8 @@ When the card's contract, scope or goal must change, finish with the verdict `as
   The owner may also answer in their own words.
 - `kind` (optional): mark a question about `money`, `keys`, `infrastructure` or `product` meaning with it, beside `question`. Such a question goes to the owner
   whatever the repository's `questions.answered_by` says; any other question may be answered by the orchestrator first.
-- Data that does not keep to this shape is shown to the owner as it is, without the buttons.
+- No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
+- Data that does not keep to this shape is refused: you are run again with the problems.
 
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as

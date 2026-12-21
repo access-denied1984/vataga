@@ -516,6 +516,7 @@ SPEC = Table({
         "tier_min": Leaf("str", description="The lowest tier (one of `tiers`) a model of the role may have: no rule or fallback picks below it, the role waits; unset: no floor."),
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
+        "asks": Leaf("list", empty=True, description="The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."),
         "passes": Leaf("list"),
         "rejects": Leaf("list", empty=True, description="The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."),
         "rounds": Leaf("int", minimum=1),
@@ -651,8 +652,8 @@ SPEC = Table({
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."),
-        "stack_on_blockers": Leaf("bool"),  # a task whose blocker has an open PR branches from it; the PR is retargeted when the blocker merges
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
+        "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
         "wait_for_blockers": Leaf("bool"),  # a task whose blocker is open and has no PR does not start before it
         "pr_body": _text(),             # the body of the PR, with {summary} {checks} {review} {task_url} {closing} {title}
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),
@@ -698,7 +699,7 @@ SPEC = Table({
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
         "close_reason": _text(),
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."),
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),
         "wait_for_blockers": Leaf("bool"),
         "checks_from": _text(enum=CHECKS_FROM),
@@ -1844,6 +1845,14 @@ class SettingsLive:
 
     def tier_min(self, role):
         return self.loaded.value(f"roles.{role}.tier_min") or ""
+
+    def asks(self, role):
+        return tuple(self.loaded.value(f"roles.{role}.asks", []))
+
+    def check_words(self, role):
+        """The results the check of `role` gives beside its verdicts."""
+        entry = CHECKS.get(self.loaded.value(f"roles.{role}.check"))
+        return (entry.NONE, entry.INVALID) if entry else ()
 
     def writes_code(self, role):
         return bool(self.loaded.value(f"roles.{role}.writes_code", False))

@@ -1617,6 +1617,14 @@
               "minLength": 1
             }
           },
+          "asks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."
+          },
           "passes": {
             "type": "array",
             "minItems": 1,
@@ -2674,6 +2682,11 @@
       "additionalProperties": false,
       "properties": {}
     },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
     "repository_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -3173,7 +3186,7 @@
         },
         "stack_in_epic": {
           "type": "boolean",
-          "description": "true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."
+          "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
         },
         "stack_on_blockers": {
           "type": "boolean"
@@ -3444,7 +3457,7 @@
           },
           "stack_in_epic": {
             "type": "boolean",
-            "description": "true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."
+            "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
           },
           "stack_on_blockers": {
             "type": "boolean"
@@ -3780,6 +3793,11 @@
                 "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
               }
             }
+          },
+          "question": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
           },
           "findings": {
             "type": "object",

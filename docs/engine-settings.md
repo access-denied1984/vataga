@@ -218,9 +218,9 @@ has the same rows in `repositories`; `vataga engine queue` prints them (without 
 ## `stack_in_epic`
 
 `repository_defaults.stack_in_epic` / `repositories.<r>.stack_in_epic` (bool, shipped `false`, next to `stack_on_blockers`). With `epic_branch`
-on, a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch; its own PR is retargeted onto the epic
-branch when the blocker merges, and the `merge gate` holds it until then. A member with two undelivered member blockers, a blocker without a PR, or
-another blocker beside the member (an outside one with an open PR included) waits as without the setting. `task local` ignores it. The setting needs
+on, a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers; when the blocker merges,
+its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest, and the
+`merge gate` holds it until it is on the epic branch. A member waits when no blocker holds the others or a blocker has no PR. `task local` ignores it. The setting needs
 `merge_method = "merge"`: squash and rebase rewrite the blocker's commits, so the settings check refuses the pair, naming both keys.
 
 ## `daemon.queue_refresh`
@@ -524,8 +524,8 @@ node's role) and `model_tier('<node>')` (the tier of the latest run started at t
 
 ## Result checks and `walk`: what the QA role walks
 
-`roles.<r>.check` names the result check of a role: a key of the registry `CHECKS` (`vataga/engine/checks.py`; shipped: `walk`, set on `qa`; the
-other roles have none). The check gives the `{qa}` part of the prompt, reads the report and owns the words `no scenario` (the role is not started)
+`roles.<r>.check` names the result check of a role: a key of the registry `CHECKS` (`vataga/engine/checks.py`; shipped: `walk`, set on `qa`; `cards`,
+set on `splitter`; `question`, set on `worker`, `reviewer` and `fixer`, see "`questions`" below; the other roles have none). The check gives the `{qa}` part of the prompt, reads the report and owns the words `no scenario` (the role is not started)
 and `invalid verdict` (the report fails the check); the role's `verdicts` list them. `roles.<r>.tail_lines` (`qa`: 40) is how many last lines of a
 check command's output the prompt shows. A name that is no key of `CHECKS` is refused.
 
@@ -568,8 +568,7 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 ### The role `splitter`
 
 No shipped workflow cuts a task: a task is cut by whoever files it (ADR 0006), and the worker's verdicts are `done` and `ask_owner`. A worker that
-answers `split` anyway gives a result no edge routes; it goes on by the implicit `else` edge to the answering role (`questions.answered_by`), or to the
-owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
+answers `split` anyway gives a result no edge routes; it is no question, so it goes on by the implicit `else` edge to the owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
 check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) only turns a remainder into cards, in the workflow `remainder`
 (enabled by default): see below. The action `split task` stays in the engine for a repository's own workflow, which must then add `split` to the
 role's `verdicts`.
@@ -699,6 +698,13 @@ The routes are edges that read the settings through the facts `role_answers(node
 `orchestrator` is a role node. In a workflow that has such an edge, every decision ask needs one of its own
 (`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>')"`), and an ask of your own added to a shipped workflow
 needs it too; without it the load stops.
+
+A role's question is a verdict of `roles.<r>.asks` (shipped: `ask_owner` of `worker` and `fixer`, `escalate` of `reviewer`). The check
+`question` holds its `data` to one rule, with the limits of `inbox.*`: a text `question`, one to `options_max` options with different ids that
+match `option_id` and are none of `inbox.actions`, at most one of them recommended. A question that breaks it ends the step
+`invalid question`, with what is wrong in `data.problems`, and the role is run again with the problems in its prompt, up to its `rounds`.
+Only a question reaches the answering role: the load stops on an edge into its node that is not a route (other than the node's own edges back
+to itself), and on a route from a role node whose condition can hold for a result that is not in the role's `asks`.
 
 - To a role's question, the role's `answer` goes back to the step that asked, which reads the answer's `data` ("Recorded since you
   last ran").

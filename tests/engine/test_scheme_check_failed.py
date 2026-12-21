@@ -35,7 +35,7 @@ class Live:
 def table(failed=True, answering_failed=True):
     edges = {
         "worker: done": {"from": "worker", "to": "done", "when": "result == 'done'"},
-        "worker: ask": {"from": "worker", "to": "orchestrator", "when": "result == 'ask_owner'"},
+        "worker: ask": {"from": "worker", "to": "orchestrator", "when": "result == 'ask_owner' && role_answers('worker')"},
         "worker: rest": {"from": "worker", "to": "@owner"},
         "orchestrator: answer": {"from": "orchestrator", "to": "worker", "when": "result == 'answer'"},
         "orchestrator: rest": {"from": "orchestrator", "to": "@owner"},
@@ -54,6 +54,7 @@ def table(failed=True, answering_failed=True):
             "stopped": {"kind": "end"},
         },
         "edges": {**edges,
+                  "limit: answering": {"from": "worker limit", "to": "orchestrator", "when": "role_answers('worker limit')", "order": 0},
                   "limit: stop": {"from": "worker limit", "to": "stopped", "when": "result == 'stop'"},
                   "limit: more": {"from": "worker limit", "to": "worker"}},
     }
