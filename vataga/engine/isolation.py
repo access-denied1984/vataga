@@ -438,7 +438,7 @@ def _environments(loaded, worktree, repository=None):
     `{env:}` and `{file:}` are resolved as a chat launch resolves them, which a role launch does not. Kept apart, so that
     a name two of them set is read in both."""
     from .agents import adapter_name, env_value, words_of      # the adapters import this module
-    capture = {"PYTHONPATH": os.environ["PYTHONPATH"]} if "PYTHONPATH" in os.environ else {}
+    pinned = {"PYTHONPATH": os.environ["PYTHONPATH"]} if "PYTHONPATH" in os.environ else {}
     folder = os.path.realpath(worktree) if worktree else ""
     launches = [{}]
     for provider in loaded.names("providers"):
@@ -457,7 +457,7 @@ def _environments(loaded, worktree, repository=None):
     from . import test_runs
     queue = test_runs.run_env(loaded, repository)        # what every adapter run is given besides its own variables
     for launch in launches:
-        yield kept_env(loaded, os.environ, {**launch, **capture, **queue})
+        yield kept_env(loaded, os.environ, {**launch, **pinned, **queue})
 
 
 def check(loaded, worktree: str | None = None, repository: str | None = None) -> str | None:
