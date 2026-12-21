@@ -595,6 +595,20 @@ def test_stop_signals_group_and_forces_after_grace(runner):
     until(lambda: agent.stop(handle) == "gone")
 
 
+def test_first_stop_of_a_home_without_mark_signals_every_process(runner):
+    """A run of a removed path has no adapter to ask: one stop, within the grace, reaches the leader and a child in its own session."""
+    agent = shell_agent.agent(runner.tmp / "agents")                 # the shipped grace: a marked run would get its leader asked only
+    runner("agent").state = agent.state                              # killed at the end of the test
+    marker = runner.tmp / "child"
+    handle = shell_agent.start(agent, runner.folder, f"setsid sh -c 'echo $$ > {marker}; exec sleep 60' & sleep 60", handle="r")
+    until(lambda: marker.exists() and marker.read_text().strip())
+    child = int(marker.read_text())
+    info = info_of(agent, "r")
+    processes.write_json(agent.state / "r" / "agent.json", {key: value for key, value in info.items() if key != "adapter"})
+    assert agent.stop(handle) == "signalled"
+    until(lambda: processes.process_start(child) is None)
+
+
 def test_stop_dead_leader_child_survives(runner):
     agent = runner("agent")
     handle = start(agent, "d", "sleep 60 &", runner.folder)          # the leader exits at once, its child lives
