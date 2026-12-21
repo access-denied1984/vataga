@@ -1,11 +1,12 @@
 """`repositories.<r>.live_check`: the instructions, environment and roles of the live check, handed to the roles that run it."""
+from tests.engine import shell_agent
 from vataga import shipped
 import time
 from pathlib import Path
 
 import pytest
 
-from vataga.engine import agents, processes, run, settings
+from vataga.engine import agents, run, settings
 from vataga.engine.agent import AgentError
 from tests.engine import test_run as base
 from tests.engine.test_settings_api import engine_text, folder, put, server      # noqa: F401  (fixtures)
@@ -129,10 +130,10 @@ def test_public_cannot_set_live_check(server, folder):          # noqa: F811
 
 def test_live_check_env_reaches_process(tmp_path):
     out = tmp_path / "out"
-    adapter = processes.ProcessAgent("sh -c {prompt}", lambda lines: None, state=tmp_path / "agents")
+    adapter = shell_agent.agent(tmp_path / "agents")
     work = tmp_path / "work"
     work.mkdir()
-    handle = adapter.start("worker", "p:m", str(work), f'printf %s "$LC_TOKEN" > {out}', env={"LC_TOKEN": "abc"})
+    handle = shell_agent.start(adapter, work, f'printf %s "$LC_TOKEN" > {out}', env={"LC_TOKEN": "abc"})
     for _ in range(100):
         if adapter.poll(handle) == "finished":
             break
@@ -153,7 +154,7 @@ def test_routed_agent_passes_env_and_an_adapter_without_env_refuses(tmp_path, mo
 
     loaded = machine(tmp_path, "")
     routed = agents.RoutedAgent(loaded)
-    routed.built["program:claude"] = Plain()
+    routed.built["claude"] = Plain()
     spec = agents.spec_of(loaded, None, "worker", "claude:sonnet", "/f", "go", "medium")
     assert routed.start(spec, handle="h") == "h" and seen == [None]
     with pytest.raises(AgentError, match="env not supported"):
