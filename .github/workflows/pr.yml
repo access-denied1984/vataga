@@ -1,10 +1,12 @@
 name: pr
 on:
   pull_request:
+  push:
+    branches: [master]     # master's runs leave the results every pull request starts from
 permissions:
   contents: read
 concurrency:
-  group: pr-${{ github.event.pull_request.number }}
+  group: pr-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   tests:
@@ -20,14 +22,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version-file: .python-version
-      - run: pip install -e .[test]
-      - run: python -m pytest -q -n auto
-  stories:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4       # the suite `stories` (stories/check.sh: builds the static site and tests it)
         with:
           node-version: 24
-      # builds the static site and tests it, see stories/package.json
-      - run: stories/check.sh
+      - run: pip install -e .[test]
+      # Every suite, as tools/test-affected runs them: a suite or a test file whose inputs an earlier run already checked is
+      # taken from that result, not run again. The results and the maps of what each test file ran live in the git directory
+      # and are carried between runs: a pull request starts from the newest of its own and of master's.
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .git/test-affected-results
+            .git/test-affected-files
+            .git/test-affected-maps
+            .git/test-affected-inputs
+            .git/test-affected-units
+            .git/test-affected-times
+          key: test-affected-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            test-affected-${{ runner.os }}-
+      - run: tools/test-affected --all
+      - if: always() && steps.cache.outputs.cache-hit != 'true'    # a red run keeps the results of its green suites too
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .git/test-affected-results
+            .git/test-affected-files
+            .git/test-affected-maps
+            .git/test-affected-inputs
+            .git/test-affected-units
+            .git/test-affected-times
+          key: test-affected-${{ runner.os }}-${{ github.sha }}
