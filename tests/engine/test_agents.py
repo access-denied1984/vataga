@@ -115,6 +115,21 @@ def test_hermes_role_runs_through_adapter(env):
     assert created["cwd"] == str(folder.resolve()) and created["profile"] == "alt" and created["model"] == "x" and created["reasoning"] == "high"
 
 
+@hermes_client.needs_gateway
+def test_sent_shows_a_frame_while_the_connection_is_open():
+    """The fake gateway records a frame when it arrives: a run may be over (and its test read `sent`) before the server's thread
+    sees the connection close."""
+    from websockets.sync.client import connect
+    from websockets.typing import Subprotocol
+    first = hermes_client.recording("final")[0][1]
+    with hermes_client.Gateway(hermes_client.recording("final")) as gateway:
+        with connect(gateway.url, subprotocols=[Subprotocol("hermes-gateway-v1")]) as socket:
+            socket.send(json.dumps(first))
+            while (frame := json.loads(socket.recv(timeout=30))).get("id") != first["id"] or "method" in frame:
+                pass
+            assert [one["method"] for one in gateway.seen] == ["session.create"]
+
+
 def test_hermes_command_path_is_gone(tmp_path):
     loaded = load(tmp_path, "")
     assert loaded.value("agents.hermes.program") == ["{python}", "-P", "-m", "vataga.agents.hermes"]
