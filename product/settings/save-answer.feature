@@ -6,7 +6,7 @@ Feature: The answer to a saved setting
 
   Rule: A write answers with the sections of the keys it set or reset
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: A write of one queue key gets the queue section back and no other
       Given the machine's settings hold queue.parallel = 1
       When the owner saves queue.parallel = 2
@@ -14,32 +14,32 @@ Feature: The answer to a saved setting
       And the answer's read is ["queue"]
       And the answer shows queue.parallel = 2 with the new version
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: A write of keys of two sections gets both, in the order of their names
       When the owner saves look.theme = "github" and resets queue.schedule
       Then the answer holds the sections "look" and "queue" and no other
       And the answer's read is ["look", "queue"]
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: A write that sets or resets no key gets the version of the file and no section
       When the owner saves with no key set or reset
       Then the answer's read is []
       And the answer holds no section and the version of the file
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: A write of one queue key answers in a few kilobytes
       When the owner saves queue.parallel = 2
       Then the answer is less than 50 KB
 
   Rule: The providers and roles sections carry their state, as their reads do
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: A write of a roles key also gets the providers and the roles
       When the owner saves roles.worker.rounds = 4
       Then the answer holds the section "roles" and no other
       And the answer holds the providers and the roles
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: A write of a providers key also gets the providers and not the roles
       When the owner saves providers.claude.config_dir = "~/.claude"
       Then the answer holds the section "providers" and no other
@@ -47,13 +47,13 @@ Feature: The answer to a saved setting
 
   Rule: A write to another machine answers as that machine does
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: The hub's write of its own settings answers with the sections of its keys
       Given a hub machine "alpha"
       When the owner saves queue.parallel = 2 on machine "alpha"
       Then the answer's read is ["queue"]
 
-    @target @task-settings-read
+    @target @task-1268
     Scenario: The answer of a runner of an older version is relayed as the runner gives it
       Given a hub machine "alpha" and a runner "beta" whose version answers a write with the whole view
       When the owner saves queue.parallel = 2 on machine "beta"
