@@ -66,6 +66,14 @@
     "SavedRoles": [
       "settings/section_roles.json",
       "settings/saved_roles.json"
+    ],
+    "SavedFromSearch": [
+      "settings/look.json",
+      "settings/section_index.json",
+      "settings/section_look.json",
+      "settings/section_queue.json",
+      "settings/section_roles.json",
+      "settings/saved_queue.json"
     ]
   }
 }

@@ -59,8 +59,7 @@ const typeInto = async (root, path, text) => {
     expect(found).not.toBeNull();                              // Ionic draws the native input after the page does
     return found;
   });
-  await userEvent.clear(input);
-  await userEvent.type(input, text);
+  await userEvent.type(input, text, { initialSelectionStart: 0, initialSelectionEnd: input.value.length });   // replaces the value
   await userEvent.tab();
   return row;
 };
@@ -89,3 +88,22 @@ export const SavedRoles = story(["settings/section_roles.json", "settings/saved_
   await waitFor(() => expect(row().querySelector("input").value).toBe("claude:sonnet"));
   expect(root.querySelector(".err")).toBeNull();
 }, "settings-section", [savedRoles], "roles");
+
+// A save from the search results: the answer holds only the queue section, and the screen puts it in place of the queue section
+// it read for the search, so a search of another section still finds its keys. `!test`: the story half of `@target`; the task
+// of the design (product/settings/save-answer.feature) makes it pass and removes the tag.
+const searchSaves = [];
+const savedFromSearch = handlerOf(fixtureOf("settings/saved_queue.json"), (body) => searchSaves.push(body));
+
+export const SavedFromSearch = story(["settings/look.json", "settings/section_index.json", "settings/section_look.json", "settings/section_queue.json", "settings/section_roles.json", "settings/saved_queue.json"], async (canvas, root) => {
+  searchSaves.length = 0;
+  const search = (value) => root.querySelector("ion-searchbar").dispatchEvent(new CustomEvent("ionInput", { detail: { value } }));
+  search("parallel");
+  await waitFor(() => expect(paths(root)).toEqual(["queue.parallel"]));
+  const row = await typeInto(root, "queue.parallel", "2");
+  await waitFor(() => expect(searchSaves.length).toBe(1));
+  await waitFor(() => expect(row().querySelector("input").value).toBe("2"));
+  search("theme");
+  await waitFor(() => expect(paths(root)).toEqual(["look.theme"]));
+}, "settings", [savedFromSearch]);
+SavedFromSearch.tags = ["!test"];

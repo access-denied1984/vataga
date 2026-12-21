@@ -65,8 +65,8 @@ Feature: The answer to a saved setting
     in `read`, adds the answer's, takes the answer's version, and replaces `providers` and `roles` only when the answer holds
     them; what it read of other sections stays, so a search over every section still finds every key. `read` is what lets a
     section that came back empty (the last repository reset) replace the old one. The request is the same as before. The
-    stories check it: `SavedSection` and `SavedRoles` (stories/settings.stories.js), and `SavedFromSearch`, which the task adds
-    (a search, a save from its results, then a search of another section).
+    stories check it: `SavedSection`, `SavedRoles` and `SavedFromSearch` (stories/settings.stories.js: a search, a save from its
+    results, then a search of another section); `SavedFromSearch` is tagged `!test` until the task makes it pass.
 
     A write can change state outside its sections: a roles or repositories write changes which roles use a provider, a
     providers write changes the picks of the roles. A screen that holds those shows them as they were until the `settings`
