@@ -1,0 +1,68 @@
+Feature: A source reads within its budget
+  Every request to an account of a tracker or a code host is spent from that account's budget. A refusal for the rate
+  makes the source busy until the time it names; nobody sleeps (docs/adr/0016-a-source-reads-within-its-budget.md).
+
+  Rule: Every request of an account is spent from its budget
+
+    @target @task-intake-budget
+    Scenario: Two repositories of one account share its budget
+      Given the repositories alpha and beta are on GitHub with one token
+      And sources.github.budget is 10 requests in 60 seconds
+      When the passes of alpha and beta and the steps of their tasks would make 25 requests within 60 seconds
+      Then no 60 seconds hold more than 10 requests to GitHub
+      And the requests past the budget were made later, none dropped
+
+    @target @task-intake-budget
+    Scenario: The writes of a step go before the reads of a pass
+      Given sources.github.budget has room for one more request in this window
+      And a pass of alpha and a step of task 1 that closes its task both wait for room
+      When the window frees one request
+      Then the step's write is made first
+
+    @target @task-intake-budget
+    Scenario: Below the reserve GitHub reports, a source only writes
+      Given GitHub answered with 400 requests remaining and a reset in 10 minutes
+      And daemon.rate_reserve is 500
+      When the pass of alpha comes
+      Then the pass makes no request
+      And a step of task 1 that merges its pull request still merges it
+
+  Rule: A busy source holds only its own tasks
+
+    @target @task-intake-budget
+    Scenario: A refusal for the rate makes the source busy until the time it names
+      Given rzd uses the tracker ctrln and alpha uses GitHub
+      When ctrln answers 429 with Retry-After 120 to a read of rzd's pass
+      Then the source ctrln of rzd is busy for 120 seconds
+      And no request is made to ctrln for 120 seconds
+      And nothing slept
+      And the tasks of alpha are stepped meanwhile
+
+    @target @task-intake-budget
+    Scenario: A step that meets a busy source waits and has not failed
+      Given the source ctrln of rzd is busy until 14:05
+      When the step of task 1 of rzd needs ctrln
+      Then the queue shows task 1 as "source ctrln busy until 14:05"
+      And the failures of the step are not counted
+      And task 1 is ready again at 14:05
+
+    @target @task-intake-budget
+    Scenario: A refusal on a blocker read ends the pass and is not taken as no blocker
+      Given task 1 of rzd has two blockers
+      When ctrln answers 429 to the read of the first blocker
+      Then the second blocker is not read
+      And task 1 is not taken as unblocked
+      And the source ctrln of rzd is busy
+
+    @target @task-intake-budget
+    Scenario Outline: A long busy is told to the owner once
+      Given sources.notice_after is 600
+      When the source ctrln of rzd is busy for <seconds> seconds
+      Then the inbox <holds>
+      When the source reads again
+      Then the inbox holds no notice "source ctrln busy"
+
+      Examples:
+        | seconds | holds                                                     |
+        | 120     | holds no notice "source ctrln busy"                       |
+        | 900     | holds one notice "source ctrln busy until <time>" of rzd   |
