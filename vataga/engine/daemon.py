@@ -165,6 +165,8 @@ def failures(entries, step):
     for entry in reversed(entries):
         if entry.get("source") == "owner":
             break
+        if entry.get("aborted") == step and entry.get("spends") is False:
+            continue            # the closing of an old start that never ran: no failure round, the count goes on
         if entry.get("aborted") == step and entry.get("lost"):
             continue
         if entry.get("aborted") == step or entry.get("error") == step or (entry.get("step") == step and entry.get("result") == FAILED):
@@ -1824,7 +1826,8 @@ class Daemon:
         known = self.known[reference]
         engine = self.engine(known.repository)
         journal = self.journal(engine, known.ref)
-        begun = list(run.unfinished(journal.read()))
+        raised = getattr(error, "failed_step", None)      # the step `run.run_step` was in, which may have journalled no start yet
+        begun = [raised] if raised else list(run.unfinished(journal.read()))
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
             node, token = getattr(error, "start", None) or begun[-1]
