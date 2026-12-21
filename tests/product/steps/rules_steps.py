@@ -15,9 +15,10 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
-from vataga.engine import application, inbox, run, settings
+from vataga.engine import application, inbox, run, settings, works_on
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
+from vataga.engine.refs import Ref
 from tests.product.steps import rules_epic
 from tests.product.steps.workflow_steps import serve
 from tests.product.world import REPOSITORY, build
@@ -32,7 +33,8 @@ def plan_of(scene):
     if getattr(scene, "plan", None) is None:
         scene.plan = SimpleNamespace(paths=None, task_tag=None, repo=[], answered_by=None, always_owner=None, workflow="task", base={}, head={},
                                      no_folders=[], parts=[], apart=False, listed=True, unreadable=set(), owner_yes=True, own_workflow=None,
-                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None, verdicts=None)
+                                     counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None, extra_workflows=[],
+                                     rules_question_kind=None, verdicts=None)
     return scene.plan
 
 
@@ -336,7 +338,10 @@ def _every_head(scene, number, change):
 
 def engine_toml(plan):
     lines = ["[skills]", 'adapter = "none"']
-    enabled = [plan.workflow, *([plan.epic.workflow] if plan.epic else [])]
+    enabled = []
+    for name in [plan.workflow, *([plan.epic.workflow] if plan.epic else []), *plan.extra_workflows]:
+        if name not in enabled:
+            enabled.append(name)
     if plan.epic and plan.epic.workflow == "epic local":
         enabled = ["task local", "epic local"]
     if enabled != ["task"]:
@@ -348,6 +353,7 @@ def engine_toml(plan):
         lines.append(f"[repositories.{REPOSITORY}.rules]")
         lines += [f"paths = {rules_list(plan.paths)}"] if plan.paths is not None else []
         lines += [f'task_tag = "{plan.task_tag}"'] if plan.task_tag else []
+        lines += [f'question_kind = "{plan.rules_question_kind}"'] if plan.rules_question_kind else []
     if plan.answered_by or plan.always_owner is not None:
         lines.append(f"[repositories.{REPOSITORY}.questions]")
         lines += [f'answered_by = "{plan.answered_by}"'] if plan.answered_by else []
@@ -550,6 +556,158 @@ def _inbox_holds(scene, text, kind, number):
 @then(parsers.re(r'the inbox holds no question "(?P<text>[^"]+)" of (?P<kind>task|epic) (?P<number>[0-9]{2,}|[0-9a-z]{10,})'))
 def _inbox_holds_none(scene, text, kind, number):
     assert text not in items_of(scene, kind, number)
+
+
+# ---- the prompts of the roles
+
+def prompt_for(scene, kind, number, role):
+    """The prompt the engine would make for `role` on task `number` (or on pull request `number` in `pr comments`)."""
+    ctx = world_of(scene)
+    if kind == "task":
+        ref = Ref(REPOSITORY, "task", str(number), "")
+        journal = Journal(REPOSITORY, str(number), ctx.folder / "state")
+        facts = works_on.WORKS_ON["task"].facts(ctx.engine, ref, [])
+    else:
+        ref = Ref(REPOSITORY, "pr comments", str(number), "pr-")
+        journal = Journal(REPOSITORY, ref.name(), ctx.folder / "state")
+        facts = works_on.WORKS_ON["pr"].facts(ctx.engine, ref, [])
+    return run.role_prompt(run.Ctx(ctx.engine, ref, journal, [], facts), role, "/f")
+
+
+def run_until_role(scene, kind, number, role, limit=80):
+    """Step the reference until `role` starts and return its prompt; the engine is left at that start."""
+    ctx = world_of(scene)
+    ref = Ref(REPOSITORY, kind, str(number), "")
+    for _ in range(limit):
+        run.step(ctx.engine, ref)
+        prompts = [prompt for found_role, found_number, prompt in ctx.engine.agent.prompts
+                   if found_role == role and found_number == number]
+        if prompts:
+            return prompts[-1]
+    pytest.fail(f"{role} for {reference(kind, number)} did not start")
+
+
+def ensure_task_journal(scene, number, branch):
+    """Run the task until a role starts on `branch`, so `works_on.task_of_branch` reads a real journal."""
+    ctx = world_of(scene)
+    journal = Journal(REPOSITORY, str(number), ctx.folder / "state")
+    if any(entry.get("branch") == branch and "started" in entry for entry in journal.read()):
+        return
+    ref = Ref(REPOSITORY, "task", str(number), "")
+    for _ in range(40):
+        run.step(ctx.engine, ref)
+        if any(entry.get("branch") == branch and "started" in entry for entry in journal.read()):
+            return
+    pytest.fail(f"task {number} did not start a role on {branch}")
+
+
+@given(parsers.parse("pull request {number:d} is the pull request of task {task:d}"))
+def _pr_of_task(scene, number, task):
+    plan = plan_of(scene)
+    plan.extra_workflows = [*plan.extra_workflows, "pr comments"]
+    ctx = world_of(scene)
+    # the branch the engine gives the task from its title (works_on.title_name), so the PR and the journal name the same branch
+    branch = works_on.title_name(ctx.engine, task, ctx.engine.tracker.task(task).title)
+    ctx.world.prs[branch] = Pr(number, "open", f"head-{number}", "main", branch, f"https://pr/{number}", f"PR {number}", "me")
+    ensure_task_journal(scene, task, branch)
+
+
+@given(parsers.parse("pull request {number:d} is the pull request of no task"))
+def _pr_of_no_task(scene, number):
+    plan = plan_of(scene)
+    plan.extra_workflows = [*plan.extra_workflows, "pr comments"]
+    ctx = world_of(scene)
+    branch = f"feat/sp-{number}/x"
+    ctx.world.prs[branch] = Pr(number, "open", f"head-{number}", "main", branch, f"https://pr/{number}", f"PR {number}", "me")
+
+
+@given("the worker of task 12 asks a question")
+def _worker_asks(scene):
+    plan_of(scene).verdicts = {("worker", 12): ("ask_owner", {"question": "Is the example wrong?",
+                                                             "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]})}
+
+
+@given(parsers.parse('the repository marks a question about a wrong rule with the kind "{kind}"'))
+def _mark_rule_kind(scene, kind):
+    plan_of(scene).rules_question_kind = kind
+
+
+@given(parsers.parse("the repository's questions of the kind \"{kind}\" always reach the owner"))
+def _questions_kind_owner(scene, kind):
+    plan = plan_of(scene)
+    plan.always_owner = [*(plan.always_owner or []), kind]
+
+
+@given(parsers.parse("the worker of task {number:d} asks, with the kind it was told, whether an example is wrong"))
+def _worker_asks_kind(scene, number):
+    kind = plan_of(scene).rules_question_kind or "rules"
+    plan_of(scene).verdicts = {("worker", number): ("ask_owner", {"question": "Is the example wrong?", "kind": kind,
+                                                                 "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]})}
+
+
+@when(parsers.parse('the prompt of the role "{role}" for task {number:d} is made'))
+def _prompt_for_task(scene, role, number):
+    scene.prompt = prompt_for(scene, "task", number, role)
+
+
+@when(parsers.parse('the prompt of the role "{role}" for pull request {number:d} is made'))
+def _prompt_for_pr(scene, role, number):
+    scene.prompt = prompt_for(scene, "pr", number, role)
+
+
+@when("the prompt of the orchestrator for that question is made")
+def _prompt_for_orchestrator(scene):
+    scene.prompt = run_until_role(scene, "task", 12, "orchestrator")
+
+
+@then(parsers.re(r'it names (?P<texts>"[^"]+"(?: and "[^"]+")+)$'))
+def _names_all(scene, texts):
+    for expected in re.findall(r'"([^"]*)"', texts):
+        assert expected in scene.prompt, (expected, scene.prompt[-2000:])
+
+
+@then(parsers.re(r'it does not name (?P<texts>"[^"]+"(?: and "[^"]+")+)$'))
+def _not_names_all(scene, texts):
+    for expected in re.findall(r'"([^"]*)"', texts):
+        assert expected not in scene.prompt, (expected, scene.prompt[-2000:])
+
+
+@then(parsers.re(r'it does not name (?P<text>"[^"]+")$'))
+def _not_name_one(scene, text):
+    assert re.findall(r'"([^"]*)"', text)[0] not in scene.prompt, scene.prompt[-2000:]
+
+
+@then(parsers.parse('it names the kind "{kind}"'))
+def _names_kind(scene, kind):
+    assert f'"kind": "{kind}"' in scene.prompt, scene.prompt[-2000:]
+
+
+@then("it says that a step definition loosened for the examples that use it is a must")
+def _loosened_must(scene):
+    assert "loosened" in scene.prompt and "must" in scene.prompt, scene.prompt[-2000:]
+
+
+@then("it does not say that a step definition loosened for the examples that use it is a must")
+def _not_loosened_must(scene):
+    assert "loosened" not in scene.prompt, scene.prompt[-2000:]
+
+
+@then("it says that a change of the rules is never an answer")
+def _never_an_answer(scene):
+    assert "never an answer" in scene.prompt, scene.prompt[-2000:]
+
+
+@then("the inbox holds the question of the worker of task 12")
+def _inbox_holds_worker_question(scene):
+    ctx = world_of(scene)
+    ref = reference("task", 12)
+    found = [item for item in application.list_inbox(ctx) if item["ref"] == ref and item["question"]]
+    assert any(item["question"]["text"] == "Is the example wrong?" and item.get("step") == "worker" for item in found), found
+
+
+@then(parsers.parse("the orchestrator was not started for task {number:d}"))
+def _no_orchestrator_task(scene, number):
+    assert not [start for start in world_of(scene).engine.agent.starts if start[0] == "orchestrator" and start[1] == number]
 
 
 # ---- the settings
