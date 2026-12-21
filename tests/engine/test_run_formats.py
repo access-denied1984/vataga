@@ -170,3 +170,19 @@ def test_closing_the_newer_notice_keeps_the_refusal_it_was_put_on(tmp_path):
     daemon = Daemon.__new__(Daemon)
     daemon.close_newer(engine)
     assert inbox.open_ask(notices(engine))["asked"] == NOT_UPDATED
+
+
+def test_closing_a_notice_of_several_newer_runs_keeps_the_refusal_under_it(tmp_path):
+    from vataga.engine.daemon import NOT_UPDATED, Daemon
+    engine = engine_of(tmp_path)
+    Journal("alpha", 0, engine.state).append({"asked": NOT_UPDATED, "options": {}, "head": "x", "reason": "r", "source": "daemon"})
+    homes = []
+    for handle in ("h1", "h2"):
+        homes.append(folder(tmp_path / "agents", handle, NEWER))
+        run.newer_run(context(engine, []), handle)
+    for home in homes:
+        shutil.rmtree(home)
+    daemon = Daemon.__new__(Daemon)
+    daemon.close_newer(engine)
+    assert inbox.open_ask(notices(engine))["asked"] == NOT_UPDATED
+    assert not [e for e in notices(engine)[3:] if e.get("asked") == run.NEWER_RUNS]

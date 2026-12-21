@@ -676,7 +676,10 @@ class Daemon:
         before = notices.read()
         if not (ask := inbox.open_ask(before)) or ask["asked"] != run.NEWER_RUNS:
             return
-        earlier = inbox.open_ask(before[:before.index(ask)])    # the notice it was put on top of: closed with it, its cause may stand
+        earlier = ask
+        while earlier and earlier["asked"] == run.NEWER_RUNS:   # each further run was put on top of the notice before it
+            earlier = inbox.open_ask(before[:before.index(earlier)])
+        # `earlier` is the notice they were put on top of: closed with them, its cause may stand
         for repository, name in Journal.all(engine.state):
             if repository != engine.repository:
                 continue
