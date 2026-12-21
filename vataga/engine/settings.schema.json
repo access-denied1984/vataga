@@ -1496,6 +1496,10 @@
                 "return": {
                   "type": "boolean"
                 },
+                "counts": {
+                  "type": "boolean",
+                  "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."
+                },
                 "disabled": {
                   "type": "boolean",
                   "description": "true: the edge of a lower layer is removed."
@@ -3879,6 +3883,10 @@
                       },
                       "return": {
                         "type": "boolean"
+                      },
+                      "counts": {
+                        "type": "boolean",
+                        "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."
                       },
                       "disabled": {
                         "type": "boolean",
