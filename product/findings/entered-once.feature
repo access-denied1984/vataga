@@ -77,8 +77,6 @@ Feature: A finding is entered once per place
         | reviewer    |
         | fixer       |
         | qa          |
-        | pr-reviewer |
-        | splitter    |
 
   Rule: One place is one finding
 
@@ -131,6 +129,16 @@ Feature: A finding is entered once per place
       When the engine steps task 1 until it waits
       Then a finding of the flaky test "tests/a.py::test_t2" was entered
 
+    @target @task-finding-place
+    Scenario: An open finding entered before places were recorded covers its place
+      Given the repository runs the workflows "task" and "finding"
+      And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
+      And a finding at "tests/a.py:12" was entered with no place recorded and is not ended
+      And the worker of task 1 answers "done" and notices "tests/a.py:19" with "it looks wrong" and "in other words"
+      When the engine steps task 1 until it waits
+      Then no finding was entered and the finding at "tests/a.py:12" covers it
+      And the journal of the finding at "tests/a.py:12" records the place "tests/a.py::test_t1"
+
   Rule: A finding the owner stopped covers its place until its code changes on the target
 
     @target @task-finding-stopped
@@ -168,13 +176,24 @@ Feature: A finding is entered once per place
       Then no finding was entered and the finding at "tests/a.py:12" covers it
 
     @target @task-finding-stopped
-    Scenario: A finding the engine entered for a test and the owner stopped covers no role's finding
+    Scenario: A finding the engine entered for a test and the owner stopped covers the test
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
       And the engine entered the finding of the flaky test "tests/a.py::test_t1" and the owner stopped it
       And the worker of task 1 answers "done" and notices "tests/a.py:14" with "it looks wrong" and "in other words"
       When the engine steps task 1 until it waits
-      Then a finding at "tests/a.py:14" was entered with task 1 as its origin
+      Then no finding was entered and the finding of the flaky test "tests/a.py::test_t1" covers it
+
+    @target @task-finding-stopped
+    Scenario: A finding the owner stopped does not cover the finding the engine enters for a test
+      Given the repository runs the workflows "task" and "finding"
+      And the checks of the repository run its check command, and its rerun command
+      And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
+      And a finding at "tests/a.py:12" was entered and the owner stopped it
+      And the test "tests/a.py::test_t1" fails in the check command of task 1
+      And run again it is passed on the head and passed on the base
+      When the engine steps task 1 until it waits
+      Then a finding of the flaky test "tests/a.py::test_t1" was entered
 
     @target @task-finding-stopped
     Scenario: A finding entered before places were recorded gets its place when it is first read

@@ -50,7 +50,8 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
      started (the check and its reruns). The step `step tests` of ADR 0013 runs a step's own tests and does not count.
    - **What remains of it.** The task's journal notes `a finding of <role> was not entered: it restates the failed test
      <id> of the checks of this task`. It is not one of the findings not looked into (ADR 0008 decision 6): it reaches
-     neither journal 0 nor the owner. The six role texts say a failed test of the checks is not `noticed`.
+     neither journal 0 nor the owner. The texts of the roles that run on a task (`worker`, `reviewer`, `fixer`, `qa`) say a failed test of the checks
+     is not `noticed`.
    - **What is not checked.** A role of a reference with no task (the roles of a finding, `pr review`, `mention`), the
      command `vataga engine finding add`, the sources `file` and `tracker label` and the findings ADR 0012 enters are
      checked against no task's tests.
@@ -81,10 +82,11 @@ and adds to ADR 0012 (a failed test of the checks is the engine's to enter, not 
    finding whose last round the owner stopped covers its place while the digest of that place on the target now is the
    one it keeps. The text changed, the place gone from the target, or a finding whose place was not on the target when
    it was entered (its digest is none): it covers nothing, and the next finding there is entered. A finding that ended
-   any other way covers nothing, as today. A finding ADR 0012 entered keeps its own rule: stopped, it stays stopped,
-   and as a cover of a role's finding it counts while open or with an open task only. A finding ADR 0012 enters is
-   covered only by a finding that is open or has an open task, never by a stopped one: a failed test is always looked
-   into once.
+   any other way covers nothing, as today. A finding ADR 0012 entered covers its test's place as any finding does,
+   stopped included (its own marker stays stopped, as ADR 0012 says). A finding ADR 0012 enters is covered only by a
+   finding that is open or has an open task, never by a stopped one: a failed test is always looked into once.
+   A finding is open when no `ended` entry follows its last restart (`rounds.restart_cut`), so one that ADR 0012's
+   `again` or the owner restarted is open again.
    A journal entered before places were recorded gets them the first time it is read as a cover: its place from its
    location and its digest from the target then, one entry `{"place", "digest", "backfilled": true}`.
 4. **The rule of what a finding is lives in a context of its own.** Deciding an item's place, whether it restates a
@@ -120,15 +122,14 @@ def digest_of(path: str, text: str | None, place: Place, patterns: list[str]) ->
 @dataclass(frozen=True)
 class Known:                         # a finding of the repository at the same place, as a cover
     reference: str
-    open: bool                       # not ended
+    open: bool                       # no `ended` after `rounds.restart_cut`
     open_task: bool                  # ended with an open task filed or named
     stopped: bool                    # its last round ended by the owner's stop
     digest: str | None               # of its place on the target when it was entered
-    engine_test: bool                # entered by ADR 0012: decision 3 does not apply to it
 
 def cover(digest_now: str | None, known: list[Known], for_engine_test: bool = False) -> Known | None: ...
-    # the first that is open, or has an open task, or (not engine_test, and not `for_engine_test`) was stopped with
-    # digest == digest_now, both set
+    # the first that is open, or has an open task, or (not `for_engine_test`) was stopped with digest == digest_now,
+    # both set
 
 # domain/restated.py
 def restated_test(place: Place, seen: str, why: str, failed: dict[str, Place | None]) -> str | None: ...
@@ -154,16 +155,21 @@ def covered_by(place: Place, text_target: str | None, known: list[Known], patter
   carry `"engine_test": true`, and `covered_by` is called with `for_engine_test=True`. The target is
   `targets.of_settings(loaded, repository, workflow or "task", git, host)` (which fetches as it does today for a glob
   `base` and asks the code host with none), read at `targets.ref_of(remote, target, base_from)`; `NoTarget` or a code
-  host error leaves no target text (digest none). It
+  host error leaves no target text (digest none). The place, the target and the cover are read only when the marker's
+  journal is empty, as #1260 reads the cover today (`findings.py:200`): a re-read of the sources `file` and
+  `tracker label` reads no file, and ADR 0012's `again` (#1231, which lands first) restarts its journal whatever covers
+  its place. It
   calls `covered_by` with the known findings, then writes the `covered` line of the cover (`link_if_covered`) or the
-  record. `again` of ADR 0012 (#1231) is kept beside these by whichever task lands second. The callers that unpack two
+  record. `again` of ADR 0012 (#1231) stays a parameter beside these. The callers that unpack two
   values (`cli.py:315`, `findings.py:239`, `:267`) do not change.
 - `covering(engine, workflow, ref, place) -> list[Known]` becomes a gatherer with no rule: it reads the journals of the
   finding workflow, keeps those whose `place` (backfilled by decision 3 when missing) has the same key, and only for
   those asks the tracker whether a filed task is open.
 - `enter_all(engine, items, task=None, seen_at=None, failed=(), workflow=None) -> (new, problems, restated)`:
   `restated` is `[(location, test id)]`; an item `restates` finds is not passed to `enter`.
-- `failed_tests(engine, entries) -> list[str]`: decision 1, over the entries of the role's reference.
+- `failed_tests(engine, entries, output) -> list[str]`: decision 1, over the entries of the role's reference;
+  `output(handle) -> str | None` reads the whole output of a command run through the command runner that started it
+  (its `state`, `command_check.py:18`, `:44`), not a path under `engine.state`.
 - `run.enter_noticed(ctx, data) -> (new, problems, restated)`: `failed = failed_tests(engine, ctx.entries)` when
   `ctx.task` is set, else `()`; `seen_at` as decision 2; `workflow = ctx.flow.name`. `role_recover` writes the note of
   decision 1 for each of `restated`. Whichever of this task and #1154 lands second keeps `restated` out of
@@ -200,8 +206,9 @@ test_place_from = '''^(?P<file>[^:\s]+)::(?P<name>[^\[\s]+)'''
 
 ### Texts
 
-- The six role texts (`worker.md`, `reviewer.md`, `fixer.md`, `qa.md`, `pr-reviewer.md`, `splitter.md`, the paragraph of
+- The texts of the roles that run on a task (`worker.md`, `reviewer.md`, `fixer.md`, `qa.md`, the paragraph of
   `noticed`): "A test that failed in the checks of this task is not `noticed`: the engine has its failure already."
+  `pr-reviewer` and `splitter` run with no task (`pr review`, `remainder`) and are not told.
 - `docs/engine-settings.md`, the `findings` section: the place of a finding, `findings.places`,
   `checks.test_place_from`, what covers a place.
 
