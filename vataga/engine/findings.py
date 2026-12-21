@@ -10,9 +10,12 @@ each the same way: a re-read enters nothing again. It feeds the enabled workflow
 The source `tracker label` (for a session that cannot call the engine) takes every open issue that carries the label `findings.label` and holds a finding
 (`Location:`, `Seen:`, `Why it looks wrong:` lines in the body; the title stands for a missing location) and enters it the same way, with the issue's number
 in the entry; its workflow `starts_from` the `tracker label`.
+A finding on the `location` of a finding not ended yet, or of one that ended with an open task filed, is not entered: no journal is made, so no role
+runs; the covering journal gets one `covered` line (once per finding and day).
 """
 import hashlib
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from dataclasses import asdict, dataclass
 
@@ -131,6 +134,59 @@ def issue_of(entries):
     return None
 
 
+def tasks_of(entries):
+    """The numbers of the tasks the last entry of the engine that filed or named some holds (`tasks` of its data)."""
+    for entry in reversed(entries):
+        found = entry.get("data", {}).get("tasks") if entry.get("source") == "engine" and isinstance(entry.get("data"), dict) else None
+        if isinstance(found, list) and found:
+            return found
+    return []
+
+
+def covering(engine, workflow, ref, finding):
+    """`(journal, tasks)` of the finding of this repository on the same `location` that already covers `finding`, or None: one not ended yet (it is
+    being worked on), or one that ended with an open task filed or named. The finding's own journal is no cover."""
+    for repository, name in Journal.all(engine.state):
+        if repository != engine.repository or name == ref.name():
+            continue
+        try:
+            other = refs.of_name(engine.loaded, repository, name)
+        except ValueError:
+            continue
+        if other.workflow != workflow:
+            continue
+        journal = Journal(repository, name, engine.state)
+        entries = journal.listed()
+        try:
+            if record_of(entries).location != finding.location:
+                continue
+        except (ValueError, TypeError):
+            continue
+        tasks = tasks_of(entries)
+        if not any("ended" in entry for entry in entries):
+            return journal, tasks
+        for number in tasks:
+            try:
+                if engine.tracker.task(number).state == "open":
+                    return journal, tasks
+            except TrackerError:
+                continue
+    return None
+
+
+def link_if_covered(engine, workflow, ref, finding):
+    """True when `finding` is on the location of an open task or an open finding: no journal is made for it (no role runs) and one line in the
+    covering journal says so, at most once per covering journal and day."""
+    found = covering(engine, workflow, ref, finding)
+    if found is None:
+        return False
+    journal, tasks = found
+    today = datetime.now(timezone.utc).date().isoformat()
+    if not any("covered" in entry and str(entry.get("at", "")).startswith(today) for entry in journal.listed()):
+        journal.append({"covered": ref.name(), "marker": marker(finding), "location": finding.location, "tasks": tasks, "source": "engine"})
+    return True
+
+
 def enter(engine, finding, source=SOURCE, issue=None, task=None):
     """`(Ref, entered)`: the finding's journal, made now (`entered`) or there already. The record is written once, under the journal's lock;
     `issue` is the number of the tracker issue it came from, `task` the task whose role's result held it (no part of the marker: the same finding
@@ -141,6 +197,8 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None):
     ref = refs.of_name(loaded, repository, f"{prefix}{marker(finding)}")
     if ref.workflow != name:
         raise ValueError(f"the reference {ref.text()} belongs to {ref.workflow}, not to {name}: give the workflows distinct prefixes")
+    if Journal(repository, ref.name(), engine.state).listed() == [] and link_if_covered(engine, name, ref, finding):
+        return ref, False
     journal = Journal(repository, ref.name(), engine.state, first={"workflow": name, "source": "engine"})
     entered = journal.append({"finding": asdict(finding), "marker": marker(finding), "source": source, **({"issue": issue} if issue is not None else {}),
                               **({"task": task} if task is not None else {})}, only_new=True)
