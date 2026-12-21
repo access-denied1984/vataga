@@ -221,18 +221,34 @@ stand's `up` and `down` are not counted: `stands.<s>.slots` bounds them.
   other work does not stop the queue. The load lags a minute, so it guards against other work on the machine, not against a
   burst. In a container the load average may be the host's.
 
-How (for the task): the live command runs are counted from the state folder of the command runner
-(`command_check.STATE`: a run's folder without an `exit` file whose process is alive), so every engine and a step run from the
-CLI see the same count. Admission is one machine-wide lock (`flock` on a file in that folder) held across the count, the
-journal's `started` entry and the start, so steps run in parallel cannot pass the bound together. The gate is a `ready`
-hook of the kinds `action` and `command` (as the role kind has), checked before anything is journalled: a refusal is
-`Outcome(Wait(step), retry=True)`, journalled once as `waiting` with `waiting_for: "command runs"` and a stable reason
-(`command runs: 2 of 2 running`, `command runs: the machine's load is past 0.8 per core`; the measured load is a field of
-the wait, not of the reason). The daemon's watch of running agents also polls the command runs; when one ends it wakes
-every task whose last wait is `command runs`. The load and the core count come from one function of the daemon the fake
-world replaces (`load() -> (load1, cores)`). A woken task whose workflow takes slots is stepped only while `queue.parallel`
-has room, as any step. The machine's test queue (`tests.queue`, `tools/test-affected`) bounds the suites of the tool by
-memory and cores; a `check` command that does not run through the tool is bounded only here.
+How (for the task):
+
+- **What counts.** The runner (`command_runner(engine)`, `command_check.STATE` in production, a test folder in the fake world)
+  writes `"counted": true` into a run's `run.json` when it starts a counted run: `setup`, `checks` and a `command` node. A
+  stand's `up` and `down` start through the same runner without the mark and are not counted. The live counted runs are the
+  folders of that runner's state folder with the mark, no `exit` file and a live process, so every engine and a step run
+  from the CLI see the same count.
+- **When the gate applies.** Before a step of the kind `action` whose `do` is `setup`, or `checks` with `checks_from` other
+  than `codehost` and a `check` command set; and before every `command` node. Not on the action kind `command`, which marks
+  the stand actions. A repository whose checks come only from the code host never waits for a command run.
+- **The gate and the lock.** A `ready` hook of those kinds (as the role kind has) takes one machine-wide lock (`flock` on a
+  file in the runner's state folder), counts, reads the load, and either refuses or leaves the held lock on the step's
+  context. `run_step` releases it in a `finally` after `kind.run` returns, on every path: a start, an early return that
+  starts nothing (`boundary_wait`, `Done("changed")`, no command), a refused write, a raised exception. So the count, the
+  `started` entries and the start happen under the lock, and steps run in parallel cannot pass the bound together. For
+  `checks_from = "both"` the gate is taken after the code host's result is read, not around it: `host_checks` asks the
+  hook only when it is about to start the command.
+- **The wait.** A refusal is `Outcome(Wait(step), retry=True)`, journalled as `waiting` with `waiting_for: "command runs"` and
+  a stable reason (`command runs: 2 of 2 running`, `command runs: the machine's load is past 0.8 per core`). The measured
+  load is not in the wait (it goes to the daemon's log), so `journal_waiting` writes one entry per change of reason.
+- **The wake.** The daemon's watch of running agents also polls the counted runs of the runner; when one ends it wakes every
+  task whose last wait is `command runs`. A woken task whose workflow takes slots is stepped only while `queue.parallel` has
+  room, as any step.
+- **The load.** One function of the daemon gives `(load1, cores)`: `os.getloadavg()[0]` and `len(os.sched_getaffinity(0))`;
+  the fake world replaces it.
+
+The machine's test queue (`tests.queue`, `tools/test-affected`) bounds the suites of the tool by memory and cores; a `check`
+command that does not run through the tool is bounded only here.
 
 `PUT /api/queue/repositories/<r> {mode?, schedule?, parallel?}` writes the keys to the machine's `engine.toml` and answers 200 with
 the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, or `repositories.<r>.engine` for a
