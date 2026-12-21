@@ -550,3 +550,17 @@ def test_a_lost_down_of_an_ended_round_leaves_the_claim_dirty(context):
     kill_run(ctx, claim(ctx).down)
     reconcile(ctx)
     assert claims(ctx) == {"app": "dirty"}
+
+
+def test_the_recover_of_down_leaves_a_dirty_claim_to_the_owner(context):
+    ctx = context(down="sleep 300")
+    bring_up(ctx)
+    assert isinstance(start(ctx, "take down", "stands down"), run.Pending)
+    reconcile(ctx)
+    handle = claim(ctx).down
+    kill_run(ctx, handle)
+    held = claim(ctx)
+    stands.update(where(ctx), held.stand, held.slot, owner=(held.repository, held.ref, held.round), states=("stopping",),
+                  state="dirty")
+    recover(ctx, "take down", "stands down")
+    assert claims(ctx) == {"app": "dirty"} and claim(ctx).down == handle

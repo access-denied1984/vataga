@@ -432,14 +432,14 @@ def down_recover(ctx, step, started):
     owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
     wanted = {(item["stand"], item["slot"]) for item in record["stands"]}
     for claim in stands.claims_of(where, owner):
-        if (claim.stand, claim.slot) not in wanted or not claim.down or claim.state not in ("stopping", "dirty"):
+        if (claim.stand, claim.slot) not in wanted or not claim.down or claim.state != "stopping":
             continue
         runner = run.command_check(ctx)
         if runner.poll(claim.down) == FINISHED and (why := runner.result(claim.down).get("lost")):
             loss = run.lost_run(ctx, step, claim.down, why, runner.stop)
             if isinstance(loss, run.Aborted):
                 tail_of(ctx.loaded, claim, "down", run_state(ctx))         # scrubs what it printed
-                stands.update(where, claim.stand, claim.slot, owner=owner, states=("stopping", "dirty"), down=None, state="stopping")
+                stands.update(where, claim.stand, claim.slot, owner=owner, states=("stopping",), down=None)
             return loss
     return _down(ctx, record)
 

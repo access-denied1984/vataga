@@ -123,7 +123,8 @@ is left of it is stopped first (SIGTERM, SIGKILL at the next pass); the journal 
 (the reason is `process gone`; `daemon gone` comes with the orphan watcher's marker, a later task) and the step runs again at once. It is no failure:
 `daemon.failures` does not count it, and `daemon.lost_limit` (shipped `5`) lost runs of one step in a row ask the owner
 `<step>: gave up`. When a process of the run cannot be told apart or outlives that, no second run is started: the step raises,
-and counts as a failure.
+and counts as a failure. A lost `down` that no unfinished
+`stands down` step waits for is not run again: its claim becomes `dirty`.
 
 `git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote`
 that fails or is cut off is logged, not put in the inbox, and tried again at the next poll. When it fails at the daemon's
