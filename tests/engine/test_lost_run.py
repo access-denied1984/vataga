@@ -43,6 +43,20 @@ def test_the_result_of_an_adapter_agent(tmp_path, exit, outcome, verdict):
     assert agent.lost("h") == ("process gone" if verdict == "lost" else None)
 
 
+@pytest.mark.parametrize("newer, lost", [
+    ({}, "process gone"),
+    ({"format": processes.FORMAT + 1}, None),
+    ({"format": processes.FORMAT + 1, "started": None}, None),       # a record of a shape this release does not know
+])
+def test_the_leftover_of_a_capture_run(tmp_path, newer, lost):
+    agent = AdapterAgent.__new__(AdapterAgent)
+    agent.state = tmp_path
+    record = home_of(tmp_path, "h") / "agent.json"
+    info = {**json.loads(record.read_text()), "capture": True, **newer}
+    record.write_text(json.dumps({key: value for key, value in info.items() if value is not None}))
+    assert agent.leftover("h") == lost
+
+
 @pytest.mark.parametrize("exit, watcher, timeout, lost", [
     (None, False, False, "process gone"), (None, True, False, "daemon gone"), (None, False, True, None), ("137", False, False, None),
 ])

@@ -187,10 +187,10 @@ class AdapterAgent:
         is kept running only for what is left of it (`capture_lost`)."""
         home = self.state / handle
         try:
-            info = json.loads((home / "agent.json").read_text())
+            info = processes.read_launch(home)
         except (OSError, ValueError):
             return None
-        if not info.get("capture") or info.get("pid") is None or processes.alive(info):
+        if info is None or not info.get("capture") or info.get("pid") is None or processes.alive(info):
             return None
         if (home / "exit").exists() or (home / "result.json").exists():      # read after the leader is seen gone
             return None

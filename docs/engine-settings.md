@@ -444,11 +444,28 @@ read with the machine's login (`gh auth token` in the repository's `path`).
 journalled before it starts, found again after a daemon restart and never started twice. On exit 0 the engine writes
 `<state_root>/setup/<sha256(realpath(worktree))[:16]>` (outside the worktree, removed with it) with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
 command makes that entry stale, and `setup` runs again before the next role (also before the worker a base conflict
-routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0, a lost process
+routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0
 or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) record `failed` with the last
 `daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until it has failed `daemon.failures` times,
-then the inbox says `setup: gave up`. A Stop during `setup` stops its process group before anything is cleaned up. The
-public listener shows `setup` and does not write it.
+then the inbox says `setup: gave up`. A `setup` that lost its process has not failed: see "A lost run". A Stop during
+`setup` stops its process group before anything is cleaned up. The public listener shows `setup` and does not write it.
+
+## A lost run
+
+A run is lost when it ended without saying how:
+
+- an agent left no result, and its wrapper wrote no exit code or the code of a killed process (137, 143);
+- a command run (a check, a setup, a command node, a stand) has no exit code and no timeout mark. A command that exits 137
+  by itself has failed, and one killed for its timeout has not been lost.
+
+The step first stops what is left of the run: SIGTERM, then SIGKILL at its next pass. Once nothing is left it records
+`aborted` with `lost` (`daemon gone`: the orphan watcher stopped the run; `process gone`: any other loss), and the daemon
+runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit`
+lost runs of one step in a row (shipped 5) the inbox says `<step>: gave up`; a result or a refusal of the step, or an
+answer of the owner, starts the count again.
+
+When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
+records `error`, which counts towards `daemon.failures`.
 
 ## `agents.<a>.program` and the adapter run settings
 
