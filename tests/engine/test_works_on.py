@@ -336,3 +336,39 @@ def test_no_branch_workflow_yields_open_epics(tmp_path, monkeypatch, epic_branch
 @pytest.mark.parametrize("workflow", ["epic", "epic local"])
 def test_epic_branch_off_yields_nothing_for_branch_workflow(tmp_path, monkeypatch, workflow):
     assert epics_found(tmp_path, monkeypatch, workflow, False) == []
+
+
+def _started(engine, number, branch, step="worker"):
+    Journal(REPOSITORY, str(number), engine.state).append(
+        {"started": step, "branch": branch, "head": f"head-{number}", "source": "engine"})
+
+
+def test_task_of_branch_reads_the_journals(tmp_path):
+    """The fixer's task comes from the journals only: the latest started entry of a task journal names its branch."""
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    assert works_on.task_of_branch(engine, "feat/sp-12/x") == 12
+
+
+def test_task_of_branch_is_none_for_a_branch_no_task_works_on(tmp_path):
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    Journal(REPOSITORY, "pr-40", engine.state).append({"started": "fixer", "branch": "feat/sp-40/x", "source": "engine"})
+    assert works_on.task_of_branch(engine, "feat/sp-40/x") is None
+    assert works_on.task_of_branch(engine, "feat/sp-13/x") is None
+
+
+def test_task_of_branch_uses_the_latest_started_entry(tmp_path):
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    _started(engine, 12, "feat/sp-13/x", step="reviewer")
+    assert works_on.task_of_branch(engine, "feat/sp-12/x") is None
+    assert works_on.task_of_branch(engine, "feat/sp-13/x") == 12
+
+
+def test_task_of_branch_skips_started_entries_without_a_branch(tmp_path):
+    """A stand record is a `started` entry with no branch; it must not hide the branch of the worker's start before it."""
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    Journal(REPOSITORY, "12", engine.state).append({"started": "stands down", "source": "engine"})
+    assert works_on.task_of_branch(engine, "feat/sp-12/x") == 12
