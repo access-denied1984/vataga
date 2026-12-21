@@ -113,7 +113,7 @@ Feature: A task does not change the rules
       Then task 12 was not merged
       And the worker of task 12 was started again with a problem that names the example of "@task-7"
 
-    @target @task-1146
+    @task-1146
     Scenario: A part whose parent cannot be read waits
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -234,7 +234,7 @@ Feature: A task does not change the rules
       Then the inbox holds no tracker notice for task 13
       And the worker of task 13 was not started
 
-    @target @task-1146
+    @task-1146
     Scenario: A part whose parent becomes unreadable holds the rules action
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -253,7 +253,7 @@ Feature: A task does not change the rules
       When the engine steps task 13 until it waits
       Then task 13 was merged
 
-    @target @task-1146
+    @task-1146
     Scenario: A parent that raises in the middle of the chain holds the worker
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
@@ -348,7 +348,7 @@ Feature: A task does not change the rules
 
   Rule: The worker, the fixer and the reviewer are told the rules
 
-    @target @task-1146
+    @task-1146
     Scenario Outline: A role of a task in a repository with rules is told them
       Given the repository's rules are "product/" and "docs/adr/"
       When the prompt of the role "<role>" for task 12 is made
@@ -359,7 +359,7 @@ Feature: A task does not change the rules
         | worker   |
         | reviewer |
 
-    @target @task-1146
+    @task-1146
     Scenario: The worker is told the kind of a question about a wrong rule
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository marks a question about a wrong rule with the kind "rules"
@@ -367,28 +367,28 @@ Feature: A task does not change the rules
       When the prompt of the role "worker" for task 12 is made
       Then it names the kind "rules"
 
-    @target @task-1146
+    @task-1146
     Scenario: A part's worker is told the examples of its parent
       Given the repository's rules are "product/" and "docs/adr/"
       And task 13 is a part of task 12
       When the prompt of the role "worker" for task 13 is made
       Then it names "@task-13" and "@task-12"
 
-    @target @task-1146
+    @task-1146
     Scenario: The fixer of a task's pull request is told the rules of that task
       Given the repository's rules are "product/" and "docs/adr/"
       And pull request 40 is the pull request of task 12
       When the prompt of the role "fixer" for pull request 40 is made
       Then it names "product/" and "@task-12"
 
-    @target @task-1146
+    @task-1146
     Scenario: The fixer of a pull request of no task is told nothing about the rules
       Given the repository's rules are "product/" and "docs/adr/"
       And pull request 41 is the pull request of no task
       When the prompt of the role "fixer" for pull request 41 is made
       Then it does not name "product/"
 
-    @target @task-1146
+    @task-1146
     Scenario: The answering role is told that a change of the rules is no answer
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository's questions are answered by the orchestrator
@@ -396,7 +396,7 @@ Feature: A task does not change the rules
       When the prompt of the orchestrator for that question is made
       Then it says that a change of the rules is never an answer
 
-    @target @task-1146
+    @task-1146
     Scenario: A worker's question about a wrong example reaches the owner
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository marks a question about a wrong rule with the kind "rules"
@@ -407,26 +407,26 @@ Feature: A task does not change the rules
       Then the inbox holds the question of the worker of task 12
       And the orchestrator was not started for task 12
 
-    @target @task-1146
+    @task-1146
     Scenario: A role of a repository whose rules are not there yet is told them
       Given the repository's rules are "product/" and "docs/adr/"
       And the repository has no folder "product/" and no folder "docs/adr/"
       When the prompt of the role "worker" for task 12 is made
       Then it names "product/" and "@task-12"
 
-    @target @task-1146
+    @task-1146
     Scenario: A role of a repository with no rules is told nothing about them
       Given the repository has no rules
       When the prompt of the role "worker" for task 12 is made
       Then it does not name "@task-12"
 
-    @target @task-1146
+    @task-1146
     Scenario: The reviewer of a repository with rules is told that a loosened step is a must
       Given the repository's rules are "product/" and "docs/adr/"
       When the prompt of the role "reviewer" for task 12 is made
       Then it says that a step definition loosened for the examples that use it is a must
 
-    @target @task-1146
+    @task-1146
     Scenario: The reviewer of a repository without rules is told nothing about steps
       Given the repository has no rules
       When the prompt of the role "reviewer" for task 12 is made
