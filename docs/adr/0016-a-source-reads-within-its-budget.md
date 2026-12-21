@@ -147,8 +147,9 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      `github.py:225,382,634`) and the gate's own reads (`gate.py:79-81,164`) included, is metered as a write:
      `_Gate.write` marks the call `writing` (`writes.context`), and the meter takes its kind from it, not from the HTTP
      method.
-   - The meter counts the requests that change something (any method but `GET`) it let through for the current gated
-     call (`writes.context.call_changes()`). A `RateLimited` raised by the meter before the call's first such request
+   - The meter counts the requests that change something it let through for the current gated call
+     (`writes.context.call_changes()`): a method other than `GET` that the transport does not send as a read (a GraphQL
+     query is a `POST` with `reads=True`, `issues_transport.py:69-71,222-224`). A `RateLimited` raised by the meter before the call's first such request
      has written nothing, whatever it read: `_Gate.write`
      (`writes/gate.py:147-155`) settles the operation `failed` (`NOTHING_WRITTEN`) and lets it through, so the retry of
      the step admits the same write again. Raised later in the call (`split` posts the issue, then its link,
@@ -255,16 +256,17 @@ class Answers(Protocol):         # optional on a tracker or a host
                                                                      # the single reads a list read answers
 
 class Metered(Protocol):         # optional on an adapter whose transport counts its own requests
-    def set_meter(self, meter: Callable[[str], None]) -> None: ...  # called with the HTTP method before each request; it
-                                                                     # takes the kind from `writes.context.writing()`, counts
-                                                                     # a method other than GET for the gated call, returns
-                                                                     # or raises RateLimited; never waits
+    def set_meter(self, meter: Callable[[str, bool], None]) -> None: ...  # called with the HTTP method and `reads` before
+                                                                     # each request; it takes the kind from
+                                                                     # `writes.context.writing()`, counts `not reads and
+                                                                     # method != "GET"` for the gated call, returns or
+                                                                     # raises RateLimited; never waits
 ```
 
 - `GitHubTracker`, `GitHubCodeHost`, `ForgejoTracker` and `ForgejoCodeHost` implement `answers` (what `Listed` holds
   today, and `queue`/`open_labelled` of `ForgejoTracker`, `forgejo.py:142,181`) and `set_meter`; `from_lists` and
   `Listed` go with the daemon's poll.
-- `Transport.send` (`vataga/adapters/github/issues_transport.py:136`) calls `self.meter(method)` before each request
+- `Transport.send` (`vataga/adapters/github/issues_transport.py:136`) calls `self.meter(method, reads)` before each request
   when a meter is set; its `GitHubError` for what `:52-57` classifies `rate_limited` carries `rate_limited_until`.
 - The bridge (`bridge.py:26`) gains the error kind `rate_limited` with `until`; `TrackerProxy` and `HostProxy` raise
   their errors with `rate_limited_until` for it, and forward `lists` and `answers` when the adapter lists them at
@@ -289,7 +291,7 @@ class Cached:                    # wraps a Tracker, a CodeHost or a Git for one 
 - `context.sent() -> bool`: a write of the current step was granted and sent; `context.mark_sent()` is called by
   `_Gate.write` before the call.
 - `context.writing() -> bool`: true inside a gated call and the gate's own reads; `context.call_changes() -> int`: the
-  requests other than `GET` the meter let through in the current gated call.
+  requests the meter let through in the current gated call that were no read (`not reads and method != "GET"`).
 - `_Gate.write` settles `failed` with `NOTHING_WRITTEN` on a `RateLimited` raised by the call while
   `call_changes() == 0`, leaves the operation open when it is above 0, and re-raises it in both cases.
 
