@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from vataga.engine import providers, run, settings
+from vataga.engine.adapters import git as adapter
 from vataga.engine.agent import FINISHED, UNKNOWN
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.ports import Epic, MergePlan, Pr, Task
@@ -46,6 +47,8 @@ class World:
     rules_head: dict | None = None                  # the files at a head ({path: text}); None: those of the fork
     rules_at: dict = field(default_factory=dict)    # {head: files} for a head of its own
     pushes: dict = field(default_factory=dict)      # {task number or epic branch: pushes so far}
+    ignored: list = field(default_factory=list)     # the paths every worktree made by `prepare` ignores (its `.git/info/exclude`)
+    command_effects: list = field(default_factory=list)   # f(folder, run) of each command check run: what the command does to the worktree (run 0 the first)
 
 
 class Tracker(Numbered):
@@ -190,8 +193,8 @@ class Git:
     def outgoing(self, folder, expected_remote_head): return []
     def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
     def commit(self, branch): return self.w.local.get(branch, f"local-{branch}")
-    def status_outside(self, folder, keep): return []
-    def clean(self, folder, keep): return []
+    def status_outside(self, folder, keep): return adapter.status_outside(folder, keep)
+    def clean(self, folder, keep): return adapter.clean(folder, keep)
 
     def integration_lock(self, wait):
         import contextlib
@@ -210,6 +213,13 @@ class Git:
         Path(folder).mkdir(exist_ok=True)
         import subprocess
         subprocess.run(["git", "init", "-q", folder], check=True)
+        if subprocess.run(["git", "-C", folder, "rev-parse", "--verify", "-q", "HEAD"], capture_output=True).returncode:   # a first commit holds README.md
+            (Path(folder) / "README.md").write_text("demo\n")
+            subprocess.run(["git", "-C", folder, "add", "README.md"], check=True)
+            subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"], check=True)
+        (Path(folder) / ".git" / "info").mkdir(exist_ok=True)
+        with (Path(folder) / ".git" / "info" / "exclude").open("a") as out:      # the engine's own folder is never listed
+            out.write("".join(f"{path}\n" for path in [".vataga", *self.w.ignored]))
         return folder
 
     def checkout_detached(self, start, folder, fetch=True):
@@ -271,6 +281,25 @@ class Git:
         return sorted(path for path in {*before, *after} if before.get(path) != after.get(path))
 
 
+class Command:
+    """The command check runner over the worktree: a run does what the world's `command_effects` say to the folder and exits 0, at once."""
+
+    def __init__(self, w): self.w, self.runs, self.done = w, 0, {}
+
+    def start(self, handle, folder, command, isolate=False):
+        for effect in self.w.command_effects:
+            effect(folder, self.runs)
+        self.runs += 1
+        self.done[handle] = {"exit": 0, "head": "", "tail": ""}
+        return handle
+
+    def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
+    def result(self, handle): return self.done[handle]
+    def stop(self, handle, force=False): return "gone"
+    def kill(self, handle): return "gone"
+    def age(self, handle): return 0
+
+
 def number_of(folder):
     """The task number of a worktree folder `.../sp-<number>[-r<n>]`; None for a folder that is no task."""
     found = re.search(r"sp-(\d+)(?:-r\d+)?$", str(folder))
@@ -288,6 +317,7 @@ class Agent:
         self.prompts = []       # (role, subject, prompt), one per start
         self.prompts_by_handle = {}    # {handle: the prompt of that start}
         self.effects = {}       # {(role, subject, run): f(world)} applied as the run starts, run 0 the first
+        self.acts = {}          # {(role, subject): [f(folder, run)]} done in the worktree by every run of the role, run 0 the first
 
     def runs(self, role, subject):
         return len([start for start in self.starts if start[:2] == (role, subject)])
@@ -308,6 +338,11 @@ class Agent:
         verdict, data = self.answer_of(role, subject, run)
         if effect := self.effects.get((role, subject, run)):
             effect(self.w)
+        if Path(folder).is_dir():       # a role's own files, as a real one leaves them: the engine's folder, outside what it is blamed for
+            (Path(folder) / ".vataga").mkdir(exist_ok=True)
+            (Path(folder) / ".vataga" / "result.json").write_text("{}")
+        for act in self.acts.get((role, subject), ()):
+            act(folder, run)
         self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
         self.prompt = self.prompts_by_handle[handle] = prompt
 
@@ -336,6 +371,7 @@ def build(tmp_path, verdicts=None, loaded=LOADED, titles=None, world=None, paren
     world.titles.update(titles or {})
     engine = run.Engine(loaded, REPOSITORY, (ApartTracker if apart else ParentTracker if parents else Tracker)(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
                         state=tmp_path / "state", choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
+    engine.command = Command(world)
     return world, engine
 
 
