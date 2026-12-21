@@ -58,6 +58,10 @@
     "RefusedValue": [
       "settings/section_queue.json",
       "settings/refused.json"
+    ],
+    "SavedSection": [
+      "settings/section_queue.json",
+      "settings/saved_queue.json"
     ]
   }
 }

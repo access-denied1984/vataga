@@ -49,3 +49,25 @@ export const RefusedValue = story(["settings/section_queue.json", "settings/refu
   expect(root.querySelectorAll(".err").length).toBe(1);
   expect(sent).toEqual([{ version: fixtureOf("settings/section_queue.json").body.version, set: { "queue.schedule": ["nights"] } }]);
 }, "settings-queue", [refused]);
+
+// A saved value: the answer holds only the sections the write names in `read` (here queue and roles), not the whole view, and
+// the page shows the saved value from it.
+const saves = [];
+const saved = handlerOf(fixtureOf("settings/saved_queue.json"), (body) => saves.push(body));
+
+export const SavedSection = story(["settings/section_queue.json", "settings/saved_queue.json"], async (canvas, root) => {
+  saves.length = 0;
+  const row = (path) => root.querySelector(`ion-item[data-path="${path}"]`);
+  const input = await waitFor(() => {
+    const found = row("queue.parallel").querySelector("input");
+    expect(found).not.toBeNull();
+    return found;
+  });
+  await userEvent.clear(input);
+  await userEvent.type(input, "2");
+  await userEvent.tab();
+  await waitFor(() => expect(saves.length).toBe(1));
+  expect(saves[0].set).toEqual({ "queue.parallel": 2 });
+  await waitFor(() => expect(row("queue.parallel").querySelector("input").value).toBe("2"));
+  expect(root.querySelector(".err")).toBeNull();
+}, "settings-queue", [saved]);

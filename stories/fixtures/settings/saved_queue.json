@@ -1,0 +1,158 @@
+{
+  "route": "PUT /api/settings",
+  "status": 200,
+  "schema": "1635a36c0bda53f7f65a2c0e2498d03c1f8a209155c09d6ce98e456c26e0000e",
+  "body": {
+    "version": "5b0d4ef52ced9984a01b270b4d2b47a1f610f2a6486f0918b86e98c0ce93e88f",
+    "repository": null,
+    "listener": "local",
+    "editable": true,
+    "read": [
+      "queue",
+      "roles"
+    ],
+    "sections": [
+      {
+        "path": "queue.parallel",
+        "segments": [
+          "queue",
+          "parallel"
+        ],
+        "value": 2,
+        "layer": "machine",
+        "below": {
+          "value": 2,
+          "layer": "shipped"
+        },
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "machine_only": false,
+        "secret": false,
+        "readonly": false
+      },
+      {
+        "path": "queue.schedule",
+        "segments": [
+          "queue",
+          "schedule"
+        ],
+        "value": [],
+        "layer": "shipped",
+        "below": null,
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "machine_only": true,
+        "secret": false,
+        "readonly": false
+      },
+      {
+        "path": "roles.worker.models",
+        "segments": [
+          "roles",
+          "worker",
+          "models"
+        ],
+        "value": [
+          "claude:sonnet",
+          "codex:terra"
+        ],
+        "layer": "shipped",
+        "below": null,
+        "schema": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "machine_only": false,
+        "secret": false,
+        "readonly": false
+      }
+    ],
+    "tables": [
+      {
+        "path": "roles",
+        "entry": {
+          "type": "object"
+        },
+        "names": [
+          "worker"
+        ]
+      }
+    ],
+    "providers": [
+      {
+        "name": "claude",
+        "kind": "subscription",
+        "models": [
+          "sonnet"
+        ],
+        "layers": [
+          "shipped"
+        ],
+        "state": "closed",
+        "reason": "not read yet",
+        "reopens": null,
+        "used_by": [
+          "worker",
+          "reviewer",
+          "fixer",
+          "pr reviewer"
+        ],
+        "removable": false,
+        "machines": []
+      },
+      {
+        "name": "laptop",
+        "kind": "local",
+        "models": [
+          "qwen"
+        ],
+        "layers": [],
+        "state": "closed",
+        "reason": "provider laptop is not on this machine",
+        "reopens": null,
+        "used_by": [],
+        "removable": false,
+        "machines": [
+          "beta"
+        ]
+      }
+    ],
+    "roles": [
+      {
+        "name": "worker",
+        "models": [
+          {
+            "model": "claude:sonnet",
+            "open": false,
+            "reason": "not read yet"
+          },
+          {
+            "model": "codex:terra",
+            "open": false,
+            "reason": "not read yet"
+          }
+        ],
+        "picks": null,
+        "waits_until": null,
+        "error": null,
+        "rules": [
+          "night"
+        ],
+        "notes": [
+          "not evaluated: no reading for nobody"
+        ]
+      }
+    ]
+  }
+}
