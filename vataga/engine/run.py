@@ -1103,20 +1103,21 @@ def host_checks(ctx, step):
         return Done("changed", {"reason": why, "commit": commit}, head=head)
     if stop := boundary_wait(ctx, folder):
         return stop
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # the command runs on the commit: what is not in it is not there
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": head, "commit": commit,
-                        "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks_token(ctx)})   # known before the process exists
+                        "branch": ctx.branch, "source": "engine", **({"cleaned": cleaned} if cleaned else {}), **isolation_mark(ctx), **marks_token(ctx)})   # known before the process exists
     command_check(ctx).start(handle, folder, command, **isolated(ctx))
     return Pending(f"command {handle}", started=True)
 
 
 def unbound(ctx, folder, commit):
     """Why a command's result would not be bound to the files it ran on, else None: the worktree's HEAD is not `commit` or the worktree has
-    modified, staged or untracked files (ignored ones, `.venv`, do not count)."""
+    modified or staged files (untracked files are removed around the command, ignored ones, `.venv`, do not count)."""
     now = ctx.git.commit(ctx.branch) if ctx.branch else run_git(folder, "rev-parse", "HEAD").strip()
     if now != commit:
         return f"HEAD is {now}, not {commit}"
-    changes = run_git(folder, "status", "--porcelain").strip()
+    changes = run_git(folder, "status", "--porcelain", "--untracked-files=no").strip()
     return f"the worktree has uncommitted changes: {changes[:300]}" if changes else None
 
 
@@ -1137,6 +1138,9 @@ def command_recover(ctx, step, started):
     data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
     if found["exit"] is None:
         data["reason"] = "the command was killed or lost"
+    after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
+    cleaned = {**({"before": info["cleaned"]} if info.get("cleaned") else {}), **({"after": after} if after else {})}
+    data = {**data, **({"cleaned": cleaned} if cleaned else {})}
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
     return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
