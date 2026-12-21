@@ -190,16 +190,13 @@ FINDINGS = Table({
 })
 
 
-# `[agents.<adapter>]`: how an adapter starts a role, as data. A command line is a machine setting (it runs on the machine).
+# `[agents.<adapter>]`: how an adapter starts a role, as data. What names a program of the machine is a machine setting.
 ADAPTER = Table({
     "program": Leaf("list", description="The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."),
-    "command": Leaf("str", machine=True),       # the command that runs one role; the words {model} {effort} {folder} {prompt} {role} {provider} ...
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
-    "write_args": Leaf("str", machine=True),    # {permission_mode} / {sandbox_args} of a role that writes code
-    "read_args": Leaf("str", machine=True),     # the same for a role that does not
-    "env": Each(Leaf("str", machine=True)),     # environment variables the command gets; {config_dir} is the provider's
+    "env": Each(Leaf("str", machine=True)),     # environment variables a run gets; {config_dir} is the provider's
     "tools": Each(Table({
-        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."),
+        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."),
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),
@@ -809,7 +806,7 @@ def moved(path):
     """The key a setting of an older layout moved to, or None."""
     parts = path.split(".")
     if parts[0] == "agent" and len(parts) == 2 and parts[1] in ("command", "chat"):
-        return f"agents.hermes.{parts[1]}"
+        return "agents.hermes.program" if parts[1] == "command" else "agents.hermes.chat"
     if parts[-1] == "per_head" and "workflows" in parts:
         return ".".join(parts[:-1] + ["per.head"])
     if parts == ["daemon", "epic_refresh"]:
@@ -914,6 +911,14 @@ def fleet_repository_to_read(machine_folder, repository):
     return legacy if not former_hub_archive(legacy.name) and not file.is_file() and legacy.is_file() else file
 
 
+# keys of the removed command-line path, each with what names the new one (`{table}` is `agents.<a>`)
+REMOVED_ADAPTER_KEYS = {
+    "command": "an adapter program runs the roles; name it in `{table}.program`",
+    "write_args": "the permission mode of a role that writes code is `{table}.client.write_mode` of the adapter `{table}.program`",
+    "read_args": "the permission mode of a role that does not write code is `{table}.client.read_mode` of the adapter `{table}.program`",
+}
+
+
 def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), renamed=None):
     """The `{path: value}` leaves of one layer's table, checked against `spec`. `segments`, when given, collects `{path: segments}`
     and refuses two different segment tuples with one dotted string (C0)."""
@@ -940,6 +945,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
             raise SettingsError(f"{file}: {here} is gone: the tool's MCP server is `{path}.server`, the argv of the server", here, toml_key(found))
         elif key == "hooks_args" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: an adapter hands the hooks to its client itself; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif key in REMOVED_ADAPTER_KEYS and re.fullmatch(r"agents\.[^.]+", path):
+            raise SettingsError(f"{file}: {here} is gone: {REMOVED_ADAPTER_KEYS[key].format(table=path)}", here, toml_key(found))
         elif key == "dirs" and path.startswith("skills.superpowers."):
             raise SettingsError(f"{file}: {here} is gone: whether a skill is available is the client's own listing (`describe`), not a folder; remove it", here, toml_key(found))
         elif key == "chat_send" and path.startswith("agents."):
