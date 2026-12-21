@@ -493,3 +493,69 @@ def test_noticed_of_any_role_is_entered_once(tmp_path):
         assert problems == [] and len(new) == 1, role
         again, _ = run.enter_noticed(ctx_engine, done.data, task=int(base.TASK.id))
         assert again == [] and len(entered(ctx_engine)) == 1, role
+
+
+# ---- a finding on a location an open task or an open finding already covers runs no role
+
+def filed(engine, finding, tasks=(7,), ended=True):
+    """Enters `finding` and records what the finding workflow records when its tasks are filed (and, with `ended`, that it ended)."""
+    ref, _ = findings.enter(engine, finding)
+    journal = Journal(REPOSITORY, ref.name(), engine.state)
+    journal.append({"step": "add tasks: standalone", "result": "ok", "data": {"tasks": list(tasks)}, "source": "engine"})
+    if ended:
+        journal.append({"ended": "done", "source": "engine"})
+    return ref
+
+
+def finding_journals(engine):
+    return [name for _, name in Journal.all(engine.state)]
+
+
+def test_a_second_finding_on_the_location_of_an_open_task_runs_no_role(tmp_path):
+    engine = world_of(tmp_path)
+    first = filed(engine, record())
+    ref, entered = findings.enter(engine, record(seen="the same test failed again"))
+    assert not entered and ref != first
+    assert finding_journals(engine) == [first.name()]
+    assert SOURCES["command"].find(engine, "finding test", None) == [(first, "")]
+    [link] = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
+    assert link["covered"] == ref.name() and link["tasks"] == [7]
+
+
+def test_a_second_finding_on_the_location_of_an_open_finding_runs_no_role(tmp_path):
+    engine = world_of(tmp_path)
+    first, _ = findings.enter(engine, record())
+    _, entered = findings.enter(engine, record(why="another reason"))
+    assert not entered and finding_journals(engine) == [first.name()]
+
+
+def test_the_link_is_written_once_per_finding_and_day(tmp_path):
+    engine = world_of(tmp_path)
+    first = filed(engine, record())
+    for _ in range(3):
+        findings.enter(engine, record(seen="again"))
+    findings.enter(engine, record(seen="and another"))
+    links = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
+    assert len(links) == 2
+
+
+def test_a_finding_on_the_location_of_a_closed_task_is_entered(tmp_path):
+    engine = world_of(tmp_path)
+    filed(engine, record())
+    engine.tracker.w.closed = True
+    _, entered = findings.enter(engine, record(seen="the same test failed again"))
+    assert entered and len(finding_journals(engine)) == 2
+
+
+def test_a_finding_on_another_location_is_entered(tmp_path):
+    engine = world_of(tmp_path)
+    filed(engine, record())
+    _, entered = findings.enter(engine, record(location="other.py:3"))
+    assert entered
+
+
+def test_an_ended_finding_with_no_task_covers_nothing(tmp_path):
+    engine = world_of(tmp_path)
+    filed(engine, record(), tasks=())
+    _, entered = findings.enter(engine, record(seen="again"))
+    assert entered
