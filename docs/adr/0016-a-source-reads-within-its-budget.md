@@ -42,7 +42,8 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
    a `hook` event with what `webhooks.concerns` names (`webhooks.py:190-197`) and answers 204. It reads nothing. The
    event marks stale the cache entries it concerns (the task, its PR, the lists a new task or PR would be in), and makes
    ready the tasks `webhooks.matches` finds (`webhooks.py:206-224`); it is given, for each reference of the repository
-   the store knows, a `Known` made from the cache (`facts_of`: its facts and its PR). An adapter's `changed` event of the bridge
+   in the store's `refs` (ADR 0015: every reference with a journal or found by a pass) that has not ended, a `Known`
+   made from the cache (`facts_of`: its facts and its PR; none yet, the reference is matched by its number only). An adapter's `changed` event of the bridge
    (`bridge.py:452-456`) is the same: the references it names are stale and ready; one that names the repository
    makes its lists stale.
 2. **A source is one port of one repository: its tracker, its code host, or its git remote.** It reads only in its own
@@ -77,9 +78,14 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      `branches.begun_since_restart(entries, flow.on_end())` is false (`branches.py:112`), so neither `pr_for_branch`
      nor `branch_head` is asked (`ports.py:413-414`); `Facts.branch` still holds the name the step `branch` will take.
      A 404 of `branch_head` is the answer `None` and is cached as one.
-   - The git remote's pass is one `git fetch` of the repository; `base_ahead`, `contains` and the other git reads of a
-     step read the local refs it left (`fetch=False`). Local git reads are never cached and never raise `NeedsFacts`;
-     only `fetch`, `exists` (`ls-remote`) and the pushes go through the git source.
+   - The git remote's pass is one `git fetch` of the repository. A step fetches nothing: `Cached` calls every git port
+     method that takes `fetch` (`branches`, `worktree`, `checkout_detached`, `prepare`, `base_ahead`, `merge_base`,
+     `contains`; `vataga/engine/adapters/git.py:98,160,176,193,219,249,401`) with `fetch=False`, whatever the caller
+     passed (`run.py:613,620`, `merge_one`); `checkout_commit`, which fetches always today (`git.py:425`), gains
+     `fetch: bool = True` and is called with `False`. When the local refs lack what a call needs (the commit or the
+     branch is unknown), `Cached` raises `NeedsFacts([git.fetch()])` before the step's first write, and the git source
+     fetches in its next pass; after the first write the call is made with the caller's `fetch`. `fetch`, `exists`
+     (`ls-remote`) and the pushes go through the git source; local git reads are never cached.
    - A pass runs every `sources.<adapter>.poll_interval` seconds (shipped 60), or every
      `sources.<adapter>.webhook_poll_interval` (shipped 900) for a repository whose webhook is on; an event that marks
      a list stale brings the next pass forward.
@@ -89,7 +95,9 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
    - An entry is stale when an event marked it, when a write of the engine touched it (the write's scopes,
      `writes/scopes.py:125-147`, name the task, the PR or the branch), or when it is older than
      `sources.<adapter>.max_age` (shipped 900) and no list read since answered it. A value that says it is not final
-     (checks `pending`, a PR whose mergeable state is unknown) is stale after `sources.<adapter>.poll_interval`.
+     (checks `pending`, a PR whose mergeable state is unknown) is stale after `sources.<adapter>.poll_interval`, and so is
+     the head of a branch a task delivers into (its target), which moves while work goes on; a `push` webhook marks it
+     stale at once.
    - A pass that reads a value that differs from the cached one writes a `changed` event for every task whose facts
      read that entry (the entry keeps the references that read it); one equal to it but wanted by a task writes `read`.
    - The cache is in the core's store (ADR 0015 decision 4); losing it costs one read of each entry.
@@ -104,11 +112,15 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      finds nothing done runs again, since every port action looks before it acts (`run.py:7-9`). The keys are read by the
      source at once (a pass of only those keys, within the budget), and the task is ready again (`changed` or `read`).
    - A write method is sent to the source whole, the reads the adapter makes inside it included (`set_status`'s read
-     before its write, `merge`'s check of the head, `github.py:379-391`, `:633-649`). The merge carries the head it
-     expects (`sha`), so a merge decided on a cached head that moved is refused by the host (`StaleHead`).
-   - After the step's first write (the gate granted a write, `writes/gate.py:121-157`, or a push), every read of the
-     step is the check after its own write: it goes to the source, is spent from the budget and refreshes the cache,
-     and never raises `NeedsFacts`.
+     before its write, `merge`'s check of the head, `github.py:379-391`, `:633-649`). The merge carries the PR's head it
+     expects (`sha`), so a merge decided on a cached PR head that moved is refused by the host (`StaleHead`). The target's
+     head `merge_one` reads for `require_up_to_date` (`run.py:1312`) is a cached entry as old as one
+     `poll_interval` at most, or as the last `push` delivery; a target that moved within that time is not seen by that
+     check (the host's own branch protection still applies).
+   - After the step's first write, every read of the step is the check after its own write: it goes to the source, is
+     spent from the budget and refreshes the cache, and never raises `NeedsFacts`. The first write is the first one the
+     gate granted and sent (`writes.context.sent()`, set by `_Gate.write` after `Granted`, `writes/gate.py:141-157`); a
+     write the ledger answered `Done`, `Held` or `Refused` sent nothing and does not count.
    - The repository's discovery pass (`find`, `daemon.py:322-339`) reads as a step before its first write: from the
      cache, and the stale keys go to the source before the pass runs again.
 7. **A refusal for the rate makes the account busy; nobody sleeps.**
@@ -120,6 +132,11 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
    - `RateLimited` and `NeedsFacts` are `BaseException`s raised by `Cached`, so every `except Exception` of a step or a
      pass around a port call (`works_on.py:197,446`, `ports.py:378,394`, `take.py:74`, `run.py:307,351,535`,
      `writes/verify.py:155`, and any added later) lets them through, with no edit of the handler.
+   - The write gate wraps the adapter and `Cached` wraps the gate (`Cached(Gated(adapter))`). A `RateLimited` the meter
+     raises inside a granted write has sent nothing: `_Gate.write` (`writes/gate.py:147-155`) settles the operation
+     `failed` (`NOTHING_WRITTEN`) for it and lets it through, so the retry of the step admits the same write again
+     instead of holding it as unknown. A 429 to a write is the adapter's error with `write="none"`, which the gate settles
+     `failed` as today; `Cached`, outside the gate, then turns it into `RateLimited`.
    - `run.step` catches `RateLimited` wherever it is raised and returns `Outcome(Wait("source <name> busy until
      <HH:MM>"), retry_at=until)`. When it was raised after the journal was read (a `Ctx` exists) it journals the wait
      as today (`journal_waiting`, `run.py:2643-2661`); in `run.read`, before any `Ctx`, it writes nothing. The step has
@@ -244,8 +261,20 @@ class Cached:                    # wraps a Tracker, a CodeHost or a Git for one 
     # any call: an error with `rate_limited_until` -> make_busy, then RateLimited; a busy account -> RateLimited, no request
 ```
 
-`run.step` gives `Cached` whether the gate granted a write of this step (`writes/context.py`, the step's ordinal above 0)
-and catches `NeedsFacts` and `RateLimited` around the whole step (decisions 6 and 7).
+`run.step` gives `Cached` `writes.context.sent` (whether the gate sent a write of this step) and catches `NeedsFacts` and
+`RateLimited` around the whole step (decisions 6 and 7). The engine's ports are `Cached(Gated(adapter))`.
+
+### Write gate (`vataga/engine/writes/gate.py`, `vataga/engine/writes/context.py`)
+
+- `context.sent() -> bool`: a write of the current step was granted and sent; `context.mark_sent()` is called by
+  `_Gate.write` before the call.
+- `_Gate.write` settles `failed` with `NOTHING_WRITTEN` on a `RateLimited` raised by the call, then re-raises it.
+
+### Git (`vataga/engine/ports.py` `Git`, `vataga/engine/adapters/git.py`)
+
+- `checkout_commit(..., fetch: bool = True)`.
+- `Cached` for git: every method with `fetch` is called with `fetch=False` before the step's first write; an unknown
+  commit or branch raises `NeedsFacts([Key("git", "fetch", ())])`.
 
 ### Notice (journal 0)
 

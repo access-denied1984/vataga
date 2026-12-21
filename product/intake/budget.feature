@@ -37,6 +37,13 @@ Feature: A source reads within its budget
       And nothing slept
 
     @target @task-intake-budget
+    Scenario: A write the budget refuses is made once when room comes
+      Given the account of alpha is full until 14:05
+      When the step of task 1 closes its task
+      Then nothing was sent and the write is not held as unknown
+      And at 14:05 the step closes task 1 with one request
+
+    @target @task-intake-budget
     Scenario: Below the reserve GitHub reports, a source only writes
       Given GitHub answered with 400 requests remaining and a reset in 10 minutes
       And daemon.rate_reserve is 500

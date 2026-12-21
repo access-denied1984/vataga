@@ -54,12 +54,14 @@ vataga is open source: the design is for any number of machines; one machine is 
      loop skips it in every phase. Taking it back is removing the key. A pulled repository must be handed over
      (`repositories.<r>.engine = "new"`, `settings.py:40`); one that is not is refused at load with
      `repositories.<r>.core = "pull" needs repositories.<r>.engine = "new"`.
-   - The owner pulls a repository only after the tasks of this design up to `@task-intake-budget` are on `master`; the
-     order of the tasks makes the core complete for one repository before then.
-   - Until `@task-fleet-pull`, a repository that a runner is on for (`repositories.<r>.on` names a machine other than
-     the hub) cannot be pulled: it is refused at load with `repositories.<r>.core = "pull" needs the leases of the hub
-     (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)`. So the fleet's leases and the core's never hold one
-     repository.
+   - The owner pulls a repository only after the tasks of this design up to `@task-intake-budget` are on `master`, and
+     a repository whose tracker is CtrlN only after `@task-ctrln` too (until then its adapter sleeps on a 429, now in a
+     thread of the core's pool); the order of the tasks makes the core complete for one repository before then.
+   - An interim limit of `@task-core-serve`, lifted by `@task-fleet-pull` as this design says: a repository that a runner
+     is on for (`repositories.<r>.on` names a machine other than the hub) is refused when pulled, with
+     `repositories.<r>.core = "pull" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision
+     10)`, so the fleet's leases and the core's never hold one repository. It is no rule of the product: no example
+     keeps it, and a unit test of `@task-core-serve` checks it until `@task-fleet-pull` removes it with the test.
    - Two processes never step one task: `run.step` takes the task's lock without waiting (`run.py:2929-2931`), and
      the ledger admits a write under its own lock (`writes/ledger.py:175`).
 2. **While the daemon still runs, it is the core's front door, and the core does the rest.**
@@ -93,6 +95,7 @@ vataga is open source: the design is for any number of machines; one machine is 
    | an idle queue, newer runs (`watch_idle`, `close_newer`, `:660-699`, `:1660-1683`) | every loop | timed jobs per repository after each discovery pass | @task-core-door |
    | an adapter's `changed` (`read_adapter_events`, `:1287`) | every loop | a `changed` event of the references it names, or a discovery pass | @task-intake-events |
    | the end of runs (`watch_agents`, `:1329-1349`) | every loop | decision 7 | @task-core-runs |
+   | the chats the daemon flushes by itself (`flush_chats`, `:1752-1761`, called at `:812`, `:1569`, `:2051`) | at start, after an update, in a dispatch | they iterate `looped()`; a pulled repository's chats are flushed only by the core | @task-core-door |
    | the safety sweep (`wake_all`, every `daemon.safety_interval`, `:1848-1850`) | every loop | a timed job that makes every begun task of the repository ready | @task-core-door |
    | the stands (`reconcile_stands`, `:1475-1496`), the local models (`tend_models`, `:1870-1880`), the leftovers of runs (`scrub_leftovers`, `:1385-1400`), the legacy writes (`sweep_legacy_runs`, `:1903-1915`) | every loop, for the whole machine | the daemon keeps them for the whole machine while it runs; `scrub_leftovers` keeps every handle of a pulled repository's journals (not only `known`); the core takes them over as timed jobs when it serves alone | @task-core-door (the scrub), @task-core-alone |
 
@@ -140,8 +143,10 @@ vataga is open source: the design is for any number of machines; one machine is 
      1. **the end mark** `<state>/core/ended/<handle>`, written after `exit` by the command wrapper
         (`processes.wrapper`, used by `command_for` and `argv_command_for`, `adapters/command_check.py:18-29`) and by
         vataga's own agent program after it wrote the agent's `exit` (`vataga/agents/cli.py:112`); an adapter agent's
-        wrapper `exec`s its program (`processes.py:45-48`) and writes none. The core learns of a mark at once (inotify on
-        Linux, else a look at the folder every `core.watch_interval`);
+        wrapper `exec`s its program (`processes.py:45-48`) and writes none. An isolated run may write the folder:
+        `<state>/core/ended` is added to the writable paths `isolation.launch` is given for a command and for an adapter
+        agent. The core learns of a mark at once (inotify on Linux, else a look at the folder every
+        `core.watch_interval`);
      2. **a leader of `processes.LEADERS` that exited**, seen when the core polls them every `core.watch_interval`;
      3. **the run check** below, for a run of an earlier epoch or a plugin's agent.
    - Every `core.run_check_interval` seconds the core looks at each run of a task it holds: a run whose leader is
@@ -194,7 +199,12 @@ vataga is open source: the design is for any number of machines; one machine is 
     - The hub's `leases.json`, `admission.grant_if_clear`, `lease_lifecycle` and the lease part of `/api/hub/poll` (its
       `start` commands and `leases`) go; `/api/hub/poll` keeps the settings, the writers, the replicas, the commands
       that are no start and the readings.
-    - These tasks come after every repository of the owner's machine is pulled.
+    - These tasks come after every repository of the owner's machine is pulled, and before the daemon's loop goes
+     (`@task-core-alone`): the fleet runs inside that loop today (`daemon.py:1857`, `fleet/runner.py`), so a repository
+     a runner is on for is pulled, and its runner takes leases from the hub's store, before the loop is deleted.
+   - Each grant of the hub's store raises the fence at the repository's writer, as `admission.on_grant` does today
+     (`hub.fence_writer`, `hub.py:153,603-614`), so a write of the old holder is refused even before the new one
+     wrote.
 11. **The code is two contexts** (ADR 0002): `vataga/dispatch` (core: the events, the ready tasks, the leases, the
     executors, the ends of runs) and `vataga/intake` (supporting: ADR 0016). `run.step`, the journals, the ledger, the
     processes and the fleet's HTTP protocol are legacy code the `adapters` of `vataga/dispatch` call. The name
@@ -227,6 +237,8 @@ CREATE TABLE leases  (reference TEXT PRIMARY KEY, repository TEXT NOT NULL, mach
                       since REAL NOT NULL, until REAL NOT NULL);
 CREATE TABLE epochs  (machine TEXT PRIMARY KEY, epoch INTEGER NOT NULL);
 CREATE TABLE hung    (reference TEXT PRIMARY KEY, node TEXT NOT NULL, since REAL NOT NULL);
+CREATE TABLE refs    (reference TEXT PRIMARY KEY, repository TEXT NOT NULL, workflow TEXT NOT NULL, ended INTEGER NOT NULL);
+                                                    -- every reference of a pulled repository with a journal or found by a pass
 CREATE TABLE events  (id INTEGER PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL, reference TEXT, repository TEXT,
                       body TEXT);                   -- JSON; the last `core.events_keep` rows are kept
 CREATE TABLE meta    (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- `grants_after` (decision 4)

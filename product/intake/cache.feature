@@ -44,6 +44,15 @@ Feature: A step reads the cache
       And the steps compared their branches with the base from the local refs
 
     @target @task-intake-cache
+    Scenario: A step that needs a commit not fetched yet waits for the git pass
+      Given the pull request of task 1 is at a head the local repository does not hold
+      When task 1 is stepped and its step prepares the worktree at that head
+      Then the queue shows task 1 as "waits for facts: git"
+      And the step fetched nothing
+      When the git pass of alpha fetches
+      Then task 1 is stepped again and prepares its worktree
+
+    @target @task-intake-cache
     Scenario: The branch of a task that has not begun is not read
       Given task 1 of alpha is queued and has not begun
       When task 1 is stepped

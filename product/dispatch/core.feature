@@ -23,12 +23,6 @@ Feature: The core serves the repositories that are pulled
       And the core steps nothing of alpha
 
     @target @task-core-serve
-    Scenario: A repository a runner is on for cannot be pulled before the leases of the hub
-      Given the hub alpha and the runner beta are on for the repository app
-      When the settings of app say core = "pull"
-      Then they are refused with "repositories.app.core = \"pull\" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)"
-
-    @target @task-core-serve
     Scenario: The daemon's death does not stop the runs of a pulled repository
       Given task 1 of the pulled repository alpha is in work and its worker runs
       When the daemon dies and nobody holds its lock for longer than daemon.orphan_grace
