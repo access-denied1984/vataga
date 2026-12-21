@@ -11,7 +11,7 @@ from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
-from vataga.engine.ports import Facts, Task
+from vataga.engine.ports import Facts, Pr, Task, read_facts, stacking
 from tests.product import world as product_world
 from tests.product.world import LOADED, REF1, REPOSITORY, go
 
@@ -185,3 +185,123 @@ def test_the_daemon_knows_the_tasks_of_an_epic_and_the_owners_order_names_the_ep
     assert sorted(found.known) == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
     assert found.owner_order() == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
     assert [r.reference for r in daemon.task_rows(found.loaded, {REPOSITORY: engine}, found.state, found.facts())] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
+
+
+def test_stacking_chooses_the_blocker_containing_all_current_heads():
+    class Tracker:
+        def blockers(self, number): return [1, 2]
+    class Host:
+        def pr_for_branch(self, branch):
+            return Pr(int(branch), 'open', 'head-' + branch, 'main', branch, '')
+    class Git:
+        def contains(self, ancestor, head, fetch): return (ancestor, head) == ('head-1', 'head-2')
+    assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str) == ('2', ())
+
+
+class TwoBlockers:
+    def task(self, number): return Task(number, "t", "open", None)
+    def blockers(self, number): return [1, 2]
+
+
+class PrsByNumber:
+    """The branch of blocker `n` is `str(n)`, its PR's head `head-n`."""
+
+    def pr_for_branch(self, branch):
+        return Pr(int(branch), "open", "head-" + branch, "main", branch, "") if branch else None
+
+    def checks(self, head): return "none"
+
+
+class Heads:
+    def __init__(self, *held, unfetched=()):
+        self.held, self.unfetched = set(held), set(unfetched)
+
+    def contains(self, ancestor, head, fetch):
+        if fetch:
+            self.unfetched.clear()
+        return not self.unfetched & {ancestor, head} and (ancestor, head) in self.held
+
+
+@pytest.mark.parametrize("held", [(), (("head-1", "head-2"),)])
+def test_a_task_begun_on_the_default_keeps_its_base_and_waits_for_blockers_added_since(held):
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(*held), 3, "main", branch_of=str, begun_on="main") == ("main", (1, 2))
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(*held), 3, "main", wait=False, branch_of=str, begun_on="main") == ("main", ())
+
+
+def test_a_task_begun_on_a_blocker_keeps_its_base_and_reports_an_independent_new_blocker():
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("2", (1,))
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", wait=False, branch_of=str, begun_on="2") == ("2", ())
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(("head-1", "head-2")), 3, "main", branch_of=str, begun_on="2") == ("2", ())
+
+
+def test_a_task_begun_on_a_blocker_reports_a_new_blocker_without_a_pr():
+    found = stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=lambda n: "2" if n == 2 else None, begun_on="2")
+    assert found == ("2", (1,))
+
+
+def test_the_facts_do_not_fetch_for_ancestry_so_a_head_not_yet_local_waits():
+    git = Heads(("head-1", "head-2"), unfetched=("head-1",))
+    found = read_facts(TwoBlockers(), PrsByNumber(), 3, None, git=git, stack=True, target="main", branch_of=str, fetch=True)
+    assert (found.wanted, found.blocked) == ("main", (1, 2))
+
+
+def test_unreadable_begun_base_holds_task():
+    class Host:
+        def pr_for_branch(self, branch): raise RuntimeError('host unavailable')
+    assert stacking(None, Host(), None, 3, 'main', begun_on='blocker') == ('blocker', ('blockers unreadable: host unavailable',))
+
+
+class UnreadableHost:
+    def __init__(self, own_base=None): self.own_base = own_base
+    def pr_for_branch(self, branch):
+        if branch == "task":
+            return Pr(number=9, head="h", base=self.own_base, branch="task", state="open") if self.own_base else None
+        raise RuntimeError("host unavailable")
+    def branch_head(self, branch): return "h"
+    def checks(self, head): return "none"
+    def default_branch(self): return "main"
+
+
+class AnyGit:
+    def base_ahead(self, *a): return 0
+    def conflict(self, branch): return False
+    def commit(self, branch): return "c"
+
+
+@pytest.mark.parametrize("own_base,wait,expected_blocked", [
+    (None, True, ("blockers unreadable: host unavailable",)),
+    ("blocker", True, ("blockers unreadable: host unavailable",)),
+    ("main", True, ("blockers unreadable: host unavailable",)),
+    ("main", False, ()),
+])
+def test_a_failed_read_never_moves_a_task_off_its_base(own_base, wait, expected_blocked):
+    found = read_facts(TwoBlockers(), UnreadableHost(own_base), 3, "task", git=AnyGit(), stack=True, wait=wait, target="main", begun_on="blocker")
+    assert found.wanted == (own_base or "blocker")
+    assert found.blocked == expected_blocked
+
+
+def test_default_base_still_waits_for_new_blocker_without_pr():
+    class Tracker:
+        def blockers(self, number): return [1]
+    class Host:
+        def pr_for_branch(self, branch): return None
+    assert stacking(Tracker(), Host(), None, 3, 'main', branch_of=str, begun_on='main') == ('main', (1,))
+
+
+def test_default_base_reports_unreadable_blockers():
+    class Tracker:
+        def blockers(self, number): raise RuntimeError('tracker unavailable')
+    assert stacking(Tracker(), None, None, 3, 'main', begun_on='main') == ('main', ('blockers unreadable: tracker unavailable',))
+
+
+def test_a_task_begun_on_a_blocker_whose_pr_is_gone_is_restacked_on_the_open_blocker_left():
+    class OnlyFirst(PrsByNumber):
+        def pr_for_branch(self, branch):
+            return None if branch == "2" else super().pr_for_branch(branch)
+
+    assert stacking(TwoBlockers(), OnlyFirst(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("1", (2,))
+
+
+def test_a_task_not_begun_is_stacked_on_the_open_blocker_that_holds_the_other_one():
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(("head-1", "head-2")), 3, "main", branch_of=str) == ("2", ())
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=str) == ("main", (1, 2))
