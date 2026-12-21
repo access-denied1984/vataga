@@ -136,69 +136,69 @@ Feature: Why a run ended
 
   Rule: A hold closes the provider or the model until it reopens
 
-    @target @task-1192
+    @task-1192
     Scenario: A held provider is closed until its reopening
       Given the provider "nous" was held for "limit" for 600 seconds
       When the models of the worker are listed
       Then "nous:solar" is closed as held for "limit" and reopens 600 seconds later
       And the worker is given "laptop:qwen"
 
-    @target @task-1192
+    @task-1192
     Scenario: A limit with no scope closes every model of its provider
       When the model "nous:solar" ends a run with the failure kind "limit" and the scope "none"
       Then "nous:solar" is closed as held for "limit"
       And "nous:hermes" is closed as held for "limit"
 
-    @target @task-1192
+    @task-1192
     Scenario: A hold of one model leaves the other models of its provider open
       When the model "nous:solar" ends a run with the failure kind "limit" and the scope "model"
       Then "nous:solar" is closed as held for "limit"
       And "nous:hermes" is open
 
-    @target @task-1192
+    @task-1192
     Scenario: A hold again in a row lasts longer, up to its longest
       Given the provider "nous" was held for "limit" 3 times in a row
       When it is held for "limit" again with no reset time
       Then the hold lasts 3600 seconds
 
-    @target @task-1192
+    @task-1192
     Scenario: Runs refused at the same time make one hold
       Given two runs on "nous:solar" started before the provider "nous" was held for "limit"
       When both end with the failure kind "limit" and no reset time
       Then the hold of "nous" lasts 600 seconds and its streak is 1
 
-    @target @task-1192
+    @task-1192
     Scenario: The reset time the adapter gave is the reopening
       When the provider "nous" is held for "limit" with the reset time "07:40"
       Then the hold of "nous" reopens at "07:40"
 
-    @target @task-1192
+    @task-1192
     Scenario: A valid result ends the row of holds
       Given the provider "nous" was held for "limit" 3 times in a row
       And the streak of the holds of "nous:solar" is cleared
       When it is held for "limit" again with no reset time
       Then the hold lasts 600 seconds
 
-    @target @task-1192
+    @task-1192
     Scenario: A refused login holds until the owner releases it, whatever its scope
       When the model "nous:solar" ends a run with the failure kind "auth" and the scope "model"
       Then "nous:solar" is closed as held for "auth" with no reopening
       When the owner runs "vataga engine providers release nous:solar"
       Then "nous:solar" is open
 
-    @target @task-1192
+    @task-1192
     Scenario: The owner sees the holds with the providers
       Given the provider "nous" was held for "limit" until "07:40"
       When the owner runs "vataga engine providers"
       Then its output shows "nous" held for "limit" until "07:40"
 
-    @target @task-1192
+    @task-1192
     Scenario: A notice for a kind that holds nothing stops the load
       Given the settings set "run_failures.client.notice" to "always"
       When the settings are loaded
       Then the load stops with a problem that names "run_failures.client.notice"
 
-    @target @task-1192
+    @task-1192
     Scenario: A failure kind that is not known stops the load
       Given the settings hold the table "run_failures.timeout"
       When the settings are loaded
