@@ -30,9 +30,9 @@ A base conflict is left in the worktree by `merge base` (recorded as an aborted 
 goes on after it. A write refused for a forbidden word (guard.py) aborts the step and asks the owner (`<step>: forbidden word`).
 Step `checks` follows the setting `checks_from`: the code host's checks, the repository's `check` command run in the task's
 worktree as a process of its own (adapters/command_check.py; its result is journalled with `data: {exit, head, tail}`), or both.
-A task whose blocker has an open PR is stacked on it (`ports.stacking`): its branch starts from the blocker's branch and its PR
-is opened against it; when the blocker's PR is no longer open the engine retargets the task's PR onto the repository's base
-(step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
+A task is stacked on the blocker whose open PR holds the heads of its other blockers' open PRs (`ports.stacking`): its branch
+starts from that blocker's branch and its PR is opened against it; when that PR is no longer open the engine retargets the
+task's PR onto the base wanted then (step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
 through the tracker; no shipped workflow runs it, a repository's own may.
 When the task ends (any `End`), the engine's own work on it is cleaned up once (`cleanup`, a git action).
 """
@@ -2262,14 +2262,15 @@ def role_recover(ctx, step, started):
             data = {**data, "cleaned": cleaned}
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
+    answer = data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
     if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
     if verdict != FAILED:
-        _, problems = enter_noticed(ctx.engine, data, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
+        _, problems = enter_noticed(ctx.engine, answer, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
         for problem in problems:
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
-        enter_remainder(ctx, role, data)
+        enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
 
 

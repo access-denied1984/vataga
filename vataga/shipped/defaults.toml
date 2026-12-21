@@ -267,6 +267,8 @@ tier_min = "local"
 writes_code = true
 verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
+asks = ["ask_owner"]                # the verdicts that are a question (see [roles.orchestrator])
+check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
 rounds = 3
 
@@ -278,6 +280,8 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["go", "no_go", "escalate"]
 skills = []
+asks = ["escalate"]                # the verdicts that are a question (see [roles.orchestrator])
+check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["go"]
 rejects = ["no_go"]               # the verdicts that send the reviewed work back
 rounds = 3
@@ -293,6 +297,7 @@ writes_code = false
 verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are for a finding (`[workflows.finding]`): look into it with an outcome, or drop it
 skills = []
 inputs = ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
+asks = []
 passes = ["answer"]
 rounds = 5                       # answers a task takes before the owner is asked
 
@@ -306,6 +311,7 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["confirmed", "disproved", "escalate"]
 skills = ["systematic-debugging", "verification-before-completion"]
+asks = []
 passes = ["confirmed", "disproved"]
 rounds = 3
 
@@ -317,6 +323,8 @@ tier_min = "local"
 writes_code = true
 verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]
+asks = ["ask_owner"]                # the verdicts that are a question (see [roles.orchestrator])
+check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]
 rounds = 3
 
@@ -330,6 +338,7 @@ verdicts = ["pass", "fail", "no scenario", "invalid verdict"]   # the last two a
 skills = ["verification-before-completion"]
 check = "walk"                                  # the result check (checks.py): its prompt part, and the words above
 tail_lines = 40                                 # lines of a failed check command's output in the prompt
+asks = []
 passes = ["pass"]
 rounds = 3
 
@@ -345,6 +354,7 @@ verdicts = ["remainder", "refuse", "invalid result"]   # the last is the check's
 skills = []
 inputs = ["open_cards"]
 check = "cards"                                  # the result check (checks.py)
+asks = []
 passes = ["remainder", "refuse"]
 rounds = 3                                       # answers a card takes before the owner is asked
 
@@ -356,6 +366,7 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["draft", "skip"]
 skills = []
+asks = []
 passes = ["draft"]
 rounds = 3
 
@@ -414,6 +425,13 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+[workflows."task".edges."worker: invalid question"]
+from = "worker"
+to = "worker"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
 [workflows."task".nodes.push]
 kind = "action"
 do = "push"
@@ -434,6 +452,13 @@ next = "rules"
 from = "reviewer"
 to = "reviewer"
 when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."reviewer: invalid question"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'invalid question'"
 order = 1
 return = true
 
@@ -806,7 +831,7 @@ order = 1
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result != 'done' && result != 'failed' && role_answers('worker')"
+when = "result == 'ask_owner' && role_answers('worker')"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
@@ -1222,6 +1247,13 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+[workflows."task local".edges."worker: invalid question"]
+from = "worker"
+to = "worker"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
 [workflows."task local".nodes.reviewer]
 kind = "role"
 role = "reviewer"
@@ -1243,6 +1275,13 @@ next = "checks"
 from = "reviewer"
 to = "reviewer"
 when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task local".edges."reviewer: invalid question"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'invalid question'"
 order = 1
 return = true
 
@@ -1779,7 +1818,7 @@ return = true
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result != 'done' && result != 'failed' && role_answers('worker')"
+when = "result == 'ask_owner' && role_answers('worker')"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
@@ -4332,6 +4371,13 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+[workflows."pr comments".edges."fixer: invalid question"]
+from = "fixer"
+to = "fixer"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
 [workflows."pr comments".nodes.reviewer]
 kind = "role"
 role = "reviewer"
@@ -4344,6 +4390,13 @@ next = "checks gate"
 from = "reviewer"
 to = "reviewer"
 when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."pr comments".edges."reviewer: invalid question"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'invalid question'"
 order = 1
 return = true
 
@@ -5249,9 +5302,9 @@ epic_branch_name = "epic/{number}-{slug}"   # the epic branch: {number} and {slu
 epic_branch_fallback = "epic/{number}"   # the epic branch when the epic's title gives no slug: {number} (the id) of the epic
 epic_folder = "epic-{number}"        # the worktree folder of the epic branch, under the worktrees directory
 close_reason = "completed"           # why a merged task is closed (step `close task`); GitHub: completed | not_planned
-stack_in_epic = false             # true: a member of an epic starts on the open PR of its one undelivered member blocker (needs merge_method = "merge")
-stack_on_blockers = true          # a task whose blocker has an open PR branches from it, and is retargeted when the blocker merges
-wait_for_blockers = true          # a task whose blocker is open and has no PR yet waits for it (a blocker with an open PR is stacked on)
+stack_in_epic = false             # true: a member of an epic starts on the member blocker whose open PR holds the heads of the other blockers' PRs; it waits when none does (needs merge_method = "merge")
+stack_on_blockers = true          # a task branches from the blocker whose open PR holds the other blockers' open PRs, and is retargeted when it merges
+wait_for_blockers = true          # a task whose blocker is open and has no PR yet waits for it (which PR it stacks on: stack_on_blockers)
 review_authors = "everyone"        # whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is always taken
 review_skip_drafts = true          # a draft PR is not taken for review
 review_reviewed_by_owner_counts = true   # a head I reviewed by hand counts as reviewed

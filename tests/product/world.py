@@ -46,6 +46,7 @@ class World:
     rules_base: dict = field(default_factory=dict)  # the files of the rules at the point a head left its target: {path: text}
     rules_head: dict | None = None                  # the files at a head ({path: text}); None: those of the fork
     rules_at: dict = field(default_factory=dict)    # {head: files} for a head of its own
+    ancestry: set | None = None  # explicit (ancestor, head) pairs; None keeps the default world
     pushes: dict = field(default_factory=dict)      # {task number or epic branch: pushes so far}
     ignored: list = field(default_factory=list)     # the paths every worktree made by `prepare` ignores (its `.git/info/exclude`)
     command_effects: list = field(default_factory=list)   # f(folder, run) of each command check run: what the command does to the worktree (run 0 the first)
@@ -269,7 +270,8 @@ class Git:
     def apply_merge(self, target, old, new, checkout): return "applied"
 
     def worktree_of(self, branch): return next((folder for folder, made in self.w.worktrees.items() if made == branch), None)
-    def contains(self, ancestor, head, fetch=False): return True
+    def contains(self, ancestor, head, fetch=False):
+        return ancestor == head or self.w.ancestry is None or (ancestor, head) in self.w.ancestry
     def sync_branch(self, folder, branch, fetch): return "current"
 
     def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)
