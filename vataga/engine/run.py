@@ -205,6 +205,7 @@ class Ctx:
         self.via = ""       # the interrupt the step being run is an excursion for
         self.token = ""     # the token the step being run is for ("" = main): its entries carry it
         self.answers = ""   # the node whose question the answering role is being run for
+        self.uncounted = False      # the step being run is a visit that does not count toward its node's limit
 
     def source(self):
         """`(base_from, fetch)` of this reference's workflow: passed to every git call that reads the base."""
@@ -1580,7 +1581,7 @@ def marks(ctx, step):
     role = ctx.flow.role_of_node(step)
     per = asked_per(ctx) if ctx.answers and ctx.flow.node_kind(ctx.answers) == "ask" else {}
     return {**({"role": role} if role else {}), **({"via": ctx.via} if ctx.via else {}),
-            **({"answers": ctx.answers} if ctx.answers else {}),
+            **({"answers": ctx.answers} if ctx.answers else {}), **({"uncounted": True} if ctx.uncounted else {}),
             **({"per": per} if per else {}), **token}
 
 
@@ -2524,6 +2525,8 @@ def record(ctx, step, done):
         begun = [marks(ctx, step)]      # a role that ended before its launch has no start: the result says what the start would have
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
     entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
+    if any(e.get("uncounted") for e in begun):      # a kind's own start entry (a command's process) need not repeat the mark of the step's
+        entry["uncounted"] = True
     if "role" in entry:         # started before a migration renamed the role
         entry["role"] = entries_module.role_of(entry, (), entries_module.renames(journal))
     if token := getattr(ctx, "token", ""):
@@ -2982,7 +2985,7 @@ def advance_step(ctx):
             return replace(busy, tokens=tokens)
         if kind_of(ctx, decision.name) == "role":
             wait_for_chat(engine, ref)
-        ctx.via, ctx.token, ctx.answers = decision.via, decision.token, decision.answers
+        ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)

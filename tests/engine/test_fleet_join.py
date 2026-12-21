@@ -172,11 +172,12 @@ def test_machines_lists_hub_and_joined(server):
     assert "token_sha256" not in json.dumps(rows)
 
 
-def test_machine_online_by_last_seen(server):
-    join(server)
-    row = store.machines(server.state)["beta"]
-    store.save_machine(server.state, store.Machine(**{**row.__dict__, "last_seen": store.now_text()}))
+def test_machine_online_by_its_latest_poll(server):
+    # online is the receipt of a poll in this process (channel.SEEN), not the stored last_seen: a test that only wrote last_seen
+    # passed only while the process was younger than the window (channel.BOOT), and failed late in a long run
+    token = join(server)[1]["token"]
     store.grant(server.state, "owner/app#1", "beta", (1, "alpha"))
+    assert hub(server, "POST", "/api/hub/poll", {"machine": "beta"}, headers={"authorization": f"Machine {token}"})[0] == 200
     by = {r["name"]: r for r in owner(server, "GET", "/api/machines")[1]}
     assert by["beta"]["online"] and by["beta"]["leases"] == ["owner/app#1"]
 
