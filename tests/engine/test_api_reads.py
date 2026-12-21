@@ -180,7 +180,7 @@ def test_item_json_carries_question_and_recommended():
 def structured_item(**changes):
     options = (Option("worker-runs", "The worker runs it", "on this box", True), Option("stop", "Nobody does it"))
     return Item("a/b#5", "5", "t", "worker", ["done", "retry", "stop"], None, "", "abc",
-                question=Question("Who runs it?", (), (), options), recommended="worker-runs", **changes)
+                question=Question("worker", "Who runs it?", options), recommended="worker-runs", **changes)
 
 
 def test_choices_order():
