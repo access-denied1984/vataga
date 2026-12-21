@@ -2253,14 +2253,15 @@ def role_recover(ctx, step, started):
             verdict, data = "changed", moved
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
+    answer = data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
     if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
     if verdict != FAILED:
-        _, problems = enter_noticed(ctx.engine, data, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
+        _, problems = enter_noticed(ctx.engine, answer, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
         for problem in problems:
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
-        enter_remainder(ctx, role, data)
+        enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
 
 
