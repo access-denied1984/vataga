@@ -7,6 +7,7 @@ import pytest
 import vataga
 from vataga.agents import hooks, protocol
 from tests.agents.specs import spec
+from tests.collector import as_given
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -79,7 +80,7 @@ def test_context_under_hook_specific_output():
 
 def test_env_has_tool_env_secret_env_run_home_pythonpath():
     got = json.loads(run(entry("e", "echo"), secret_env={"SECRET": "s3"}).context)
-    assert got["env"] == {"A": "b", "SECRET": "s3", "VATAGA_RUN_HOME": "/home/x",
+    assert as_given(got["env"]) == {"A": "b", "SECRET": "s3", "VATAGA_RUN_HOME": "/home/x",
                           "PYTHONPATH": str(Path(vataga.__file__).resolve().parent.parent)}
 
 
