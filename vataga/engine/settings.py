@@ -561,6 +561,8 @@ SPEC = Table({
                     "detail_max": Leaf("int", minimum=1), "line_max": Leaf("int", minimum=1)}),     # structured questions: most options, and longest texts (characters)
     "queue": Table({
         "parallel": Leaf("int", minimum=1, own=True, description="Agents running at once: a task with two running roles takes two."),
+        "commands_parallel": Leaf("int", minimum=0, machine=True, own=False, description="Command runs (a repository's `setup`, `check`) at once, whatever `queue.parallel` says; 0: no bound."),
+        "commands_max_load": Leaf("number", minimum=0, machine=True, own=False, description="No new command run starts while the load average of the last minute per core is past this; one always may go; 0: off."),
         "mode": _text(enum=QUEUE_MODES),
         "schedule": Leaf("list", machine=True, own=False, empty=True),     # mode `schedule`: the windows "HH:MM-HH:MM" (local time) work may start in
         "order": Leaf("list", machine=True, own=False, empty=True),        # the owner's order: "<repository>#<task>", tasks and epics

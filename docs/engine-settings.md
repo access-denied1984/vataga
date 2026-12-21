@@ -209,6 +209,14 @@ The repository's `mode = "always"` also wins over `queue.mode = "pause"`. A paus
 next one. `queue.parallel` stays the total of the machine: a repository's cap bounds its share, and what it does not use the others
 take. A slot is held by each running agent and by each started step until it is collected, for the agent it may launch.
 
+A command run (a repository's `setup` or `check` the engine starts for a task) holds no slot: it is bounded by two keys of the
+machine, which a repository's settings may not set (`product/queue/commands-at-once.feature`). `queue.commands_parallel` (shipped
+2; 0 = no bound) is how many go at once, counted over every repository. `queue.commands_max_load` (shipped 0.8; 0 = off) is the
+load average of the last minute divided by the machine's cores past which no new one starts; one always may go, so a machine
+busy with other work does not stop the queue. A command run that may not start is not journalled as started: its step waits
+(`command runs: 2 of 2 running`, `command runs: the load 0.92 per core is past 0.8`) and is tried again when a command run ends
+or at the next poll; the agents go on.
+
 `PUT /api/queue/repositories/<r> {mode?, schedule?, parallel?}` writes the keys to the machine's `engine.toml` and answers 200 with
 the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, or `repositories.<r>.engine` for a
 repository the engine does not serve; 404 an unknown repository). On a machine with `hub.url`, `mode` and `schedule` are not the
