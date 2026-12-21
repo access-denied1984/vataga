@@ -7,7 +7,6 @@ read outside, held in memory only and never printed, logged or stored; what is r
 """
 import copy
 import fnmatch
-import glob
 import hashlib
 import json
 import os
@@ -34,9 +33,9 @@ class IsolationUnavailable(Exception):
 
 
 def _expanded(loaded, key):
-    """The existing paths of a list setting, `{uid}` and `~` expanded, shell wildcards matched."""
+    """The existing paths of a list setting, `{uid}` and `~` expanded."""
     paths = (os.path.expanduser(entry.replace("{uid}", str(os.getuid()))) for entry in loaded.value(key, []))
-    return {os.path.normpath(found) for path in paths for found in glob.glob(path)}
+    return {os.path.normpath(path) for path in paths if os.path.exists(path)}
 
 
 def exposed(loaded) -> list[str]:
