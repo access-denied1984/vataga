@@ -16,7 +16,7 @@ STRINGS = ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why
 LISTS = ("run", "env", "options", "resets", "passes", "per", "tags")
 INTS = ("timeout", "max_visits")
 NODE_KEYS = ("kind", "args", "repeat", "approves", "interruptible", "join", "disabled") + STRINGS + LISTS + INTS
-EDGE_KEYS = ("from", "to", "when", "via", "limit_of", "order", "return", "disabled")
+EDGE_KEYS = ("from", "to", "when", "via", "limit_of", "order", "return", "counts", "disabled")
 INTERRUPT_KEYS = ("phase", "when", "to", "via", "after_abort", "order", "return", "reset_on", "disabled")
 RESET_KEYS = ("node", "result", "clean")
 
@@ -71,6 +71,7 @@ class Edge:
     return_: bool = False
     via: str = ""
     limit_of: str = ""
+    counts: bool = True      # false: the visit this edge leads to is on the path but does not count toward the node's limit
 
 
 @dataclass(frozen=True)
@@ -200,6 +201,8 @@ def _edge(id, raw, name):
         kw["order"] = _check(raw["order"], "int", path, "order")
     if "return" in raw:
         kw["return_"] = _check(raw["return"], "bool", path, "return")
+    if "counts" in raw:
+        kw["counts"] = _check(raw["counts"], "bool", path, "counts")
     for key in ("from_", "to"):
         if not kw.get(key):
             raise SchemeError("required", path, "from" if key == "from_" else key)
@@ -302,7 +305,7 @@ def _plain(obj, skip=("id",)):
             v = list(v)
         elif isinstance(v, ResetOn):
             v = _plain(v, ())
-        if f.name != "requires" or v:       # absent when empty: a pin made before the key stays equal to its scheme
+        if (f.name != "requires" or v) and (f.name != "counts" or not v):       # absent when empty or true: a pin made before the key stays equal to its scheme
             out[f.name] = v
     return out
 
