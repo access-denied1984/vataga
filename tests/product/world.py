@@ -156,6 +156,7 @@ class Host:
     def me(self): return "me"
     def threads(self, pr): return []
     def open_prs(self): return []
+    def reviews_by(self, number, author): return []
 
     def open_pr(self, branch, base, title, body):
         self.w.prs[branch] = Pr(len(self.w.prs) + 10, "open", self.w.remote[branch], base, branch, "https://pr")

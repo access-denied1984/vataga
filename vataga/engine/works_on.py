@@ -448,6 +448,33 @@ def task_branches(engine):
     return found
 
 
+def task_of_branch(engine, branch: str) -> int | None:
+    """The number of the task whose journal's latest `started` entry names `branch`, None for none. It reads the journals only, no tracker."""
+    for repository, name in Journal.all(engine.state):
+        if repository != engine.repository:
+            continue
+        try:
+            ref = of_name(engine.loaded, repository, name)
+            if engine.loaded.workflow_value(repository, ref.workflow, "works_on") != "task":
+                continue
+            entries = Journal(repository, name, engine.state).read()
+        except (
+            ValueError,
+            KeyError,
+            OSError,
+            AttributeError,
+            TypeError,
+        ):  # a journal that is no task's, or cannot be read now, names no task for this branch
+            continue
+        started = next((entry for entry in reversed(entries) if "started" in entry and entry.get("branch")), None)
+        if started is not None and started.get("branch") == branch:
+            try:
+                return int(ref.id)
+            except ValueError:
+                continue
+    return None
+
+
 def our_prs(engine, workflow, since):
     """The open PRs of this repository's own branches that `pr_comments_on` says to look after, as references of `workflow`;
     the version of one is the code host's mark of its last change with its head. One listing, whatever the number of PRs."""
