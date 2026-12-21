@@ -54,6 +54,7 @@ from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
+from ..plan.domain import SIZES
 from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
@@ -413,6 +414,27 @@ def tracker_id(value):
     return int(value) if str(value).isdigit() else value      # an adapter takes the id as the tracker names it
 
 
+def card_size_labels(ctx):
+    """`{size: label}` of the repository's `cards.size_labels`; empty without a settings view."""
+    loaded = getattr(ctx, "loaded", None)
+    sizes = loaded.repository_value(ctx.engine.repository, "cards.size_labels") if loaded is not None else None
+    return {key: label for key, label in sizes.items() if isinstance(label, str) and label.strip()} if isinstance(sizes, dict) else {}
+
+
+def create_card(ctx, title, body, labels, size_label):
+    """The task made with `labels` and the card's size label. A size label the repository lacks (`MissingLabels`, nothing made yet) is left off with a
+    notice; a node label it lacks is an error as before."""
+    if not size_label or size_label in labels:
+        return ctx.tracker.create_task(title, body, labels)
+    try:
+        return ctx.tracker.create_task(title, body, (*labels, size_label))
+    except MissingLabels as error:
+        if set(error.names) != {size_label}:
+            raise
+        notice(ctx, f"size labels missing in {ctx.engine.repository}: {size_label}")
+        return ctx.tracker.create_task(title, body, labels)
+
+
 def run_add_tasks(ctx, node):
     """Each item of the list `args.field` (default `findings`) of the last verdict of the role `args.from` becomes a task, with the status of the event
     `args.status`; the subject stays open. `args.parent`: `subject` (default; a sub-task of the subject), `none` (standing alone) or `epic` (a sub-task of the
@@ -446,6 +468,11 @@ def run_add_tasks(ctx, node):
         if not isinstance(value, list) or not all(isinstance(one, str) for one in value):
             return Aborted(f"add tasks: `{name}` must be a list of strings")
     labels, body_fields = tuple(labels), tuple(body_fields)
+    size_labels = card_size_labels(ctx)
+    wrong = [f"card {index + 1}: size is one of {', '.join(SIZES)}, not {card['size']!r}" for index, card in enumerate(findings)
+             if isinstance(card, dict) and "size" in card and card["size"] not in SIZES]
+    if wrong:
+        return Aborted("add tasks: " + "; ".join(wrong))
     placed = placed_note(ctx, ctx.args["placed_by"]) if ctx.args.get("placed_by") else ""
     subject = subject_id(ctx.subject) if ctx.subject is not None else ctx.ref.name()
     parent = tracker_id(subject) if parent_of == "subject" else None      # an adapter takes the epic's id as the tracker names it
@@ -480,7 +507,7 @@ def run_add_tasks(ctx, node):
                 number = min(found)
             else:
                 with context.item(f"{index} create"):
-                    number = ctx.tracker.create_task(title, f"{marker}\n\n{body}", labels)
+                    number = create_card(ctx, title, f"{marker}\n\n{body}", labels, size_labels.get(finding.get("size")) if isinstance(finding, dict) else None)
             tasks.append(number)
             what = f"#{number}"
             if parent is not None:

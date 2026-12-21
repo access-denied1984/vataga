@@ -5343,7 +5343,7 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
-size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` makes for a card `size` (only `split task` reads a `size`; `add tasks` files a card with its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
+size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`
