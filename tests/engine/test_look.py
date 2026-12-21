@@ -128,6 +128,7 @@ def test_look_needs_auth(server):
     assert get_look(server, listener="public", auth=False)[0] == 401
 
 
+@pytest.mark.timeout(120)      # each answer is the whole settings view (~4 MB), checked against the API schema: ~2 s a check
 def test_look_writable_from_public(server, folder):
     for key, value in {"look.theme": "github", "look.appearance": "dark", "look.font": "Manrope", "look.language": "ru",
                        "look.mode": "ios", "look.fonts": ["Inter", "Manrope"]}.items():

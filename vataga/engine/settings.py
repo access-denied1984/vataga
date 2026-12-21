@@ -6,8 +6,11 @@ scalar of a later layer replaces the earlier one, and each entry of a workflow's
 something else (a step, a model's provider) is checked on the merged result, and the error names the file of the layer
 the value came from.
 """
+import bisect
+import hashlib
 import json
 import os
+import pickle
 import re
 import socket
 import string
@@ -1053,12 +1056,25 @@ def instruction_path(instruction, repo=None, *, shipped):
     return Path(shipped) / instruction
 
 
+_PARSED: dict = {}         # sha256 of a settings file's bytes -> its table, pickled: each read gets objects of its own
+_PARSED_KEEP = 64
+
+
 def _read(path):
-    try:
-        with path.open("rb") as handle:
-            return tomllib.load(handle)
-    except tomllib.TOMLDecodeError as error:
-        raise SettingsError(f"{path}: not valid TOML: {error}") from error
+    """The table of the TOML file `path`. A text read before is not parsed again (the shipped defaults are read at every load); the
+    cache is by content, so an edited file is always parsed."""
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).digest()
+    held = _PARSED.get(digest)
+    if held is None:
+        try:
+            table = tomllib.loads(data.decode())
+        except tomllib.TOMLDecodeError as error:
+            raise SettingsError(f"{path}: not valid TOML: {error}") from error
+        if len(_PARSED) >= _PARSED_KEEP:
+            _PARSED.pop(next(iter(_PARSED)))
+        held = _PARSED[digest] = pickle.dumps(table)
+    return pickle.loads(held)
 
 
 def engine_file(machine_file):
@@ -1167,11 +1183,27 @@ class Settings:
             table = self.scheme_table(repository, workflow)
             if table is None:
                 return None
+            key = self.scheme_key(repository, workflow)
+            if (held := _SCHEMES.get(key)) is not None:
+                return pickle.loads(held)       # a load of its own: a `Scheme` is frozen, but its `nodes` is a dict its holder may change
             try:
-                return schemes.parse(workflow, table)
+                found = schemes.parse(workflow, table)
             except schemes.SchemeError as error:
                 raise self.scheme_error(error.path, error.key, error.message, repository) from error
+            _keep(_SCHEMES, key, pickle.dumps(found))
+            return found
         return self.derived(("scheme", repository, workflow), make)      # a row of a list asks for it once per task
+
+    def host_supports(self, repository):
+        """`trackers.host_supports`, asked once per load: a `process:` host is a program started to answer, and the host check and every
+        workflow the repository runs ask."""
+        from . import trackers
+        return self.derived(("host_supports", repository), lambda: trackers.host_supports(self, repository))
+
+    def scheme_key(self, repository, workflow):
+        """What a scheme is made of, as a digest: two loads with the same table share its parse and its check."""
+        return self.derived(("scheme_key", repository, workflow),
+                            lambda: hashlib.sha256(pickle.dumps((workflow, self.scheme_table(repository, workflow)))).digest())
 
     def scheme_error(self, path, key, message, repository=None):
         """A `SettingsError` for `key` of the scheme entry at `path` (`workflows.<w>.edges.<id>`), naming the file of the layer that holds it."""
@@ -1184,7 +1216,18 @@ class Settings:
     def table(self, path):
         """The leaves directly under `path` (a table whose keys the owner chooses, e.g. `agents.codex.models`): `{key: value}`."""
         prefix = f"{path}."
-        return dict(self.derived(("table", path), lambda: {key[len(prefix):]: value for key, (value, _) in self.values.items() if key.startswith(prefix)}))
+        if not isinstance(self.values, _Values):
+            return {key[len(prefix):]: value for key, (value, _) in self.values.items() if key.startswith(prefix)}
+
+        def make():
+            keys, place = self.derived(("keys",), lambda: (sorted(self.values), {key: at for at, key in enumerate(self.values)}))
+            found = []
+            for key in keys[bisect.bisect_left(keys, prefix):]:
+                if not key.startswith(prefix):
+                    break
+                found.append(key)
+            return {key[len(prefix):]: self.values[key][0] for key in sorted(found, key=place.get)}      # in the order of the values
+        return dict(self.derived(("table", path), make))
 
     def layer(self, path):
         return self.values[path][1]
@@ -1329,7 +1372,7 @@ class Settings:
         enabled = refs.enabled(self, repository)
         if not enabled:
             return
-        supported = trackers.host_supports(self, repository)
+        supported = self.host_supports(repository)
         if supported is None:
             return
         for workflow in enabled:
@@ -1658,7 +1701,6 @@ class Settings:
     def check_scheme(self, workflow, repository):
         """A workflow with `nodes`: not beside `steps`, and its scheme through `scheme_check.check`; the first error is raised (each names
         path, key and repository), the others are kept in `problems`, the warnings in `warnings`."""
-        from . import scheme_check, trackers
         repository = repository or None
         if self.workflow_value(repository or "", workflow, "steps") is not None:
             path = self.wpath(repository or "", workflow, "steps")
@@ -1666,8 +1708,8 @@ class Settings:
         found = self.scheme(repository, workflow)
         from . import refs
         # the host's methods matter to a workflow the repository runs (`check_host` names the host); a disabled one is not refused for them
-        supported = trackers.host_supports(self, repository) if repository and workflow in refs.enabled(self, repository) else None
-        problems = scheme_check.check(found, SettingsLive(self, repository), supported)
+        supported = self.host_supports(repository) if repository and workflow in refs.enabled(self, repository) else None
+        problems = _scheme_problems(self.scheme_key(repository, workflow), found, SettingsLive(self, repository), supported)
         self.warnings += [p for p in problems if p.level == "warning"]
         errors = [self.scheme_error(p.path, p.key, p.message, repository) for p in problems if p.level == "error"]
         if errors:
@@ -1701,6 +1743,52 @@ class Settings:
 def is_scheme(loaded, repository, workflow):
     """Whether the workflow is a scheme (has `nodes`) as `repository` sees it."""
     return loaded.is_scheme(repository, workflow)
+
+
+_SCHEMES: dict = {}            # scheme key (`Settings.scheme_key`) -> its parsed `Scheme`, pickled: each load gets objects of its own
+_SCHEME_CHECKS: dict = {}      # (scheme key, repository, host methods) -> [(what the check read of the settings, its problems)]
+_KEEP = 256
+
+
+def _keep(cache, key, value):
+    if len(cache) >= _KEEP:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+    return value
+
+
+class _Recording:
+    """A `SettingsLive` that notes each answer it gives: a later check of the same scheme may reuse the problems found only while
+    every one of those answers is still the same."""
+
+    def __init__(self, live):
+        self.live, self.read = live, {}
+
+    def __getattr__(self, name):
+        found = getattr(self.live, name)
+        if not callable(found):
+            return found
+
+        def asked(*args):
+            answer = found(*args)
+            self.read[(name, args)] = answer
+            return answer
+        return asked
+
+
+def _scheme_problems(key, scheme, live, supported):
+    """`scheme_check.check(scheme, live, supported)`, checked once for each scheme and each set of the settings it reads: a load checks
+    every workflow, and loads of the same settings follow each other (each reload, each test)."""
+    from . import scheme_check
+    held = (key, live.repository, None if supported is None else tuple(sorted(supported)))
+    for read, problems in _SCHEME_CHECKS.get(held, ()):
+        if all(getattr(live, name)(*args) == answer for (name, args), answer in read.items()):
+            return list(problems)
+    recording = _Recording(live)
+    problems = scheme_check.check(scheme, recording, supported)
+    entries = _SCHEME_CHECKS.get(held) or _keep(_SCHEME_CHECKS, held, [])
+    entries[:] = [*entries[-3:], (recording.read, list(problems))]
+    return list(problems)
 
 
 class SettingsLive:

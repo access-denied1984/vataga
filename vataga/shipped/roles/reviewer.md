@@ -13,7 +13,9 @@ Read the card, then the whole diff with the code around it and its callers.
 3. Existing code: a helper that already does this (cite its path); a consumer of a changed symbol still using the
    old form; code left unused.
 4. Tests: a test that cannot fail, asserts less than the card requires, or stubs the thing it checks; an
-   acceptance line no test asserts.
+   acceptance line no test asserts. Each of these is a `must` too: a test that sits out a shipped timeout or a sleep,
+   asserts wall-clock time, or starts a daemon, a server, a repository or a process to check a rule a function holds
+   (the evidence: the line that waits, or the function the rule lives in).
 5. Text: a comment or doc that is untrue for the new code.
 
 ## Findings
