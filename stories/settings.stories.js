@@ -7,8 +7,8 @@ export default { title: "Settings" };
 
 const shown = async (canvasElement) => { await canvasElement.querySelector("main").ready; return canvasElement; };
 
-const story = (fixtures, play, page = "settings", extra = []) => ({
-  render: () => screen("settings", page),
+const story = (fixtures, play, page = "settings", extra = [], arg = undefined) => ({
+  render: () => screen("settings", page, arg),
   parameters: { msw: { handlers: [...extra, ...handlersFor(...fixtures)] } },
   play: async ({ canvasElement }) => play(within(await shown(canvasElement)), canvasElement),
 });
@@ -50,24 +50,42 @@ export const RefusedValue = story(["settings/section_queue.json", "settings/refu
   expect(sent).toEqual([{ version: fixtureOf("settings/section_queue.json").body.version, set: { "queue.schedule": ["nights"] } }]);
 }, "settings-queue", [refused]);
 
-// A saved value: the answer holds only the sections the write names in `read` (here queue and roles), not the whole view, and
-// the page shows the saved value from it.
+// A saved value: the request is as before ({version, set}); the answer holds only the sections of the keys written (`read`),
+// not the whole view, and the page shows the saved value from it.
+const typeInto = async (root, path, text) => {
+  const row = () => root.querySelector(`ion-item[data-path="${path}"]`);
+  const input = await waitFor(() => {
+    const found = row().querySelector("input");
+    expect(found).not.toBeNull();                              // Ionic draws the native input after the page does
+    return found;
+  });
+  await userEvent.clear(input);
+  await userEvent.type(input, text);
+  await userEvent.tab();
+  return row;
+};
+
 const saves = [];
 const saved = handlerOf(fixtureOf("settings/saved_queue.json"), (body) => saves.push(body));
 
 export const SavedSection = story(["settings/section_queue.json", "settings/saved_queue.json"], async (canvas, root) => {
   saves.length = 0;
-  const row = (path) => root.querySelector(`ion-item[data-path="${path}"]`);
-  const input = await waitFor(() => {
-    const found = row("queue.parallel").querySelector("input");
-    expect(found).not.toBeNull();
-    return found;
-  });
-  await userEvent.clear(input);
-  await userEvent.type(input, "2");
-  await userEvent.tab();
+  const row = await typeInto(root, "queue.parallel", "2");
   await waitFor(() => expect(saves.length).toBe(1));
-  expect(saves[0].set).toEqual({ "queue.parallel": 2 });
-  await waitFor(() => expect(row("queue.parallel").querySelector("input").value).toBe("2"));
+  expect(saves[0]).toEqual({ version: fixtureOf("settings/section_queue.json").body.version, set: { "queue.parallel": 2 } });
+  await waitFor(() => expect(row().querySelector("input").value).toBe("2"));
   expect(root.querySelector(".err")).toBeNull();
 }, "settings-queue", [saved]);
+
+// A saved roles key: the answer holds the roles section with the providers and the roles, as the read of that section does.
+const roleSaves = [];
+const savedRoles = handlerOf(fixtureOf("settings/saved_roles.json"), (body) => roleSaves.push(body));
+
+export const SavedRoles = story(["settings/section_roles.json", "settings/saved_roles.json"], async (canvas, root) => {
+  roleSaves.length = 0;
+  const row = await typeInto(root, "roles.worker.models", "claude:sonnet");
+  await waitFor(() => expect(roleSaves.length).toBe(1));
+  expect(roleSaves[0]).toEqual({ version: fixtureOf("settings/section_roles.json").body.version, set: { "roles.worker.models": ["claude:sonnet"] } });
+  await waitFor(() => expect(row().querySelector("input").value).toBe("claude:sonnet"));
+  expect(root.querySelector(".err")).toBeNull();
+}, "settings-section", [savedRoles], "roles");

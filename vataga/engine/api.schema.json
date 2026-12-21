@@ -571,7 +571,7 @@
         "repository": {"type": ["string", "null"]},
         "listener": {"enum": ["local", "public"]},
         "editable": {"type": "boolean"},
-        "read": {"type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": true},
+        "read": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
         "sections": {"$ref": "#/$defs/settings_sections"},
         "tables": {"$ref": "#/$defs/settings_tables"},
         "providers": {"$ref": "#/$defs/settings_providers"},

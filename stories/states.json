@@ -62,6 +62,10 @@
     "SavedSection": [
       "settings/section_queue.json",
       "settings/saved_queue.json"
+    ],
+    "SavedRoles": [
+      "settings/section_roles.json",
+      "settings/saved_roles.json"
     ]
   }
 }

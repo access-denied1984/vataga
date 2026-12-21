@@ -24,7 +24,10 @@ In the API a key is written in TOML dotted-key syntax: segments joined by `.`, a
 - `GET /api/settings` gives the list of sections; `?section=<path>` one of them, `?repository=<name>` everything of one
   repository (see "Reading by section").
 - `PUT /api/settings` takes `{"version", "repository"?, "set": {key: value}, "reset": [key]}`. A new provider is one
-  `set` of several leaves of one name.
+  `set` of several leaves of one name. It answers with the sections of the keys it set or reset, not the whole view:
+  `read` lists them by name (`[]` when no key changed), `sections` and `tables` hold their keys and tables, and a write of a
+  `providers` or `roles` key also carries `providers` (and, for `roles`, `roles`), as the read of that section does
+  (`product/settings/save-answer.feature`). A write relayed to another machine answers as that machine's version does.
 - Keys the engine calls secret (a name with `token`, `key`, `secret` or `password`, and `agents.*.env` values that are
   not a single reference) are shown as `set` / `not set` and are not settable from the UI. `agents.*.env` entries are
   written as references only: `{word}`, `{env:NAME}` or `{file:PATH}`.
@@ -271,7 +274,7 @@ Instructions of a role have their own routes, `GET|PUT|DELETE /api/roles/<name>/
 `GET /api/settings` answers the version and the list of sections (`path`, `title`) and nothing else.
 `GET /api/settings?section=<path>` answers that section's keys and tables; `providers` and `roles` also carry the state
 of the providers (and, for `roles`, the pick of each role). With `repository=<name>` and no `section` the answer is the
-whole merge of that repository, as a `PUT` answers for every section. Add `repository=` to a section read for that
+whole merge of that repository. Add `repository=` to a section read for that
 repository's values.
 
 The provider and role state of every answer comes from the readings the engine stored (`providers.jsonl`); reading the
