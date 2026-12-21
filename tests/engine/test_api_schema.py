@@ -138,6 +138,7 @@ def test_direct_calls_are_checked(server, api_contract, monkeypatch):
         api_contract.clear()
 
 
+@pytest.mark.timeout(120)      # each answer is the whole settings view (~4 MB), checked against the API schema: ~2 s a check
 def test_settings_shapes_are_closed(server, tmp_path, api_contract):
     """The list of sections, one section and the whole view are three answers; a mix of them is none."""
     server.daemon.machine_file = tmp_path / "machine.toml"
