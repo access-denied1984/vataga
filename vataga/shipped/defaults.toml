@@ -7,14 +7,11 @@ sol = "strongest"
 sonnet = "standard"
 terra = "standard"
 
-# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below
-# holding its command lines as data. One argument per word; the words {model} {effort} {folder} {prompt} {role} {provider}
-# are replaced in each argument, so a prompt needs no quoting. `{permission_mode}` is the role's `write_args` (a role that
-# writes code) or `read_args` as one word, the argument `{sandbox_args}` those arguments split into words. `command` runs in
-# `{folder}`. `--` ends the options: a role's text starts with `---` and would be read as one. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`) (a chat message is a turn of the adapter's program). `env` is added to the command's environment ({config_dir}: the provider's). `models` maps the settings' model name
-# to the CLI's where they differ. `write_args` / `read_args` are recorded from each CLI's --help (claude 2.1.306, codex-cli
-# 0.169.0); a role that must write `.vataga/result.json` cannot be given a sandbox that forbids it, so `read_args` is the
-# narrowest that still lets it.
+# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below.
+# `program` is the adapter program that runs a role (one argument per word; `{python}` is the engine's interpreter) and `client`
+# what it needs of its client. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`) (a chat message is
+# a turn of the adapter's program). `env` is added to a run's environment ({config_dir}: the provider's). `models` maps the
+# settings' model name to the client's where they differ.
 [agent]
 adapter = "claude"                       # the adapter for every provider that has no `[providers.<p>] agent` of its own
 
@@ -5293,7 +5290,7 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
-size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` makes for a card `size` (only `split task` reads a `size`; `add tasks` files a card with its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
+size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`

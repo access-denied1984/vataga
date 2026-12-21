@@ -24,7 +24,10 @@ In the API a key is written in TOML dotted-key syntax: segments joined by `.`, a
 - `GET /api/settings` gives the list of sections; `?section=<path>` one of them, `?repository=<name>` everything of one
   repository (see "Reading by section").
 - `PUT /api/settings` takes `{"version", "repository"?, "set": {key: value}, "reset": [key]}`. A new provider is one
-  `set` of several leaves of one name.
+  `set` of several leaves of one name. It answers with the sections of the keys it set or reset, not the whole view:
+  `read` lists them by name (`[]` when no key is set or reset), `sections` and `tables` hold their keys and tables, and a write of a
+  `providers` or `roles` key also carries `providers` (and, for `roles`, `roles`), as the read of that section does
+  (`product/settings/save-answer.feature`). A key's section is its first segment, read in the merge of `repository` when the write names one. A write relayed to another machine answers as that machine's version does.
 - Keys the engine calls secret (a name with `token`, `key`, `secret` or `password`, and `agents.*.env` values that are
   not a single reference) are shown as `set` / `not set` and are not settable from the UI. `agents.*.env` entries are
   written as references only: `{word}`, `{env:NAME}` or `{file:PATH}`.
@@ -271,7 +274,7 @@ Instructions of a role have their own routes, `GET|PUT|DELETE /api/roles/<name>/
 `GET /api/settings` answers the version and the list of sections (`path`, `title`) and nothing else.
 `GET /api/settings?section=<path>` answers that section's keys and tables; `providers` and `roles` also carry the state
 of the providers (and, for `roles`, the pick of each role). With `repository=<name>` and no `section` the answer is the
-whole merge of that repository, as a `PUT` answers for every section. Add `repository=` to a section read for that
+whole merge of that repository. Add `repository=` to a section read for that
 repository's values.
 
 The provider and role state of every answer comes from the readings the engine stored (`providers.jsonl`); reading the
@@ -414,7 +417,7 @@ The words of a hook are the client's own no more: `event` is `before_tool`, `aft
 `shell`, `read` or `edit` (shipped `shell`; empty: every tool). The old words are refused at load, naming the new one: `PreToolUse`,
 `PostToolUse`, `UserPromptSubmit` for `event`; `Bash`, `Read`, `Edit` for `matcher`. A client that does not take a hook's event is closed for
 the role with the reason `<adapter> cannot run hook <name> on <event>` (from the adapter's `describe`), and a client that cannot be described
-with `<adapter> is not usable: <reason>`; a model of the command path is never described.
+with `<adapter> is not usable: <reason>`.
 
 How a client receives the hooks is the adapter's business: the engine puts the entries and the gate's data in the run's `run.json`
 (`hooks`, `gate_data`), and the adapter runs each hook at its event as `vataga hook <command words>` with the engine's own interpreter and package
@@ -457,11 +460,12 @@ too; inside it the package and the interpreter's virtual environment are bound r
 | Key | Shipped | Meaning |
 |---|---|---|
 | `agents.<a>.client.binary` | claude: `claude`, codex: `codex`, hermes: `hermes` | The client's program (machine layer). The `client` table (`binary`, `write_mode`, `read_mode`, any other key the adapter reads) goes to the adapter as `RunSpec.client` and as the argument of `describe` and `limits`, with the provider's words (`provider`, `profile`, `config_dir`) laid over it; it holds no secret. |
-| `agents.<a>.client.write_mode`, `.read_mode` | claude: `bypassPermissions`, `acceptEdits`; codex: `danger-full-access`, `workspace-write` | The client's permission mode for a role that writes code (`roles.<r>.writes_code`) and for one that does not (machine layer). For Claude: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`; for Codex the sandbox: `read-only`, `workspace-write`, `danger-full-access`. They replace the `write_args` and `read_args` of the command, which are gone for `claude` and `codex`. |
+| `agents.<a>.client.write_mode`, `.read_mode` | claude: `bypassPermissions`, `acceptEdits`; codex: `danger-full-access`, `workspace-write` | The client's permission mode for a role that writes code (`roles.<r>.writes_code`) and for one that does not (machine layer). For Claude: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`; for Codex the sandbox: `read-only`, `workspace-write`, `danger-full-access`. |
 | `agents.codex.client.approval_policy` | codex: `untrusted` | Codex's `approvalPolicy` (a string such as `untrusted`, `on-request`, `on-failure`, `never`, or a table such as `{ granular = { ... } }`; machine layer; a table reaches the adapter as JSON text). The shipped `untrusted` makes `app-server` ask before each command, which is what lets the hooks (the command gate) judge it; a policy that never asks lets commands run unjudged. |
 | `agents.hermes.client.approval_answer` | hermes: `deny` | What the Hermes adapter answers when Hermes itself asks to approve a command (machine layer): `deny` or `allow`; anything else is refused at load. The hooks (the command gate) judge each command before Hermes asks, so `deny` stops a command the gate did not already refuse. |
 | `agents.<a>.models` | codex: `terra = "gpt-6.1-terra"` | The client's name of a model where it differs from the settings' name; the adapter gets the result in `RunSpec.client` as `model` (the model without its provider when the table has no entry). |
 | `agents.stop_grace` | `10` | Seconds after the first Stop of an adapter run during which only the adapter (the leader) gets SIGTERM, so it can interrupt its client and write the `stopped` outcome; after it every process of the run gets the signal. `daemon.stop_grace` then governs SIGKILL. |
+| `agents.<a>.command`, `.write_args`, `.read_args` | refused | Keys of the removed command-line path. A load that finds one fails naming it: `.command` names `agents.<a>.program`, `.write_args` names `client.write_mode`, `.read_args` names `client.read_mode`. A run that path had started and that is still recorded (its state folder has no `adapter` mark) reads as `failed` with `started by a removed agent path`. |
 | `agents.result_retries` | `1` | More turns an adapter run gets when the model ends without a valid result; then the run is `failed` with the errors. |
 | `agents.hook_wait` | `20` | Seconds the vataga plugin's gate hooks in a Hermes gateway wait for the adapter's answer about one tool call (the socket timeout of `before_tool`, `after_tool` and `env`); a timeout refuses the call. `engine setup --host hermes` refuses a value at or above `plugins.hook_callback_timeout` of any profile in `agents.hermes.profiles` (read with `hermes -p <profile> config get plugins.hook_callback_timeout`), naming the profile and both values, because Hermes would then give up first. |
 | `agents.describe_ttl` | `3600` | Seconds a `describe` answer is kept (`<state>/describe/<adapter>-<sha1 of the client table>[:12].json`). A failure is not kept. |
@@ -553,9 +557,11 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 - `confirm` (shipped `owner`): `owner` means the owner confirms the cards a role proposes before they are filed; `none` means they are filed
   without asking. Any other value stops the load, naming the key. A scheme reads it as `setting('cards.confirm')`.
 - `size_labels` (table `{key: label}`, shipped `{s = "size/s", m = "size/m", l = "size/l"}`; any layer replaces the whole table): the splitter
-  gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` refuses any other key). Only the action `split task`
-  turns a `size` into a label; `add tasks`, which files the cards of the shipped workflow `remainder`, files them with its own `args.labels` and does not
-  read `size`. Where `split task` runs (a repository's own workflow) the repository's labels are read once per split and no label is ever created: when
+  gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` checks sizes only for the verdict `split`). The actions `split task`
+  and `add tasks` turn a `size` into a label; `add tasks`, which files the cards of the shipped workflow `remainder`, adds it to its own `args.labels`, and a
+  `size` other than `s`, `m` or `l`, whatever the table holds, is a problem of the card (nothing is filed), and a size the table does not name gives no
+  label. When the repository lacks the size label, `add tasks` makes the card without it, keeps its `args.labels` and notes the label. Where `split task`
+  runs (a repository's own workflow) the repository's labels are read once per split and no label is ever created: when
   one is absent the parts that wanted it are made without labels, their titles are in `unlabelled` of the step's result, and one notice says
   `size labels missing in <repo>: <names>`. A part without `size` is made without a label.
 
@@ -592,7 +598,7 @@ journal is migrated. A journal that is busy or cannot be read is logged with its
 stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
 holds every task of the repository.
 
-The Claude adapter names the session after its role (`--name`). A role on a provider whose adapter is `claude`, `codex` or `hermes` runs through `agents.<a>.program` (`codex` over `codex app-server`, `hermes` over the Hermes gateway, both with the command gate): its model writes no result file (it ends with one JSON object, which the adapter validates), and `command`, `hooks_args`, `write_args` and `read_args` are no longer shipped for any of them (`agents.<a>.chat`, which opens a session for the owner, stays; `agents.hermes.profiles` names the profile of each provider, the provider's own name by default, and the adapter gets it as `client.profile`).
+The Claude adapter names the session after its role (`--name`). A role on a provider whose adapter is `claude`, `codex` or `hermes` runs through `agents.<a>.program` (`codex` over `codex app-server`, `hermes` over the Hermes gateway, both with the command gate): its model ends with one JSON object, which the adapter validates, and `command`, `hooks_args`, `write_args` and `read_args` are refused (`agents.<a>.chat`, which opens a session for the owner, stays; `agents.hermes.profiles` names the profile of each provider, the provider's own name by default, and the adapter gets it as `client.profile`).
 
 A model of a Hermes provider is closed, with the reason, and the role takes its next model, when: its run must be isolated (`isolation.required`), because the gateway runs tools outside the isolation boundary (`hermes runs tools outside the isolation boundary`); the repository has hook entries or the role writes code and the vataga plugin is not enabled in the profile at the protocol number the adapter speaks (`the vataga plugin is not enabled in Hermes profile <p>: run vataga engine setup --host hermes`); or, in the same case, `agents.hook_wait` is at or above the profile's `plugins.hook_callback_timeout` (`describe` reports it as `hook_timeout`; a profile that disables the timeout never closes the model). A read-only role of a repository with no hooks runs without the plugin.
 
@@ -807,14 +813,13 @@ environment of the agent process only (`Agent.start(..., env)`); the prompt, the
 adapter that cannot add variables raises `AgentError("env not supported")` and the step fails. The public listener shows these
 keys and does not write them.
 
-A process adapter starts a run that has such values under the output capture (`python -m vataga.engine.capture`, vataga/engine/capture.py):
-the values reach it over an inherited pipe, never the environment or a file, and the agent gets them in its environment. The
-capture writes `out.jsonl` and `err.txt` line by line, each complete line with the values (raw and JSON-escaped) replaced by
-`[redacted]` before it is written and flushed (a partial line waits in memory), and writes `exit`; it is the leader of the run,
-under its token, so launch, ownership, Stop and recovery are those of any run. Such a run is finished when its leader is gone and
-`exit` exists, or no process of its token is left. A capture gone without `exit` while processes of the run remain: they get
-SIGTERM, SIGKILL after `daemon.stop_grace`; nothing is recorded and nothing is retried or cleaned up until none is left (the
-daemon's start does the same on its first look), then the step fails with "the output capture ended before the agent".
+The values reach the adapter program in its stdin payload, never on its command line or in a file of the run; the adapter gives
+them to its client and replaces every one (raw and JSON-escaped) by `***` in what it writes (`events.jsonl`, `outcome.json`).
+The adapter is the leader of the run, under its token, so launch, ownership, Stop and recovery are those of any run, and it
+writes `exit` itself. A run is finished when its leader is gone and `exit` exists, or no process of its token is left. A leader
+gone without `exit` while processes of the run remain: they get SIGTERM, SIGKILL after `agents.stop_grace`; nothing is recorded
+and nothing is retried or cleaned up until none is left (the daemon's start does the same on its first look), then the step fails
+with "the output capture ended before the agent".
 
 ## `stands` and `live_check.surfaces`: what the live check runs against
 
@@ -833,10 +838,10 @@ All keys here are machine-layer keys and the machine's own: a settings-repositor
   gives a tool to a run and checks it. `server` (machine layer; a list) is the argv of the tool's MCP server (shipped for `browser` on `claude`, `codex` and `hermes`: `npx --yes @playwright/mcp@0.0.87 --browser chromium --headless --isolated --output-dir {run_dir}/browser --secrets {secrets_file} --image-responses omit`: a fresh in-memory profile per run, no image answers, the live-check values masked as `<secret>NAME</secret>` in the page snapshots; `server = []` removes it for a client); a role given
   the tool gets the server as `vataga_<t>` for that run only, through the client's own API (Claude `--mcp-config`, Codex
   `config.mcp_servers` of `thread/start` and `thread/resume`), never through a profile or configuration file. The words `{folder}`,
-  `{run_dir}` and `{secrets_file}` are replaced as plain text; a server that names `{secrets_file}` gets `browser.secrets` (mode 0600,
-  `NAME=value` lines of the live-check values) in the run's home, deleted by the scrub. `agents.<a>.tools.<t>.args` is refused at load
+  `{run_dir}` and `{secrets_file}` are replaced as plain text; `{secrets_file}` is replaced by the adapter program, not the engine: it is a path under `/proc` to `NAME=value` lines of the live-check
+  values held in the adapter's memory, never written to disk, readable while the adapter runs. `agents.<a>.tools.<t>.args` is refused at load
   naming `.server`. An adapter whose `describe` reports `mcp: false` (Hermes: its gateway accepts `editor_mcp` only on `acp` sessions)
-  is refused a run with tools: `tools not supported`; the command path (`agents.<a>.command`) never supports tools; the shipped `check` of `browser` is `{python} -P -m vataga.engine.browser_check` (`{python}` is the engine's interpreter), which starts the cached pinned server with `npx --no-install`, opens `about:blank` in its browser and fails when the browser is missing, never downloading anything, and the shipped `install` (`vataga engine tools install`) is `npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing`, which fetches the browser the pinned server uses; only a role that lists `browser` in `roles.<r>.tools` (or a live-check surface that does) is given the server; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
+  is refused a run with tools: `tools not supported`; the shipped `check` of `browser` is `{python} -P -m vataga.engine.browser_check` (`{python}` is the engine's interpreter), which starts the cached pinned server with `npx --no-install`, opens `about:blank` in its browser and fails when the browser is missing, never downloading anything, and the shipped `install` (`vataga engine tools install`) is `npx --yes @playwright/mcp@0.0.87 install-browser chrome-for-testing`, which fetches the browser the pinned server uses; only a role that lists `browser` in `roles.<r>.tools` (or a live-check surface that does) is given the server; `tools.check_ttl` (shipped `600`) and `tools.check_timeout` (shipped `60`) bound the readiness check.
 
 `stands up` starts each claimed stand's `up`, one at a time in name order, in the worktree, without a shell; the words `{folder}`,
 `{head}`, `{branch}`, `{ref}`, `{stand}`, `{slot}`, `{file:PATH}` and `{env:NAME}` are replaced, the process gets only `RUN_DIR`, and

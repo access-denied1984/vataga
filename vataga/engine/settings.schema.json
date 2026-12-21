@@ -292,19 +292,7 @@
               },
               "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },
@@ -327,7 +315,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",
@@ -386,19 +374,7 @@
               },
               "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },
@@ -421,7 +397,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",
@@ -480,19 +456,7 @@
               },
               "description": "The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."
             },
-            "command": {
-              "type": "string",
-              "minLength": 1
-            },
             "chat": {
-              "type": "string",
-              "minLength": 1
-            },
-            "write_args": {
-              "type": "string",
-              "minLength": 1
-            },
-            "read_args": {
               "type": "string",
               "minLength": 1
             },
@@ -515,7 +479,7 @@
                       "type": "string",
                       "minLength": 1
                     },
-                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."
+                    "description": "The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."
                   },
                   "check": {
                     "type": "string",
@@ -1531,6 +1495,10 @@
                 },
                 "return": {
                   "type": "boolean"
+                },
+                "counts": {
+                  "type": "boolean",
+                  "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."
                 },
                 "disabled": {
                   "type": "boolean",
@@ -2766,7 +2734,7 @@
             },
             "size_labels": {
               "type": "object",
-              "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."
+              "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
             }
           }
         },
@@ -3387,7 +3355,7 @@
               },
               "size_labels": {
                 "type": "object",
-                "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."
+                "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
               }
             }
           },
@@ -3915,6 +3883,10 @@
                       },
                       "return": {
                         "type": "boolean"
+                      },
+                      "counts": {
+                        "type": "boolean",
+                        "description": "false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."
                       },
                       "disabled": {
                         "type": "boolean",
