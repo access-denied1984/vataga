@@ -1407,13 +1407,27 @@ def test_reviewer_commit_is_changed(tmp_path):
     assert entry["result"] == "changed" and entry["data"] == {"head": "c-reviewer", "paths": []}
 
 
-def test_untracked_file_is_changed(tmp_path):
+def test_untracked_file_is_removed_and_journalled_and_the_result_stands(tmp_path):
     def scribble(folder, world):
         (Path(folder) / "notes.txt").write_text("x\n")
+        (Path(folder) / "tests" / "__pycache__").mkdir(parents=True)
+        (Path(folder) / "tests" / "__pycache__" / "x.pyc").write_text("x")
         (Path(folder) / ".vataga").mkdir(exist_ok=True)
         (Path(folder) / ".vataga" / "result.json").write_text("{}")
     world, outcome, entry = reviewer_data(tmp_path, scribble)
-    assert entry["result"] == "changed" and entry["data"] == {"head": world.local, "paths": ["notes.txt"]}
+    assert entry["result"] == "no_go" and entry["data"]["cleaned"] == ["notes.txt", "tests/__pycache__/x.pyc"]
+    assert not (tmp_path / "sp-7" / "notes.txt").exists() and (tmp_path / "sp-7" / ".vataga" / "result.json").exists()
+
+
+def test_a_file_that_was_in_the_worktree_when_the_role_started_stays(tmp_path):
+    world, agent, engine = build(tmp_path, SCRIPT)
+    agent.effects["reviewer"] = lambda folder, world: (Path(folder) / "mine.txt").write_text("x\n")
+    while label(engine_step(engine)) != ("worker", "done"):
+        pass
+    (tmp_path / "sp-7" / "before.txt").write_text("x\n")       # there when the reviewer starts: not its doing
+    until_reviewer_result(engine)
+    data = [e for e in journal(tmp_path).read() if e.get("step") == "reviewer"][-1]["data"]
+    assert (tmp_path / "sp-7" / "before.txt").exists() and data["cleaned"] == ["mine.txt"]
 
 
 def test_result_file_ignored(tmp_path):
@@ -1434,7 +1448,10 @@ def test_writing_role_not_checked(tmp_path):
 
 def test_changed_is_routed_back_to_the_reviewer_in_shipped_task(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    agent.effects["reviewer"] = lambda folder, world: (Path(folder) / "notes.txt").write_text("x\n")
+    def stage(folder, world):       # a file git tracks (staged) is a change to the tree, not an untracked file to remove
+        (Path(folder) / "notes.txt").write_text("x\n")
+        subprocess.run(["git", "-C", str(folder), "add", "notes.txt"], check=True)
+    agent.effects["reviewer"] = stage
     assert label(until_reviewer_result(engine)) == ("reviewer", "changed")
     assert label(engine_step(engine)) == ("reviewer", "started")        # a reviewer that changed the worktree is run again, nobody is asked
 

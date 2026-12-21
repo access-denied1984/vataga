@@ -2096,12 +2096,15 @@ def untouched_start(ctx, role, folder):
 
 
 def untouched(ctx, info):
-    """What a role that writes no code left in its worktree, as `{"head", "paths"}`: the head moved, or git lists paths outside
-    `.vataga/` that the role did not find; `{}` when it left the worktree as it got it (the folder gone: nothing to check)."""
-    folder = info["folder"]
+    """What a role that writes no code left in its worktree: `({"head", "paths"}, cleaned)`. The untracked, not ignored files it did not find
+    are removed first (`cleaned`, journalled); then the head moved, or git lists tracked paths outside `.vataga/` that the role did not find
+    (`{}` when it left the worktree as it got it; the folder gone: nothing to check)."""
+    folder, found = info["folder"], info.get("dirty", [])
+    present = Path(folder).is_dir()
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION, *found]) if present else []
     now = ctx.git.commit(ctx.branch)
-    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in info.get("dirty", [])] if Path(folder).is_dir() else []
-    return {"head": now, "paths": paths} if now != info["local"] or paths else {}
+    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in found] if present else []
+    return ({"head": now, "paths": paths} if now != info["local"] or paths else {}), cleaned
 
 
 def answering_role(ctx):
@@ -2148,9 +2151,11 @@ def role_recover(ctx, step, started):
     if ctx.loaded.value(f"roles.{role}.writes_code"):       # nothing is pushed: the step `push` publishes what the role committed
         data = {**(data if isinstance(data, dict) else {}), **changed(ctx, info["folder"], info.get("remote"))}
     elif "local" in info:
-        moved = untouched(ctx, info)
+        moved, cleaned = untouched(ctx, info)
         if moved:
             verdict, data = "changed", moved
+        if cleaned and isinstance(data, dict):
+            data = {**data, "cleaned": cleaned}
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
