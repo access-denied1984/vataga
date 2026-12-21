@@ -100,7 +100,7 @@ line_max = 300                   # characters of a `done` or `not_done` line
 
 [queue]
 parallel = 2                     # agents running at once
-commands_parallel = 2            # command runs (a repository's `setup`, `check`) at once, whatever `parallel` says; 0 = no bound; machine only
+commands_parallel = 2            # command runs (`setup`, `check`, a scheme's `command` node; not a stand's up/down) at once, whatever `parallel` says; 0 = no bound; machine only
 commands_max_load = 0.8          # no new command run starts while the load average of the last minute per core is past this (one always may go); 0 = off; machine only
 mode = "always"                  # always | schedule | pause: pause starts nothing new and lets a running task finish its step
 schedule = []                    # mode schedule: the windows work may start in, local time, e.g. ["22:00-07:00"]

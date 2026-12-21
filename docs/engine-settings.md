@@ -209,13 +209,30 @@ The repository's `mode = "always"` also wins over `queue.mode = "pause"`. A paus
 next one. `queue.parallel` stays the total of the machine: a repository's cap bounds its share, and what it does not use the others
 take. A slot is held by each running agent and by each started step until it is collected, for the agent it may launch.
 
-A command run (a repository's `setup` or `check` the engine starts for a task) holds no slot: it is bounded by two keys of the
-machine, which a repository's settings may not set (`product/queue/commands-at-once.feature`). `queue.commands_parallel` (shipped
-2; 0 = no bound) is how many go at once, counted over every repository. `queue.commands_max_load` (shipped 0.8; 0 = off) is the
-load average of the last minute divided by the machine's cores past which no new one starts; one always may go, so a machine
-busy with other work does not stop the queue. A command run that may not start is not journalled as started: its step waits
-(`command runs: 2 of 2 running`, `command runs: the load 0.92 per core is past 0.8`) and is tried again when a command run ends
-or at the next poll; the agents go on.
+A command run is a process the engine starts for a task from a repository's command: the action `setup`, the action `checks`
+(the `check` command) and a scheme's `command` node. It holds no slot of `queue.parallel`; two keys of the machine's own
+`engine.toml` bound it (`product/queue/commands-at-once.feature`; refused in the settings repository, not sent by a hub). A
+stand's `up` and `down` are not counted: `stands.<s>.slots` bounds them.
+
+- `queue.commands_parallel` (shipped 2; 0 = no bound): how many command runs go at once on the machine, every repository and
+  every engine. It is the guard against a burst, e.g. the tasks an unpause wakes together.
+- `queue.commands_max_load` (shipped 0.8; 0 = off): no new command run starts while the load average of the last minute
+  divided by the cores this process may use (`os.sched_getaffinity`) is past it; one always may go, so a machine busy with
+  other work does not stop the queue. The load lags a minute, so it guards against other work on the machine, not against a
+  burst. In a container the load average may be the host's.
+
+How (for the task): the live command runs are counted from the state folder of the command runner
+(`command_check.STATE`: a run's folder without an `exit` file whose process is alive), so every engine and a step run from the
+CLI see the same count. Admission is one machine-wide lock (`flock` on a file in that folder) held across the count, the
+journal's `started` entry and the start, so steps run in parallel cannot pass the bound together. The gate is a `ready`
+hook of the kinds `action` and `command` (as the role kind has), checked before anything is journalled: a refusal is
+`Outcome(Wait(step), retry=True)`, journalled once as `waiting` with `waiting_for: "command runs"` and a stable reason
+(`command runs: 2 of 2 running`, `command runs: the machine's load is past 0.8 per core`; the measured load is a field of
+the wait, not of the reason). The daemon's watch of running agents also polls the command runs; when one ends it wakes
+every task whose last wait is `command runs`. The load and the core count come from one function of the daemon the fake
+world replaces (`load() -> (load1, cores)`). A woken task whose workflow takes slots is stepped only while `queue.parallel`
+has room, as any step. The machine's test queue (`tests.queue`, `tools/test-affected`) bounds the suites of the tool by
+memory and cores; a `check` command that does not run through the tool is bounded only here.
 
 `PUT /api/queue/repositories/<r> {mode?, schedule?, parallel?}` writes the keys to the machine's `engine.toml` and answers 200 with
 the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, or `repositories.<r>.engine` for a

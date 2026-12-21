@@ -2048,6 +2048,16 @@
           "minimum": 1,
           "description": "Agents running at once: a task with two running roles takes two."
         },
+        "commands_parallel": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Command runs (`setup`, `check`, a scheme's `command` node) at once, whatever `queue.parallel` says; 0: no bound."
+        },
+        "commands_max_load": {
+          "type": "number",
+          "minimum": 0,
+          "description": "No new command run starts while the load average of the last minute per core is past this; one always may go; 0: off."
+        },
         "mode": {
           "type": "string",
           "minLength": 1,
