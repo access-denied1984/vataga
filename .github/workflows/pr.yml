@@ -43,6 +43,11 @@ jobs:
           restore-keys: |
             test-affected-${{ runner.os }}-
       - run: tools/test-affected --all
+      - if: failure()      # the logs of the suites: a red line names its log, which lives on the runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-affected-logs
+          path: .git/test-affected-logs
       - if: always() && steps.cache.outputs.cache-hit != 'true'    # a red run keeps the results of its green suites too
         uses: actions/cache/save@v4
         with:
