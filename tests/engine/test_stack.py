@@ -292,3 +292,16 @@ def test_default_base_reports_unreadable_blockers():
     class Tracker:
         def blockers(self, number): raise RuntimeError('tracker unavailable')
     assert stacking(Tracker(), None, None, 3, 'main', begun_on='main') == ('main', ('blockers unreadable: tracker unavailable',))
+
+
+def test_a_task_begun_on_a_blocker_whose_pr_is_gone_is_restacked_on_the_open_blocker_left():
+    class OnlyFirst(PrsByNumber):
+        def pr_for_branch(self, branch):
+            return None if branch == "2" else super().pr_for_branch(branch)
+
+    assert stacking(TwoBlockers(), OnlyFirst(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("1", (2,))
+
+
+def test_a_task_not_begun_is_stacked_on_the_open_blocker_that_holds_the_other_one():
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(("head-1", "head-2")), 3, "main", branch_of=str) == ("2", ())
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=str) == ("main", (1, 2))

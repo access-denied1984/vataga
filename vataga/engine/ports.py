@@ -147,7 +147,7 @@ class Facts:
     base_ahead: int = 0         # commits the base has that the branch has not (0 without git or branch)
     conflict: bool = False      # the branch's worktree holds an unfinished base merge with conflicts
     wanted: str = ""            # the base the task should be on now: the branch of the blocker that holds the others, or the one it began on, else the repository's ("": not read)
-    blocked: tuple = ()         # what holds the task back: the open blockers with no open PR (numbers), or why they cannot be read (text)
+    blocked: tuple = ()         # what holds the task back (numbers): blockers with no open PR, or whose open PR the base does not hold or that hold nothing of each other; or why they cannot be read (text)
     threads: tuple = ()         # Thread values of the PR's unresolved threads, all of them
     needs_work: tuple = ()      # sorted (thread id, comment id, updated) of the comments needing work
     reviewed: bool = False      # a review of this head is there already: mine by hand, or the owner's no for it
