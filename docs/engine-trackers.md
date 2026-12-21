@@ -95,7 +95,7 @@ branch from the code host, so the plugin holds nothing for it. A task whose open
 `wait_for_blockers`, shipped true); `blockers` raises when a blocker is not readable or is in another repository, and the task then
 waits with that reason.
 
-A task stacks on the one blocker whose open PR holds the heads of the PRs of its other open blockers; when none does, it waits. The heads are
+A task stacks on the one blocker whose open PR holds the heads of the PRs of its other open blockers; when none does, it waits (with `wait_for_blockers = false` it starts on the target instead). The heads are
 compared as they are fetched locally, so a head not fetched yet waits too. A begun task keeps the base it started on (a blocker's branch while that blocker's PR is open). It still reads its blockers and
 names in `blocked` those whose code that base does not hold, without stopping the round under way.
 
