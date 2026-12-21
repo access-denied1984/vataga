@@ -555,7 +555,9 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 - `size_labels` (table `{key: label}`, shipped `{s = "size/s", m = "size/m", l = "size/l"}`; any layer replaces the whole table): the splitter
   gives each card of a `remainder` an optional `size`, a key of this table (the check `cards` refuses any other key). The actions `split task`
   and `add tasks` turn a `size` into a label; `add tasks`, which files the cards of the shipped workflow `remainder`, adds it to its own `args.labels`, and a
-  `size` that is no key of the table is a problem of the card (nothing is filed). Where `split task` or `add tasks` runs (a repository's own workflow) the repository's labels are read once per split and no label is ever created: when
+  `size` other than `s`, `m` or `l`, whatever the table holds, is a problem of the card (nothing is filed), and a size the table does not name gives no
+  label. When the repository lacks the size label, `add tasks` makes the card without it, keeps its `args.labels` and notes the label. Where `split task`
+  runs (a repository's own workflow) the repository's labels are read once per split and no label is ever created: when
   one is absent the parts that wanted it are made without labels, their titles are in `unlabelled` of the step's result, and one notice says
   `size labels missing in <repo>: <names>`. A part without `size` is made without a label.
 
