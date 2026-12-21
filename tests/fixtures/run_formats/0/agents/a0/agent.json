@@ -1,0 +1,1 @@
+{"pid": 4242, "started": 1234, "folder": "/work/sp-1", "role": "worker", "model": "claude:sonnet", "result_in_state": true, "run_token": "t-agent", "created": 100.0, "launch_wait": 30, "launch_grace": 5, "pgid": 4242}

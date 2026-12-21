@@ -44,13 +44,13 @@ Feature: An update of the daemon
 
   Rule: A daemon takes over the runs of the daemon before it
 
-    @target @task-1122
+    @task-1122
     Scenario: The state of a run written by the release before is read by this release
       Given the state folder of a running agent written by the release before this one, with no format
       When this release reads it
       Then it finds the handle, the folder and the state of the run
 
-    @target @task-1122
+    @task-1122
     Scenario: A task whose run was written by a newer release waits and nothing else is started in its worktree
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       When the daemon steps task 1 until it waits
