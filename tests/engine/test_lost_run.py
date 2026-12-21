@@ -128,3 +128,21 @@ def test_what_is_left_is_signalled_then_killed_then_given_up():
     assert passes(["signalled", "gone"]) == (["wait", "lost"], [False, True])
     assert passes(["signalled"] * 4) == (["wait", "wait", "unknown", "unknown"], [False, True, True, True])
     assert passes(["unknown"]) == (["unknown"], [False])
+
+
+def test_what_is_left_of_a_lost_answering_run_is_stopped_though_the_owner_answered_first(monkeypatch):
+    monkeypatch.setattr(run, "owner_answered", lambda *args: True)
+    states, forced = ["signalled", "gone"], []
+
+    def stop(handle, force):
+        forced.append(force)
+        return states.pop(0)
+
+    agent = SimpleNamespace(poll=lambda handle: processes.FINISHED, lost=lambda handle: "process gone", stop=stop)
+    ctx = SimpleNamespace(agent=agent, entries=[], flow=SimpleNamespace(role_of_node=lambda step: "orchestrator"))
+    started = [{"started": "answer", "handle": "h", "answers": "q"}]
+    first = run.role_recover(ctx, "answer", started)
+    assert isinstance(first, run.Pending) and forced == [False]
+    ctx.entries = [{"waiting": "answer", **first.wait}]
+    second = run.role_recover(ctx, "answer", started)
+    assert second == run.Aborted("stale: the owner answered the question first") and forced == [False, True]

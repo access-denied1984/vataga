@@ -1791,7 +1791,7 @@ class Daemon:
         begun = list(run.unfinished(journal.read()))
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
-            node, token = begun[-1]
+            node, token = getattr(error, "start", None) or begun[-1]
             journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {})})
             self.fail(reference, node, repr(error))
         else:

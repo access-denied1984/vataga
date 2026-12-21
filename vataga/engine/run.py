@@ -2121,6 +2121,10 @@ def role_recover(ctx, step, started):
         if not orphaned:
             return Pending(f"agent {info['handle']} is running")
     if not orphaned and info.get("answers") and owner_answered(ctx, info["answers"], info):
+        lost = getattr(ctx.agent, "lost", None)
+        why = lost(info["handle"]) if state == FINISHED and lost is not None else None
+        if why and isinstance(found := lost_run(ctx, step, info["handle"], why, ctx.agent.stop), Pending):
+            return found                    # what is left of it is stopped first
         return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
@@ -2644,6 +2648,9 @@ def recover(ctx):
             found = kind.recover(ctx, node, started) if kind and kind.recover else None
         except guard.Forbidden as error:
             return Recovery(refuse(ctx, node, error), pending, tuple(running))
+        except processes.LeftoverUnknown as error:
+            error.start = (node, token)         # the daemon charges it to this step, not to the last one begun
+            raise
         except LiveCheckError as error:
             if ctx.do not in STAND_ACTIONS:
                 raise
