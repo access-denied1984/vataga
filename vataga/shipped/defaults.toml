@@ -5414,3 +5414,75 @@ update_requires_checks = true
 result_keep = 200
 relay_wait = 20
 replica_batch = 262144
+
+# What a run that ended for a cause outside the model does (ADR 0009). closes: provider | model | nothing; lasts: time | released | step;
+# pause, pause_max: seconds; backoff: the factor of each further hold of a key in a row; again: the step runs again at once and the run is no
+# failure of the role; resume: the run that starts again resumes the session; notice (only where a hold is kept): held | always.
+[run_failures]
+continue_prompt = "Your last turn was cut off ({kind}: {detail}). Go on from where you were; the task and its rules are as before."
+
+[run_failures.limit]
+closes = "provider"
+lasts = "time"
+pause = 600
+backoff = 2
+pause_max = 3600
+again = true
+resume = true
+notice = "held"
+
+[run_failures.unavailable]
+closes = "provider"
+lasts = "time"
+pause = 120
+backoff = 2
+pause_max = 1800
+again = true
+resume = true
+notice = "held"
+
+[run_failures.auth]
+closes = "provider"
+lasts = "released"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = false
+notice = "always"
+
+[run_failures."too large"]
+closes = "model"
+lasts = "step"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = false
+
+[run_failures."no result"]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = false
+resume = false
+
+[run_failures.client]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = false
+resume = false
+
+[run_failures.lost]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = true
