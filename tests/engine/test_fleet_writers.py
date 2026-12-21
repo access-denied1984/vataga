@@ -55,7 +55,7 @@ def hub_text(folder, extra="", port=0):
 
 
 def runner_text(folder, url):
-    return (f'[machine]\nname = "beta"\n[hub]\nurl = "{url}"\ntoken_file = "{folder / "hub-token"}"\nrequest_timeout = 2\n'
+    return (f'[machine]\nname = "beta"\n[hub]\nurl = "{url}"\ntoken_file = "{folder / "hub-token"}"\nrequest_timeout = 60\n'
             + f'[repositories."{APP}"]\nengine = "new"\n')       # the rest of a repository is the hub's: `fleet.toml`
 
 
@@ -211,6 +211,19 @@ def test_an_op_the_caller_has_no_lease_for_is_refused(world, case):
         reference = None
     assert world.writer().admit(op(generation, **given), reference) == ledger.Refused("superseded")
     assert ledger.open_ops(world.state, given.get("repository", APP)) == []
+
+
+def test_a_hub_slower_than_a_few_seconds_still_refuses(world, monkeypatch):
+    """A hub busy for a few seconds (a loaded machine) still answers the writer: the runner's request timeout of these tests is not
+    what they check, and at 2 s it turned a slow answer into `writer unreachable`."""
+    real = routes.holds
+
+    def slow(*args, **kw):
+        time.sleep(3)
+        return real(*args, **kw)
+
+    monkeypatch.setattr(routes, "holds", slow)
+    assert world.writer().admit(op((1, "alpha", 1)), REF) == ledger.Refused("superseded")
 
 
 def test_a_taskless_op_is_admitted(world):

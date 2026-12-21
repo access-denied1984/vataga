@@ -23,6 +23,16 @@ contract and the acceptance; the implementation inside the contract is yours.
 5. On a review's findings: state the root cause of each, reread the module it is in, then fix, commit, rerun the
    affected tests and request the review again.
 
+## Tests
+- Test a rule where it lives: call the function or the class that holds it with the inputs of the case. "Real code" is
+  the code under test, not the whole engine around it: start a daemon, a server, a repository, a process or a thread
+  only to check the seam with that thing itself, never to reach a rule a function holds.
+- Time is set, never waited for. A timeout, an interval or a wait the code reads from the settings is set in the test to
+  what the case needs (`stop_wait = 1`, `restart_wait = 0`); a test never sits out a shipped timeout, never sleeps for
+  something to happen (wait on the condition itself, with a short bound), and never asserts wall-clock time.
+- A test runs in well under a second. One that needs longer says why in a comment; one that waits for nothing it
+  checks is a defect, however green.
+
 ## The result
 Under the engine the verdict is one of `done`, `ask_owner`.
 - The data also holds `summary` (what you changed and why, for the owner) and `replies`:

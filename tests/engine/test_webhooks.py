@@ -737,7 +737,8 @@ def test_the_command_on_for_a_forgejo_repository_creates_one_forgejo_hook_and_se
 
 def test_the_command_for_a_repository_whose_host_has_no_webhooks_is_refused(forgejo_cli, capsys):
     forgejo_cli.engine_file.write_text(forgejo_cli.engine_file.read_text().replace('code_host = "forgejo"', 'code_host = "process:thing"'))
-    forgejo_cli.engine_file.write_text(forgejo_cli.engine_file.read_text() + "[adapters.thing]\ncommand = [\"thing\"]\n")
+    # restart_wait: the program does not exist; the shipped 5 s before each new start is not what is checked here
+    forgejo_cli.engine_file.write_text(forgejo_cli.engine_file.read_text() + "[adapters.thing]\ncommand = [\"thing\"]\nrestart_wait = 0\n")
     assert run_cli(forgejo_cli, "on", REPOSITORY) == 1
     assert forgejo_cli.hooks.rows == [] and "webhook" in capsys.readouterr().err
 
