@@ -401,7 +401,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     whose blocker has an open PR is based on that PR's branch (the setting `stack_on_blockers`); `wait` (default: as `stack`)
     holds a task back while a blocker has no open PR (the setting `wait_for_blockers`). `target`: the task's target branch as its
     journal holds it ("" when not resolved yet); None reads the repository's `base`, else the code host's default branch as before.
-    `base_from` and `fetch` go to every git call that reads the base. `epic`: the task is delivered into its epic's branch (epics.Route).
+    `base_from` and `fetch` go to every git call that reads the base (not to the ancestry read of stacking: a head not fetched yet is not held). `epic`: the task is delivered into its epic's branch (epics.Route).
     `subject`: an epic read already (a reference to an epic: `number` is not asked of the tracker's tasks).
     `stack_in_epic`: a member of an epic is based on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR).
     `branch_of`: the name of a blocker's branch (see `stacking`)."""
