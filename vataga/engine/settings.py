@@ -281,7 +281,7 @@ EDGE = Table({
     **{name: _words() for name in ("from", "to", "when", "via", "limit_of")},
     "order": Leaf("int"),
     "return": Leaf("bool"),
-    "counts": Leaf("bool", description="false: the visit this edge leads to does not count toward the node's limit (true when unset)."),
+    "counts": Leaf("bool", description="false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."),
     "disabled": Leaf("bool", description="true: the edge of a lower layer is removed."),
 })
 INTERRUPT = Table({

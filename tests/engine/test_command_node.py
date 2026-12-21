@@ -325,3 +325,18 @@ def test_command_node_leaves_worktree_as_it_was(tmp_path):
     assert entry["result"] == "ok"
     assert snapshot(folder) == before
     assert not (folder / ".vataga").exists()
+
+
+def test_a_commands_result_by_an_uncounted_edge_is_marked(tmp_path):
+    limit = 'max_visits = 5\non_limit = "limit"\n'
+    again = ('[workflows.cmd.nodes.limit]\nkind = "ask"\noptions = ["stop"]\n'
+             '[workflows.cmd.edges."limit: stop"]\nfrom = "limit"\nto = "done"\n'
+             '[workflows.cmd.edges.again]\nfrom = "run it"\nto = "run it"\nwhen = "result == \'failed\'"\ncounts = false\n')
+    world, engine = command(tmp_path, python("raise SystemExit(1)"), extra=limit, other=again)
+
+    def results():
+        run.step(engine, REF)
+        return [e for e in journal(engine) if e.get("step") == NODE and "result" in e]
+
+    wait_for(lambda: len(results()) >= 2)
+    assert [e.get("uncounted", False) for e in results()[:2]] == [False, True]

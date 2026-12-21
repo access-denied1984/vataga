@@ -2448,7 +2448,9 @@ def record(ctx, step, done):
     journal = ctx.journal.read()
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
-    entry.update({key: last[key] for key in ("role", "via", "answers", "uncounted") if key in last})
+    entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
+    if any(e.get("uncounted") for e in begun):      # a kind's own start entry (a command's process) need not repeat the mark of the step's
+        entry["uncounted"] = True
     if "role" in entry:         # started before a migration renamed the role
         entry["role"] = entries_module.role_of(entry, (), entries_module.renames(journal))
     if token := getattr(ctx, "token", ""):

@@ -202,3 +202,32 @@ def test_a_counted_edge_still_reaches_the_limit_after_uncounted_visits():
     journal = EARLY + [e("review", "no_go"), e("worker", "ok", uncounted=True), e("review", "no_go"), e("worker", "ok"), e("review", "no_go")]
     assert r(journal, s).visits("worker") == 2
     assert go(journal, None, s) == [Ask("worker limit", {"one more round": "", "stop": ""})]
+
+
+class AnsweringLive(FakeLive):
+    def setting(self, key):
+        return {"questions.answered_by": "orchestrator"}.get(key)
+
+
+def answering(**over):
+    edges = {
+        "route": {"from": "pick", "to": "answerer", "when": "role_answers('pick')", "order": 1, "counts": False},
+        "again": {"from": "answerer", "to": "answerer", "when": "result == 'investigate'", "counts": False},
+        "answered": {"from": "answerer", "to": "@owner"},
+        "picked": {"from": "pick", "to": "done"},
+    }
+    nodes = {
+        "pick": {"kind": "ask", "options": ["a", "b"]},
+        "answerer": {"kind": "role", "role": "{setting:questions.answered_by}"},
+        "done": {"kind": "end"},
+    }
+    return parse("task", {"start": "pick", "nodes": nodes, "edges": edges, **over})
+
+
+def test_an_uncounted_route_edge_from_an_ask_marks_the_answering_step():
+    assert decide(answering(), facts(), [], AnsweringLive()) == [Step("answerer", answers="pick", uncounted=True)]
+
+
+def test_the_answering_roles_retry_by_an_uncounted_edge_is_marked():
+    journal = [e("answerer", "investigate", answers="pick", uncounted=True)]
+    assert decide(answering(), facts(), journal, AnsweringLive()) == [Step("answerer", answers="pick", uncounted=True)]

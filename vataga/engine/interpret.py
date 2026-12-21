@@ -25,11 +25,10 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
-from .scheme_check import answers_questions, is_route
+from .scheme_check import RUNS, answers_questions, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
-RUNS = ("role", "action", "command")
 
 
 class Env:
@@ -178,7 +177,7 @@ class _Chain:
             if is_route(self.scheme, edge) and _true(edge.when, env):
                 limit = self.limit(edge.to)
                 if limit is None or self.r.visits(edge.to) < limit:
-                    return Step(edge.to, answers=node)
+                    return Step(edge.to, answers=node, uncounted=not edge.counts)
         self.question = True
         return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
 
@@ -231,7 +230,7 @@ class _Chain:
         entry = (self.r.latest(node) or {}) if self._answering(node) else {}
         asker = entry.get("answers")
         if asker in self.scheme.nodes and target == node:
-            return Step(node, answers=asker)        # the answering role retries the same question; a spent limit routes elsewhere and the owner gets the question below
+            return Step(node, answers=asker, uncounted=not edge.counts)        # the answering role retries the same question; a spent limit routes elsewhere and the owner gets the question below
         if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") == "answer")):
             return self._owners_question(asker, entry)      # an ask's answer is recorded as the ask's own result: none was
         if target == OWNER:

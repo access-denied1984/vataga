@@ -1,4 +1,6 @@
 """The scheme check, the graph part (vataga/engine/scheme_check.py): one failing scheme per check."""
+import pytest
+
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_check import Problem, check_graph
 
@@ -197,3 +199,26 @@ def test_a_start_that_does_not_exist_is_named():
     from dataclasses import replace
     problems = check_graph(replace(s, start="gone"), FakeLive())
     assert at(problems, "workflows.task", "start")
+
+
+def uncounted(source, target, **node):
+    t = table()
+    t["nodes"]["virtual"] = node
+    t["edges"]["extra"] = {"from": source, "to": target, "counts": False}
+    return at(run(t), "workflows.task.edges.extra", "counts")
+
+
+@pytest.mark.parametrize("kind", ["xor", "wait", "fork", "join"])
+def test_an_uncounted_edge_out_of_a_virtual_node_is_refused(kind):
+    assert [p.level for p in uncounted("virtual", "work", kind=kind)] == ["error"]
+
+
+@pytest.mark.parametrize("target", ["virtual", "done", "@owner"])
+def test_an_uncounted_edge_to_a_node_that_does_not_run_is_refused(target):
+    assert [p.level for p in uncounted("work", target, kind="xor")] == ["error"]
+
+
+@pytest.mark.parametrize("kind", ["role", "action", "command"])
+def test_an_uncounted_edge_from_a_step_or_an_ask_to_a_node_that_runs_is_allowed(kind):
+    assert not uncounted("work", "virtual", kind=kind)
+    assert not uncounted("virtual", "work", kind="ask")
