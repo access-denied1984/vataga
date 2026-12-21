@@ -13,7 +13,7 @@ import pytest
 from tests.engine import test_command_node, test_run
 from tests.engine.test_isolation import available
 from tests.engine.test_isolation_check import load, program, world   # noqa: F401  (fixture)
-from vataga.engine import adapter_agent, agents, chat, isolation, processes, run
+from vataga.engine import adapter_agent, agents, chat, isolation, processes, run, test_runs
 from vataga.engine.journal import state_root
 from vataga.engine.adapters import command_check
 
@@ -266,6 +266,7 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
     for name in ("PYTHONPATH", "AGENT_DIR", "RUN_DIR", "VATAGA_RUN", "TMPDIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GH_TOKEN", TOKEN)
+    monkeypatch.setenv("VATAGA_TEST_AFFECTED", "/opt/affected")      # the engine's own test tool: a launch does not inherit it
     agent = processes.ProcessAgent("agent {prompt}", lambda lines: None, state=tmp_path / "agents")
     agent.start("worker", "p:m", str(tmp_path), "go", handle="plain")
     agent.start("worker", "p:m", str(tmp_path), "go", handle="captured", env={"LIVE_VALUE": "synthetic-live-value"})
@@ -285,10 +286,11 @@ def test_not_isolated_launches_are_unchanged(launched, monkeypatch, tmp_path):
          "--dir", str(captured), "--values-fd", launched[1][0][10], "--", "agent", "go"],
         ["sh", "-c", exits("RUN_DIR", 'sh -c "$1"'), "sh", "true"],
         ["sh", "-c", exits("RUN_DIR", '/usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ /usr/bin/nice -n 0 -- "$@"'), "sh", "prog", "a"]]
+    inherited = test_runs.inherited(os.environ)
     assert [env for _, env in launched] == [
-        {**os.environ, "TMPDIR": tmp, "AGENT_DIR": str(plain), "VATAGA_RUN": token(plain / "agent.json")},
-        {**os.environ, "TMPDIR": tmp, "PYTHONPATH": root, "AGENT_DIR": str(captured), "VATAGA_RUN": token(captured / "agent.json")},
-        {**os.environ, "TMPDIR": tmp, "RUN_DIR": str(checked), "VATAGA_RUN": token(checked / "run.json")},
+        {**inherited, "TMPDIR": tmp, "AGENT_DIR": str(plain), "VATAGA_RUN": token(plain / "agent.json")},
+        {**inherited, "TMPDIR": tmp, "PYTHONPATH": root, "AGENT_DIR": str(captured), "VATAGA_RUN": token(captured / "agent.json")},
+        {**inherited, "TMPDIR": tmp, "RUN_DIR": str(checked), "VATAGA_RUN": token(checked / "run.json")},
         {"OWN": "x", "RUN_DIR": str(tmp_path / "checks" / "argv")}]
 
 
