@@ -39,6 +39,7 @@ When the task ends (any `End`), the engine's own work on it is cleaned up once (
 import fcntl
 import hashlib
 import json
+import threading
 import types
 import uuid
 from contextlib import contextmanager
@@ -1049,6 +1050,51 @@ def command_check(ctx):
     return command_runner(ctx.engine)
 
 
+NEWER_RUNS = "a newer release started runs here"
+_NEWER_LOCK = threading.Lock()      # the steps of two tasks may add to one notice
+
+
+def newer_format(engine, handle):
+    """Whether the run `handle`, an agent's or a command's, was started by a release newer than this one."""
+    homes = []
+    if home := getattr(getattr(engine, "agent", None), "home", None):
+        homes.append(home(handle))
+    if state := getattr(getattr(engine, "command", None) or command_runner(engine), "state", None):
+        homes.append(Path(state) / handle)
+    return any(processes.format_of(one) > processes.FORMAT for one in homes)
+
+
+def newer_handles(engine, ref, entries):
+    """The runs a newer release started that the unfinished starts of `ref` wait on: those the journal names, and the `up` and `down`
+    of the stands they record (`ref` None: no claims are read)."""
+    handles = []
+    for started in unfinished(entries).values():
+        handles += [entry["handle"] for entry in started if entry.get("handle")]
+        if ref is not None and any("stands" in entry for entry in started):
+            handles += stand_actions.handles_of_claims(engine, ref, entries, started)
+    return [handle for handle in dict.fromkeys(handles) if newer_format(engine, handle)]
+
+
+def newer_run(ctx, handle):
+    """One open notice of the repository, in its journal 0, names every run a newer release started."""
+    from . import inbox         # the inbox imports this module
+    with _NEWER_LOCK:
+        journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
+        ask = inbox.open_ask(journal.read())
+        named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
+        if handle in named:
+            return
+        named = [*(one for one in named if newer_format(ctx.engine, one)), handle]
+        journal.append({"asked": NEWER_RUNS, "options": {}, "head": None, "handles": named, "source": "daemon",
+                        "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
+
+
+def newer_wait(ctx, handle):
+    """The recover of a step whose run a newer release started: nothing is recorded, the step waits."""
+    newer_run(ctx, handle)
+    return Pending(f"a newer release started the run {handle}")
+
+
 def isolated(ctx):
     """The keyword of a start: `isolate` when the repository's runs must be inside the boundary."""
     return {"isolate": True} if isolation.required(ctx.loaded, ctx.engine.repository) else {}
@@ -1128,6 +1174,8 @@ def command_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
@@ -2127,6 +2175,8 @@ def role_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     if releasing_of(ctx.entries, step, entries_module.token_of(info)) is not None:
         return Pending("releasing")         # the owner paused its provider: the daemon ends the run; no result is recorded for it
     state = ctx.agent.poll(info["handle"])
@@ -2198,6 +2248,8 @@ def setup_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle

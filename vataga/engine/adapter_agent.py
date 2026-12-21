@@ -1,7 +1,7 @@
 """The agent port over an adapter program (`agents.<name>.program`, vataga/agents/protocol.py): a run is a detached process the
 engine starts, reads and stops through the files of its state folder.
 
-`<STATE>/<handle>/`: `agent.json` (pid, start time of the process, folder, `adapter`), `run.json` (the spec), `hidden.json`, `events.jsonl`,
+`<STATE>/<handle>/`: `agent.json` (`format`, pid, start time of the process, folder, `adapter`), `run.json` (the spec), `hidden.json`, `events.jsonl`,
 `outcome.json`, `err.txt`, `exit` (written by the adapter itself) and, once read, `result.json`. The adapter is the leader of the
 run, so a leader gone without `exit` falls under the capture-lost rule of `AdapterAgent.capture_lost`.
 A home without the `adapter` mark was left by a removed agent path: its run reads as `failed`.
@@ -132,13 +132,18 @@ class AdapterAgent:
         self.children[handle] = process
         return handle
 
+    def home(self, handle):
+        return self.state / handle
+
     def poll(self, handle):
         home = self.state / handle
+        if processes.format_of(home) > processes.FORMAT:
+            return RUNNING          # a newer release's run: taken as running, never signalled
         if (home / "result.json").exists() or (home / "exit").exists():
             return FINISHED
         if not (home / "agent.json").exists():
             return UNKNOWN
-        info = json.loads((home / "agent.json").read_text())
+        info = processes.read_launch(home)
         child = self.children.get(handle)
         if child is not None:
             child.poll()
@@ -216,9 +221,11 @@ class AdapterAgent:
         `agents.stop_grace` has passed since the first stop, every process of the run gets the signal, SIGKILL with `force`. A run
         of a removed path has no adapter to ask: every process of it gets the signal at once."""
         try:
-            info = json.loads((self.state / handle / "agent.json").read_text())
+            info = processes.read_launch(self.state / handle)
         except (OSError, ValueError):
             return "gone"
+        if info is None:
+            return "unknown"        # a newer release's run: nothing is signalled
         now, marker = self.clock(), self.state / handle / "stopped_at"
         if not marker.exists():
             processes.write_json(marker, {"at": now})
