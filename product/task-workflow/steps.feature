@@ -4,7 +4,7 @@ Feature: A task worked step by step
 
   Rule: A plan is read from the task's body
 
-    @target @task-1235
+    @task-1235
     Scenario Outline: The plan of a body
       Given a task body with <section>
       When its plan is read
@@ -17,7 +17,7 @@ Feature: A task worked step by step
         | a section "Steps" whose second item has no test          | it has no plan and the problem "step 2"   |
         | a section "Steps" whose first item has the size "xl"     | it has no plan and the problem "step 1"   |
 
-    @target @task-1235
+    @task-1235
     Scenario: A card's size becomes its label when it is filed
       Given the repository's cards.size_labels map "m" to "size/m"
       When a card with the size "m" is filed by add tasks

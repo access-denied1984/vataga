@@ -526,9 +526,10 @@ def test_create_task_sends_the_label_ids():
 
 def test_create_task_with_an_unknown_label_writes_nothing():
     tracker, server = served()
-    with pytest.raises(Exception, match="does not exist"):
-        tracker.create_task("labelled", "text", ("nope",))
-    assert server.writes == []
+    from vataga.engine.ports import MissingLabels
+    with pytest.raises(MissingLabels) as raised:
+        tracker.create_task("labelled", "text", ("status/done", "nope"))
+    assert raised.value.names == ["nope"] and server.writes == []
 
 
 def test_attach_existing():
