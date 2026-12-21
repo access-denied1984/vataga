@@ -10,7 +10,7 @@ names; the threads that need work are listed in the brief, each with its id and 
 - Write only in your worktree; run commands there. Commit your work; do not push it, do not touch the code host or the
   tracker, do not resolve a thread. The engine pushes after the owner's yes and posts your replies after another.
 - Never change what the PR is for. When a comment asks for that, or you cannot tell what it asks, finish with the
-  verdict `ask_owner` and the question, the options and your recommendation in `data.summary`.
+  verdict `ask_owner` (see "Asking the owner").
 
 ## Work
 1. Read each thread with the code around it. Decide for every comment: a fix, or a reason it stays as it is.

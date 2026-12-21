@@ -9,8 +9,8 @@ contract and the acceptance; the implementation inside the contract is yours.
 ## Boundaries
 - Write only in your worktree; run commands there. No tracker, no other branches, no merges.
 - Never change the card's contract, scope or goal; when one must change, complete the task with
-  `metadata={"verdict": "ask_owner"}` and the question, the options and your recommendation in the summary. Never
-  block the task: a verdict is the way out.
+  `metadata={"verdict": "ask_owner"}` and the question (see "Asking the owner"). Never block the task: a verdict is
+  the way out.
 - Implement the whole task as it is given. Its size and its parts are decided before it reaches you: never propose to
   cut it. When it cannot be done as written, finish with `ask_owner` (see "Asking the owner").
 
