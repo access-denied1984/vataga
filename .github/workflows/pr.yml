@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version-file: .python-version
+          python-version: "3.13"    # the coverage collector of test-affected needs sys.monitoring (3.12+); the job `lowest-python` runs the lowest
       - uses: actions/setup-node@v4       # the suite `stories` (stories/check.sh: builds the static site and tests it)
         with:
           node-version: 24
@@ -59,3 +59,21 @@ jobs:
             .git/test-affected-units
             .git/test-affected-times
           key: test-affected-${{ runner.os }}-${{ github.sha }}
+  # The lowest Python the code declares (.python-version, requires-python): the code compiles and imports, and the tests outside
+  # the engine and product suites pass. The whole suite runs in `tests`, on a newer Python.
+  lowest-python:
+    runs-on: ubuntu-latest
+    env:
+      GIT_AUTHOR_NAME: check
+      GIT_AUTHOR_EMAIL: check@localhost
+      GIT_COMMITTER_NAME: check
+      GIT_COMMITTER_EMAIL: check@localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - run: pip install -e .[test]
+      - run: python -m compileall -q vataga tools/coverage
+      - run: python -c "import vataga.cli, vataga.engine.daemon, vataga.engine.run, vataga.engine.api"
+      - run: python -m pytest -q -n auto tests --ignore=tests/engine --ignore=tests/product

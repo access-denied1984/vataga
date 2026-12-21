@@ -25,10 +25,10 @@ class PrWorkflowTest(unittest.TestCase):
         self.assertFalse(trigger["pull_request"], "no filter of any kind: every PR runs")
         self.assertEqual({"branches": ["master"]}, trigger["push"], "master's runs leave the results the pull requests start from")
         self.assertEqual({"contents": "read"}, flow["permissions"])
-        self.assertEqual({"tests"}, set(flow["jobs"]), "the stories are the suite `stories` of the same run")
+        self.assertEqual({"tests", "lowest-python"}, set(flow["jobs"]), "the stories are the suite `stories` of `tests`")
         job = flow["jobs"]["tests"]
         self.assertNotIn("permissions", job, "a job's own block would replace the read-only one")
-        self.assertIn("python-version-file", str(job))   # the version itself is pinned by tests/test_ci_python.py
+        # the Python of each job is pinned by tests/test_ci_python.py
         self.assertEqual(24, step_using(job, "actions/setup-node")["with"]["node-version"])
         self.assertEqual(["pip install -e .[test]", "tools/test-affected --all"], commands(job))
         # a clean runner has no git identity, and tests that merge in a scratch repository need one
