@@ -207,6 +207,8 @@ def test_settings_first_screen_under_budget(tmp_path):
     assert (tmp_path / "engine.toml").stat().st_size >= 3300
     budget = server.loaded.value("web.first_screen_ms")
     assert budget == 500
-    started = time.perf_counter()
+    # the work of the two answers, in CPU time of this thread (the handlers run in it): wall time grew past the budget on a loaded
+    # machine (a full parallel run beside others) without any change in the code it measures
+    started = time.thread_time()
     assert get(server, {"section": "look"})[0] == 200 and get(server, path="/api/look")[0] == 200
-    assert (time.perf_counter() - started) * 1000 < budget
+    assert (time.thread_time() - started) * 1000 < budget
