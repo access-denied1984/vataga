@@ -148,7 +148,7 @@ def question(ctx):
     if node.kind == "ask":
         return "\n".join([f"{asker}: {node.text}" if node.text else asker, *(f"- {option}" for option in node.options)])
     data = next((e.get("data") for e in reversed(ctx.round) if e.get("step") == asker and "result" in e), None)
-    found = inbox.question_of(ctx.loaded, data)
+    found = inbox.question_of(ctx.loaded, data, asker)
     if found is None:
         return f"{asker}: {json.dumps(data, ensure_ascii=False)}"
     return "\n".join([f"{asker}: {found.text}", *(f"- {o.id}: {o.label}" + (f" ({o.detail})" if o.detail else "") for o in found.options)])

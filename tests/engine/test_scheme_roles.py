@@ -201,20 +201,26 @@ def test_the_live_check_values_of_a_role_are_hidden_for_a_node_named_other_than_
 
 # ---- a role named by a setting
 
-BY_SETTING = PROBE.replace('role = "worker"', 'role = "{setting:questions.answered_by}"', 1)
+# a node of its own before the rest: nothing leads into it, so no edge has to be a route to the answering role
+BY_SETTING = PROBE.replace('start = "take task"', 'start = "advisor"') + """
+[workflows."probe".nodes.advisor]
+kind = "role"
+role = "{setting:questions.answered_by}"
+next = "take task"
+"""
 ANSWERED_BY = '[repositories.demo.questions]\nanswered_by = "orchestrator"\n'
 STANDS_IN = '[roles.orchestrator]\nverdicts = ["answer", "done", "ask_owner", "investigate", "drop"]\npasses = ["done"]\n'
 
 
-ASKS_BY_ROUTE = '[workflows.probe.edges."worker: asks"]\nfrom = "worker"\nto = "@owner"\nwhen = "result == \'ask_owner\'"\n'
+ASKS_BY_ROUTE = '[workflows.probe.edges."advisor: asks"]\nfrom = "advisor"\nto = "@owner"\nwhen = "result == \'ask_owner\'"\n'
 
 
 def test_a_role_node_runs_the_role_its_setting_names(tmp_path):
     world, agent, engine = probe(tmp_path, BY_SETTING + STANDS_IN + '[model_tiers]\norchestrator-model = "standard"\n', {"orchestrator": [("done", {})], "reviewer": [("go", {})]}, ANSWERED_BY)
     chosen = []
     engine.choose = lambda role, loaded, now, **_: chosen.append(role) or providers.Pick(f"claude:{role}-model")
-    until(engine, lambda e: e.get("step") == "worker")
-    started, results = of(engine, "worker")
+    until(engine, lambda e: e.get("step") == "advisor")
+    started, results = of(engine, "advisor")
     assert chosen == ["orchestrator"] * 2
     assert [e["role"] for e in started + results] == ["orchestrator"] * len(started + results)
     assert [(e["result"], e["source"]) for e in results] == [("done", "orchestrator")]
@@ -224,7 +230,7 @@ def test_a_role_without_the_verdicts_the_routes_need_fails_the_load(tmp_path):
     with pytest.raises(Exception) as found:
         probe(tmp_path, BY_SETTING + ASKS_BY_ROUTE, repository=ANSWERED_BY)
     message = " ".join(map(str, [found.value, *found.value.others]))
-    assert "workflows.probe.nodes.worker" in message and "questions.answered_by" in message and "ask_owner" in message and "demo" in message
+    assert "workflows.probe.nodes.advisor" in message and "questions.answered_by" in message and "ask_owner" in message and "demo" in message
 
 
 def test_a_node_with_a_plain_role_name_works_as_before(tmp_path):
