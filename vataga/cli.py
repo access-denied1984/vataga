@@ -360,6 +360,19 @@ def run_engine_chat(args):
     return subprocess.run(argv, env={**os.environ, **env}, cwd=folder if folder and os.path.isdir(folder) else None).returncode
 
 
+def run_engine_release(words, state):
+    """`engine providers release <provider>[:<model>]`: remove the hold on the key; 1 when nothing was held."""
+    from .engine import holds
+    if len(words) != 2 or words[0] != "release":
+        print("engine providers: say `release <provider>[:<model>]`", file=sys.stderr)
+        return 2
+    if not holds.release(state, words[1]):
+        print(f"engine providers: no hold on {words[1]!r}", file=sys.stderr)
+        return 1
+    print(f"released {words[1]}")
+    return 0
+
+
 def run_engine_runtime(args):
     """`engine runtime check|ensure|unload <provider>`: the runtime of a `local` provider, by hand."""
     from datetime import datetime, timedelta, timezone
@@ -1041,6 +1054,8 @@ def run_engine_command(args):
             from .engine import providers
             loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
             from .engine.journal import state_root
+            if args.release:
+                return run_engine_release(args.release, state_root())
             return providers.report([args.role] if args.role else loaded.names("roles"), loaded, state=state_root())
         if args.action == "runtime":
             return run_engine_runtime(args)
@@ -1162,6 +1177,7 @@ def run(argv=None):
     eng_providers = eng_actions.add_parser("providers", help="for each role, which model is within its provider's limits (read-only)")
     eng_providers.add_argument("--role", default=None, help="one role (default: every role)")
     eng_providers.add_argument("--repository", default=None, help="the settings repository's layer to read too")
+    eng_providers.add_argument("release", nargs="*", metavar="release PROVIDER[:MODEL]", help="release: remove the hold on a provider or a model")
     eng_settings = eng_actions.add_parser("settings", help="the engine's settings")
     eng_settings.add_argument("settings_action", choices=["show"], help="show: every value with its layer")
     eng_settings.add_argument("repository")

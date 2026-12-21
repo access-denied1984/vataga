@@ -239,3 +239,6 @@ screen
 sections
 set
 their
+covers
+entered
+restates
