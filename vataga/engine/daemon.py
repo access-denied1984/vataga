@@ -670,6 +670,38 @@ class Daemon:
         if (ask := inbox.open_ask(notices.read())) and ask["asked"] == NOT_UPDATED:
             notices.append({"step": "daemon", "result": "updated", "head": head, "source": "daemon"})
 
+    def close_newer(self, engine):
+        """The notice of runs a newer release started is over once no task of the repository waits on one."""
+        notices = Journal(engine.repository, 0, engine.state)
+        before = notices.read()
+        if not (ask := inbox.open_ask(before)) or ask["asked"] != run.NEWER_RUNS:
+            return
+        earlier = ask
+        while earlier and earlier["asked"] == run.NEWER_RUNS:   # each further run was put on top of the notice before it
+            earlier = inbox.open_ask(before[:before.index(earlier)])
+        # `earlier` is the notice they were put on top of: closed with them, its cause may stand
+        for repository, name in Journal.all(engine.state):
+            if repository != engine.repository:
+                continue
+            entries = Journal(repository, name, engine.state).read()
+            ref = None
+            if any("stands" in entry for entry in entries):
+                try:
+                    ref = refs.of_name(self.loaded_of(repository), repository, name)
+                except ValueError:      # a journal of no workflow of the settings
+                    pass
+            if run.newer_handles(engine, ref, entries):
+                return
+        notices.append({"step": "daemon", "result": "taken over", "source": "daemon"})
+        if earlier:
+            notices.append(earlier)
+
+    def waits_on_newer(self, reference):
+        """Whether a run of the reference was started by a newer release: it counts as running, yet its task is stepped, to say so."""
+        known = self.known[reference]
+        engine = self.engine(known.repository)
+        return engine is not None and bool(run.newer_handles(engine, known.ref, self.journal(engine, known.ref).read()))
+
     def steps_ended(self):
         """Whether no step is in flight: the code may be replaced. A run (an agent, a command or a chat turn that outlives its step)
         is not waited for: the next daemon finds it by its handle. A step still in flight is waited for at
@@ -1535,8 +1567,12 @@ class Daemon:
                 self.flush_chats()
         elif self.at_start:
             return 0                        # the code is not on its ref: no step starts on this commit
+        newer = set()
         for reference in [r for r in self.woken if r in self.flying and self.known[r].tokens <= 1]:
-            del self.woken[reference]       # its agent runs: the step would only wait
+            if self.waits_on_newer(reference):
+                newer.add(reference)        # stepped once for the notice; the slot its run holds is all it needs
+            else:
+                del self.woken[reference]   # its agent runs: the step would only wait
         for reference in [r for r in self.fleet_waits if r not in self.woken]:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
         entries = {}
@@ -1544,7 +1580,7 @@ class Daemon:
             if self.held_unmigrated(reference):
                 continue                    # stays woken: its journal is neither read nor stepped
             known = self.known[reference]
-            if isinstance(self.fleet, Solo) and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+            if isinstance(self.fleet, Solo) and reference not in newer and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
                 continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             engine = self.engine(known.repository)
             if engine is not None:
@@ -1575,7 +1611,7 @@ class Daemon:
                     self.fleet_waits[reference] = placement.reason
                 continue
             self.fleet_waits.pop(reference, None)
-            needs_slot = 0 if isinstance(placement, Elsewhere) else self.takes_slot(reference)
+            needs_slot = 0 if isinstance(placement, Elsewhere) or reference in newer else self.takes_slot(reference)
             if slots <= 0 and needs_slot:
                 continue                    # stays woken until a slot is free
             if isinstance(placement, Elsewhere):
@@ -1798,6 +1834,8 @@ class Daemon:
             self.last_poll = now
             self.poll(now, asked)
             self.inbox_changed = True
+            for engine in self.engines().values():
+                self.close_newer(engine)
             self.tend_models(now)
             if (took := self.clock() - now) > self.value("daemon.poll_interval"):
                 self.log(f"engine: the poll took {took:.0f}s (daemon.poll_interval is {self.value('daemon.poll_interval')}s); GitHub requests of the last hour: {self.stats.counts()}")

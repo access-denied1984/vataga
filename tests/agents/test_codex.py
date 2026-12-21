@@ -12,6 +12,7 @@ import pytest
 import vataga
 from vataga.agents import codex, hooks, protocol
 from tests.agents.specs import spec
+from tests.collector import as_given
 
 HERE = Path(__file__).parent
 DATA = HERE / "data"
@@ -286,7 +287,7 @@ def test_secret_masked_in_events(tmp_path, monkeypatch):
     assert config["model_providers"]["vataga"] == {"name": "vataga", "base_url": "http://x/v1", "wire_api": "responses", "env_key": "VATAGA_ENDPOINT_KEY"}
     assert "synthetic-endpoint-key" not in json.dumps(run.seen)
     assert argv_line["env"]["A"] == "b" and argv_line["env"]["TMPDIR"] == run.spec.tmpdir
-    assert argv_line["env"]["PYTHONPATH"] == str(Path(vataga.__file__).resolve().parent.parent)
+    assert as_given(argv_line["env"])["PYTHONPATH"] == str(Path(vataga.__file__).resolve().parent.parent)
 
 
 def test_chat_kind_no_validation(tmp_path, monkeypatch):

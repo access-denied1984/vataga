@@ -133,6 +133,9 @@ def recover(ctx, node, started):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
     handle = info["handle"]
+    from . import run           # it imports this module
+    if run.newer_format(ctx.engine, handle):
+        return run.newer_wait(ctx, handle)
     state = runner.poll(handle)
     if state == UNKNOWN:
         return None             # the engine died before the process was started: nothing runs under this handle

@@ -94,6 +94,19 @@ class Interrupt:
     reset_on: ResetOn | None = None
 
 
+class Nodes(dict):
+    """A scheme's nodes, read-only: a load reuses the schemes an earlier load of the same settings made, so a holder that changed
+    one would change every other holder's. A variant is another scheme (`dataclasses.replace(scheme, nodes={...})`)."""
+
+    def _refuse(self, *args, **kwargs):
+        raise TypeError("a scheme's nodes are read-only: make another scheme with dataclasses.replace")
+
+    __setitem__ = __delitem__ = __ior__ = clear = pop = popitem = setdefault = update = _refuse
+
+    def __reduce__(self):
+        return (Nodes, (dict(self),))
+
+
 @dataclass(frozen=True)
 class Scheme:
     name: str
@@ -104,6 +117,10 @@ class Scheme:
     on_end: str = ""
     again_when: str = ""
     starts_when: str = ""
+
+    def __post_init__(self):
+        if not isinstance(self.nodes, Nodes):
+            object.__setattr__(self, "nodes", Nodes(self.nodes))
 
     def node(self, id):
         return self.nodes[id]

@@ -55,6 +55,8 @@ def _note(repository, id, reason):
 def stopped(home: Path, name: str, now: float) -> bool:
     """Whether the run of the folder `home` (its record `name`) has ended and no process carries its token. False when that cannot be
     told. Nothing is signalled."""
+    if processes.format_of(home) > processes.FORMAT:
+        return False        # a newer release's run: whether it has stopped cannot be told
     try:
         info = json.loads((home / name).read_text())
     except FileNotFoundError:
