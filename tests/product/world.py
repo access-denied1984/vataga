@@ -191,6 +191,7 @@ class Git:
     def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
     def commit(self, branch): return self.w.local.get(branch, f"local-{branch}")
     def status_outside(self, folder, keep): return []
+    def clean(self, folder, keep): return []
 
     def integration_lock(self, wait):
         import contextlib

@@ -518,3 +518,29 @@ def test_exists_asks_the_remote(world):
     repo, origin, git = world
     run(repo, "branch", "only-here")
     assert git.exists("master") and not git.exists("only-here")
+
+
+def test_clean_removes_untracked_files_and_lists_them(world):
+    repo, _, git = world
+    (repo / "tests" / "__pycache__").mkdir(parents=True)
+    (repo / "tests" / "__pycache__" / "x.pyc").write_text("x")
+    (repo / "uv.lock").write_text("x")
+    assert git.clean(str(repo), [".vataga"]) == ["tests/__pycache__/x.pyc", "uv.lock"]
+    assert not (repo / "uv.lock").exists() and not (repo / "tests" / "__pycache__").exists()
+    assert git.clean(str(repo), [".vataga"]) == []
+
+
+def test_clean_keeps_ignored_files_the_kept_paths_and_tracked_edits(world):
+    repo, _, git = world
+    (repo / ".gitignore").write_text(".venv\n")
+    run(repo, "add", ".gitignore")
+    run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "ignore")
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python").write_text("x")
+    (repo / ".vataga").mkdir()
+    (repo / ".vataga" / "log").write_text("x")
+    (repo / "a.txt").write_text("edited\n")
+    (repo / "stray").write_text("x")
+    assert git.clean(str(repo), [".vataga"]) == ["stray"]
+    assert (repo / ".venv" / "bin" / "python").exists() and (repo / ".vataga" / "log").exists()
+    assert (repo / "a.txt").read_text() == "edited\n"

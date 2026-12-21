@@ -17,7 +17,7 @@ import pytest
 from tests.engine.numbered import Numbered
 from vataga.engine import adapter_agent, agents, providers, run, settings, test_runs
 from vataga.engine.journal import state_root
-from vataga.engine.adapters.git import status_outside
+from vataga.engine.adapters.git import clean, status_outside
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
@@ -164,6 +164,7 @@ class Git:
         return "merged"
 
     def status_outside(self, folder, keep): return status_outside(folder, keep)
+    def clean(self, folder, keep): return clean(folder, keep)
 
     def remove(self, branch, folder): self.w.cleanups += 1
 
