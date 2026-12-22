@@ -12,6 +12,7 @@ import pytest
 
 from tests.engine.conftest import problems
 from tests.engine.test_fleet_runner import TOKEN as RUNNER_TOKEN, World as RunnerWorld
+from tests.ports import free_port
 from vataga import shipped
 from vataga.engine import api, run, settings, trackers
 from vataga.engine import agents as agents_
@@ -31,12 +32,6 @@ def clean(monkeypatch):
     monkeypatch.setattr(channel, "SEEN", {})
     yield
     context.set_generation_source(None)
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def load(folder, text):
