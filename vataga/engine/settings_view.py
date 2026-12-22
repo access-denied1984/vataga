@@ -345,8 +345,10 @@ def view(machine_path, repository, listener, now_=None, section=None, state=None
     """The settings of `repository` (None: the merge without one) as seen from `listener`: all of them, or with `section` (the
     first segment of the keys) that section's leaves and tables, with `providers` for the providers and roles sections and
     `roles` for the roles one. With `read` (the names of sections, sorted) the answer of a write: only those sections, `read`
-    itself, and `providers` / `roles` when `read` names the providers or roles section (the roles one holds both). Providers and roles are judged by the readings stored in `state`, no probe runs. Every string
-    that quotes a secret is already `***`. `UnknownRepository` when the machine's settings list no such repository, `UnknownSection` when there is no such section."""
+    itself, and `providers` / `roles` when `read` names the providers or roles section (the roles one holds both).
+    Providers and roles are judged by the readings stored in `state`, no probe runs. Every string that quotes a secret is
+    already `***`. `UnknownRepository` when the machine's settings list no such repository, `UnknownSection` when there is
+    no such section."""
     for name in ([section] if section is not None else []) + list(read or []):
         if name not in settings.SPEC.keys:
             raise UnknownSection(f"unknown section {name!r}")
