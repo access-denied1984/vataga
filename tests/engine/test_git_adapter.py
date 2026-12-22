@@ -520,6 +520,16 @@ def test_exists_asks_the_remote(world):
     assert git.exists("master") and not git.exists("only-here")
 
 
+def test_git_exists_remote_branch_is_a_read(world):
+    from vataga.engine.writes import scopes
+    repo, origin, git = world
+    run(repo, "branch", "only-here")
+    assert "exists" in vars(ports.Git) and "exists" in scopes.READS["git"]
+    assert git.exists("master") is True          # on the remote
+    assert git.exists("only-here") is False      # local only
+    assert git.exists("no-such-branch") is False
+
+
 def test_clean_removes_untracked_files_and_lists_them(world):
     repo, _, git = world
     (repo / "tests" / "__pycache__").mkdir(parents=True)
