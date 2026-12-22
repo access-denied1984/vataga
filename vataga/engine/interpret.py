@@ -11,7 +11,7 @@ after a `failed` result: it is stale with the `per` facts of its node like any v
 An *interrupt* is a scheme-level rule by phase: `first` before any stop or question, `before` after a question and before the chain,
 `after` the chain unless it ended at a holding wait (a `wait` that is not `interruptible` and whose `until` is false), a question
 or the end. A step of a node tagged `releases` is taken as it is: no `before` or `after` interrupt and no stale `per` comes before it. The first true one by `(order, id)` wins; with `return` it is a `Step(to, via=<its via, else its id>)`, an excursion counted under that name, else `to` is entered as a node.
-A *return edge* leads to a node on the path; when the node it counts (`limit_of`, else its `from`) has used its `max_visits`
+A *return edge* leads to a node on the path; when the node it counts (`limit_of`, else its `from`; when that has no limit and no `limit_of` is set, the node it returns to) has used its `max_visits`
 (a role node's `rounds` by default), the chain takes that node's `on_limit` instead. A return edge with `counts = false`
 skips this limit check.
 """
@@ -215,6 +215,9 @@ class _Chain:
         if self.is_return(edge) and edge.counts:
             counted = edge.limit_of or edge.from_
             limit = self.limit(counted)
+            if limit is None and not edge.limit_of:
+                counted = edge.to       # an edge of an old pin counts a node with no limit: the role it returns to bounds it by its `rounds`
+                limit = self.limit(counted)
             if limit is not None and self.r.visits(counted) >= limit:
                 return self.scheme.nodes[counted].on_limit or OWNER
         return edge.to
