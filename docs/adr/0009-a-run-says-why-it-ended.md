@@ -2,6 +2,7 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It amends decision 4 of
 `0004-work-survives-the-daemon.md` (a lost run is one cause among others) and builds on the result `failed` of #1114.
+Its `inbox.open_ask_of` takes an argument `kind` from `0017-a-notice-of-a-repository-stands-on-its-own.md`.
 
 ## Context
 
