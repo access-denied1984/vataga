@@ -2,6 +2,7 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It amends decision 5 of
 `0006-a-task-is-cut-by-whoever-files-it.md` (the key of the shipped list).
+Its reader `inbox.open_daemon_notice` (contract, "The notice") is withdrawn by `0017-a-notice-of-a-repository-stands-on-its-own.md`.
 
 ## Context
 
@@ -257,11 +258,10 @@ def notice_text(records: list[dict], repository: str, lines: int) -> str: ...
   after the notice's own `asked` entry, not from `reason`
   (`inbox._daemon_notices`, `:507-512`, and its replica path `:526`). `seen` closes it (`inbox.see_notice`, which keeps
   the token).
-- `inbox.open_ask` does not change. A new reader of journal 0, `inbox.open_daemon_notice(entries) -> dict | None` (`inbox.open_notice`, `inbox.py:323-333`, is the wait notice of a task journal and stays as it is), gives the
-  last open `asked` entry with no token that is not a held write's or a stand's, taken from `inbox._open`. The
-  daemon's notices (`daemon.py:644`, `:655`, `:790`, `:1602`, `:1634`) and the runner's `REVOKED`
-  (`fleet/runner.py:740`) call it instead of `open_ask`. So neither the notice of findings nor the owner's `seen` of it
-  opens or closes the daemon's own notices, and a task journal reads its questions as today.
+- `inbox.open_ask` does not change. The daemon's notices and the runner's `REVOKED` each carry a token of their own and
+  are found by it with `inbox.open_ask_of` (`0017-a-notice-of-a-repository-stands-on-its-own.md`, which withdraws the
+  reader `open_daemon_notice` this contract gave). So neither the notice of findings nor the owner's `seen` of it opens or
+  closes the daemon's own notices, and a task journal reads its questions as today.
 - `inbox._daemon_notices(repository, entries, notice_lines: int)` takes the cut of the list. The machine's settings
   reach it through one optional parameter on the chain that lists the inbox:
   `api_json.items(state, engine_of, read=None, loaded=None)` → `inbox.listing(state, engine_of, read=None, loaded=None)`

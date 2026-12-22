@@ -1,6 +1,8 @@
 # 4. Work survives the daemon
 
 Status: accepted when the owner merges the pull request that adds this file.
+Its contract "Notices" is changed by `0017-a-notice-of-a-repository-stands-on-its-own.md`: each notice of the daemon
+has its own token.
 
 ## Context
 
@@ -73,7 +75,7 @@ threads (`pool.shutdown(wait=True)`, `daemon.py:1988`), and systemd kills it aft
      So its task waits, and nothing else is started in its worktree.
    - The recover of a step whose run is of a newer format records nothing and adds its handle to one inbox notice of the
      repository, `a newer release started runs here`, which names every such run. The notice is closed when no task of the
-     repository waits on such a run, as the notice of a refused update is (`close_refusal`, `daemon.py:647-652`).
+     repository waits on such a run, as the notice of a refused update is (`close_refusal`, `daemon.py:695-700`).
    - A contract test keeps a run folder of each format, from format 0 (written by today's code) on, and reads them all.
 3. **After a start, the daemon records first and reads the queue after.**
    - Before the first poll the daemon knows the tasks whose journal has a started step with no result (`run.unfinished`), from
@@ -200,10 +202,11 @@ class Aborted:                        # run.py
 ### Notices (`vataga/engine/run.py`, `vataga/engine/daemon.py`, journal 0)
 
 - `run.newer_run(ctx, handle)`: while the repository's open notice `a newer release started runs here` does not name `handle`,
-  it appends the notice again with `reason` listing every such handle (the last one stands: `inbox.open_ask` reads the last
-  ask).
+  it appends the notice again with `reason` listing every such handle, with the token `newer runs` (the last ask of the
+  token stands: `inbox.open_ask_of`, ADR 0017).
 - `Daemon.close_newer(engine)`: when no task of the repository has a start whose run is above `FORMAT`, it appends
-  `{"step": "daemon", "result": "taken over", "source": "daemon"}`, as `close_refusal` does.
+  `{"step": "daemon", "result": "taken over", "token": "newer runs", "source": "daemon"}`, as `close_refusal` does with the
+  token `update`.
 
 ### Git port (`vataga/engine/ports.py` `Git`)
 
