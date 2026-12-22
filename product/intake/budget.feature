@@ -32,7 +32,7 @@ Feature: A source reads within its budget
     Scenario: A step whose account is full gives its slot back
       Given sources.github.budget is 10 requests in 60 seconds and all 10 were spent 20 seconds ago
       And queue.parallel is 1
-      When the step of task 1 of alpha needs a read and task 1 of rzd on ctrln is ready
+      When the step of task 1 of alpha needs a read and task 1 of rzd on tracko is ready
       Then the step of task 1 of alpha waits until the window frees room, holding no slot
       And task 1 of rzd is stepped meanwhile
       And nothing slept
@@ -74,38 +74,38 @@ Feature: A source reads within its budget
 
     @target @task-1296
     Scenario: A refusal for the rate makes the source busy until the time it names
-      Given rzd uses the tracker ctrln and alpha uses GitHub
-      When ctrln answers 429 with Retry-After 120 to a read of rzd's pass
-      Then the source ctrln of rzd is busy for 120 seconds
-      And no request is made to ctrln for 120 seconds
+      Given rzd uses the tracker tracko and alpha uses GitHub
+      When tracko answers 429 with Retry-After 120 to a read of rzd's pass
+      Then the source tracko of rzd is busy for 120 seconds
+      And no request is made to tracko for 120 seconds
       And nothing slept
       And the tasks of alpha are stepped meanwhile
 
     @target @task-1296
     Scenario: A step that meets a busy source waits and has not failed
-      Given the source ctrln of rzd is busy until 14:05
-      When the step of task 1 of rzd needs ctrln
-      Then the queue shows task 1 as "source ctrln busy until 14:05"
+      Given the source tracko of rzd is busy until 14:05
+      When the step of task 1 of rzd needs tracko
+      Then the queue shows task 1 as "source tracko busy until 14:05"
       And the failures of the step are not counted
       And task 1 is ready again at 14:05
 
     @target @task-1296
     Scenario: A refusal on a blocker read ends the pass and is not taken as no blocker
       Given task 1 of rzd has two blockers
-      When ctrln answers 429 to the read of the first blocker
+      When tracko answers 429 to the read of the first blocker
       Then the second blocker is not read
       And task 1 is not taken as unblocked
-      And the source ctrln of rzd is busy
+      And the source tracko of rzd is busy
 
     @target @task-1296
     Scenario Outline: A long busy is told to the owner once
       Given sources.notice_after is 600
-      When the source ctrln of rzd is busy for <seconds> seconds
+      When the source tracko of rzd is busy for <seconds> seconds
       Then the inbox <holds>
       When the source reads again
-      Then the inbox holds no notice "source ctrln busy"
+      Then the inbox holds no notice "source tracko busy"
 
       Examples:
         | seconds | holds                                                     |
-        | 120     | holds no notice "source ctrln busy"                       |
-        | 900     | holds one notice "source ctrln busy until <time>" of rzd   |
+        | 120     | holds no notice "source tracko busy"                       |
+        | 900     | holds one notice "source tracko busy until <time>" of rzd   |

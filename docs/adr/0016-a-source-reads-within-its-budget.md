@@ -13,15 +13,15 @@ the repositories the core serves.
   - `read_known` reads the facts of every task it does not rest (`daemon.py:1079-1095`), and the woken step reads
     them all again (`run.py:2941`). Each facts read runs a `git fetch` (`vataga/engine/adapters/git.py:215-220`) and
     asks the branch of a task that has not begun, a 404 (`ports.py:413-414`).
-  - The CtrlN tracker carries no blocker counts, so every open card's blockers are read on every poll
-    (`queue_tree.py:59-63`; a card read leaves its blocker counts `None`, `vataga_ctrln/engine.py:211`); with `epic_branch`, a task's facts read every member and
-    every member's blockers (`epics.py:153-188`). One cold poll of `rzd-pak` made 897 requests, 864 of them to CtrlN,
+  - A tracker plugin carries no blocker counts, so every open card's blockers are read on every poll
+    (`queue_tree.py:59-63`; a card read leaves its blocker counts `None` in the plugin's adapter); with `epic_branch`, a task's facts read every member and
+    every member's blockers (`epics.py:153-188`). One cold poll of `rzd-pak` made 897 requests, 864 of them to the tracker plugin,
     one card up to 17 times. Its board and its relations are read by methods that are no port method
-    (`vataga_ctrln/engine.py:256,284`).
+    (the plugin's adapter).
   - The one window that answers single reads from lists (`Listed`, `github.py:149-167`) covers only `read_known`, only
     GitHub and the Forgejo host, and is an attribute shared by the loop and the step threads.
-- **A limit is met by sleeping, or not at all.** The CtrlN adapter sleeps on a 429 in the caller's thread, up to about
-  305 s per request (`vataga_ctrln/engine.py:87-98`). GitHub raises at once, and `pause_reads` stops only the poll and
+- **A limit is met by sleeping, or not at all.** The adapter of a tracker plugin sleeps on a 429 in the caller's thread, up to about
+  305 s per request (the plugin's adapter). GitHub raises at once, and `pause_reads` stops only the poll and
   the hooks (`daemon.py:815-835`); steps, `recheck_writes` and `blocked()` read on. Forgejo's counter is one the daemon
   never looks at (`forgejo.py:64-65`). The broad `except Exception` of the poll and the facts
   (`daemon.py:1017,1026,1037,1271`, `ports.py:378,394`, `works_on.py:197,446`, `writes/verify.py:155`) swallow the
@@ -68,7 +68,7 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      while it still serves other repositories are counted there.
 4. **A pass reads lists whole, then only what no list answered and is stale.**
    - The lists are those the repository's workflows start from (`works_on.SOURCES`): the queue, the open PRs, the
-     mentions, the labelled tasks; and the lists the adapter names itself (`Answers.lists()`), such as CtrlN's board,
+     mentions, the labelled tasks; and the lists the adapter names itself (`Answers.lists()`), such as the plugin's board,
      relations and membership. Each list read fills the cache with every single entry it answers (`Answers.answers`,
      the generalised `Listed`).
    - Then each stale entry a task or a pass waits for is read once (decision 6). No entry is read twice in a pass.
@@ -166,9 +166,9 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      account has read again. A shorter busy is one log line.
 8. **The code is the context `vataga/intake`** (ADR 0002): the cache, the sources, the budgets and the events of the
    outside world. The adapters of the trackers and hosts stay legacy code; `vataga/intake/adapters` wraps them. The
-   CtrlN adapter's change (no sleep, `rate_limited_until`, `lists` and `answers` for its board, relations and
-   membership, a meter) is a task of `access-denied1984/vataga-ctrln`; its budget is a setting of the machine that runs
-   it (`sources.ctrln.budget`), from its API's documented limit.
+   plugin adapter's change (no sleep, `rate_limited_until`, `lists` and `answers` for its board, relations and
+   membership, a meter) is a task of the plugin's own repository; its budget is a setting of the machine that runs
+   it (`sources.<plugin>.budget`), from its API's documented limit.
 9. **No screen changes.** Why a task waits is its `hold` (ADR 0015 decision 12); the long busy is a notice of the inbox,
    a state it already has. How much of each budget is spent is the metrics design that follows.
 
@@ -189,7 +189,7 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
 | `sources.notice_after` | int ≥ 0 | `600` | seconds an account is busy before the inbox notice |
 
 `<adapter>` is the tracker or host name of `repositories.<r>.tracker` / `code_host` before its `:` (`github`,
-`forgejo`, `ctrln`, `process`), or `git`. `sources.default.<key>` is read for an adapter that does not set the key.
+`forgejo`, a plugin's name, `process`), or `git`. `sources.default.<key>` is read for an adapter that does not set the key.
 
 ### Store (`vataga/intake/adapters/store.py`, the core's `core.db`)
 
@@ -315,7 +315,7 @@ class Cached:                    # wraps a Tracker, a CodeHost or a Git for one 
 
 - One request per thing per pass; a step costs no request until it writes.
 - A task waits up to one pass for a stale fact (seconds with a webhook, at most `poll_interval` without).
-- No source sleeps; a busy CtrlN holds `rzd-pak` only.
+- No source sleeps; a busy tracker plugin holds `rzd-pak` only.
 - `pause_reads`, `from_lists`, `Listed`, `read_known`, `changed`, `discover` and the queue tree of `facts.json` go with
   the daemon's loop.
 - A plugin that implements neither `answers` nor `set_meter` still works: its single reads are read one by one, each

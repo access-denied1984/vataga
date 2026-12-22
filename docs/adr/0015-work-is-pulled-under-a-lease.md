@@ -12,8 +12,8 @@ the agents, harvests and dispatches the steps, updates its code, notifies the ow
 Only `run.step` and `chat.flush` run apart, in a pool of 32 threads (`daemon.py:384`).
 
 - **One slow thing holds everything.** Every read of the poll and of a webhook runs in the loop's thread
-  (`daemon.py:844-858`, `:1129-1156`). The CtrlN adapter sleeps on a 429 in whatever thread called it, five sleeps of
-  up to 61 s, about 305 s per request (`vataga_ctrln/engine.py:87-98`); a cold poll of `rzd-pak` on 21 December took
+  (`daemon.py:844-858`, `:1129-1156`). The adapter of a tracker plugin sleeps on a 429 in whatever thread called it, five sleeps of
+  up to 61 s, about 305 s per request (the plugin's adapter); a cold poll of `rzd-pak` on 21 December took
   about 600 s, and from 18:46 to 19:41 the loop hung.
 - **A long loop looks like a dead daemon.** The heartbeat is written once per loop, at its end (`daemon.py:1868`);
   a restarted daemon judges the one before by its age (`orphans.expired`). At 15:22 and at 19:4x on 21 December
@@ -57,7 +57,7 @@ vataga is open source: the design is for any number of machines; one machine is 
      (`repositories.<r>.engine = "new"`, `settings.py:40`); one that is not is refused at load with
      `repositories.<r>.core = "pull" needs repositories.<r>.engine = "new"`.
    - The owner pulls a repository only after the tasks of this design up to #1296 are on `master`, and
-     a repository whose tracker is CtrlN only after access-denied1984/vataga-ctrln#12 too (until then its adapter sleeps on a 429, now in a
+     a repository whose tracker is a plugin only after the plugin's own task too (until then its adapter sleeps on a 429, now in a
      thread of the core's pool); the order of the tasks makes the core complete for one repository before then.
    - An interim limit of #1291, lifted by #1297 as this design says: a repository that a runner
      is on for (`repositories.<r>.on` names a machine other than the hub) is refused when pulled, with
