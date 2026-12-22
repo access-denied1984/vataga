@@ -14,6 +14,7 @@ from pytest_bdd import given, parsers, then, when
 from vataga.engine import application, holds, providers, run
 from vataga.engine.decisions import End
 from tests.product.steps import hold_steps
+from tests.product.steps.lost_steps import steps_until_it_waits
 from tests.product.steps.role_failed_steps import agent_of, script
 from tests.product.steps.workflow_steps import REFERENCE, ctx_of, journal, settings_of
 from tests.product.world import REF1
@@ -157,6 +158,8 @@ def _steps_times(scene, times):
 
 @when("the daemon steps task 1")
 def _steps(scene):
+    if getattr(scene, "update", None) is not None:      # the same words are said in the update world (`lost_steps`)
+        return steps_until_it_waits(scene.update)
     before = len(aborted(scene))
     for _ in range(ROUNDS):
         daemon_step(scene)
