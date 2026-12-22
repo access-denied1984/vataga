@@ -177,9 +177,13 @@ class GitAdapter:
         existing = self._worktrees().get(branch)
         if existing and Path(existing).is_dir():
             return existing
+        run_git(self.repo, "worktree", "prune")        # a registration whose folder is gone would keep the branch "checked out"
         target = self._folder_of(folder)
         if fetch:
             run_git(self.repo, "fetch", self.remote)
+        if (target / ".git").exists():
+            self._attach(target, branch)
+            return str(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         if self._exists(f"refs/heads/{branch}"):
             run_git(self.repo, "worktree", "add", str(target), branch)
@@ -188,6 +192,28 @@ class GitAdapter:
             begin = first if self._exists(f"refs/remotes/{first}") else (start or f"{self.remote}/{self.base}")
             run_git(self.repo, "worktree", "add", "--no-track", "-b", branch, str(target), begin)
         return str(target)
+
+    def _attach(self, folder, branch):
+        """The worktree `folder`, which exists but is not on `branch` (a detached HEAD), put on `branch`: a HEAD ahead of the branch moves the branch to it,
+        a HEAD the branch holds already leaves the branch as it is; ValueError when neither holds the other, or the folder is on another branch."""
+        current = run_git(folder, "branch", "--show-current").strip()
+        if current == branch:
+            return
+        if current:
+            raise ValueError(f"the worktree {folder} is on {current}, not on {branch}")
+        head = run_git(folder, "rev-parse", "HEAD").strip()
+        local = f"refs/heads/{branch}"
+        known = local if self._exists(local) else f"refs/remotes/{self.remote}/{branch}"
+        if not self._exists(known):
+            run_git(folder, "checkout", "--no-track", "-b", branch)
+        elif self._ancestor(known, head):
+            run_git(folder, "checkout", "--no-track", "-B", branch)
+        elif not self._ancestor(head, known):
+            raise ValueError(f"the head of the worktree {folder} and the branch {branch} have diverged")
+        elif known == local:
+            run_git(folder, "checkout", branch)
+        else:
+            run_git(folder, "checkout", "--no-track", "-b", branch, known)
 
     def checkout_commit(self, fetch_ref, commit, folder):
         """A detached worktree at exactly `commit`, which `git fetch <remote> <fetch_ref>` brought (a PR's `pull/<N>/head`, a fork's too);
