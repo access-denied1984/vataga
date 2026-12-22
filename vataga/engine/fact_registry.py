@@ -97,6 +97,7 @@ _live("head", "string", nullable=True, ports=("host.pr_for_branch", "host.branch
       per=PerKind(now=per.PER["head"], recorded=per.PER["head"].recorded_value))
 _live("base", "string", ports=("host.pr_for_branch", "host.default_branch"), cost=Cost(2, _POLL))               # ports.py:318,320
 _live("pr", "int", nullable=True, ports=("host.pr_for_branch",), cost=Cost(1, _POLL))                           # ports.py:318
+_live("pr_open", "bool", ports=("host.pr_for_branch",), cost=Cost(1, _POLL))                                    # ports.py:318: the PR of the branch is open
 _live("checks", "string", enum=ports.CHECKS, ports=("host.checks",), cost=Cost(1, _POLL))                       # ports.py:327
 _live("closed", "bool", ports=("tracker.task",), cost=Cost(1, _POLL))                                           # ports.py:315, works_on.py:79
 _live("base_ahead", "int", ports=("git.base_ahead",), cost=Cost(1, _POLL))                                      # ports.py:329

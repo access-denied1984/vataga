@@ -145,6 +145,7 @@ class Facts:
     checks: str                 # one of CHECKS, for `head`
     closed: bool                # the task is closed
     base_ahead: int = 0         # commits the base has that the branch has not (0 without git or branch)
+    pr_open: bool = False       # the PR is open (not merged, not closed)
     conflict: bool = False      # the branch's worktree holds an unfinished base merge with conflicts
     wanted: str = ""            # the base the task should be on now: the branch of the blocker that holds the others, or the one it began on, else the repository's ("": not read)
     blocked: tuple = ()         # what holds the task back (numbers): blockers with no open PR, or whose open PR the base does not hold or that hold nothing of each other; or why they cannot be read (text)
@@ -423,7 +424,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
         wanted = pr.base
     own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,
-                 pr=pr.number if pr else None, checks=host.checks(head) if head and host_checks else "none",
+                 pr=pr.number if pr else None, pr_open=bool(pr and pr.state == "open"), checks=host.checks(head) if head and host_checks else "none",
                  closed=task.state == "closed",
                  base_ahead=git.base_ahead(branch, own, base_from, fetch) if git and branch and own else 0,
                  conflict=git.conflict(branch) if git and branch else False, wanted=wanted, blocked=blocked,

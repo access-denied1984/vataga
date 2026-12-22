@@ -51,6 +51,8 @@ class World:
     ignored: list = field(default_factory=list)     # the paths every worktree made by `prepare` ignores (its `.git/info/exclude`)
     command_effects: list = field(default_factory=list)   # f(folder, run) of each command check run: what the command does to the worktree (run 0 the first)
     closed_prs: list = field(default_factory=list)  # (PR number, the comment) of each `close_pr`
+    review_status: bool = False                     # the repository maps `statuses.review`
+    status_asks: list = field(default_factory=list) # the events `set_status` was asked for, in order
 
 
 class Tracker(Numbered):
@@ -84,9 +86,14 @@ class Tracker(Numbered):
         return Epic(str(id), found.title, found.state, found.status, found.url, found.body)
 
     def mentions(self, me, since): return []
-    statuses = {"queue": "queue"}
+    @property
+    def statuses(self):
+        return {"queue": "queue", "taken": "taken", "done": "done", **({"review": "review"} if self.w.review_status else {})}
 
     def set_status(self, number, event):
+        self.w.status_asks.append(event)
+        if event not in self.statuses:
+            raise TrackerError(f"engine: no status for the event {event!r}")
         self.w.states.setdefault(number, "open")
         self.w.blockers.setdefault(number, [])
         self.w.labels[number] = self.statuses.get(event, event)

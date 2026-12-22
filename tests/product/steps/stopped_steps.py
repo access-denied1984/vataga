@@ -49,7 +49,7 @@ def take_again(ctx):
 
 
 def in_work(scene):
-    scene.ctx = serve(scene.tmp)
+    scene.ctx = scene.ctx or serve(scene.tmp)       # a Given may have set the world up already
     work_until_pull_request(scene.ctx, 1)
     scene.old = names(scene.ctx)[-1]
     scene.folder = folder_of(scene.ctx, scene.old)

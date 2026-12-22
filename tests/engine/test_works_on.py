@@ -191,7 +191,7 @@ def test_a_reference_waits_while_another_on_its_branch_has_a_role_started_and_un
 
 def test_the_branch_is_free_again_when_the_round_ends_or_waits_on_an_ask(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, THREE_WORKERS)
-    drive(engine, TASK, 17)
+    drive(engine, TASK, 18)
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")           # A waits on the owner
     assert run.branch_users(engine, world.branch) == [] and run.worktree_keepers(engine, world.branch) == [TASK]
     assert label(run.step(engine, other)) == ("worker", "started")                  # B takes the branch
@@ -223,7 +223,7 @@ def test_a_reference_waits_while_the_round_of_another_runs_its_reviewer(tmp_path
 
 def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_changed_again(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, {"worker": [("done", {})] * 3, "reviewer": [("go", {})]})
-    drive(engine, TASK, 12)                                          # worker, push, reviewer, rules, checks, open PR
+    drive(engine, TASK, 13)                                          # worker, push, reviewer, rules, checks, open PR, review status
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")
     assert label(run.step(engine, other)) == ("worker", "started")   # B runs on the branch while A waits
     head = world.remote[world.branch]
@@ -237,7 +237,7 @@ def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_cha
 
 def test_the_cleanup_of_a_reference_keeps_the_worktree_another_still_uses(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, THREE_WORKERS)
-    drive(engine, TASK, 17)
+    drive(engine, TASK, 18)
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")           # A waits on the owner: the branch is free
     assert label(run.step(engine, other)) == ("worker", "started")
     assert label(run.step(engine, other)) == ("worker", "done")

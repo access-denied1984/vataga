@@ -380,13 +380,32 @@ works_on = "task"                            # the registry entry its references
 starts_from = "tracker queue"                # where its references come from: a source that yields what it works on
 base_from = "remote"                         # where the target branch is read from: remote (<remote>/<target>) | local (the local branch)
 fetch = true                                 # false: the workflow runs no `git fetch`
-start = "take task"
+start = "taking"
 on_end = "cleanup"
+
+# A task taken again with its pull request open goes back to the status for review, not to `taken`.
+[workflows."task".nodes."taking"]
+kind = "xor"
+next = "take task"
+
+[workflows."task".edges."taking: open PR"]
+from = "taking"
+to = "back to review"
+when = "pr_open"
+order = 1
 
 [workflows."task".nodes."take task"]
 kind = "action"
 do = "set status"
 args = { status = "taken" }
+passes = ["ok"]
+tags = ["takes"]
+next = "branch"
+
+[workflows."task".nodes."back to review"]
+kind = "action"
+do = "set status"
+args = { status = "review", optional = true }
 passes = ["ok"]
 tags = ["takes"]
 next = "branch"
@@ -528,6 +547,14 @@ next = "open PR"
 [workflows."task".nodes."open PR"]
 kind = "action"
 do = "open PR"
+passes = ["ok"]
+next = "review status"
+
+# Where the repository maps `statuses.review` the task shows it from the opening of its pull request.
+[workflows."task".nodes."review status"]
+kind = "action"
+do = "set status"
+args = { status = "review", optional = true }
 passes = ["ok"]
 next = "qa gate"
 
