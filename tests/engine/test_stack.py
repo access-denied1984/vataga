@@ -2,6 +2,7 @@
 
 Outside is fakes: one world holds several tasks, their branches and PRs; the journals are real ones in a temporary folder.
 """
+import dataclasses
 from vataga import shipped
 import pytest
 
@@ -300,6 +301,16 @@ def test_a_task_begun_on_a_blocker_whose_pr_is_gone_is_restacked_on_the_open_blo
             return None if branch == "2" else super().pr_for_branch(branch)
 
     assert stacking(TwoBlockers(), OnlyFirst(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("1", (2,))
+
+
+def test_a_task_begun_on_a_blocker_whose_pr_is_closed_never_chooses_another_blockers_branch():
+    class ClosedSecond(PrsByNumber):
+        def pr_for_branch(self, branch):
+            pr = super().pr_for_branch(branch)
+            return dataclasses.replace(pr, state="closed") if pr is not None and branch == "2" else pr
+
+    assert stacking(TwoBlockers(), ClosedSecond(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("main", (1, 2))
+    assert stacking(TwoBlockers(), ClosedSecond(), Heads(), 3, "main", wait=False, branch_of=str, begun_on="2") == ("main", ())
 
 
 def test_a_task_not_begun_is_stacked_on_the_open_blocker_that_holds_the_other_one():

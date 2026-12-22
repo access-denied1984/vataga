@@ -39,6 +39,7 @@ When the task ends (any `End`), the engine's own work on it is cleaned up once (
 import fcntl
 import hashlib
 import json
+import re
 import threading
 import types
 import uuid
@@ -49,7 +50,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import adapter_agent, agent_hooks, answer_check, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -504,7 +505,7 @@ def run_add_tasks(ctx, node):
     for index, finding in enumerate(findings):
         marker = ADD_MARKER.format(subject=subject, generation=generation, index=index)
         title, body = finding_task(finding, index + 1, body_fields)
-        body = "\n\n".join(part for part in (body, placed) if part)
+        title, body = own_paths(ctx, title, "\n\n".join(part for part in (body, placed) if part))
         what = f"finding {index + 1}"
         try:
             found = ctx.tracker.find_marked(marker)
@@ -555,6 +556,19 @@ def linked_tasks(entries):
     return []
 
 
+def own_paths(ctx, *texts):
+    """`texts` with the machine's paths of this run turned into the repository's: the run's worktree folder and the repository's checkout are cut off the
+    paths under them (`<checkout>/.venv/bin/python` is `.venv/bin/python`), the folder itself is `.`. What a role's data says goes to the tracker through this,
+    before the guard sees it; any other path stays as it is."""
+    git = getattr(ctx, "git", None)
+    roots = [] if git is None else [workspace(ctx), git.main_checkout()]
+    roots = sorted({str(root).rstrip("/") for root in roots if root and str(root).rstrip("/")}, key=len, reverse=True)
+    if not roots:
+        return texts
+    pattern = re.compile("(?:" + "|".join(re.escape(root) for root in roots) + r")(?:(/)|(?![\w.\-]))")
+    return tuple(pattern.sub(lambda found: "" if found.group(1) else ".", text) for text in texts)
+
+
 def run_comment_task(ctx, node):
     """Comments on the open task that the verdict of the role `args.from` names (`task` of its data) with the finding, what the role `args.facts_from`
     found out (`cause`, `reproduction`, `test`) and where and why the first one placed it. A verdict that names no task, or one not open, comments nowhere: the result is `no task` and the scheme routes it (shipped: the owner)."""
@@ -572,7 +586,8 @@ def run_comment_task(ctx, node):
     lines = [f"A finding is about the same as this task. ({ctx.ref.name()})", "", getattr(ctx.facts, "finding", "")]
     lines += [f"{name.title()}: {found[name]}" for name in ("cause", "reproduction", "test") if found.get(name)]
     lines += ["", placed_note(ctx, role)]
-    comment = ctx.tracker.comment(number, "\n".join(lines).strip())
+    [text] = own_paths(ctx, "\n".join(lines).strip())
+    comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
 
 
@@ -587,7 +602,8 @@ def run_close_finding(ctx, node):
     issue = findings_module.issue_of(ctx.entries)
     data = {"reason": reason, **({"tasks": tasks} if tasks else {}), **({"issue": issue} if issue is not None else {})}
     if issue is not None and ctx.tracker.task(issue).state == "open":
-        ctx.tracker.comment(issue, "\n".join([reason, *(f"Task: #{number}" for number in tasks)]))
+        [text] = own_paths(ctx, "\n".join([reason, *(f"Task: #{number}" for number in tasks)]))
+        ctx.tracker.comment(issue, text)
         ctx.tracker.close(issue, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
     return Done("ok", data)
 
@@ -1185,8 +1201,18 @@ def unbound(ctx, folder, commit):
     return f"the worktree has uncommitted changes: {changes[:300]}" if changes else None
 
 
+def command_data(ctx, runner, info, cleaned=None):
+    """The `data` of the result of the check command that `info` started: its command, exit, output and what was cleaned around it."""
+    found = runner.result(info["handle"])
+    data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
+    if found["exit"] is None:
+        data["reason"] = "the command was killed"
+    return {**data, **({"cleaned": cleaned} if cleaned else {})}
+
+
 def command_recover(ctx, step, started):
-    """The run a started entry names: still going (wait) or ended (its result, for the head it was started on)."""
+    """The run a started entry names: still going (wait) or ended (its result, for the head it was started on). The entries of the reruns of a failed
+    check (`purpose`, check_reruns.py) follow the start of the check command; the last one is the run looked at."""
     begun = [e for e in started if e.get("handle")]
     if not begun:
         return None
@@ -1198,20 +1224,23 @@ def command_recover(ctx, step, started):
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
+    if info.get("purpose"):
+        from . import check_reruns      # it imports this module
+        return check_reruns.recover(ctx, step, begun, info, state)
     if state != "finished":
         return Pending(f"command {info['handle']} is running")
     found = runner.result(info["handle"])
     if found.get("lost"):
         return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
-    data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
-    if found["exit"] is None:
-        data["reason"] = "the command was killed"
     after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
     cleaned = {**({"before": info["cleaned"]} if info.get("cleaned") else {}), **({"after": after} if after else {})}
-    data = {**data, **({"cleaned": cleaned} if cleaned else {})}
+    data = command_data(ctx, runner, info, cleaned)
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
-    return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
+    if found["exit"] == 0:
+        return Done("passed", data, info.get("head"))
+    from . import check_reruns
+    return check_reruns.begin(ctx, step, info, runner, cleaned) or Done("failed", data, info.get("head"))
 
 
 def pr_body(ctx):
@@ -1403,17 +1432,19 @@ def pushed_merge(ctx, number, pull, target, new, approved):
 
 
 def host_close_replaced_pr(ctx, step):
-    """The open PR of the branch a fresh round replaces is closed with the comment `restart_note`; in any other round nothing is done."""
-    old = branches.replaced_of(ctx.flow, ctx.entries)
-    if old is None or old == ctx.branch:
-        return Done("none")
-    pull = ctx.host.pr_for_branch(old)
-    if pull is None or pull.state != "open":
-        return Done("none")
+    """The open PR of every branch a fresh round replaces (not the round's own) is closed with the comment `restart_note`; in any other round
+    nothing is done. `closed_pr` is the first PR closed; `closed_prs` lists all of them when more than one was closed."""
     note = repository_value(ctx, "restart_note").format(number=subject_id(ctx.subject), branch=ctx.branch)
-    if not ctx.host.close_pr(pull.number, note):
+    closed = []
+    for old in branches.replaced_of(ctx.flow, ctx.entries):
+        if old == ctx.branch:
+            continue
+        pull = ctx.host.pr_for_branch(old)
+        if pull is not None and pull.state == "open" and ctx.host.close_pr(pull.number, note):
+            closed.append(pull.number)
+    if not closed:
         return Done("none")
-    return Done("ok", {"closed_pr": pull.number})
+    return Done("ok", {"closed_pr": closed[0], **({"closed_prs": closed} if len(closed) > 1 else {})})
 
 
 def host_retarget(ctx, step):
@@ -1691,6 +1722,9 @@ def answered_run(journal, mine, k):
     return answer is not None and all(is_engine_entry(e) for i, e in enumerate(interval) if i != first and i != answer)
 
 
+REFUSED = (question_check.INVALID, answer_check.INVALID)      # a refused result reaches the next prompt of its role through the check, not the history
+
+
 def history(journal, role):
     """What was recorded since this role last ran (its last entry of `source: role`): the other steps' findings and
     reasons, and the owner's answers, with their text, to this role's own questions.
@@ -1706,7 +1740,7 @@ def history(journal, role):
     seen = journal[mine[k] + 1:] if k >= 0 else journal
     heading = ANSWERED_HEADING if k < len(mine) - 1 else "Recorded since you last ran:"
     lines = [f"- {e['step']}: {e.get('result') or e.get('answer')}" + (f" {json.dumps(e['data'], ensure_ascii=False)}" if e.get("data") else "")
-             for e in seen if e.get("step") and (e.get("data") or e.get("source") == "owner")]
+             for e in seen if e.get("step") and e.get("result") not in REFUSED and (e.get("data") or e.get("source") == "owner")]
     return heading + "\n" + "\n".join(lines) + "\n" if lines else ""
 
 
@@ -2459,7 +2493,7 @@ ACTIONS = {      # the actions a node's `do` names
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "rules": action("git", run_rules, "ok", "changed"),
-    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
+    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", "base moved", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
@@ -2672,7 +2706,7 @@ def record_answer(ctx, entry, started):
     node = ctx.flow.scheme.nodes.get(asker) if asker and isinstance(ctx.flow, SchemeFlow) else None
     data = entry.get("data")
     option = data.get("option") if isinstance(data, dict) else None
-    if node is None or node.kind != "ask" or entry["result"] != "answer" or option not in node.options:
+    if node is None or node.kind != "ask" or entry["result"] not in ctx.loaded.value(f"roles.{entry.get('role')}.answers", []) or option not in node.options:
         return
     ctx.journal.append({"step": asker, "result": option, "head": started.get("head", entry["head"]), "source": entry["role"],
                         **{key: started[key] for key in ("per",) if key in started},

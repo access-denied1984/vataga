@@ -1,6 +1,7 @@
 """The shared fake world: one `World` holds several tasks, their branches and PRs; `Tracker`, `Host`, `Git` and `Agent` are the fakes over it."""
 from vataga import shipped
 import re
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -51,6 +52,11 @@ class World:
     ignored: list = field(default_factory=list)     # the paths every worktree made by `prepare` ignores (its `.git/info/exclude`)
     command_effects: list = field(default_factory=list)   # f(folder, run) of each command check run: what the command does to the worktree (run 0 the first)
     closed_prs: list = field(default_factory=list)  # (PR number, the comment) of each `close_pr`
+    command_run: object = None                      # f(folder, command) -> (exit, output) of each command run; None: exit 0, no output
+    command_log: list = field(default_factory=list)    # (folder, command) of each command run
+    bodies: dict = field(default_factory=dict)      # {branch: the body its PR was opened with}
+    fork_bases: list = field(default_factory=list)  # the base ref of each `fork_point`
+    detached: dict = field(default_factory=dict)    # {folder: the ref its detached worktree was made at}
 
 
 class Tracker(Numbered):
@@ -163,6 +169,7 @@ class Host:
     def reviews_by(self, number, author): return []
 
     def open_pr(self, branch, base, title, body):
+        self.w.bodies[branch] = body
         self.w.prs[branch] = Pr(len(self.w.prs) + 10, "open", self.w.remote[branch], base, branch, "https://pr")
         return self.w.prs[branch]
 
@@ -201,6 +208,8 @@ class Git:
     def remove(self, branch, folder):
         self.w.removed.append((branch, folder))
         self.w.worktrees.pop(str(folder), None)
+        if branch is None:      # a detached worktree is gone with its folder
+            shutil.rmtree(folder, ignore_errors=True)
     def outgoing(self, folder, expected_remote_head): return []
     def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
     def commit(self, branch): return self.w.local.get(branch, f"local-{branch}")
@@ -234,6 +243,7 @@ class Git:
         return folder
 
     def checkout_detached(self, start, folder, fetch=True):
+        self.w.detached[str(self.tmp / folder)] = self.w.fork_bases[-1] if start == "fork" and self.w.fork_bases else start
         (self.tmp / folder).mkdir(exist_ok=True)
         import subprocess
         subprocess.run(["git", "init", "-q", str(self.tmp / folder)], check=True)
@@ -285,7 +295,9 @@ class Git:
 
     def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)
     def fetch(self, *refs): pass
-    def fork_point(self, base, head): return "fork"
+    def fork_point(self, base, head):
+        self.w.fork_bases.append(base)
+        return "fork"
     def text_at(self, rev, path): return self.files(rev).get(path)
 
     def changed_paths(self, base, head, renames=True):
@@ -296,14 +308,19 @@ class Git:
 class Command:
     """The command check runner over the worktree: a run does what the world's `command_effects` say to the folder and exits 0, at once."""
 
-    def __init__(self, w): self.w, self.runs, self.done = w, 0, {}
+    def __init__(self, w): self.w, self.runs, self.done, self.texts = w, 0, {}, {}
 
     def start(self, handle, folder, command, isolate=False):
         for effect in self.w.command_effects:
             effect(folder, self.runs)
         self.runs += 1
-        self.done[handle] = {"exit": 0, "head": "", "tail": ""}
+        self.w.command_log.append((str(folder), command))
+        code, text = self.w.command_run(str(folder), command) if self.w.command_run else (0, "")
+        self.done[handle] = {"exit": code, "head": "", "tail": text[-3000:]}
+        self.texts[handle] = text
         return handle
+
+    def output(self, handle): return self.texts[handle]
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
     def result(self, handle): return self.done[handle]

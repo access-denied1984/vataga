@@ -75,7 +75,7 @@ from urllib.parse import quote, unquote
 from ..common import pathinstall, versions
 from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                model_use, runtimes, store, take, watch, webhooks)
-from .agent import FAILED, RUNNING
+from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
 from .rounds import begun, last_ended
@@ -449,6 +449,7 @@ class Daemon:
         self.fleet_waits = {}
         bridge.LOG = log
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
+        self.commands_ended = {}     # reference -> the handles of its unfinished commands that ended, each told once
         self.cache, self.discovered = {}, count()
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
@@ -1385,7 +1386,8 @@ class Daemon:
         return self.looked_at(engine, reference, ref)[0]
 
     def watch_agents(self):
-        """A task with fewer running agents than before is woken: an agent's exit. A Stop of the owner is carried on first."""
+        """A task with fewer running agents than before is woken: an agent's exit. So is one whose command (a check) ended: once per run,
+        whether or not this daemon saw it running. A Stop of the owner is carried on first."""
         self.finish_stops()
         self.release_rounds()
         self.scrub_leftovers()
@@ -1400,6 +1402,10 @@ class Daemon:
             known.tokens = max(known.tokens, len(handles))      # a restarted daemon has stepped nothing: each unfinished start is a branch
             if count := agents_running(engine, handles):
                 now[reference] = count
+            ended = {handle for handle in handles if run.command_runner(engine).poll(handle) == FINISHED}
+            if ended - self.commands_ended.get(reference, set()):
+                self.wake(reference, "command finished")
+            self.commands_ended[reference] = ended
         for reference in sorted(r for r, before in self.flying.items()
                                 if self.fleet.here(r) and r not in self.busy and now.get(r, 0) < before):
             self.wake(reference, "agent finished")

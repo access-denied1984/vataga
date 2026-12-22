@@ -47,9 +47,10 @@ def started(tmp_path, body, answer):
 
 def test_the_shipped_registry_names_the_walk_check_for_qa_only(tmp_path):
     loaded = prompt.load(tmp_path)
-    assert set(checks.CHECKS) == {"walk", "cards", "question"}
+    assert set(checks.CHECKS) == {"walk", "cards", "question", "answer"}
     named = {r: loaded.value(f"roles.{r}.check") for r in loaded.names("roles") if loaded.value(f"roles.{r}.check")}
-    assert named["qa"] == "walk" and named["splitter"] == "cards" and set(named.values()) == {"walk", "cards", "question"}
+    assert named["orchestrator"] == "answer"
+    assert named["qa"] == "walk" and named["splitter"] == "cards" and set(named.values()) == {"walk", "cards", "question", "answer"}
     assert all(loaded.value(f"roles.{r}.asks") for r, check in named.items() if check == "question")
 
 
