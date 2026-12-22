@@ -1,6 +1,8 @@
 # 4. Work survives the daemon
 
 Status: accepted when the owner merges the pull request that adds this file.
+Its contract "Notices" is changed by `0017-a-notice-of-a-repository-stands-on-its-own.md`: each notice of the daemon
+has its own token.
 
 ## Context
 
@@ -200,10 +202,11 @@ class Aborted:                        # run.py
 ### Notices (`vataga/engine/run.py`, `vataga/engine/daemon.py`, journal 0)
 
 - `run.newer_run(ctx, handle)`: while the repository's open notice `a newer release started runs here` does not name `handle`,
-  it appends the notice again with `reason` listing every such handle (the last one stands: `inbox.open_ask` reads the last
-  ask).
+  it appends the notice again with `reason` listing every such handle, with the token `newer runs` (the last ask of the
+  token stands: `inbox.daemon_notice`, ADR 0017).
 - `Daemon.close_newer(engine)`: when no task of the repository has a start whose run is above `FORMAT`, it appends
-  `{"step": "daemon", "result": "taken over", "source": "daemon"}`, as `close_refusal` does.
+  `{"step": "daemon", "result": "taken over", "token": "newer runs", "source": "daemon"}`, as `close_refusal` does with the
+  token `update`.
 
 ### Git port (`vataga/engine/ports.py` `Git`)
 

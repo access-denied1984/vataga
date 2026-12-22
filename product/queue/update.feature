@@ -58,6 +58,60 @@ Feature: An update of the daemon
       And task 1 waits because a newer release started its run
       And the inbox holds one notice that names the run
 
+  Rule: Each notice of the daemon is listed and closed on its own
+
+    @target @task-1240
+    Scenario Outline: A refused update and the runs of a newer release are two notices
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <first> and then the notice of <second>
+      Then the inbox shows the notice of a refused update and the notice of newer runs
+
+      Examples:
+        | first            | second           |
+        | a refused update | newer runs       |
+        | newer runs       | a refused update |
+
+    @target @task-1240
+    Scenario Outline: An update that goes through closes only its notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <first> and then the notice of <second>
+      When the update of the daemon goes through
+      Then the inbox shows only the notice of newer runs
+      When no task waits on a run of a newer release any more
+      Then the inbox shows no notice of the daemon
+
+      Examples:
+        | first            | second           |
+        | a refused update | newer runs       |
+        | newer runs       | a refused update |
+
+    @task-1240
+    Scenario Outline: The end of the newer runs closes only their notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <first> and then the notice of <second>
+      When no task waits on a run of a newer release any more
+      Then the inbox shows only the notice of a refused update
+      When the update of the daemon goes through
+      Then the inbox shows no notice of the daemon
+
+      Examples:
+        | first            | second           |
+        | a refused update | newer runs       |
+        | newer runs       | a refused update |
+
+    @target @task-1240
+    Scenario: The owner's seen closes one notice of the daemon and leaves the other
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of a refused update and then the notice of newer runs
+      When the owner answers the notice of newer runs with "seen"
+      Then the inbox shows only the notice of a refused update
+
+    @task-1240
+    Scenario: A notice an earlier release gave without a token is still closed by its cause
+      Given an earlier release gave the notice of a refused update without a token
+      When the update of the daemon goes through
+      Then the inbox shows no notice of the daemon
+
   Rule: After a start the results of finished runs are recorded first, before the queue is read
 
     @target @task-1123
