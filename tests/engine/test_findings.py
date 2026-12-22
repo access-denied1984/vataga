@@ -530,7 +530,7 @@ def test_a_second_finding_on_the_location_of_an_open_task_runs_no_role(tmp_path)
     ref, entered = findings.enter(engine, record(seen="the same test failed again"))
     assert not entered and ref != first
     assert finding_journals(engine) == [first.name()]
-    assert SOURCES["command"].find(engine, "finding test", None) == [(first, "")]
+    assert SOURCES["command"].find(engine, "finding test", None) == [(first, "1")]
     [link] = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
     assert link["covered"] == ref.name() and link["tasks"] == [7]
 

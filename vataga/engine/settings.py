@@ -24,7 +24,7 @@ from ..accounts.governor import CREDITS
 from . import machine_file
 from . import scheme as schemes
 from .agents import NAMES
-from .checks import CHECKS
+from .checks import CHECKS, TABLE as RERUN_TABLE
 from .inputs import INPUTS
 from .skills import SKILL_SETS
 from .tools import TOOLS
@@ -662,7 +662,7 @@ SPEC = Table({
         "hooks": Each(HOOK),
         "questions": QUESTIONS,
         "rules": RULES,
-        "checks": CHECKS_TABLE,
+        RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
@@ -725,7 +725,7 @@ SPEC = Table({
         "hooks": Each(HOOK),
         "questions": QUESTIONS,
         "rules": RULES,
-        "checks": CHECKS_TABLE,
+        RERUN_TABLE: CHECKS_TABLE,
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,

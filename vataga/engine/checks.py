@@ -14,6 +14,7 @@ CHECKS = {walk.NAME: walk, cards_check.NAME: cards_check, question_check.NAME: q
 
 # ---- the failed tests of a check command (docs/adr/0012-a-test-that-fails-on-the-base-is-not-the-tasks.md)
 
+TABLE = "checks"       # the settings table that says how the failed tests are read and run again (`checks.failures_from`, ...)
 FAILED, ERROR, PASSED = "failed", "error", "passed"
 
 
