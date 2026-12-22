@@ -120,6 +120,7 @@ def serving(state):
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise AlreadyRunning(f"engine: a daemon is already running (lock {path})") from None
+        orphans.arrived(path.parent)        # nobody is gone any more: the watcher's grace starts anew at the next absence
         yield
 
 
@@ -422,8 +423,6 @@ class Daemon:
         self.cache, self.discovered = {}, count()
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
-        self.orphaned = orphans.expired(folder(state), self.loaded.value("daemon.orphan_grace"), self.clock)    # the last daemon was gone longer than the grace (read before this one writes its heartbeat)
-        self.orphans_todo = None        # reference -> the handles found at the first watch that are still to be stopped (None: not looked yet)
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
         self.handles = {}               # reference -> (the journal file's stamp, the handles of its unfinished steps): the watch reads a journal again only when it changed
         self.sequence = {}
@@ -1356,7 +1355,6 @@ class Daemon:
 
     def watch_agents(self):
         """A task with fewer running agents than before is woken: an agent's exit. A Stop of the owner is carried on first."""
-        self.stop_orphans()
         self.finish_stops()
         self.release_rounds()
         self.scrub_leftovers()
@@ -1375,40 +1373,6 @@ class Daemon:
                                 if self.fleet.here(r) and r not in self.busy and now.get(r, 0) < before):
             self.wake(reference, "agent finished")
         self.flying = now | {r: count for r, count in self.flying.items() if r in self.busy}
-
-    def stop_orphans(self):
-        """After a daemon that was gone longer than `daemon.orphan_grace`: the unfinished runs found at the first watch (a snapshot of
-        their handles, once) get the `stopping` entry of the engine (the reason `daemon gone`); `finish_stops` signals them and writes the
-        stop. Runs this daemon starts later are not touched. A restart within the grace does nothing."""
-        if not self.orphaned or (self.orphans_todo is None and not self.known):
-            return
-        if self.orphans_todo is None:
-            self.orphans_todo = {}
-            for reference, known in list(self.known.items()):
-                if not self.fleet.here(reference):
-                    continue
-                engine = self.engine(known.repository)
-                if known.ended or reference in self.busy or engine is None:
-                    continue
-                try:
-                    if handles := inbox.orphaned_handles(engine, known.ref):
-                        self.orphans_todo[reference] = handles
-                except Exception as error:
-                    self.log(f"engine: reading the runs of {reference}: {error}")
-        for reference, handles in list(self.orphans_todo.items()):
-            if not self.fleet.here(reference):
-                continue
-            known = self.known.get(reference)
-            engine = known and self.engine(known.repository)
-            if engine is None:
-                continue
-            try:
-                if inbox.stop_orphaned(engine, known.ref, handles):
-                    self.log(f"engine: {reference}: its runs are stopped, the daemon was gone for longer than daemon.orphan_grace")
-            except Exception as error:      # one task's journal must not stop the others; it is tried again
-                self.log(f"engine: stopping the runs of {reference}: {error}")
-                continue
-            del self.orphans_todo[reference]
 
     def scrub_leftovers(self):
         """Once, after the references are known: the agent folders with a `hidden.json` and no `scrubbed` whose step no journal still waits on
@@ -1495,10 +1459,8 @@ class Daemon:
         with run.locked(journal.path.with_suffix(".lock")) as free:
             if not free or run.stopping_of(journal.read()) is None:
                 return
-            gone = stopping.get("reason") == orphans.REASON
-            journal.append({"action": "stop", "aborted": [item["step"] for item in stopping["stopping"]],
-                            "reason": orphans.REASON if gone else "stopped by the owner", "source": "engine" if gone else "owner"})
-        self.wake(reference, orphans.REASON if gone else "stopped by the owner")
+            journal.append({"action": "stop", "aborted": [item["step"] for item in stopping["stopping"]], "reason": "stopped by the owner", "source": "owner"})
+        self.wake(reference, "stopped by the owner")
 
     def reconcile_stands(self):
         """Take down the stands no round needs any more (`stands.reconcile`); whoever waits for one that was freed is woken."""
@@ -1907,7 +1869,6 @@ class Daemon:
         self.watch_idle(self.clock())
         self.update_code()
         self.notify_owner()
-        orphans.beat(folder(self.state), self.clock)
 
     def tend_models(self, now):
         """Once per poll, each managed provider: its unit is recorded as this daemon's, an idle one is unloaded (`runtimes.tend`)."""
@@ -2113,7 +2074,6 @@ class Daemon:
         if self.exit_code is None:  # an update does not wait for a step in flight (`leave`)
             self.wait_for_stop(remaining())
         self.fleet.stop()
-        orphans.beat(folder(self.state), self.clock)        # the grace of `daemon.orphan_grace` counts from here
         stopped.set()
 
         def close():                # a unit's unload, an API request or the watcher may block: never past the deadline
@@ -2205,7 +2165,7 @@ def run_daemon(machine_file, log=print):
         found.log(f"daemon started: code {found.started_at or 'no git checkout (no restart on update)'}, "
                   f"mode {found.value('queue.mode')}, parallel {found.value('queue.parallel')}, "
                   f"repositories {', '.join(found.served()) or 'none'}")
-        orphans.spawn(machine_file, found.state)       # a watcher of its own: it stops the runs when no daemon is back in `daemon.orphan_grace`
+        orphans.spawn(machine_file, found.state)       # a watcher of its own (one per machine, it ends never): it stops the runs when nobody holds the lock for `daemon.orphan_grace`
         try:
             found.serve(stop)
         finally:

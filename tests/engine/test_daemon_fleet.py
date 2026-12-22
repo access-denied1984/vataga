@@ -158,14 +158,12 @@ def test_remote_agent_is_not_woken_after_placement_changes(machine):
     assert ref.text() not in found.woken
 
 
-def test_not_here_is_not_orphan_scanned_or_scrubbed(machine):
+def test_not_here_is_not_scrubbed(machine):
     fleet = FakeFleet(remote=True)
     found = machine.daemon(fleet=fleet)
-    found.orphaned = True
     found.add(Ref(REPOSITORY, 'task', '1', ''), 'test')
     machine.journal(1).append({'started': 'worker', 'handle': 'old', 'source': 'engine'})
     machine.agent.pending = ['left-over']
-    found.stop_orphans()
     found.scrub_leftovers()
     assert not any('stopping' in entry for entry in machine.journal(1).read())
     assert machine.agent.scrubs == []
