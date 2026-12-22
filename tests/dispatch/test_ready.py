@@ -3,7 +3,7 @@ import pytest
 
 from vataga.dispatch.adapters.store import Store
 from vataga.dispatch.application.leases import take_ready
-from vataga.dispatch.application.ready import hang, record_event, release, restore, settle
+from vataga.dispatch.application.ready import found, hang, record_event, release, restore, run_ended, settle
 from vataga.dispatch.domain.lease import Executor, Ready
 from vataga.dispatch.domain.ready import After, after, ended, order
 from vataga.engine.decisions import Ask, End, Step, Wait
@@ -148,13 +148,36 @@ def test_the_ended_round_needs_its_closing_step():
 
 
 def test_what_follows_a_step():
-    assert after(End("x"), "ok", False, None, True, "", 5.0, 0, 9.0) == After(True, False, None, "")
-    assert after(Wait("w"), None, False, 50.0, True, "", 5.0, 0, 9.0) == After(False, False, 50.0, "retry")
-    assert after(Step("s"), None, False, None, True, "", 5.0, 0, 9.0) == After(False, False, 9.0, "retry")
-    assert after(Step("s"), "started", True, None, True, "", 5.0, 1, 9.0) == After(False, True, 5.0, "step ended")
+    assert after("end", "ok", False, None, True, "", 5.0, 0, 9.0) == After(True, False, None, "")
+    assert after("wait", None, False, 50.0, True, "", 5.0, 0, 9.0) == After(False, False, 50.0, "retry")
+    assert after("step", None, False, None, True, "", 5.0, 0, 9.0) == After(False, False, 9.0, "retry")
+    assert after("step", "started", True, None, True, "", 5.0, 1, 9.0) == After(False, True, 5.0, "step ended")
 
 
 def test_the_ready_tasks_are_ordered_by_class_then_key_then_time():
     rows = [Ready(f"app#{n}", "app", "hook", since, due) for n, since, due in ((1, 1.0, 1.0), (2, 2.0, 2.0), (3, 3.0, 3.0), (4, 0.0, 0.0))]
     classes, keys = {"app#1": 1, "app#2": 0, "app#3": 0, "app#4": 3}, {"app#3": (0,), "app#2": (1,), "app#1": (0,), "app#4": (0,)}
     assert [row.reference for row in order(rows, classes.get, keys.get)] == ["app#3", "app#2", "app#1", "app#4"]
+
+
+def test_a_pass_makes_ready_the_references_it_finds_new_or_changed(store):
+    assert found(store, "app", [("app#1", "task", False), ("app#2", "task", False)], 1.0) == ["app#1", "app#2"]
+    assert [row.reason for row in store.ready()] == ["read", "read"]
+    store.connection().execute("DELETE FROM ready")
+    assert found(store, "app", [("app#1", "task", False), ("app#2", "task", True), ("app#3", "task", False)], 2.0) == ["app#2", "app#3"]
+    assert [row.reference for row in store.ready()] == ["app#2", "app#3"]
+
+
+def test_a_reference_found_changed_after_its_end_is_a_new_round(store):
+    restore(store, [("app#1", [{"workflow": "task"}, {"ended": "x"}, {"step": "cleanup", "result": "ok"}])], False, 1.0)
+    store.connection().execute("DELETE FROM ready")
+    found(store, "app", [("app#1", "task", True)], 2.0)
+    assert store.refs("app") == [("app#1", "app", "task", False)] and [row.reference for row in store.ready()] == ["app#1"]
+
+
+def test_the_end_of_a_run_lets_go_of_the_lease_and_readies_the_task(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Wait("worker"), "started", "runs"), 11.0, running=1)
+    run_ended(store, "app#1", 20.0)
+    assert store.lease("app#1") is None and [(row.reference, row.reason) for row in store.ready(20.0)] == [("app#1", "run ended")]
+    assert [item.reference for item in take_ready(store, CORE, {"app": 1}, 20.0)] == ["app#1"]

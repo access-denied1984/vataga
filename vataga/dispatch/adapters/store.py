@@ -64,6 +64,11 @@ class Tx:
     def drop_lease(self, reference: str) -> None:
         self.db.execute("DELETE FROM leases WHERE reference = ?", (reference,))
 
+    def ref(self, reference: str) -> tuple[str, bool] | None:
+        """`(workflow, ended)` of a reference known, else None."""
+        row = self.db.execute("SELECT workflow, ended FROM refs WHERE reference = ?", (reference,)).fetchone()
+        return None if row is None else (row[0], bool(row[1]))
+
     def put_ref(self, reference: str, repository: str, workflow: str, ended: bool) -> None:
         self.db.execute("INSERT INTO refs VALUES (?, ?, ?, ?) ON CONFLICT(reference) DO UPDATE SET workflow = excluded.workflow, "
                         "ended = excluded.ended", (reference, repository, workflow, int(ended)))

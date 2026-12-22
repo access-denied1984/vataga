@@ -222,3 +222,14 @@ def test_spawn_marks_the_watcher(tmp_path, monkeypatch):
     monkeypatch.setattr(orphans.subprocess, "Popen", lambda command, **kw: seen.update(kw))
     orphans.spawn(tmp_path / "machine.toml")
     assert seen["env"][processes.WATCHER_ENV] == "1" and seen["start_new_session"] is True
+
+
+def test_a_run_the_core_marked_is_no_candidate_of_the_watcher(tmp_path):
+    """ADR 0015 decision 9: the core's runs outlive the daemon, so the watcher of the daemon's death leaves them alone."""
+    for name in ("daemons", "cores"):
+        home = tmp_path / name
+        home.mkdir()
+        (home / "agent.json").write_text(json.dumps({"format": processes.FORMAT, "run_token": f"t-{name}", "pid": os.getpid(),
+                                                      "started": processes.process_start(os.getpid())}))
+    (tmp_path / "cores" / orphans.CORE).touch()
+    assert [found["home"].name for found in orphans.candidates([tmp_path])] == ["daemons"]

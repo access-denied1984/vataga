@@ -23,11 +23,37 @@ def record_event(store, kind: str, repository: str, reference: str | None, body:
                 tx.put_ready(Ready(found, repository, kind, now, now))
 
 
+def found(store, repository: str, items: Iterable[tuple[str, str, bool]], now: float) -> list[str]:
+    """What a discovery pass of `repository` found, `(reference, workflow, changed)`: a reference not known yet, or whose version changed, is
+    ready by a `read` event (a reference whose round ended and is found changed begins a new one); the rest stays as it is. Returns the
+    references made ready."""
+    readied = []
+    with store.transaction() as tx:
+        for reference, workflow, changed in items:
+            known = tx.ref(reference)
+            if known is not None and not changed:
+                continue
+            tx.add_event(now, "read", repository, reference, {"workflow": workflow}, store.keep)
+            tx.put_ref(reference, repository, workflow, False)
+            tx.put_ready(Ready(reference, repository, "read", now, now))
+            readied.append(reference)
+    return readied
+
+
+def run_ended(store, reference: str, now: float) -> None:
+    """A run of a task the executor holds ended (decision 7): the lease is let go, so the task can be taken, and the task is ready for the step
+    that records the run."""
+    with store.transaction() as tx:
+        tx.add_event(now, "run ended", reference.rpartition("#")[0], reference, {}, store.keep)
+        tx.drop_lease(reference)
+        tx.put_ready(Ready(reference, reference.rpartition("#")[0], "run ended", now, now))
+
+
 def settle(store, lease: Lease, outcome, now: float, running: int = 0, next_pass: float | None = None) -> None:
     """Apply the outcome of a step in one transaction (decisions 5 and 6): the lease is released unless a run of the task goes on (`running`),
     the task is ready again (another branch, a next step) or due at `retry_at`, or at `next_pass` when only the next read may end its wait;
     a step that was hung is no longer."""
-    found = after(outcome.decision, outcome.result, outcome.more, outcome.retry_at, outcome.retry, outcome.note, now, running, next_pass)
+    found = after(type(outcome.decision).__name__.lower(), outcome.result, outcome.more, outcome.retry_at, outcome.retry, outcome.note, now, running, next_pass)
     with store.transaction() as tx:
         tx.drop_hung(lease.reference)
         if found.ended:

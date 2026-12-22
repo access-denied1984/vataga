@@ -26,6 +26,7 @@ from . import processes
 
 LOG = logging.getLogger("vataga.orphans")
 GONE_SINCE, LOCK, WATCHER = "gone_since", "lock", "watcher.lock"      # `lock` is the file the daemon holds while it serves
+CORE = "core"           # the empty file of a run's folder that says the core holds its task: the daemon's death stops no such run (ADR 0015 decision 9)
 GIVE_UP = 30                                                # seconds after SIGKILL that the watcher waits for a run to be gone
 POLL = 1
 
@@ -72,9 +73,11 @@ def held(directory, name=LOCK):
 
 def candidates(roots):
     """The runs under the state folders `roots` that may still run, as `processes.launch_info` reads them (and their `home`): a token,
-    and no `exit` unless the leader lives."""
+    and no `exit` unless the leader lives. A run the core marked (`CORE`) is the core's, not the daemon's: it is left out."""
     for root in roots:
         for home in sorted(Path(root).glob("*")):
+            if (home / CORE).exists():
+                continue
             info = processes.launch_info(home)
             if not info.get("run_token"):
                 continue

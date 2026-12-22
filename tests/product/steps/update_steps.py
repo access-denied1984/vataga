@@ -22,8 +22,9 @@ from tests.product.update_world import UpdateWorld
 
 
 def world_of(scene, repositories=("alpha",)):
+    """The world of the scenario, made at its first step. In `core.feature` the repositories are pulled: the core steps them, the daemon only runs."""
     if getattr(scene, "update", None) is None:
-        scene.update = UpdateWorld(scene.tmp, repositories=repositories)
+        scene.update = UpdateWorld(scene.tmp, repositories=repositories, pulled=repositories if scene.feature == "core.feature" else ())
     return scene.update
 
 
@@ -67,7 +68,7 @@ def last_handle(world, repository, number, role):
 @given("task 1 is in work and its worker runs")
 def _task_1_worker_runs(scene):
     world = world_of(scene, ("alpha",))
-    drive(world, lambda: worker_runs(world, "alpha", 1) and "alpha#1" not in world.daemon.busy,
+    drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"),
           "task 1's worker to run with its step harvested")
     assert world.running.exit_code is None
 
@@ -221,6 +222,10 @@ def _beta_result_recorded(scene):
 def _alpha_step_ends(scene):
     world = scene.update
     world.release("alpha", 1)
+    if world.core is not None:          # the core's step: its thread ends, and the core's next turn applies the outcome
+        world.core.flights["alpha#1"].future.result(timeout=10)
+        world.tick()
+        return
     world.wait_exit(RESTART_CODE)
     assert world.remote.head() == world.new_commit
 

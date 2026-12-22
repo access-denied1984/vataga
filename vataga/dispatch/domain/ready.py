@@ -2,7 +2,6 @@
 from typing import Callable, NamedTuple
 
 from vataga.dispatch.domain.lease import Ready
-from vataga.engine.decisions import Ask, End, Step, Wait
 
 EVENT_KINDS = ("hook", "changed", "read", "answered", "chat", "stop", "run ended", "step ended", "retry", "lease lost", "settings")
 
@@ -16,24 +15,24 @@ class After(NamedTuple):
     reason: str
 
 
-def after(decision, result, more: bool, retry_at: float | None, retry: bool, note: str, now: float, running: int,
+def after(kind: str, result, more: bool, retry_at: float | None, retry: bool, note: str, now: float, running: int,
           next_pass: float | None) -> After:
-    """The task after a step: an End ends it; a wait that is due at a time is ready then; another branch, or a next step, is ready at once; a
+    """The task after a step whose decision is of `kind` (`step`, `wait`, `ask` or `end`): an End ends it; a wait that is due at a time is ready then; another branch, or a next step, is ready at once; a
     wait that the next read may end (a `retry` with a note) is ready at the repository's next discovery pass; the rest waits for an event.
     The lease stays while a run of the task goes on."""
     keep = running > 0
-    if isinstance(decision, End):
+    if kind == "end":
         return After(True, False, None, "")
     if retry_at is not None:
         return After(False, keep, retry_at, "retry")
     if more:
         return After(False, keep, now, "step ended")
-    if keep or isinstance(decision, Ask):
+    if keep or kind == "ask":
         return After(False, keep, None, "")
-    if isinstance(decision, Wait):
+    if kind == "wait":
         due = next_pass if retry and note else None
         return After(False, False, due, "retry" if due is not None else "")
-    if isinstance(decision, Step):
+    if kind == "step":
         return After(False, False, now if result is not None else next_pass, "step ended" if result is not None else "retry")
     return After(False, False, None, "")
 
