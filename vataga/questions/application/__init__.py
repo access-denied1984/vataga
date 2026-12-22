@@ -2,9 +2,10 @@
 from dataclasses import asdict
 
 from ..domain.answer import answer_problems, owner_note
+from ..domain.progress import NO_PROGRESS, Progress, goes_on, no_progress
 from ..domain.question import Limits, Option, Question, question_of as _question_of, question_problems, raw_options, scheme_question
 
-__all__ = ["answer_problems", "owner_note", "Limits", "Option", "Question", "check_question", "limits_of", "question_of", "raw_options", "scheme_question"]
+__all__ = ["NO_PROGRESS", "Progress", "answer_problems", "goes_on", "no_progress", "owner_note", "Limits", "Option", "Question", "check_question", "limits_of", "question_of", "raw_options", "scheme_question"]
 
 
 def limits_of(loaded) -> Limits:
