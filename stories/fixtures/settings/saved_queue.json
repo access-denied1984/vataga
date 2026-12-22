@@ -1,7 +1,7 @@
 {
   "route": "PUT /api/settings",
   "status": 200,
-  "schema": "c221e8a787e7a0ceea5cd7d70ed15b92628232f06ad971bbba559d363dee45dd",
+  "schema": "7facac0cdfac54c6c2aaa732c953f24601243c71e2696053db846cf21cd8c57a",
   "body": {
     "version": "5b0d4ef52ced9984a01b270b4d2b47a1f610f2a6486f0918b86e98c0ce93e88f",
     "repository": null,

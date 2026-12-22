@@ -90,7 +90,10 @@ function world(options) {
       for (const key of body.reset || []) { const s = next.sections.find((x) => x.path === key); if (s) s.layer = "shipped"; }
       next.version = "v" + (state.puts.length + 1);
       state.view = next;
-      return next;
+      // what a write answers: the sections of the keys it set or reset, not the whole view
+      const read = [...new Set([...Object.keys(body.set || {}), ...(body.reset || [])].map((key) => key.split(".")[0]))].sort();
+      return { version: next.version, repository: next.repository, listener: next.listener, editable: next.editable, read,
+        sections: next.sections.filter((x) => read.includes(x.segments[0])), tables: [] };
     },
     post: async () => ({}), del: async () => ({}), params: new Map(),
   };
