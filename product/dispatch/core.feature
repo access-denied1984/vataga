@@ -159,13 +159,13 @@ Feature: The core serves the repositories that are pulled
 
   Rule: The end of a run is an event
 
-    @target @task-1293
+    @task-1293
     Scenario: A worker that ends gets its next step at once
       Given task 1 is in work and its worker runs
       When the worker ends with "done"
       Then the step of task 1 that records the result starts within 2 seconds
 
-    @target @task-1293
+    @task-1293
     Scenario: A finished check is no zombie after a settings change
       Given task 1 is in work and its check runs
       And the settings change, so the engine of the repository is made again
@@ -173,13 +173,13 @@ Feature: The core serves the repositories that are pulled
       Then no process of the check is left as a zombie
       And the result of the check of task 1 is recorded
 
-    @target @task-1293
+    @task-1293
     Scenario: The exit code of a step's own command is its own
       Given the step of task 1 pushes its branch and the push fails
       When the core reaps the leaders of the runs meanwhile
       Then the step sees the push fail
 
-    @target @task-1293
+    @task-1293
     Scenario: A run whose leader is gone with no end is found by the run check
       Given task 1 is in work and its worker runs
       When the leader of the worker is killed and leaves no exit code

@@ -53,7 +53,7 @@ def test_an_agent_of_a_newer_format_runs_and_is_not_signalled(tmp_path, monkeypa
     home = folder(tmp_path, "h", NEWER)
     (home / "exit").write_text("0")
     agent = AdapterAgent.__new__(AdapterAgent)
-    agent.state, agent.clock, agent.children, agent.stop_grace = tmp_path, lambda: 1e9, {}, 0
+    agent.state, agent.clock, agent.stop_grace = tmp_path, lambda: 1e9, 0
     monkeypatch.setattr(processes, "stop_run", lambda *a: pytest.fail("signalled"))
     assert agent.poll("h") == "running"
     assert agent.stop("h", force=True) == "unknown"
