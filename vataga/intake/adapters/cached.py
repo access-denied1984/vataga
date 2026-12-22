@@ -5,6 +5,7 @@ after the step's own write: it goes to the source and refreshes the cache. A wri
 A git call is made with `fetch=False` before the first write: the git source's pass is what fetches.
 """
 import inspect
+import re
 import time
 from typing import Callable
 
@@ -14,6 +15,7 @@ from vataga.intake.application.cache import mark_written
 from vataga.intake.application.passes import apply_read, is_stale
 from vataga.intake.domain.cache import Key, NeedsFacts
 
+COMMIT = re.compile(r"[0-9a-f]{40}")
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
 NOT_READS = {"tracker": {"closing_reference"}, "host": {"supports"}, "git": set()}
 FETCHING = ("branches", "sync_branch", "worktree", "prepare", "checkout_detached", "base_ahead", "merge_base", "contains", "checkout_commit")
@@ -111,6 +113,12 @@ class Cached:
         self._store.add_wanted(key, reference if reference is not None else self._who() or "", self._now())
         raise NeedsFacts(self._source, [key])
 
+    def read_list(self, method: str, args: tuple = ()):
+        """A list a pass reads whole, whatever the cache holds: the entry and every single read it answers are fresh from now."""
+        found = getattr(self._port, method)(*args)
+        self.readied += read_into(self._store, self._source, self._port, Key(self._kind, method, tuple(args)), found, self._now())
+        return found
+
     # ---- the writes
 
     def _write(self, name, found, args, kwargs):
@@ -137,6 +145,11 @@ class Cached:
     def _without_fetch(self, name, found, args, kwargs):
         given = self._given(name, args, kwargs)
         given["fetch"] = False
+        holds = getattr(self._port, "holds", None)
+        if name == "contains" and holds is not None:        # a commit the local refs lack is no answer: the git source's pass brings it
+            for commit in (given["ancestor"], given["head"]):
+                if COMMIT.fullmatch(commit) and not holds(commit):
+                    self.wait_for(Key("git", "fetch", (commit,)))
         try:
             return found(**given)
         except ports.NotFetched as error:

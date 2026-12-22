@@ -3054,7 +3054,7 @@ def step(engine, ref):
     """One step of reference `ref`; returns an `Outcome`. Behind a cache (`engine.intake`) a step that needs a fact the cache lacks or holds stale
     waits for the source to read it, wherever the read was made (ADR 0016 decision 6)."""
     if engine.intake is not None:
-        engine = engine.intake.wrap(engine)
+        engine = engine.intake.wrap(engine, ref)
     try:
         return step_of(engine, ref)
     except NeedsFacts as needs:

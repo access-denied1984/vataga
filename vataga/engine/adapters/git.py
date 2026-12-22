@@ -92,6 +92,10 @@ class GitAdapter:
         """Whether the remote holds the branch `branch` now (`ls-remote`)."""
         return bool(run_git(self.repo, "ls-remote", self.remote, f"refs/heads/{branch}").strip())
 
+    def holds(self, commit):
+        """Whether the local repository holds the commit `commit`; no request is made."""
+        return self._exists(f"{commit}^{{commit}}")
+
     def tracked(self, branch):
         """Whether the remote-tracking refs the last fetch left hold `branch`; no request is made."""
         return self._exists(f"refs/remotes/{self.remote}/{branch}")
@@ -461,8 +465,6 @@ class GitAdapter:
     def contains(self, ancestor, head, fetch):
         if fetch:
             run_git(self.repo, "fetch", self.remote)
-        elif not (self._exists(f"{head}^{{commit}}") and self._exists(f"{ancestor}^{{commit}}")):
-            raise NotFetched(head)      # a commit the local refs do not hold: the git source's pass brings it
         return self._ancestor(ancestor, head)
 
     def changed_paths(self, base, head, renames=True):

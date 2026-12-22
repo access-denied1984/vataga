@@ -6,7 +6,10 @@ from typing import Callable
 
 from vataga.engine import trackers
 from vataga.engine.writes import context
-from vataga.intake.adapters.cached import Cached
+from vataga.engine.adapters.git import FETCHED
+from vataga.intake.adapters.cached import Cached, answered_by
+from vataga.intake.application.passes import apply_read, plan_pass
+from vataga.intake.domain.cache import Key
 from vataga.intake.adapters.store import FactStore
 
 GIT = "git"
@@ -21,11 +24,98 @@ class Intake:
         """The source (adapter name) of each port of the engine's repository."""
         return {"tracker": trackers.tracker_name(engine.loaded, engine.repository), "host": trackers.host_name(engine.loaded, engine.repository), "git": GIT}
 
-    def wrap(self, engine):
-        """`engine` with the ports of a step: a read before the step's first write is the cache's."""
+    def wrap(self, engine, ref=None):
+        """`engine` with the ports of a step of `ref`: a read before the step's first write is the cache's, and the step is its reader."""
         found = {}
         for kind, source in self.sources(engine).items():
             found[kind] = Cached(getattr(engine, kind), source, f"{source}:{engine.repository}", wrote=context.sent, kind=kind, store=self.store,
                                  now=self.clock, max_age=engine.loaded.source_value(source, "max_age"),
-                                 poll_interval=engine.loaded.source_value(source, "poll_interval"))
+                                 poll_interval=engine.loaded.source_value(source, "poll_interval"),
+                                 reference=ref.text() if ref is not None else None)
         return dataclasses.replace(engine, tracker=found["tracker"], host=found["host"], git=found["git"], intake=None)
+
+    # ---- the passes
+
+    def through(self, engine, readied: list) -> dict[str, Cached]:
+        """The tracker and the host of `engine` as a pass reads them: the cache, and the source for what it lacks, once."""
+        found = {}
+        for kind, source in self.sources(engine).items():
+            if kind == "git":
+                continue
+            found[kind] = Cached(getattr(engine, kind), source, f"{source}:{engine.repository}", wrote=lambda: False, kind=kind, store=self.store,
+                                 now=self.clock, max_age=engine.loaded.source_value(source, "max_age"),
+                                 poll_interval=engine.loaded.source_value(source, "poll_interval"), through=True, readied=readied)
+        return found
+
+    def source_pass(self, engine, discover):
+        """A pass of the tracker and the code host of `engine`'s repository (ADR 0016 decision 4): its lists are read whole, each filling the single
+        reads it answers; `discover(engine)` then reads what the workflows start from through the cache, each thing once; then every stale entry a
+        task waits for is read once. `(what discover found, [(reference, "changed" | "read")])`."""
+        readied: list = []
+        through = self.through(engine, readied)
+        for kind, method, args in [*lists_of(engine), *self.plugin_lists(engine)]:
+            through[kind].read_list(method, args)
+        found = discover(dataclasses.replace(engine, tracker=through["tracker"], host=through["host"], intake=None))
+        return found, merge(readied + self.read_wanted(engine))
+
+    def plugin_lists(self, engine) -> list[tuple[str, str, tuple]]:
+        found = []
+        for kind in ("tracker", "host"):
+            lists = getattr(getattr(engine, kind), "lists", None)
+            found += [(kind, method, args) for method, args in (lists() if lists is not None else ())]
+        return found
+
+    def read_wanted(self, engine) -> list[tuple[str, str]]:
+        """Each stale entry a task of the repository waits for, read once."""
+        sources = self.sources(engine)
+        readied, now = [], self.clock()
+        mine = lambda key, reference: key.port in ("tracker", "host") and reference.partition("#")[0] in (engine.repository, "")
+        for kind in ("tracker", "host"):
+            source, port = sources[kind], getattr(engine, kind)
+            keys = plan_pass(self.store, source, [], now, max_age=engine.loaded.source_value(source, "max_age"),
+                             poll_interval=engine.loaded.source_value(source, "poll_interval"),
+                             belongs=lambda key, reference, kind=kind: key.port == kind and mine(key, reference))
+            for key in keys:
+                value = getattr(port, key.method)(*key.args)
+                readied += apply_read(self.store, source, key, value, None, self.clock(), answered_by(port, key, value))
+        return readied
+
+    def git_pass(self, engine) -> list[tuple[str, str]]:
+        """The git remote's pass: one fetch of its branches and one of the refs a step wants, each into `refs/vataga/fetched/<ref>`."""
+        now = self.clock()
+        wanted = [(key, reference) for key, reference in self.store.wanted() if key.port == "git" and reference.partition("#")[0] in (engine.repository, "")]
+        refs = list(dict.fromkeys(key.args[0] for key, _ in wanted if key.args))
+        engine.git.fetch()
+        keys = [Key("git", "fetch", ())]
+        if refs:
+            engine.git.fetch(*(f"+{ref}:{FETCHED}/{ref}" for ref in refs))
+            keys += [Key("git", "fetch", (ref,)) for ref in refs]
+        readied = []
+        for key in keys:
+            readied += apply_read(self.store, GIT, key, True, None, now, {})
+        return readied
+
+
+def merge(readied: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """One entry per task: `changed` wins over `read`."""
+    found: dict[str, str] = {}
+    for reference, kind in readied:
+        if found.get(reference) != "changed":
+            found[reference] = kind
+    return sorted(found.items())
+
+
+QUEUE_SOURCES = ("tracker queue", "epics")
+PR_SOURCES = ("our PRs", "PRs to review")
+
+
+def lists_of(engine) -> list[tuple[str, str, tuple]]:
+    """`(kind, method, args)` of the lists a pass of the repository reads whole: those its workflows start from (`works_on.SOURCES`)."""
+    from vataga.engine import refs
+    found = []
+    for workflow in refs.enabled(engine.loaded, engine.repository):
+        starts = engine.loaded.workflow_value(engine.repository, workflow, "starts_from")
+        for kind, method, names in (("tracker", "queue", QUEUE_SOURCES), ("host", "open_prs", PR_SOURCES)):
+            if starts in names and (kind, method, ()) not in found:
+                found.append((kind, method, ()))
+    return found

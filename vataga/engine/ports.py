@@ -301,6 +301,7 @@ def supports_of(host):
 class Git(Protocol):
     def folder(self, number: int, n: int = 1) -> str: ...             # the folder of the task's worktree: the folder template for `n` = 1, with "-r{n}" after it for a fresh round
     def exists(self, branch: str) -> bool: ...        # the branch is on the remote
+    def holds(self, commit: str) -> bool: ...         # the local repository holds the commit (no request)
     def tracked(self, branch: str) -> bool: ...       # the branch is among the remote-tracking refs the last fetch left (no request)
     def prepare(self, branch: str, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the worktree of `branch` (made at `folder`, started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
     def branches(self, pattern: str, where: str, fetch: bool) -> list[tuple[str, int]]: ...   # (name, commit unix time) of the branches matching `pattern` on the remote or the local ones
