@@ -491,3 +491,34 @@ def test_a_command_node_is_not_given_a_credential_inside_the_boundary(tmp_path, 
     outcome = run.step(engine, test_command_node.REF)
     assert outcome.note == f"isolation required for {test_command_node.REPOSITORY}: credential value in variable {name}"
     assert engine.command.started == [] and command_starts(engine) == []
+
+
+@needs_boundary
+def test_an_interpreter_behind_a_symlinked_folder_starts_inside_the_boundary(secrets_of, monkeypatch):
+    """A virtualenv python that reaches its base through a linked folder (uv: `cpython-3.11-… -> cpython-3.11.18-…`)."""
+    from tests.agents.specs import spec as base_spec
+    from tests.engine.test_adapter_agent import FAKE
+    from tests.engine.test_isolation_check import SYSTEM, REPOSITORY
+    base = Path(os.path.realpath(sys.base_prefix))
+    if any(str(base).startswith(folder + "/") for folder in SYSTEM) or str(secrets_of).startswith(tuple(SYSTEM)):
+        pytest.skip("the base installation is inside SYSTEM, which the boundary shows whole")
+    link = secrets_of / "linked-base"
+    link.symlink_to(base)                      # the link name leads to the installation; the files inside are not links
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    venv = secrets_of / "python-env"
+    subprocess.run([str(link / "bin" / f"python{version}"), "-m", "venv", "--without-pip", str(venv)], check=True,
+                   env={"PATH": "/usr/bin:/bin", "HOME": str(secrets_of), "TMPDIR": str(secrets_of)})
+    interpreter = venv / "bin" / "python"
+    assert os.readlink(venv / "bin" / f"python{version}") == str(link / "bin" / f"python{version}")
+    dependencies = next(path for path in sys.path if (Path(path) / "jsonschema").is_dir())
+    (next((venv / "lib").glob("python*/site-packages")) / "test-dependencies.pth").write_text(dependencies + "\n")
+    monkeypatch.setattr(sys, "executable", str(interpreter))     # `program_paths` follows the engine's own interpreter
+    program = f'[agents.claude]\nprogram = [{json.dumps(str(interpreter))}, {json.dumps(str(FAKE))}]\n'
+    loaded = load(secrets_of, ADAPTER, REPOSITORY + program,
+                  expose=[*SYSTEM, str(venv), dependencies, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
+    agent = adapter_agent.AdapterAgent(loaded, "claude", secrets_of / "runs" / "agents")
+    handle = agent.start(base_spec(folder=str(secrets_of / "work"), prompt="done", hooks=(), endpoint=None, tools=(),
+                                   mcp_servers={}), isolate=True)
+    finished(agent, handle)
+    done = agent.result(handle)
+    assert done["verdict"] == "done", done
