@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .journal import state_root
 from .settings import FAILURE_KINDS
 
 HOLDS = "holds.json"
@@ -29,7 +30,7 @@ class Hold:
 
 
 def _path(state):
-    return Path(state) / HOLDS
+    return (Path(state) if state is not None else state_root()) / HOLDS
 
 
 def _read(path):

@@ -1,20 +1,14 @@
 """Steps of the fleet features, over the hub's runner listener and the owner's machine routes."""
 import json
-import socket
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from pytest_bdd import given, parsers, then, when
 
+from tests.ports import free_port
 from vataga import shipped
 from vataga.engine import api, settings
 from vataga.engine.fleet import store
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def hub_of(scene, monkeypatch):
