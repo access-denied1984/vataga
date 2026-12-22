@@ -136,6 +136,9 @@ def orphan_child(scene, env=None):
 
 @when("the process of the worker is killed and leaves no exit code")
 def _killed(scene):
+    if getattr(scene, "run", None) is not None:      # a worker run of the adapter steps (a Hermes turn that named its session)
+        scene.run.kill()
+        return
     scene.handle = scene.update.worker("alpha", 1)
     lose(scene.update, scene.handle)
 
