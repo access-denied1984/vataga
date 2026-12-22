@@ -470,6 +470,31 @@ def _gave_legacy(scene):
     notices(scene).append({"asked": NOT_UPDATED, "options": {}, "head": None, "reason": "ref main: refused", "source": "daemon"})
 
 
+@given("an earlier release gave the notice of newer runs without a token")
+def _gave_legacy_newer(scene):
+    notices(scene).append({"asked": run.NEWER_RUNS, "options": {}, "head": None, "handles": [scene.handle],
+                           "reason": f"update this machine's release, or wait for the newer one: {scene.handle}", "source": "daemon"})
+
+
+@given("an earlier daemon gave the notice of a paused read")
+def _earlier_daemon_paused(scene):
+    world = world_of(scene)
+    give(scene, PAUSED)
+    world.restart()
+
+
+@when("the daemon gives the notice of newer runs again for another run")
+def _newer_again(scene):
+    run.newer_run(SimpleNamespace(engine=world_of(scene).engine("alpha")), "another-run")
+
+
+@when("the daemon reads with no pause")
+def _reads_unpaused(scene):
+    world = world_of(scene)
+    world.daemon.stats = Reads(None)
+    world.daemon.pause_reads()
+
+
 @when("the update of the daemon goes through")
 def _update_goes_through(scene):
     world = world_of(scene)

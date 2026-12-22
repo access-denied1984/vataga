@@ -129,6 +129,21 @@ Feature: An update of the daemon
       Then the inbox shows the notice of a refused machine and the notice of newer runs
 
     @task-1240
+    Scenario: A notice an earlier release gave without a token is asked again as one notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And an earlier release gave the notice of newer runs without a token
+      When the daemon gives the notice of newer runs again for another run
+      Then the inbox shows only the notice of newer runs
+      When no task waits on a run of a newer release any more
+      Then the inbox shows no notice of the daemon
+
+    @target @task-1240
+    Scenario: The notice of a pause an earlier daemon gave is closed once reads go on
+      Given an earlier daemon gave the notice of a paused read
+      When the daemon reads with no pause
+      Then the inbox shows no notice of the daemon
+
+    @task-1240
     Scenario: A notice an earlier release gave without a token is still closed by its cause
       Given an earlier release gave the notice of a refused update without a token
       When the update of the daemon goes through

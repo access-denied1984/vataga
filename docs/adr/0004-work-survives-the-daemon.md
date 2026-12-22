@@ -203,7 +203,7 @@ class Aborted:                        # run.py
 
 - `run.newer_run(ctx, handle)`: while the repository's open notice `a newer release started runs here` does not name `handle`,
   it appends the notice again with `reason` listing every such handle, with the token `newer runs` (the last ask of the
-  token stands: `inbox.daemon_notice`, ADR 0017).
+  token stands: `inbox.open_ask_of`, ADR 0017).
 - `Daemon.close_newer(engine)`: when no task of the repository has a start whose run is above `FORMAT`, it appends
   `{"step": "daemon", "result": "taken over", "token": "newer runs", "source": "daemon"}`, as `close_refusal` does with the
   token `update`.
