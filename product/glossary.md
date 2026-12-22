@@ -44,7 +44,7 @@ added here first.
 | **registry** | the code list of facts and actions a scheme may name; a new need adds an entry, never syntax | `FACTS` in `fact_registry.py` | name:vataga.engine.fact_registry.FACTS |
 | **visit** | one result entry of a node; a node visited again cuts the path back to it | `worker`, `reviewer: no_go`, `worker` again: the path is `worker` | — |
 | **interrupt** | a scheme-level rule: when its condition holds at the frontier, go to that node first | a closed task, a base conflict | — |
-| **token** | a position of a run in a scheme, one per active branch; never stored, derived from the journal | the two reviewers of a fork: `fork/a` and `fork/b`, each with its own decision | — |
+| **token** | a position of a run in a scheme, one per active branch, derived from the journal; in journal 0, the name of one notice (a stand's, a held write's, a hold's, the notice of findings, or the kind of a notice of the daemon such as `update`), so notices stand side by side | the two reviewers of a fork: `fork/a` and `fork/b`, each with its own decision | — |
 | **pin** | the copy of a scheme's structure a round keeps in its journal; later edits of the settings do not change a round already begun | a task that keeps its edge while the owner edits it for new tasks | module:vataga.engine.pin |
 | **names test** | the run of `tests/engine/test_renamed_schemes.py`: every workflow, node, edge, interrupt and role name of the shipped schemes is replaced by a generated one and a flow of each scheme must still end with the same journal shape, so no engine code depends on a shipped name | a literal of a node id in `decide` makes the renamed run fail | — |
 | **machine** | a computer that runs a daemon of vataga, named by `machine.name` (default: its host name); one machine is the hub, the others join it | `alpha` (the hub), `beta`, `gamma` | setting:machine.name |
@@ -76,6 +76,7 @@ added here first.
 | **waiting entry** | the journal entry a step writes when it waits, with its reason, what it waits for and the entry's time | a waiting entry with `waiting_for: tracker_read` | name:vataga.engine.run.journal_waiting |
 | **context** | one part of what vataga does, with its own words and rules; `product/contexts.md` lists each with its kind and module | `plan` | — |
 | **module** | the code of one context: a package with the layers `domain`, `application` and `adapters` | `vataga/plan` | — |
+| **planned module** | the module of a context an accepted ADR designs and no code holds yet, listed under `## Planned` of `product/contexts.md`; it may be absent, and once its folder exists it is checked like a listed module | `vataga/dispatch` before its first task | — |
 | **layer** | one of the three parts of a module, depending inward: `domain` (rules, no I/O), `application` (use cases), `adapters` (command line, trackers, files, legacy code) | `domain` of `plan` | — |
 | **use case** | one action of a context, in its `application` layer, named with glossary words; the `When` step of an example calls one | filing an issue | — |
 | **legacy code** | code written before the contexts, listed in `product/contexts.md`; not checked, moved into a module only when reworked heavily | `vataga/engine` | — |

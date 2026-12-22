@@ -8,12 +8,14 @@ import json
 import os
 import time
 
-from pytest_bdd import given, then, when
+from types import SimpleNamespace
 
-from vataga.engine import processes, run
+from pytest_bdd import given, parsers, then, when
+
+from vataga.engine import inbox, processes, run
 from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.chat import hold_sends, outbox
-from vataga.engine.daemon import RESTART_CODE
+from vataga.engine.daemon import NOT_UPDATED, RESTART_CODE
 from vataga.engine.journal import Journal
 from tests.engine import shell_agent
 from tests.product.update_world import UpdateWorld
@@ -387,3 +389,187 @@ def _one_notice(scene):
     world = scene.update
     found = [e for e in Journal("alpha", 0, world.state).read() if e.get("asked") == run.NEWER_RUNS]
     assert len(found) == 1 and scene.handle in found[0]["reason"], found
+
+
+# Rule: Each notice of the daemon is listed and closed on its own
+# The daemon's own calls give and close the notices; no tick runs between them, since a tick of a daemon whose code is
+# current closes a refusal by itself (`Daemon.close_refusal`).
+
+REFUSED, NEWER, PAUSED, IDLE, REVOKED = "a refused update", "newer runs", "a paused read", "a queue that stands still", "a refused machine"
+
+
+def kind_of(asked):
+    from vataga.engine.daemon import IDLE as IDLE_ASK, RATE_LIMITED
+    from vataga.engine.fleet.runner import REVOKED as REVOKED_ASK
+    for prefix, kind in ((NOT_UPDATED, REFUSED), (run.NEWER_RUNS, NEWER), (RATE_LIMITED, PAUSED), (IDLE_ASK, IDLE),
+                         (REVOKED_ASK, REVOKED)):
+        if asked.startswith(prefix):
+            return kind
+    return asked
+
+
+def notices(scene):
+    return Journal("alpha", 0, world_of(scene).state)
+
+
+def shown(scene):
+    """The kinds of the notices of journal 0 the inbox lists for alpha (`inbox.listing`)."""
+    world = world_of(scene)
+    rows = inbox.listing(world.state, lambda repository: world.engines.get(repository))
+    return sorted(kind_of(row.step) for row in rows if row.id == "0" and row.reference.startswith("alpha"))
+
+
+class Reads:
+    """GitHub's requests as `pause_reads` reads them: paused until `until`, or not paused (None)."""
+    def __init__(self, until):
+        self.until, self.remaining = until, 3
+
+    def paused_until(self, reserve):
+        return self.until
+
+
+def idle_daemon(world):
+    """The daemon's facts for `watch_idle`: a slot is free and a task could start, but none has started for long."""
+    daemon, value = world.daemon, world.daemon.value
+    daemon.value = lambda key: 60 if key == "daemon.idle_notice" else value(key)
+    daemon.may_start = lambda repository: True
+    daemon.free_for = lambda repository: 1
+    daemon.could_start = lambda repository, engine: True
+    daemon.moved_to = daemon.update_asked = daemon.paused_until = None
+    daemon.started["alpha"] = 0.0
+    return daemon
+
+
+def give(scene, kind):
+    world = world_of(scene)
+    daemon = world.daemon
+    if kind == REFUSED:
+        daemon.not_updated(world.engine("alpha"), "main", None, "the local branch main has diverged from origin/main")
+    elif kind == NEWER:
+        run.newer_run(SimpleNamespace(engine=world.engine("alpha")), scene.handle)
+    elif kind == PAUSED:
+        daemon.stats = Reads(time.time() + 600)
+        daemon.pause_reads()
+    elif kind == IDLE:
+        idle_daemon(world).watch_idle(1000.0)
+    elif kind == REVOKED:
+        from vataga.engine.fleet.runner import Runner
+        Runner.notice(SimpleNamespace(loaded=SimpleNamespace(value=lambda key: "https://hub.example"), noticed=False), daemon)
+    else:
+        raise AssertionError(f"no notice {kind!r}")
+
+
+@given(parsers.parse("the daemon gave the notice of {first} and then the notice of {second}"))
+def _gave_two(scene, first, second):
+    give(scene, first)
+    give(scene, second)
+
+
+@given("an earlier release gave the notice of a refused update without a token")
+def _gave_legacy(scene):
+    notices(scene).append({"asked": NOT_UPDATED, "options": {}, "head": None, "reason": "ref main: refused", "source": "daemon"})
+
+
+@given("an earlier release gave the notice of newer runs without a token")
+def _gave_legacy_newer(scene):
+    notices(scene).append({"asked": run.NEWER_RUNS, "options": {}, "head": None, "handles": [scene.handle],
+                           "reason": f"update this machine's release, or wait for the newer one: {scene.handle}", "source": "daemon"})
+
+
+@given("an earlier daemon gave the notice of a paused read")
+def _earlier_daemon_paused(scene):
+    world = world_of(scene)
+    give(scene, PAUSED)
+    world.restart()
+
+
+@given("an earlier release without a token gave the notice of a paused read")
+def _earlier_release_paused(scene):
+    from vataga.engine.daemon import RATE_LIMITED
+    notices(scene).append({"asked": f"{RATE_LIMITED}: reads paused until 2026-12-22T10:00:00+00:00", "options": {}, "head": None,
+                           "reason": "GitHub has 3 requests left", "source": "daemon"})
+
+
+@given("an earlier daemon gave the notice of a queue that stands still")
+def _earlier_daemon_idle(scene):
+    world = world_of(scene)
+    give(scene, IDLE)
+    world.restart()
+
+
+@when("a step of the repository starts")
+def _step_starts(scene):
+    world_of(scene).daemon.moving("alpha")
+
+
+@when("the daemon gives the notice of newer runs again for another run")
+def _newer_again(scene):
+    run.newer_run(SimpleNamespace(engine=world_of(scene).engine("alpha")), "another-run")
+
+
+@when("the daemon reads with no pause")
+def _reads_unpaused(scene):
+    world = world_of(scene)
+    world.daemon.stats = Reads(None)
+    world.daemon.pause_reads()
+
+
+@when("the update of the daemon goes through")
+def _update_goes_through(scene):
+    world = world_of(scene)
+    world.daemon.close_refusal(world.engine("alpha"), "new-head")
+
+
+@when("no task waits on a run of a newer release any more")
+def _newer_runs_end(scene):
+    world = world_of(scene)
+    (world.agent.home(scene.handle) / "agent.json").write_text(json.dumps({"format": processes.FORMAT}))
+    world.daemon.close_newer(world.engine("alpha"))
+
+
+@when(parsers.parse("the cause of the notice of {kind} is over"))
+def _cause_over(scene, kind):
+    world = world_of(scene)
+    if kind == REFUSED:
+        _update_goes_through(scene)
+    elif kind == PAUSED:
+        world.daemon.stats = Reads(None)
+        world.daemon.pause_reads()
+    elif kind == IDLE:
+        world.daemon.moving("alpha")
+    else:
+        raise AssertionError(f"no cause of {kind!r}")
+
+
+@when("the hub refuses the machine again")
+def _refused_again(scene):
+    give(scene, REVOKED)
+
+
+@when(parsers.parse('the owner answers the notice of newer runs with "{option}"'))
+def _owner_sees_newer(scene, option):
+    entries = notices(scene).read()
+    qids = dict(zip(inbox.qids_of("alpha#0", entries), inbox.open_asks(entries)))
+    [qid] = [qid for qid, asked in qids.items() if asked["asked"] == run.NEWER_RUNS]
+    inbox.see_notice(world_of(scene).engine("alpha"), qid, option)
+
+
+@then(parsers.parse("the inbox shows the notice of {one} and the notice of {other}"))
+def _shows_both(scene, one, other):
+    assert shown(scene) == sorted([one, other])
+
+
+@then("each notice of the daemon carries a token of its own")
+def _own_tokens(scene):
+    tokens = [asked.get("token") for asked in inbox.open_asks(notices(scene).read())]
+    assert all(tokens) and len(set(tokens)) == len(tokens), tokens
+
+
+@then(parsers.parse("the inbox shows only the notice of {kind}"))
+def _shows_only(scene, kind):
+    assert shown(scene) == [kind]
+
+
+@then("the inbox shows no notice of the daemon")
+def _shows_none(scene):
+    assert shown(scene) == []
