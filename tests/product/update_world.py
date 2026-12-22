@@ -24,6 +24,7 @@ from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Task
 from tests.engine.numbered import Numbered
+from tests.product.patience import WAIT
 from tests.product.world import Agent, Git, Host, World
 
 #: the task number each repository's card carries (the fake git names a worktree by it)
@@ -226,7 +227,7 @@ class Running:
         self.halted.set()
         self.ticked.set()
 
-    def tick(self, timeout=10):
+    def tick(self, timeout=WAIT):
         self.ticked.clear()
         self.kick.set()
         if not self.ticked.wait(timeout):
@@ -452,7 +453,7 @@ class UpdateWorld:
             self.tick()  # wait for the daemon turn that starts the chat flush to finish
         return message
 
-    def wait_until(self, predicate, timeout=10, what="the condition"):
+    def wait_until(self, predicate, timeout=WAIT, what="the condition"):
         """Poll a condition of the fake world (real time: the daemon's own turns are quick) until it holds."""
         import time
         end = time.monotonic() + timeout
@@ -462,7 +463,7 @@ class UpdateWorld:
             time.sleep(0.01)
         raise AssertionError(f"timed out waiting for {what}")
 
-    def wait_exit(self, code=None, timeout=10):
+    def wait_exit(self, code=None, timeout=WAIT):
         """Wait for the daemon's thread to record its exit, ticking as it goes (a released step may still be running)."""
         import time
         end = time.monotonic() + timeout

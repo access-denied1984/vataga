@@ -18,6 +18,7 @@ from vataga.engine.chat import hold_sends, outbox
 from vataga.engine.daemon import NOT_UPDATED, RESTART_CODE
 from vataga.engine.journal import Journal
 from tests.engine import shell_agent
+from tests.product.patience import WAIT
 from tests.product.update_world import UpdateWorld
 
 
@@ -28,7 +29,7 @@ def world_of(scene, repositories=("alpha",)):
     return scene.update
 
 
-def drive(world, predicate, what, timeout=10):
+def drive(world, predicate, what, timeout=WAIT):
     """Tick the daemon until the predicate holds (the daemon's own turns are the clock)."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -111,8 +112,7 @@ def _chat_turn(scene):
     world.tick()
     world.wait_until(lambda: recorded(world, "alpha", 1), what="the worker result to be recorded")
     # let task 1 finish its reviewer so the only run in flight is the chat turn
-    for _ in range(200):
-        world.tick()
+    def settled():
         reviewer = last_handle(world, "alpha", 1, "reviewer")
         if reviewer is not None and world.agent.poll(reviewer) == RUNNING:
             world.agent.finish(reviewer)
@@ -120,10 +120,10 @@ def _chat_turn(scene):
                 and recorded(world, "alpha", 1, "open PR", "ok")
                 and "alpha#1" not in world.daemon.busy):
             world.tick()
-            if "alpha#1" not in world.daemon.busy:
-                break
-    else:
-        raise AssertionError("task 1 did not settle to a waiting state")
+            return "alpha#1" not in world.daemon.busy
+        return False
+
+    drive(world, settled, "task 1 to settle to a waiting state")
     world.send_chat("alpha", 1, "hello there", flush=True)
     world.wait_until(lambda: (world.chat_turn() is not None
                              and world.agent.poll(world.chat_turn()["handle"]) == RUNNING),
@@ -286,7 +286,7 @@ def _stop_daemon(scene, monkeypatch):
 
 @when("daemon.stop_wait seconds pass")
 def _stop_wait_passes(scene):
-    scene.stop_thread.join(timeout=10)
+    scene.stop_thread.join(timeout=WAIT)
     assert not scene.stop_thread.is_alive()
     if scene.update.running.error:
         raise scene.update.running.error
