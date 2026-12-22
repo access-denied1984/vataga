@@ -696,6 +696,8 @@ def test_an_exiting_process_is_not_in_doubt(monkeypatch):
         monkeypatch.setattr(processes, "environ_of", unreadable)
         monkeypatch.setattr(processes, "SCAN_TRIES", 2)
         monkeypatch.setattr(processes, "SCAN_PAUSE", 0)
+        real_listdir = os.listdir
+        monkeypatch.setattr(os, "listdir", lambda path=".": [str(child.pid)] if path == "/proc" else real_listdir(path))   # scan the child only
         stat = Path(f"/proc/{child.pid}/stat").read_text()
         head, rest = stat[:stat.rindex(")") + 2], stat[stat.rindex(")") + 2:].split()
         for vsize, certain in (("0", True), ("1048576", False)):
