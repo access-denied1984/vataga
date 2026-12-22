@@ -356,7 +356,7 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
                 base, base_head = begun_on, pr.head
         blockers = sorted(tracker.blockers(number))
         branch_of = branch_of or (lambda blocker: None)
-        offered, held = {}, []
+        offered, held, gone = {}, [], {}      # `gone`: a held blocker whose PR is not open (merged into another branch, or closed)
         undelivered = [b for b in blockers if epic is not None and epic.member(b) and not epic.delivered(b)]
         for blocker in blockers:
             if epic is not None and epic.member(blocker):
@@ -367,6 +367,8 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
                         offered[blocker] = pr
                     else:
                         held.append(blocker)
+                        if pr is not None:
+                            gone[blocker] = pr
             elif epic is not None and epic.local:
                 if not epic.done(blocker):
                     held.append(blocker)
@@ -377,11 +379,16 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
                     offered[blocker] = pr
                 else:
                     held.append(blocker)
+                    if pr is not None:
+                        gone[blocker] = pr
     except Exception as error:      # an unreadable blocker (another repository, a failed read) is not "no blocker"
         return kept, ((f"blockers unreadable: {error}",) if wait else ()), False
     chosen = base
     if stack and offered:
         try:
+            # an unmerged blocker whose code an open blocker's PR already holds is no reason to wait
+            held = [blocker for blocker in held if blocker not in gone
+                    or not any(git.contains(gone[blocker].head, pr.head, fetch) for pr in offered.values())]
             if base_head is not None:       # begun on a blocker: its PR holds the other's head, or that code is missing
                 held.extend(blocker for blocker, pr in offered.items() if pr.branch != base and not git.contains(pr.head, base_head, fetch))
             elif begun_on == default:       # begun on the target: it holds the code of no open PR

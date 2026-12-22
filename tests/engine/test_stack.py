@@ -305,3 +305,27 @@ def test_a_task_begun_on_a_blocker_whose_pr_is_gone_is_restacked_on_the_open_blo
 def test_a_task_not_begun_is_stacked_on_the_open_blocker_that_holds_the_other_one():
     assert stacking(TwoBlockers(), PrsByNumber(), Heads(("head-1", "head-2")), 3, "main", branch_of=str) == ("2", ())
     assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=str) == ("main", (1, 2))
+
+
+class OneGone(PrsByNumber):
+    """Blocker 1's PR is no longer open (its head `head-1`); blocker 2's is open."""
+
+    def __init__(self, state="merged"):
+        self.state = state
+
+    def pr_for_branch(self, branch):
+        found = super().pr_for_branch(branch)
+        return Pr(found.number, self.state, found.head, found.base, found.branch, "") if branch == "1" else found
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_an_unmerged_blocker_whose_pr_is_not_open_but_is_held_by_the_open_blocker_does_not_hold_the_task(state):
+    assert stacking(TwoBlockers(), OneGone(state), Heads(("head-1", "head-2")), 3, "main", branch_of=str) == ("2", ())
+
+
+def test_a_blocker_whose_pr_is_not_open_and_not_held_by_the_open_blocker_still_holds_the_task():
+    assert stacking(TwoBlockers(), OneGone(), Heads(), 3, "main", branch_of=str) == ("2", (1,))
+
+
+def test_a_blocker_held_by_the_open_blocker_does_not_hold_a_task_begun_on_it():
+    assert stacking(TwoBlockers(), OneGone(), Heads(("head-1", "head-2")), 3, "main", branch_of=str, begun_on="2") == ("2", ())

@@ -88,6 +88,9 @@ def problems(verdict, data, record):
         found += [f"part {i}: size is one of {', '.join(sizes)}" for i, one in enumerate(parts) if "size" in one and one["size"] not in sizes]
         if found:
             return found
+    found = [f"part {i}: after is a list of task numbers, the open cards it waits for" for i, one in enumerate(parts)
+             if "after" in one and not (isinstance(one["after"], list) and all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in one["after"]))]
     if verdict == "remainder":
-        return [f"part {i}: a remainder's part has no needs" for i, one in enumerate(parts) if "needs" in one]
-    return _needs(parts)
+        return [f"part {i}: a remainder's part has no needs" for i, one in enumerate(parts) if "needs" in one] + \
+               [f"part {i}: a remainder's part has no after" for i, one in enumerate(parts) if "after" in one] + found
+    return found or _needs(parts)

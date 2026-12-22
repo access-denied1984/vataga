@@ -255,6 +255,12 @@ def needs_of(item):
     return [n for n in found if isinstance(n, int) and not isinstance(n, bool)] if isinstance(found, list) else []
 
 
+def after_of(item):
+    """The numbers of open cards a part of a `split` verdict waits for: the positive integers of its `after`, each once."""
+    found = item.get("after")
+    return list(dict.fromkeys(n for n in found if isinstance(n, int) and not isinstance(n, bool) and n > 0)) if isinstance(found, list) else []
+
+
 def part_body(item):
     """The body of a part: its `result` (what is true when it is done) as the first line `Result: …`, then its `body`."""
     body, result = item.get("body") or "", item.get("result")
@@ -268,6 +274,7 @@ def split_tasks(entries):
         if isinstance(found, list):
             tasks = [{"title": item, "body": "", "needs": []} if isinstance(item, str) else
                      {"title": item.get("title"), "body": part_body(item), "needs": needs_of(item),
+                      **({"after": after_of(item)} if after_of(item) else {}),
                       **({"size": item["size"]} if isinstance(item.get("size"), str) else {})} for item in found
                      if isinstance(item, str) or isinstance(item, dict)]
             return [task for task in tasks if isinstance(task["title"], str) and task["title"].strip()]
@@ -331,7 +338,7 @@ def split_with_sizes(ctx, tasks):
 
 
 def run_split(ctx, node):
-    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
+    """The parts enter the queue in order: a blocker for each of a part's `needs` (parts) and `after` (open cards outside the split), every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
     again at the next step: what is already as wanted is skipped), and the split task stays open until every write stands."""
     tasks = split_tasks(ctx.entries)
     if not tasks:
@@ -339,6 +346,7 @@ def run_split(ctx, node):
     parts, unlabelled = split_with_sizes(ctx, tasks)
     extra = {"unlabelled": unlabelled} if unlabelled else {}
     edges = [(parts[i], parts[need]) for i, task in enumerate(tasks) for need in task["needs"] if 0 <= need < len(parts) and need != i]
+    edges += [(parts[i], blocker) for i, task in enumerate(tasks) for blocker in task.get("after", ())]
     edges += [(dependent, part) for dependent in ctx.tracker.blocking(ctx.task.number) for part in parts]
     failed = []
 

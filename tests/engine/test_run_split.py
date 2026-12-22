@@ -733,3 +733,17 @@ def test_size_label_that_is_not_a_non_empty_string_is_not_sent():
         tracker=SimpleNamespace(split=lambda number, tasks: tasks))
     sent, _ = run.split_with_sizes(ctx, [{"title": "a", "size": "s"}, {"title": "b", "size": "m"}, {"title": "c", "size": "l"}])
     assert [one.get("labels") for one in sent] == [None, None, ["size/l"]]
+
+
+def test_a_part_can_name_open_cards_it_waits_for():
+    tracker = Tracker()
+    parts = tasks(None, [0])
+    parts[1]["after"] = [314, 315]
+    parts[0]["after"] = [313]
+    assert run.run_split(ctx_for(tracker, parts), "split task").result == "ok"
+    assert tracker.edges == {(101, 100), (100, 313), (101, 314), (101, 315)}
+
+
+def test_split_tasks_keep_the_open_cards_a_part_names_and_ignore_what_is_no_number():
+    entries = [{"result": "split", "data": {"tasks": [{"title": "a", "body": "A", "after": [7, "8", True, 7]}, {"title": "b"}]}}]
+    assert run.split_tasks(entries) == [{"title": "a", "body": "A", "needs": [], "after": [7]}, {"title": "b", "body": "", "needs": []}]

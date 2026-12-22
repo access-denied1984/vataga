@@ -74,3 +74,15 @@ def test_select_carries_the_size_keys():
     ctx = SimpleNamespace(loaded=loaded, engine=SimpleNamespace(repository="r"))
     selection = cards_check.select(ctx, "splitter", "folder")
     assert selection == {"sizes": ["s", "xl"]} and cards_check.record(selection, str) == selection
+
+
+def test_after_is_a_list_of_task_numbers():
+    assert problems("split", {"tasks": [part(after=[314]), part(after=[])]}) == []
+    assert problems("split", {"tasks": [part(), part(after=["314"])]})
+    assert problems("split", {"tasks": [part(), part(after=[True])]})
+    assert problems("split", {"tasks": [part(), part(after=[0])]})
+    assert problems("split", {"tasks": [part(), part(after=314)]})
+
+
+def test_a_remainders_part_has_no_after():
+    assert problems("remainder", {"tasks": [part(after=[314])]})
