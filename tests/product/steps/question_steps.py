@@ -3,6 +3,7 @@ from pytest_bdd import given, parsers, then
 
 from tests.product.steps import settings_steps
 from tests.product.steps.role_failed_steps import agent_of, script
+from tests.product.steps.workflow_steps import BRANCH, ctx_of
 
 EDGE = "worker: failed orchestrator"
 WHO = "who?"
@@ -12,7 +13,17 @@ def asking(*ids, label=None):
     return ("ask_owner", {"question": WHO, **({"options": [{"id": i, "label": label or i} for i in ids]} if ids else {})})
 
 
+RUNS = 6
+
+
+def worked(scene):
+    """The worker commits in every run before it asks: a question of a worker that did no work is no progress (ADR 0011), not a question held to its shape."""
+    for run in range(RUNS):
+        ctx_of(scene).engine.agent.effects[("worker", 1, run)] = lambda world, run=run: world.local.__setitem__(BRANCH, f"local-{run + 2}")
+
+
 def first_then_done(scene, first):
+    worked(scene)
     script(scene, "worker", first, ("done", {}))
 
 
@@ -33,6 +44,7 @@ def _long_label(scene, length):
 
 @given('the worker of task 1 asks "who?" without options in every run')
 def _never(scene):
+    worked(scene)
     script(scene, "worker", asking())
 
 

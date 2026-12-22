@@ -3,6 +3,7 @@
 import importlib
 from dataclasses import dataclass
 
+from ..questions import application as questions
 from . import cel
 from . import journal_facts  # noqa: F401  (registers the journal facts)
 from .fact_registry import FACTS
@@ -179,6 +180,7 @@ def check_graph(scheme, live):
 
 COMMAND_RESULTS = ("ok", "failed", "timeout")
 ENGINE_ROLE_RESULTS = (FAILED,)      # the results the engine gives a role run beside its verdicts
+NO_PROGRESS = questions.NO_PROGRESS     # the engine's result for a run of a role of `questions.no_progress_roles` that asked with no work and no decision
 CHANGED = "changed"                  # the engine's result for a run of a role that writes no code and left the worktree changed (a moved head, new paths)
 COMMAND_WORDS = ("folder", "branch", "head", "ref")      # the `{word}`s of a command's `run`, beside `{file:PATH}` and `{env:NAME}`
 
@@ -213,9 +215,11 @@ def _do(node):
 
 
 def engine_results(live, role):
-    """The results the engine may give a run of `role` beside its verdicts: `failed`, and `changed` for a role that writes no code and
-    leaves the worktree changed (the engine overrides a run's verdict to `changed` only then)."""
-    return ENGINE_ROLE_RESULTS if live.writes_code(role) else ENGINE_ROLE_RESULTS + (CHANGED,)
+    """The results the engine may give a run of `role` beside its verdicts: `failed`, `no progress` for a role of `questions.no_progress_roles`,
+    and `changed` for a role that writes no code and leaves the worktree changed (the engine overrides a run's verdict to `changed` only then)."""
+    roles = live.setting("questions.no_progress_roles")
+    results = ENGINE_ROLE_RESULTS + ((NO_PROGRESS,) if isinstance(roles, (list, tuple)) and role in roles else ())
+    return results if live.writes_code(role) else results + (CHANGED,)
 
 
 def _check_words(live, role):

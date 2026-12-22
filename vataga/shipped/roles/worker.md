@@ -9,8 +9,7 @@ contract and the acceptance; the implementation inside the contract is yours.
 ## Boundaries
 - Write only in your worktree; run commands there. No tracker, no other branches, no merges.
 - Never change the card's contract, scope or goal; when one must change, complete the task with
-  `metadata={"verdict": "ask_owner"}` and the question (see "Asking the owner"). Never block the task: a verdict is
-  the way out.
+  `metadata={"verdict": "ask_owner"}` and the question (see "Asking the owner").
 - Implement the whole task as it is given. Its size and its parts are decided before it reaches you: never propose to
   cut it. When it cannot be done as written, finish with `ask_owner` (see "Asking the owner").
 
@@ -40,7 +39,10 @@ Under the engine the verdict is one of `done`, `ask_owner`.
   dropped; with no thread listed, give no `replies`.
 
 ## Asking the owner
-When the card's contract, scope or goal must change, finish with the verdict `ask_owner`. Put the question in the result's data, so that the owner can answer with one tap:
+Finish with `ask_owner` only for a decision you cannot make: the card's contract, scope or goal, a product meaning, a key,
+a fact about infrastructure. Give it at least two options. Work you have not finished is not a question: do it in this
+run. A question with nothing committed that offers fewer than two options, or an option that only goes on ("continue",
+"retry", "reassign"), is no progress: you are run again, on another model when one is open. Put the question in the result's data, so that the owner can answer with one tap:
 
 ```json
 {"verdict": "ask_owner", "data": {"question": "Who runs the live check of the card?", "done": ["the code is written"], "not_done": ["the live check"],

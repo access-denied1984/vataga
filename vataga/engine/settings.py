@@ -140,6 +140,8 @@ LIVE_CHECK = Table({
 QUESTIONS = Table({
     "answered_by": Leaf("str", description="`owner`: every question of a task (a role's `ask_owner` or `escalate`, a round limit) is the owner's. The name of a role of `roles.*`: that role answers first; only what it escalates, or a question of a kind in `always_owner`, reaches the owner."),
     "always_owner": Leaf("list", empty=True, description="The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."),
+    "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."),
+    "no_progress_roles": Leaf("list", empty=True, description="The roles that write code whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."),
     "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
 })
 
@@ -1518,6 +1520,7 @@ class Settings:
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_no_progress_roles()
         self.check_rules()
         self.check_role_effort()
         self.check_live_check()
@@ -1650,6 +1653,17 @@ class Settings:
                     name = self.values[path][0]
                     if name != OWNER and name not in roles:
                         self.fail(path, f"names {name!r}, which is `{OWNER}` or a role of roles.* (known: {', '.join(roles)})", repository or None)
+                    break
+
+    def check_no_progress_roles(self):
+        """Every role of `questions.no_progress_roles` is a role of `roles.*` that writes code."""
+        roles = self.names("roles")
+        for repository in ["", *self.names("repositories")]:
+            for head in ([f"repositories.{repository}"] if repository else []) + ["repository_defaults"]:
+                if (path := f"{head}.questions.no_progress_roles") in self.values:
+                    for name in self.values[path][0]:
+                        if name not in roles or not self.value(f"roles.{name}.writes_code", False):
+                            self.fail(path, f"names {name!r}, which is not a role of roles.* that writes code", repository or None)
                     break
 
     def check_rules(self):

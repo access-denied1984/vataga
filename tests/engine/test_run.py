@@ -195,7 +195,7 @@ class Agent:
         verdict, data = self.script[role].pop(0)
         if role == "worker" and self.w.conflict and verdict == "done":      # the worker resolves the merge and commits it
             self.w.conflict = self.w.merge_conflict = False
-        if role == "worker" and verdict == "done":
+        if role == "worker" and verdict in ("done", "ask_owner"):       # a worker that asks has worked: no progress (ADR 0011) is a question of one that did not
             self.w.commits += 1
             self.w.local = f"c{self.w.commits}"
         if role in self.effects:
