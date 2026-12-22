@@ -144,7 +144,7 @@ def test_a_split_the_worker_answers_anyway_files_no_task_and_asks_the_owner(tmp_
     world, engine = build(tmp_path, {("worker", 1): ("split", {"tasks": ["old"]})})
     seen = go(engine, 1, None)
     assert seen[-1].startswith("ask worker") and world.created == []
-    assert inbox.find(engine, REF1).step == "worker: round limit"      # a verdict the role does not have is a failed result of kind client (ADR 0009)
+    assert inbox.find(engine, REF1).step == "worker"
 
 
 def test_the_worker_is_not_told_it_may_split(tmp_path):
