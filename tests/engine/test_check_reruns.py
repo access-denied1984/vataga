@@ -1,11 +1,12 @@
-"""The reruns of a failed check (vataga/engine/check_reruns.py, docs/adr/0012): real command runs where the process matters, the fake world elsewhere."""
-import json
+"""The reruns of a failed check (vataga/engine/check_reruns.py, docs/adr/0012): the rules called with a fake runner, the whole task over the fake world."""
 import shlex
-import sys
 import time
 from dataclasses import replace
 
-from vataga.engine import application, findings
+from types import SimpleNamespace
+
+from vataga.engine import application, check_reruns, checks, findings
+from vataga.engine.run import Pending
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
@@ -13,7 +14,6 @@ from tests.product.steps.workflow_steps import REPOSITORY, journal, serve
 
 # Each test steps a whole task through the shipped workflow on the fake world (about twenty journalled steps), so it takes about a second.
 ID = "tests/a.py::t1"
-PYTHON = shlex.quote(sys.executable)
 
 
 def settle(ctx, ref="demo#1", limit=60):
@@ -31,39 +31,88 @@ def checks_of(ctx, number=1):
     return [e for e in journal(ctx, number).read() if e.get("step") == "checks" and "result" in e]
 
 
-def real(tmp_path, check, rerun, extra="", clock=time.time):
-    ctx = serve(tmp_path, extra=f'checks_from = "command"\ncheck = {json.dumps(check)}\nrerun = {json.dumps(rerun)}\n{extra}')
-    ctx.engine.command = CommandCheck(state=tmp_path / "commands", clock=clock)
-    return ctx
+class Loaded:
+    """The settings the rules read: `repository_value(repository, key)` and `value(path)` over a dict."""
+    def __init__(self, **values):
+        self.values = {"checks.rerun_max": 20, "checks.rerun_timeout": 5, "checks.failures_from": r"^(?:FAILED|ERROR) (\S+?)(?: - .*)?$",
+                       "checks.failed_count_from": [r"(\d+) failed"], "checks.outcome_from": r"^(PASSED|FAILED|ERROR) (\S+?)(?: - .*)?$", **values}
+
+    def repository_value(self, repository, key):
+        return self.values.get(key)
+
+    def value(self, path):
+        return self.values.get(path.split(".", 2)[2])
 
 
-def test_the_ids_are_read_from_the_whole_output_and_quoted_for_the_shell(tmp_path):
+class Runner:
+    """A command runner that holds one finished run, or one still going with an `age`."""
+    def __init__(self, text="", age=0, exit=1, timeout=False):
+        self.text, self.age_of, self.exit, self.timeout, self.killed = text, age, exit, timeout, []
+
+    def result(self, handle):
+        return {"exit": self.exit, "head": "", "tail": self.text[-10:], **({"timeout": True} if self.timeout else {})}
+
+    def output(self, handle):
+        return self.text
+
+    def age(self, handle):
+        return self.age_of
+
+    def kill(self, handle):
+        self.killed.append(handle)
+
+    def stop(self, handle, force=False):
+        return "gone"
+
+
+def scene(**values):
+    git = SimpleNamespace(changed_paths=lambda base, head: [], fork_point=lambda ref, head: "c0")
+    facts = SimpleNamespace(base="main", target="main", in_epic_branch=False, head="h1")
+    return SimpleNamespace(loaded=Loaded(rerun="run {tests}", **values), engine=SimpleNamespace(repository="demo", state=None), facts=facts, git=git,
+                           journal=SimpleNamespace(append=lambda entry: None), branch="b", entries=[], source=lambda: ("main", None))
+
+
+def test_the_ids_of_the_rerun_are_quoted_for_the_shell(monkeypatch):
     odd = "tests/a.py::t[$x'y]"
-    script = tmp_path / "check.py"
-    script.write_text(f"print({('FAILED ' + odd + ' - boom')!r})\nprint(*range(3000), sep='\\n')\nprint('1 failed')\nraise SystemExit(1)\n")
-    check = f"{PYTHON} {shlex.quote(str(script))}"
-    rerun = f"{PYTHON} -c 'import sys; open(\"../argv.txt\", \"w\").write(repr(sys.argv[1:])); [print(\"PASSED\", a) for a in sys.argv[1:]]' {{tests}}"
-    ctx = real(tmp_path / "scene", check, rerun)
-    settle(ctx)
-    [entry] = checks_of(ctx)
-    assert (entry["result"], entry["data"]["tests"]) == ("passed", {"task": [], "flaky": [odd], "base": []})
-    assert eval((tmp_path / "scene" / "argv.txt").read_text()) == [odd]
-    assert "FAILED" not in entry["data"]["tail"]        # the id was not in the kept tail: the whole output was read
+    started = []
+    monkeypatch.setattr(check_reruns, "start", lambda ctx, step, purpose, folder, command, tests, info, **more: started.append((purpose, command, tests)))
+    check_reruns.begin(scene(), "checks", {"handle": "h", "folder": "/f"}, Runner(f"FAILED {odd} - boom\n1 failed\n"), None)
+    [(purpose, command, tests)] = started
+    assert (purpose, tests) == ("rerun head", [odd])
+    assert shlex.split(command) == ["run", odd]
 
 
-def test_a_rerun_that_runs_past_its_timeout_is_killed_and_leaves_its_tests_the_tasks(tmp_path):
-    now = [1000.0]
-    ctx = real(tmp_path / "scene", f"echo 'FAILED {ID} - boom'; echo '1 failed'; exit 1", "sleep 30; echo {tests}", extra="[repositories.demo.checks]\nrerun_timeout = 5\n",
-               clock=lambda: now[0])
-    for _ in range(40):
-        application.step_task(ctx, "demo#1")
-        if [e for e in journal(ctx).read() if e.get("purpose") == "rerun head"]:
-            break
-        time.sleep(0.01)
-    now[0] += 100                   # the rerun has run longer than `checks.rerun_timeout`
-    settle(ctx)
-    first = checks_of(ctx)[0]
-    assert first["result"] == "failed" and first["data"]["tests"]["task"] == [ID] and "rerun head" in first["data"]["note"]
+def test_the_output_of_a_run_is_read_whole_not_as_its_kept_tail(tmp_path):
+    home = tmp_path / "h1"
+    home.mkdir()
+    (home / "out.txt").write_text("FAILED a::t - boom\n" + "\n".join(str(n) for n in range(3000)) + "\n1 failed\n")
+    runner = CommandCheck(state=tmp_path)
+    assert "FAILED a::t" not in runner.result("h1")["tail"]
+    assert checks.failed_ids(runner.output("h1"), r"^FAILED (\S+?)(?: - .*)?$") == ["a::t"]
+    assert runner.output("none") == ""
+
+
+def test_a_rerun_that_runs_past_its_timeout_is_killed(monkeypatch):
+    runner = Runner(age=6)
+    monkeypatch.setattr(check_reruns, "command_check", lambda ctx: runner)
+    found = check_reruns.recover(scene(), "checks", [], {"handle": "r1", "purpose": "rerun head"}, "running")
+    assert runner.killed == ["r1"] and isinstance(found, Pending)
+
+
+def test_a_rerun_that_runs_within_its_timeout_is_left_alone(monkeypatch):
+    runner = Runner(age=4)
+    monkeypatch.setattr(check_reruns, "command_check", lambda ctx: runner)
+    assert isinstance(check_reruns.recover(scene(), "checks", [], {"handle": "r1", "purpose": "rerun head"}, "running"), Pending)
+    assert runner.killed == []
+
+
+def test_a_rerun_that_was_killed_leaves_its_tests_the_tasks(monkeypatch):
+    runner = Runner(exit=None, timeout=True)
+    monkeypatch.setattr(check_reruns, "command_check", lambda ctx: runner)
+    check = {"handle": "c0", "head": "h1", "folder": "/f"}
+    first = {"purpose": "rerun head", "handle": "r1", "tests": [ID], "head": "h1", "folder": "/f"}
+    done = check_reruns.recover(scene(), "checks", [check, first], first, "finished")
+    assert done.result == "failed" and done.data["tests"]["task"] == [ID] and "rerun head" in done.data["note"]
 
 
 def test_the_base_is_set_up_with_the_repositorys_setup_before_its_rerun(tmp_path):
