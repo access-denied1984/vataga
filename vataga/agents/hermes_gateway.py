@@ -21,6 +21,10 @@ class GatewayError(Exception):
     pass
 
 
+class GatewayRefusal(GatewayError):
+    pass
+
+
 def attach_argv(binary: str, profile: str | None, start: bool, timeout: int) -> list[str]:
     argv = [binary, *(["-p", profile] if profile else []), "gateway", "attach", "--json"]
     return [*argv, "--start", "--timeout", str(timeout)] if start else argv
@@ -98,7 +102,7 @@ class Gateway:
         if "error" in frame:
             error = frame["error"]
             detail = error.get("data") if isinstance(error, dict) else None
-            raise GatewayError(f"{method}: {error.get('message') if isinstance(error, dict) else error}"
+            raise GatewayRefusal(f"{method}: {error.get('message') if isinstance(error, dict) else error}"
                                + (f" {json.dumps(detail)[:300]}" if detail else ""))
         result = frame.get("result")
         return result if isinstance(result, dict) else {}
