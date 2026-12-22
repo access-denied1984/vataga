@@ -108,3 +108,50 @@ def test_an_unreadable_process_that_runs_forever_is_in_doubt_at_the_ceiling(scan
     assert scan() == (False, [])
     assert scanned.reads > processes.SCAN_TRIES
     assert scanned.now == pytest.approx(processes.SCAN_MAX, abs=2 * processes.SCAN_PAUSE)
+
+
+# ---- the leaders of runs
+
+@pytest.fixture
+def leaders():
+    """`processes.LEADERS` empty for the test; what a test leaves in it is killed and dropped."""
+    before = dict(processes.LEADERS)
+    processes.LEADERS.clear()
+    yield processes.LEADERS
+    for child in processes.LEADERS.values():
+        child.kill()
+        child.wait()
+    processes.LEADERS.clear()
+    processes.LEADERS.update(before)
+
+
+def ended(child):
+    """Wait until the child has exited, without reaping it (it stays a zombie until someone polls it)."""
+    os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+
+
+def test_reap_leaders_returns_and_drops_the_leaders_that_exited(leaders):
+    gone, going = subprocess.Popen(["true"]), subprocess.Popen(["sleep", "60"])
+    leaders.update({"gone": gone, "going": going})
+    ended(gone)
+    assert processes.reap_leaders() == ["gone"]
+    assert list(leaders) == ["going"]
+    assert gone.returncode == 0, "it was reaped"
+    assert processes.reap_leaders() == []
+
+
+def test_reap_leaders_leaves_a_child_that_is_not_a_leader_its_exit_code(leaders):
+    """A step's own command (`git push`) is a child of the process too; its exit code is its own."""
+    own = subprocess.Popen(["sh", "-c", "exit 7"])
+    ended(own)
+    processes.reap_leaders()
+    assert own.wait() == 7
+
+
+def test_reap_one_reaps_a_leader_by_its_handle_and_drops_it(leaders):
+    gone = subprocess.Popen(["true"])
+    leaders["h"] = gone
+    ended(gone)
+    processes.reap("h")
+    assert gone.returncode == 0 and "h" not in leaders
+    processes.reap("unknown")       # no leader of the handle: nothing happens
