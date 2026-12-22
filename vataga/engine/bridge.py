@@ -500,15 +500,33 @@ def _entry(found):
     return QueueEntry("task", task=_task(one)) if found["kind"] == "task" else QueueEntry("epic", epic=_epic(one))
 
 
+def _listed(self, port, decoders):
+    """`lists` and `answers` of a proxy (ADR 0016): only for an adapter that listed them at `hello`; the others are no attributes, so a caller asks
+    `getattr(port, "answers", None)`."""
+    def lists():
+        return [(one["method"], tuple(one["args"])) for one in self.process.call(port, "lists", {})]
+
+    def answers(method, args, result):
+        found = self.process.call(port, "answers", {"method": method, "args": list(args), "result": self.raw.get(method)})
+        return {(one["method"], tuple(one["args"])): decoders.get(one["method"], lambda value: value)(one["result"]) for one in found}
+    return {"lists": lists, "answers": answers}
+
+
 class TrackerProxy:
     """The `ports.Tracker` of a repository whose `tracker` is `process:<name>`."""
+
+    def __getattr__(self, name):
+        if name in ("lists", "answers") and name in self.process.methods.get("tracker", ()):
+            return _listed(self, "tracker", {"task": _task, "queue": lambda found: [_entry(one) for one in found]})[name]
+        raise AttributeError(name)
 
     def __init__(self, process, statuses):
         self.process = process
         self.statuses = statuses        # {event: the tracker's status}; the guard reads it
+        self.raw = {}                   # {method: the last answer as the adapter gave it}: what `answers` sends back
 
     def _call(self, method, decode=None, **params):
-        result = self.process.call("tracker", method, params)
+        result = self.raw[method] = self.process.call("tracker", method, params)
         try:
             return result if decode is None else decode(result)
         except (KeyError, TypeError, ValueError) as error:
@@ -619,6 +637,12 @@ class HostProxy:
 
     def __init__(self, process):
         self.process = process
+        self.raw = {}                   # {method: the last answer as the adapter gave it}: what `answers` sends back
+
+    def __getattr__(self, name):
+        if name in ("lists", "answers") and name in self.process.methods.get("host", ()):
+            return _listed(self, "host", {"pr_for_branch": lambda found: None if found is None else _pr(found), "pr": _pr})[name]
+        raise AttributeError(name)
 
     def supports(self):
         return frozenset(self.process.methods.get("host", ())) & frozenset(host_methods())
@@ -626,7 +650,7 @@ class HostProxy:
     def _call(self, method, decode=None, **params):
         if method not in self.supports():
             raise self.process.fail("host", f"{method}: the adapter {self.process.name} does not support it", "unsupported")
-        result = self.process.call("host", method, params)
+        result = self.raw[method] = self.process.call("host", method, params)
         try:
             return result if decode is None else decode(result)
         except (KeyError, TypeError, ValueError) as error:

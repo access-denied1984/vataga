@@ -75,6 +75,7 @@ from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
+from ..intake.domain.cache import NeedsFacts
 
 
 @dataclass
@@ -92,6 +93,7 @@ class Engine:
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
     writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
+    intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
 
     def __post_init__(self):
         if self.choose is providers.choose:          # the readings of the providers are noted under the state
@@ -3049,7 +3051,17 @@ def journal_target(engine, ref, journal, entries):
 
 
 def step(engine, ref):
-    """One step of reference `ref`; returns an `Outcome`."""
+    """One step of reference `ref`; returns an `Outcome`. Behind a cache (`engine.intake`) a step that needs a fact the cache lacks or holds stale
+    waits for the source to read it, wherever the read was made (ADR 0016 decision 6)."""
+    if engine.intake is not None:
+        engine = engine.intake.wrap(engine)
+    try:
+        return step_of(engine, ref)
+    except NeedsFacts as needs:
+        return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+
+
+def step_of(engine, ref):
     journal = Journal(engine.repository, ref.name(), engine.state, first={"workflow": ref.workflow, "source": "engine"})
     with locked(journal.path.with_suffix(".lock")) as free:
         if not free:

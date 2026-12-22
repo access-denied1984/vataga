@@ -550,6 +550,11 @@ SPEC = Table({
         "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
+    "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key
+        "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
+        "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
+        "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
+    })),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
@@ -1186,6 +1191,10 @@ class Settings:
     def repository_value(self, repository, key):
         """`repositories.<name>.<key>`, else the shipped `repository_defaults.<key>`."""
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
+
+    def source_value(self, adapter, key):
+        """`sources.<adapter>.<key>`, else `sources.default.<key>` (ADR 0016)."""
+        return self.value(f"sources.{adapter}.{key}", self.value(f"sources.default.{key}"))
 
     def provider_value(self, provider, key):
         """`providers.<p>.<key>`, else the shipped `provider_defaults.<key>`, else None."""

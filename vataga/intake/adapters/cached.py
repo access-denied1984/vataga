@@ -11,7 +11,7 @@ from typing import Callable
 from vataga.engine import ports
 from vataga.engine.writes import context, scopes
 from vataga.intake.application.cache import mark_written
-from vataga.intake.application.passes import is_stale
+from vataga.intake.application.passes import apply_read, is_stale
 from vataga.intake.domain.cache import Key, NeedsFacts
 
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
@@ -42,13 +42,29 @@ WRITE_SCOPES = {
 }
 
 
+def answered_by(port, key: Key, value) -> dict[Key, object]:
+    """The single reads a list read of `port` answers (`Answers.answers`): none for a port that has no such method."""
+    answers = getattr(port, "answers", None)
+    if answers is None:
+        return {}
+    return {Key(key.port, method, tuple(args)): found for (method, args), found in answers(key.method, key.args, value).items()}
+
+
+def read_into(store, source: str, port, key: Key, value, now: float) -> list[tuple[str, str]]:
+    """`key` read from the source as `value` now: the cache holds it, and what the read answers; the tasks that read or wait for it are returned."""
+    return apply_read(store, source, key, value, None, now, answered_by(port, key, value))
+
+
 class Cached:
     """`port` (a tracker, a host or a git, behind the write gate) for one step or one pass. `wrote()`: the step made a write. `kind`: which port it is."""
 
     def __init__(self, port, source: str, account: str, *, wrote: Callable[[], bool], kind: str, store, now: Callable[[], float] = time.time,
-                 max_age: int = 900, poll_interval: int = 60, reference: str | None = None):
+                 max_age: int = 900, poll_interval: int = 60, reference: str | None = None, through: bool = False,
+                 readied: list | None = None):
         self._port, self._source, self._account, self._wrote, self._kind = port, source, account, wrote, kind
         self._store, self._now, self._max_age, self._poll, self._reference = store, now, max_age, poll_interval, reference
+        self.readied = [] if readied is None else readied       # `(reference, "changed" | "read")` of what this port read made ready
+        self._through = through     # a pass: what the cache lacks is read from the source, once (the pass is the source's reading)
 
     def __getattr__(self, name):
         found = getattr(self._port, name)
@@ -78,14 +94,14 @@ class Cached:
     def _read(self, name, found, args, kwargs):
         key = Key(self._kind, name, tuple(self._given(name, args, kwargs).values()))
         reference = self._who()
-        if self._wrote():
-            value = found(*args, **kwargs)
-            self._store.put(key, self._source, value, None, self._now())
-        else:
-            entry = self._store.entry(key)
-            if entry is None or is_stale(self._store, key, self._now(), self._max_age, self._poll):
-                self.wait_for(key, reference)
+        entry = None if self._wrote() else self._store.entry(key)
+        if entry is not None and not is_stale(self._store, key, self._now(), self._max_age, self._poll):
             value = entry.value
+        elif self._wrote() or self._through:
+            value = found(*args, **kwargs)
+            self.readied += read_into(self._store, self._source, self._port, key, value, self._now())
+        else:
+            self.wait_for(key, reference)
         if reference:
             self._store.add_reader(key, reference)
         return value

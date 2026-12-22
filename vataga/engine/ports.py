@@ -258,6 +258,13 @@ class Tracker(Protocol):
     def find_marked(self, marker: str) -> list[int]: ...              # the numbers of the open or closed issues whose body holds `marker`, created by the engine's account; TrackerError on a failed read
 
 
+class Answers(Protocol):
+    """Optional on a tracker or a host (ADR 0016 decision 4): what a list read answers of the single reads."""
+    def lists(self) -> list[tuple[str, tuple]]: ...                 # list methods a pass calls besides the workflows' (a plugin's board, relations)
+    def answers(self, method: str, args: tuple, result) -> dict[tuple[str, tuple], object]: ...
+                                                                     # the single reads `method(*args)` having answered `result` answers: `{(method, args): value}`
+
+
 class CodeHost(Protocol):
     def pr_for_branch(self, branch: str) -> Pr | None: ...
     def open_pr(self, branch: str, base: str, title: str, body: str) -> Pr: ...   # the open PR of the branch; created only when there is none
@@ -294,6 +301,7 @@ def supports_of(host):
 class Git(Protocol):
     def folder(self, number: int, n: int = 1) -> str: ...             # the folder of the task's worktree: the folder template for `n` = 1, with "-r{n}" after it for a fresh round
     def exists(self, branch: str) -> bool: ...        # the branch is on the remote
+    def tracked(self, branch: str) -> bool: ...       # the branch is among the remote-tracking refs the last fetch left (no request)
     def prepare(self, branch: str, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the worktree of `branch` (made at `folder`, started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
     def branches(self, pattern: str, where: str, fetch: bool) -> list[tuple[str, int]]: ...   # (name, commit unix time) of the branches matching `pattern` on the remote or the local ones
     def branch_head(self, branch: str, where: str) -> str | None: ...   # the commit of a local or remote-tracking branch, no worktree involved
@@ -325,6 +333,7 @@ class Git(Protocol):
     def fork_point(self, base: str, head: str) -> str: ...            # `git merge-base <base> <head>`
     def changed_lines(self, base: str, head: str, path: str) -> list[tuple[int, int]]: ...   # `git diff -U0 <base>...<head> -- <path>`: the `(first, last)` lines `head` changes, as numbered in `base` and as numbered in `head` (both kinds in one list)
     def fetch(self, *refs: str) -> None: ...                          # `git fetch <remote> <refs>`
+    def checkout_commit(self, fetch_ref: str, commit: str, folder: str, fetch: bool = True) -> str: ...   # a detached worktree at exactly `commit`; with `fetch` False the commit is checked against `refs/vataga/fetched/<fetch_ref>` and NotFetched is raised when it is not held
     def build_merge(self, base: str, head: str, message: str) -> str | None: ...   # a merge commit of exactly `base` and `head`, written to no ref; None on conflict
     def push_merge(self, target: str, expected: str, new: str) -> bool: ...   # `new` over the remote `target` that holds exactly `expected`; RemoteMoved, PushRefused, PushUnknown
     def push_branch(self, name: str, source: str, expected: str | None) -> bool: ...   # the commit `source` as the remote branch `name`, over exactly `expected`; False when it is there; RemoteMoved, PushRefused, PushUnknown
