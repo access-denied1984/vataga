@@ -50,6 +50,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..questions import application as questions
 from . import adapter_agent, agent_hooks, answer_check, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, UNKNOWN, AgentError
@@ -1671,7 +1672,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}
-{inputs}{rules}
+{inputs}{rules}{no_progress}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -1920,6 +1921,18 @@ def rules_part(ctx, role: str) -> str:
     return ""
 
 
+def no_progress_part(ctx, role):
+    """The `{no_progress}` part of the prompt (ADR 0011, decision 4): empty, or what the previous run of `role` on the reference ended as when
+    that was no progress, which facts held, and that unfinished work is done in the run, not asked about."""
+    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
+    last = next((e for e in reversed(ctx.entries) if "result" in e and entries_module.is_role_source(e) and entries_module.role_of(e, roles, renames) == role), None)
+    if last is None or last["result"] != questions.NO_PROGRESS:
+        return ""
+    facts = "; ".join(last["data"]["facts"])
+    return (f"\nYour previous run ended {questions.NO_PROGRESS}: {facts}. Finish the work in this run; "
+            f"ask only for a decision you cannot make, with two options or more.\n")
+
+
 def role_prompt(ctx, role, folder, selection=None):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
@@ -1932,7 +1945,7 @@ def role_prompt(ctx, role, folder, selection=None):
                          finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection), rules=rules,
+                         qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role),
                          **words)
 
 
@@ -2196,6 +2209,7 @@ def role_run(ctx, step):
                                 "tier": providers.tier_of(ctx.loaded, ctx.model),
                                 **({"rules": list(ctx.rules)} if ctx.rules else {}),
                                 "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
+                                **({"commit": ctx.git.commit(ctx.branch)} if ctx.branch else {}),
                                 **untouched_start(ctx, role, folder),
                                 **marks(ctx, step),
                                 **({"snapshot": snapshot} if snapshot else {}),
@@ -2347,6 +2361,8 @@ def role_recover(ctx, step, started):
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
     answer = data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
+    if facts := no_progress_facts(ctx, role, verdict, found["data"], info, data):
+        verdict, data = questions.NO_PROGRESS, {"facts": list(facts), "question": found["data"]}
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
     if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
@@ -2356,6 +2372,17 @@ def role_recover(ctx, step, started):
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
         enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
+
+
+def no_progress_facts(ctx, role, verdict, asked, info, data):
+    """The facts that make the question of a run of `role` no progress (ADR 0011, decision 1), () when it is a question or the run is none to judge:
+    a role outside `questions.no_progress_roles`, a verdict that asks nothing, a start that recorded no `commit`."""
+    repository = ctx.engine.repository
+    if (role not in ctx.loaded.repository_value(repository, "questions.no_progress_roles") or verdict not in ctx.loaded.value(f"roles.{role}.asks", [])
+            or "commit" not in info):
+        return ()
+    progress = questions.Progress(data.get("commit") != info["commit"], tuple(ctx.loaded.repository_value(repository, "questions.continue_ids")))
+    return questions.no_progress(asked, progress)
 
 
 SETUP, STATUS_EXCLUSION = "setup", ".vataga"      # setup step name and worktree status exclusion
