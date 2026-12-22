@@ -90,3 +90,29 @@ def test_the_unit_pythonpath_is_the_source_clone_not_the_running_version(tmp_pat
     monkeypatch.setattr(versions, "default_root", lambda: root)
     text = daemon.unit_text(Path("/m.toml"), python="/usr/bin/python3", path="/usr/bin")
     assert "Environment=PYTHONPATH=/home/x/sp\n" in text
+
+
+def _deny(unreadable, monkeypatch):
+    """Python before 3.14 raises PermissionError from is_file() for an entry that cannot be examined."""
+    real = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        if unreadable in self.parents:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+
+def test_a_path_entry_that_cannot_be_examined_is_skipped(tmp_path, monkeypatch):
+    unreadable = tmp_path / "root" / ".local" / "bin"
+    unreadable.mkdir(parents=True)
+    stable = fake_python(tmp_path / "usr" / "bin")
+    _deny(tmp_path / "root", monkeypatch)
+    assert pathinstall.stable_python("python3", f"{unreadable}{os.pathsep}{stable.parent}") == str(stable)
+
+
+def test_a_virtualenv_check_of_an_entry_that_cannot_be_examined_is_false(tmp_path, monkeypatch):
+    unreadable = tmp_path / "root" / "bin"
+    unreadable.mkdir(parents=True)
+    _deny(tmp_path / "root", monkeypatch)
+    assert pathinstall.in_virtualenv(unreadable) is False
