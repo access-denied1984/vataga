@@ -4,7 +4,6 @@ same files."""
 from vataga import shipped
 import json
 import shutil
-import socket
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +12,7 @@ from vataga import cli
 from vataga.engine import api, daemon, run, settings, store
 from vataga.engine.journal import Journal
 from tests.engine.test_daemon import REPOSITORY, Machine, machine  # noqa: F401  (fixture)
+from tests.ports import free_port
 
 
 class Counting:
@@ -173,9 +173,7 @@ def test_the_cli_tasks_output_is_the_same_before_and_after_the_store_upgrade(mac
 
 def test_the_cli_asks_the_running_daemon(machine, monkeypatch, capsys):
     found, calls = seeded(machine)
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = free_port()
     machine.set(f'[api]\nport = {port}\ntoken_file = "{machine.root / "api.token"}"\n[queue]\nparallel = 1\n')
     found.reload(force=True)
     server = api.Server(server_of(found), found.loaded, ports=(port, 0))

@@ -10,6 +10,8 @@ from vataga import shipped
 from vataga.engine import settings
 from vataga.engine.fleet import hub as hub_, store
 
+from tests.ports import free_port  # noqa: F401
+
 
 TOKEN = {"alpha": "synthetic-token-of-alpha-0001", "beta": "synthetic-token-of-beta-0001", "gamma": "synthetic-token-of-gamma-0001"}
 HERE = Path(__file__).parent
@@ -35,15 +37,6 @@ def old_hub(folder, port=None):
     for name in ("beta", "gamma"):
         store.save_machine(state, store.Machine(name, sha(name), store.now_text(), None))
     return state
-
-
-def free_port():
-    import socket
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 
 
 def call(url, route, token, body):
