@@ -206,13 +206,13 @@ Feature: Why a run ended
 
   Rule: The owner is told of a hold only when it holds work back
 
-    @target @task-1194
+    @task-1194
     Scenario: A hold with an open model left tells the owner nothing
       Given the provider "nous" is held for "limit" and "laptop:qwen" is open
       When the daemon steps
       Then the inbox holds no notice "held: nous"
 
-    @target @task-1194
+    @task-1194
     Scenario: A role with every model held gives one notice per hold that closes by itself
       Given the models of the orchestrator are "nous:solar" and "nous:hermes"
       And the model "nous:solar" is held for "limit" until "07:40"
@@ -228,7 +228,7 @@ Feature: Why a run ended
       Then the inbox holds no notice "held: nous:hermes"
       And the inbox holds no notice "held: nous:solar"
 
-    @target @task-1194
+    @task-1194
     Scenario: A hold's notice leaves the GitHub rate-limit notice as it was
       Given journal 0 of the repository holds the GitHub rate-limit notice
       And the provider "nous" is held for "limit" and every model of the orchestrator is of "nous"
@@ -241,13 +241,13 @@ Feature: Why a run ended
       And the daemon steps
       Then the inbox holds no notice
 
-    @target @task-1194
+    @task-1194
     Scenario: A refused login is told at once
       When the provider "nous" is held for "auth"
       And the daemon steps
       Then the inbox holds the notice "held: nous: auth"
 
-    @target @task-1194
+    @task-1194
     Scenario: A notice the owner has seen is not opened again for the same hold
       Given the provider "nous" is held for "auth" and the inbox holds the notice "held: nous: auth"
       When the owner answers "seen" to it
