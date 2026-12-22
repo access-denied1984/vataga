@@ -62,6 +62,7 @@ class Git:
     def exists(self, branch): return branch == getattr(self, "on_remote", None)
     def commit(self, branch): return "c0"
     def status_outside(self, folder, keep): return []
+    def clean(self, folder, keep): return []
     def base_ahead(self, branch, base=None, *_): return 0
     def conflict(self, branch): return False
 

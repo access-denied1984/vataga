@@ -48,6 +48,28 @@ def status_outside(folder, keep):
     return [path for path in paths if path != keep.rstrip("/") and not path.startswith(keep.rstrip("/") + "/")]
 
 
+def under(path, keep):
+    """Whether `path` is one of the paths `keep` or inside one of them."""
+    return any(path == k.rstrip("/") or path.startswith(k.rstrip("/") + "/") for k in keep)
+
+
+def clean(folder, keep=()):
+    """Removes the untracked, not ignored files of `folder` outside the paths `keep`; the paths removed, sorted. Tracked files, ignored
+    files and everything under `keep` stay; a directory left empty is removed too."""
+    out = subprocess.run(["git", "-C", str(folder), "ls-files", "--others", "--exclude-standard", "-z"],
+                         check=True, capture_output=True, text=True).stdout
+    paths = sorted(path for path in out.split("\0") if path and not under(path, keep))
+    if paths:
+        subprocess.run(["git", "-C", str(folder), "clean", "-fdq", *(f"--exclude=/{k.rstrip('/')}" for k in keep), "--", *paths],
+                       check=True, capture_output=True, text=True)
+        for path in paths:      # `git clean` with a pathspec leaves the emptied directories
+            for parent in Path(path).parents:
+                if str(parent) == "." or not (Path(folder) / parent).is_dir() or any((Path(folder) / parent).iterdir()):
+                    break
+                (Path(folder) / parent).rmdir()
+    return paths
+
+
 def rejection(name, error):
     """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise."""
     text = (error.stderr or "").strip()
@@ -211,6 +233,9 @@ class GitAdapter:
 
     def status_outside(self, folder, keep):
         return status_outside(folder, keep)
+
+    def clean(self, folder, keep=()):
+        return clean(folder, keep)
 
     def base_ahead(self, branch, base=None, base_from="remote", fetch=True):
         if not self._exists(f"refs/heads/{branch}"):      # no branch yet: nothing to be behind
