@@ -1,0 +1,184 @@
+"""An event makes a task ready once, and a step's outcome decides what comes next (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 4 to 6)."""
+import pytest
+
+from vataga.dispatch.adapters.store import Store
+from vataga.dispatch.application.leases import take_ready
+from vataga.dispatch.application.ready import found, hang, record_event, release, run_ended, settle
+from vataga.dispatch.application.restore import restore
+from vataga.dispatch.domain.lease import Executor, Ready
+from vataga.dispatch.domain.ready import After, after, ended, order
+from vataga.engine.decisions import Ask, End, Step, Wait
+from vataga.engine.run import Outcome
+
+CORE = Executor("alpha", 1)
+
+
+@pytest.fixture
+def store(tmp_path):
+    found = Store(tmp_path / "core.db", ttl=120, keep=100)
+    yield found
+    found.close()
+
+
+def lease_of(store, number=1, now=10.0):
+    record_event(store, "hook", "app", f"app#{number}", {}, now)
+    [lease] = take_ready(store, CORE, {"app": 1}, now)
+    return lease
+
+
+def test_events_before_the_task_is_taken_are_one_ready_row(store):
+    for at in (1.0, 2.0, 3.0):
+        record_event(store, "hook", "app", "app#1", {"delivery": at}, at)
+    [row] = store.ready()
+    assert (row.reference, row.reason, row.since, row.due) == ("app#1", "hook", 1.0, 1.0)
+    assert len(store.events(reference="app#1")) == 3
+
+
+def test_an_unknown_kind_of_event_is_refused(store):
+    with pytest.raises(ValueError, match="bogus"):
+        record_event(store, "bogus", "app", "app#1", {}, 1.0)
+
+
+def test_an_event_with_a_due_time_makes_the_task_ready_then(store):
+    record_event(store, "retry", "app", "app#1", {"due": 50.0}, 1.0)
+    assert store.ready(49.0) == [] and [row.reference for row in store.ready(50.0)] == ["app#1"]
+
+
+def test_an_event_of_a_ready_task_keeps_the_earliest_due(store):
+    record_event(store, "retry", "app", "app#1", {"due": 50.0}, 1.0)
+    record_event(store, "hook", "app", "app#1", {}, 2.0)
+    assert [row.reference for row in store.ready(2.0)] == ["app#1"]
+
+
+def test_the_events_kept_are_the_newest(store):
+    for at in range(150):
+        record_event(store, "hook", "app", f"app#{at}", {}, float(at))
+    kept = store.events()
+    assert len(kept) == 100 and kept[0][1] == 50.0 and kept[-1][1] == 149.0
+
+
+def test_a_settings_event_makes_every_task_of_the_repository_ready(store):
+    restore(store, [("app#1", [{"workflow": "task"}]), ("app#2", [{"workflow": "task"}, {"ended": "x"}, {"step": "cleanup", "result": "ok"}]),
+                    ("other#1", [{"workflow": "task"}])], False, 1.0)
+    store.connection().execute("DELETE FROM ready")
+    record_event(store, "settings", "app", None, {}, 5.0)
+    assert [row.reference for row in store.ready(5.0)] == ["app#1"]
+
+
+def test_a_step_that_waits_for_a_time_is_ready_at_that_time(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Wait("worker"), None, "busy", retry_at=130.0), 10.0)
+    assert store.ready(129.0) == [] and [row.reference for row in store.ready(130.0)] == ["app#1"]
+    assert store.lease("app#1") is None
+
+
+def test_a_step_that_is_followed_by_a_step_is_ready_at_once(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Step("worker"), "ok"), 11.0)
+    [row] = store.ready(11.0)
+    assert (row.reference, row.reason) == ("app#1", "step ended") and store.lease("app#1") is None
+
+
+def test_an_end_releases_the_lease_and_ends_the_reference(store):
+    restore(store, [("app#1", [{"workflow": "task"}])], False, 1.0)
+    lease = lease_of(store)
+    settle(store, lease, Outcome(End("delivered"), "ok"), 11.0)
+    assert store.lease("app#1") is None and store.ready() == [] and store.refs("app") == [("app#1", "app", "task", True)]
+
+
+def test_a_question_waits_for_its_answer(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Ask("approve", {}), None), 11.0)
+    assert store.ready() == [] and store.lease("app#1") is None
+
+
+def test_a_run_that_goes_on_keeps_the_lease(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Wait("worker"), "started", "agent runs"), 11.0, running=1)
+    assert store.ready() == [] and store.lease("app#1") == lease
+
+
+def test_a_wait_the_next_read_may_end_is_ready_at_the_next_pass(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Wait("merge"), None, "checks pending"), 11.0, next_pass=70.0)
+    assert store.ready(69.0) == [] and [row.reference for row in store.ready(70.0)] == ["app#1"]
+
+
+def test_a_wait_with_no_note_waits_for_an_event(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Wait("merge"), None, ""), 11.0, next_pass=70.0)
+    assert store.ready() == []
+
+
+def test_the_outcome_of_a_hung_step_closes_its_hold(store):
+    lease = lease_of(store)
+    hang(store, lease, "worker", 2000.0)
+    assert store.hung() == {"app#1": ("worker", 2000.0)} and store.lease("app#1") == lease
+    settle(store, lease, Outcome(Step("worker"), "ok"), 2100.0)
+    assert store.hung() == {}
+
+
+def test_release_takes_a_repository_back(store):
+    lease_of(store, 1)
+    record_event(store, "hook", "app", "app#2", {}, 1.0)
+    record_event(store, "hook", "other", "other#1", {}, 1.0)
+    restore(store, [("app#3", [{"workflow": "task"}])], False, 1.0)
+    release(store, "app")
+    assert store.leases() == [] and [row.reference for row in store.ready()] == ["other#1"] and store.refs("app") == []
+
+
+def test_a_store_made_again_readies_the_journals_whose_round_has_not_ended(store):
+    count = restore(store, [("app#1", [{"workflow": "task"}, {"started": "worker", "handle": "h"}]),
+                            ("app#2", [{"workflow": "task"}, {"step": "merge", "result": "ok"}, {"ended": "delivered"}, {"step": "cleanup", "result": "ok"}])],
+                    False, 5.0)
+    assert count == 1 and [row.reference for row in store.ready()] == ["app#1"]
+    assert store.refs("app") == [("app#1", "app", "task", False), ("app#2", "app", "task", True)]
+    assert store.meta("grants_after") is None
+
+
+def test_a_hub_whose_store_was_made_again_grants_no_lease_for_the_ttl(store):
+    restore(store, [("app#1", [{"workflow": "task"}])], True, 100.0)
+    assert take_ready(store, CORE, {"app": 1}, 219.0) == []
+    assert [item.reference for item in take_ready(store, CORE, {"app": 1}, 220.0)] == ["app#1"]
+
+
+def test_the_ended_round_needs_its_closing_step():
+    assert not ended([{"workflow": "task"}, {"ended": "delivered"}])
+    assert ended([{"workflow": "task"}, {"ended": "delivered"}, {"step": "cleanup", "result": "ok"}])
+    assert not ended([{"workflow": "task"}, {"started": "worker"}])
+
+
+def test_what_follows_a_step():
+    assert after("end", "ok", False, None, True, "", 5.0, 0, 9.0) == After(True, False, None, "")
+    assert after("wait", None, False, 50.0, True, "", 5.0, 0, 9.0) == After(False, False, 50.0, "retry")
+    assert after("step", None, False, None, True, "", 5.0, 0, 9.0) == After(False, False, 9.0, "retry")
+    assert after("step", "started", True, None, True, "", 5.0, 1, 9.0) == After(False, True, 5.0, "step ended")
+
+
+def test_the_ready_tasks_are_ordered_by_class_then_key_then_time():
+    rows = [Ready(f"app#{n}", "app", "hook", since, due) for n, since, due in ((1, 1.0, 1.0), (2, 2.0, 2.0), (3, 3.0, 3.0), (4, 0.0, 0.0))]
+    classes, keys = {"app#1": 1, "app#2": 0, "app#3": 0, "app#4": 3}, {"app#3": (0,), "app#2": (1,), "app#1": (0,), "app#4": (0,)}
+    assert [row.reference for row in order(rows, classes.get, keys.get)] == ["app#3", "app#2", "app#1", "app#4"]
+
+
+def test_a_pass_makes_ready_the_references_it_finds_new_or_changed(store):
+    assert found(store, "app", [("app#1", "task", False), ("app#2", "task", False)], 1.0) == ["app#1", "app#2"]
+    assert [row.reason for row in store.ready()] == ["read", "read"]
+    store.connection().execute("DELETE FROM ready")
+    assert found(store, "app", [("app#1", "task", False), ("app#2", "task", True), ("app#3", "task", False)], 2.0) == ["app#2", "app#3"]
+    assert [row.reference for row in store.ready()] == ["app#2", "app#3"]
+
+
+def test_a_reference_found_changed_after_its_end_is_a_new_round(store):
+    restore(store, [("app#1", [{"workflow": "task"}, {"ended": "x"}, {"step": "cleanup", "result": "ok"}])], False, 1.0)
+    store.connection().execute("DELETE FROM ready")
+    found(store, "app", [("app#1", "task", True)], 2.0)
+    assert store.refs("app") == [("app#1", "app", "task", False)] and [row.reference for row in store.ready()] == ["app#1"]
+
+
+def test_the_end_of_a_run_lets_go_of_the_lease_and_readies_the_task(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Wait("worker"), "started", "runs"), 11.0, running=1)
+    run_ended(store, "app#1", 20.0)
+    assert store.lease("app#1") is None and [(row.reference, row.reason) for row in store.ready(20.0)] == [("app#1", "run ended")]
+    assert [item.reference for item in take_ready(store, CORE, {"app": 1}, 20.0)] == ["app#1"]
