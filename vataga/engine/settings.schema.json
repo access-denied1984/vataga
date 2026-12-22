@@ -3123,6 +3123,22 @@
               },
               "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
             },
+            "continue_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+            },
+            "no_progress_roles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
+            },
             "authorities": {
               "type": "object",
               "additionalProperties": {
@@ -3802,6 +3818,22 @@
                   "minLength": 1
                 },
                 "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
+              },
+              "continue_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+              },
+              "no_progress_roles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
               },
               "authorities": {
                 "type": "object",

@@ -726,6 +726,13 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 - `always_owner` (shipped `["money", "keys", "infrastructure", "product"]`): the kinds a role marks on its question (`data.kind`)
   that go to the owner whatever `answered_by` says. For a decision ask the kind is that of the latest result on the path, the one that led to it (at a round limit,
   the one that used the last round).
+- `continue_ids` (shipped `["continue", "resume", "proceed", "retry", "reassign"]`): the option ids that mean going on with the
+  task. An id is one of them, or one of them followed by `-` and more (`continue-worker`).
+- `no_progress_roles` (shipped `["worker"]`): the roles (a name that is not a role of `roles.*` stops the load) whose question is no
+  progress when the run made no commit, the question has no `kind`, and it offers fewer than two options or one that goes on
+  (`continue_ids`). That is a result of its own, `no progress`, tested before the shape of the question: the role is run again
+  (the edge `worker: no progress`), nobody is asked, and the run counts toward its rounds; at the round limit the ask goes where
+  every ask goes. The prompt of the next run says which facts held (ADR 0011).
 - `authorities` (shipped `"owner yes on cards" = "approval"` and `"rules: changed" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
   name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
   `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask
