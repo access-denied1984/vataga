@@ -309,8 +309,8 @@ class AdapterAgent:
             done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": session, "usage": outcome.get("usage"),
                     "failure": failure}
         elif why := self.lost(handle):
-            done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)}, "session": None,
-                    "usage": None, "failure": CLIENT_FAILURE}
+            done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)},
+                    "session": protocol.read_session(home), "usage": None, "failure": CLIENT_FAILURE}
         else:
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip() if (home / "err.txt").exists() else ""
             reason = f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"

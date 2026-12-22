@@ -220,8 +220,8 @@ def static_run(tmp: Path, outcome: dict) -> WorkerRun:
     program = write(tmp / "static_adapter.py", f"""
 import json, sys
 from pathlib import Path
-home = Path(sys.argv[1])
-(home / "outcome.json").write_text(json.dumps({json.dumps(outcome)}))
+home = Path(sys.argv[2])
+(home / "outcome.json").write_text({json.dumps(json.dumps(outcome))})
 (home / "exit").write_text("0")
 """)
     # `agents.claude` is a known key: the machine layer points it at the program that writes the outcome
@@ -305,5 +305,5 @@ def _reset(scene, reset):
 
 @then(parsers.parse('its result names the session "{session}"'))
 def _session(scene, session):
-    assert scene.result["verdict"] == "failed"
+    assert scene.result["verdict"] in ("failed", "lost")      # a run killed with no exit code is lost (see lost_steps)
     assert scene.result["session"] == session
