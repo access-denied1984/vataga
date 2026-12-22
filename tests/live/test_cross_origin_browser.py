@@ -1,12 +1,15 @@
 """The Mini App's calls from another origin, made by a real browser: a page served from a second local port (set as
 `web.origin`) does preflighted `fetch` calls (session from test-signed initData, a read, a write) and an `EventSource`
-reconnect against the public listener, and writes each result into the DOM. Skipped without a system Chromium.
+reconnect against the public listener, and posts the results to the port it came from. Skipped without a system Chromium.
 
 Run: `python3 -m pytest -q tests/live/test_cross_origin_browser.py` (stdlib and a system `chromium` or `google-chrome`).
 """
 from vataga import shipped
 import json
+import os
+import queue
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -22,9 +25,9 @@ from tests.engine.test_telegram_auth import sign
 BROWSER = next((found for name in ("chromium", "google-chrome", "chromium-browser") if (found := shutil.which(name))), None)
 pytestmark = pytest.mark.skipif(BROWSER is None, reason="no chromium or google-chrome on PATH")
 
-PAGE = """<!doctype html><meta charset=utf-8><body><pre id=out>running</pre><script>
+PAGE = """<!doctype html><meta charset=utf-8><body><script>
 const API = "http://127.0.0.1:%(port)s", INIT = %(init)s, out = {};
-const finish = () => { document.getElementById("out").textContent = JSON.stringify(out); };
+const finish = () => fetch("/results", {method: "POST", body: JSON.stringify(out)});
 const check = (name, ok, status) => { out[name] = ok ? "ok" : "bad " + status; };
 async function main() {
   try {
@@ -59,8 +62,14 @@ def free_port():
         return found.getsockname()[1]
 
 
-def serve_page(api_port, init):
+def serve_page(api_port, init, results):
+    """The server of the page; what the page posts back is put into the queue `results`."""
     class Page(BaseHTTPRequestHandler):
+        def do_POST(self):
+            results.put(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(204)
+            self.end_headers()
+
         def do_GET(self):
             body = (PAGE % {"port": api_port, "init": json.dumps(init)}).encode()
             self.send_response(200)
@@ -75,10 +84,31 @@ def serve_page(api_port, init):
     return ThreadingHTTPServer(("127.0.0.1", 0), Page)
 
 
+def results_of_the_page(url, results, tmp_path, tries=3, seconds=40):
+    """What the page posted. A browser that posts nothing in `seconds` hangs in itself (seen on the CI runner: a headless Chrome that
+    never ended): it is killed and a new one with a new profile is started. A result, good or bad, is never asked for again."""
+    for number in range(tries):
+        with (tmp_path / f"browser-{number}.txt").open("wb") as log:
+            browser = subprocess.Popen([BROWSER, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0",
+                                        f"--user-data-dir={tmp_path / f'profile-{number}'}", url],
+                                       stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        try:
+            return results.get(timeout=seconds)
+        except queue.Empty:
+            pass
+        finally:
+            os.killpg(browser.pid, signal.SIGKILL)
+            browser.wait()
+    logs = "\n".join((tmp_path / f"browser-{number}.txt").read_text(errors="replace")[-500:] for number in range(tries))
+    raise AssertionError(f"the page posted no results in {tries} browsers: {logs}")
+
+
+@pytest.mark.timeout(150)       # above the tries of `results_of_the_page`
 def test_the_browser_gets_through_cors(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     api_port = free_port()
-    page = serve_page(api_port, sign(token="123:TEST", user=42, auth_date=int(time.time())))
+    results = queue.Queue()
+    page = serve_page(api_port, sign(token="123:TEST", user=42, auth_date=int(time.time())), results)
     threading.Thread(target=page.serve_forever, daemon=True).start()
     (tmp_path / "bot.token").write_text("123:TEST\n")
     (tmp_path / "engine.toml").write_text(
@@ -96,13 +126,8 @@ def test_the_browser_gets_through_cors(tmp_path, monkeypatch):
     monkeypatch.setitem(api.ROUTES, ("GET", "/api/stream"), stream)
     server.start()
     try:
-        done = subprocess.run(
-            [BROWSER, "--headless", "--no-sandbox", "--disable-gpu", f"--user-data-dir={tmp_path / 'profile'}",
-             "--virtual-time-budget=20000", "--dump-dom", f"http://127.0.0.1:{page.server_address[1]}/"],
-            capture_output=True, text=True, timeout=60)
+        found = results_of_the_page(f"http://127.0.0.1:{page.server_address[1]}/", results, tmp_path)
     finally:
         server.stop()
         page.shutdown()
-    assert done.returncode == 0, done.stderr[-500:]
-    text = done.stdout.split('<pre id="out">', 1)[1].split("</pre>", 1)[0]
-    assert json.loads(text.replace("&quot;", '"')) == {"session": "ok", "read": "ok", "write": "ok", "expired": "ok", "stream": "ok"}
+    assert found == {"session": "ok", "read": "ok", "write": "ok", "expired": "ok", "stream": "ok"}

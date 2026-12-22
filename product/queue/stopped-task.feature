@@ -104,7 +104,7 @@ Feature: A task the owner stopped
       And the engine takes task 1 again
       Then the pull request of task 1 is still open
 
-    @target @task-1246
+    @task-1246
     Scenario: The pull request of every replaced branch is closed, also when a round was stopped before it closed it
       Given task 1 was restarted on a fresh branch and its old branch has an open pull request
       And the owner stopped task 1 right after it named its branch with "-r2" at the end

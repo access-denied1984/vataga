@@ -423,6 +423,32 @@ def test_an_agent_that_exits_wakes_its_task(machine):
     assert machine.calls[1] == 1 and machine.journal(1).read()[-1]["step"] == "worker"
 
 
+def test_a_check_that_ends_wakes_its_task_once(machine):
+    """Also one that ended before this daemon looked: nobody has to see it running."""
+    machine.tracker.add(1)
+    ends = {"old": RUNNING}
+    connect = machine.connect
+    machine.connect = lambda loaded, repository: replace(connect(loaded, repository),
+                                                         command=SimpleNamespace(poll=lambda handle: ends.get(handle, UNKNOWN)))
+    found = machine.daemon()
+    found.tick()
+    reference = f"{REPOSITORY}#1"
+    machine.journal(1).append({"started": "checks", "handle": "old", "runs": "command", "source": "engine"})
+    found.woken.clear()
+    found.watch_agents()
+    assert reference not in found.woken                             # it runs
+    ends["old"] = FINISHED
+    found.watch_agents()
+    assert found.woken == {reference: "command finished"}
+    found.woken.clear()
+    found.watch_agents()
+    assert found.woken == {}                                        # told once
+    machine.journal(1).append({"started": "checks", "handle": "new", "runs": "command", "source": "engine"})
+    ends["new"] = FINISHED
+    found.watch_agents()
+    assert found.woken == {reference: "command finished"}           # it ended between two looks
+
+
 def test_an_inbox_answer_signals_the_daemon_which_wakes_that_task_only(machine):
     machine.set("[queue]\nparallel = 3\n")
     for number in (1, 2):
@@ -508,6 +534,92 @@ def test_the_same_step_failing_n_times_is_an_inbox_entry_not_a_retry_loop(machin
     assert asked["asked"] == "merge: gave up" and asked["source"] == "daemon" and asked["reason"]
     machine.time += 10 ** 6
     found.tick()                                    # not even a poll or a safety pass makes it try again
+    assert machine.calls == [1, 1, 1]
+
+
+def github_failing(machine, error):
+    def behaviour(engine, number):
+        journal = Journal(engine.repository, number, engine.state)
+        journal.append({"started": "merge", "source": "engine"})
+        raise error()
+    machine.behaviour = behaviour
+
+
+@pytest.mark.parametrize("reason", ["rate_limited", "transient"])
+def test_a_transient_github_error_is_not_a_failure_that_asks_the_owner(machine, reason):
+    from vataga.adapters.github.issues_transport import GitHubError
+    machine.set("[daemon]\nfailures = 3\n")
+    machine.tracker.add(1)
+    github_failing(machine, lambda: GitHubError("GitHub: down", 503, reason))
+    found = machine.daemon()
+    for _ in range(10):
+        found.tick()
+        machine.time += 10 ** 5
+    assert len(machine.calls) == 10
+    assert inbox.open_ask(machine.journal(1).read()) is None
+    assert daemon.failures(machine.journal(1).read(), "merge") == 0
+
+
+def test_a_permanent_github_error_still_counts(machine):
+    from vataga.adapters.github.issues_transport import GitHubError
+    machine.set("[daemon]\nfailures = 3\n")
+    machine.tracker.add(1)
+    github_failing(machine, lambda: GitHubError("GitHub: no", 403, "scope"))
+    found = machine.daemon()
+    for _ in range(10):
+        found.tick()
+        machine.time += 61
+    assert machine.calls == [1, 1, 1]
+    assert inbox.open_ask(machine.journal(1).read())["asked"] == "merge: gave up"
+
+
+def test_a_rate_limited_step_waits_for_the_reset(machine):
+    from vataga.adapters.github.issues_transport import GitHubError
+    machine.tracker.add(1)
+    github_failing(machine, lambda: GitHubError("GitHub: limit", 429, "rate_limited"))
+    found = machine.daemon()
+    found.stats.reset = int(machine.time) + 1000
+    found.tick()
+    assert machine.calls == [1]
+    machine.time += 600
+    found.tick()
+    assert machine.calls == [1]                     # the reset is still to come
+    machine.time += 500
+    found.tick()
+    assert machine.calls == [1, 1]
+
+
+def test_a_transient_step_backs_off_longer_each_time(machine):
+    from vataga.adapters.github.issues_transport import GitHubError
+    machine.tracker.add(1)
+    github_failing(machine, lambda: GitHubError("GitHub: 503", 503, "transient"))
+    found = machine.daemon()
+    found.tick()
+    machine.time += 61
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 61                              # the second wait is longer than one poll
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 120
+    found.tick()
+    assert machine.calls == [1, 1, 1]
+
+
+def test_a_failure_after_a_transient_one_is_tried_again_at_the_next_poll(machine):
+    from vataga.adapters.github.issues_transport import GitHubError
+    machine.tracker.add(1)
+    github_failing(machine, lambda: GitHubError("GitHub: limit", 429, "rate_limited"))
+    found = machine.daemon()
+    found.stats.reset = int(machine.time) + 1000
+    found.tick()
+    assert machine.calls == [1]
+    github_failing(machine, lambda: GitHubError("GitHub: no", 403, "scope"))
+    daemon.wake(machine.state, f"{REPOSITORY}#1")   # woken before the reset: the step fails for good
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 61                              # the old reset must not hold back this retry
+    found.tick()
     assert machine.calls == [1, 1, 1]
 
 

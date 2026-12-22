@@ -127,6 +127,11 @@ class CommandCheck:
             (home / "timeout").touch()
         return self.stop(handle, force=True)
 
+    def output(self, handle):
+        """The whole output of a run (`out.txt`), not the kept head and tail; "" when there is none."""
+        out = self.state / handle / "out.txt"
+        return out.read_text(errors="replace") if out.exists() else ""
+
     def result(self, handle):
         """`{exit, head, tail}` of a finished run: `exit` is None when the process was lost before it wrote its code; `timeout` is true when `kill` ended it. A lost run
         (no code, no timeout) also has `lost`: why."""

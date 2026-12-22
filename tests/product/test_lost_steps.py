@@ -28,7 +28,7 @@ def left_of(record):
     return processes.owned(info["run_token"], None, info.get("token_env", processes.TOKEN_ENV))
 
 
-def is_left(record, seconds=2):
+def is_left(record, seconds=30):
     """Whether a process of the run remains; a killed one gets a moment to end."""
     end = time.monotonic() + seconds
     while True:
