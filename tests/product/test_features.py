@@ -10,7 +10,8 @@ from pytest_bdd.utils import CONFIG_STACK
 
 PRODUCT = Path(__file__).resolve().parents[2] / "product"
 
-pytestmark = pytest.mark.feature_example
+# scenarios over real processes are slow on a loaded host; above `patience.WAIT`, so a hang ends in the message of the wait that hung
+pytestmark = [pytest.mark.feature_example, pytest.mark.timeout(180)]
 
 
 def refuse_repeated_names():
