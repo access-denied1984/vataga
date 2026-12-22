@@ -316,5 +316,4 @@ def test_an_answering_node_that_runs_out_of_retries_returns_the_original_questio
     assert [a["role"] for a in agent.started].count("orchestrator") == 2
     item = inbox.find(engine, REF)
     assert item.question.text == "Which key?" and [o.id for o in item.question.options] == ["staging"]
-    assert "last look" in item.output and "checked both keys" in item.output
-    assert "first look" not in item.output and "checked one key" not in item.output
+    assert item.output == "last look"       # the reason of its last result alone: nothing else of the data, and nothing of the first run

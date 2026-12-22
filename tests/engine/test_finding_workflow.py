@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import findings, inbox, refs, run, scheme_check, settings
+from vataga.engine import findings, guard, inbox, refs, run, scheme_check, settings
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Epic
@@ -60,6 +60,9 @@ class Git(base.Git):
         path = self.w.tmp / folder
         subprocess.run(["git", "init", "-q", str(path)], check=True)
         return str(path), "c0"
+
+    def main_checkout(self):
+        return str(self.w.tmp / "checkout")
 
     def remove(self, branch, folder):
         self.removed.append(folder)
@@ -227,6 +230,32 @@ def test_comment_on_task_comments_on_the_open_task_and_makes_no_task(tmp_path):
     assert number == 41 and tracker.issues == {}
     assert RECORD["location"] in text and "run.py:120 resets the counter" in text and "Placed by orchestrator: comment on task. Why: the same defect" in text
     assert closing(engine, ref)["tasks"] == [41]
+
+
+def guarded_comment_world(tmp_path, reproduction):
+    """A comment on task 41 whose guard refuses the machine's folders (the test's `tmp_path`); `reproduction` is made from the run's worktree and the checkout."""
+    tracker = Tracker()
+    tracker.tasks[41] = SimpleNamespace(number=41, status="Queue", state="open")
+    triage = dict(TRIAGE)
+    engine, agent = world_of(tmp_path, {"orchestrator": [investigate("comment on task", task=41)], "triage": [("confirmed", triage)]}, tracker=tracker)
+    guard.protect(engine, terms=lambda: [str(tmp_path).lower()])
+    ref = enter(engine, task=7)
+    triage["reproduction"] = reproduction(str(tmp_path / ref.name()), str(tmp_path / "checkout"))
+    return engine, ref, tracker
+
+
+def test_a_comment_names_the_run_worktree_and_the_checkout_interpreter_by_repository_paths(tmp_path):
+    engine, ref, tracker = guarded_comment_world(
+        tmp_path, lambda work, checkout: f"{checkout}/.venv/bin/python -m pytest {work}/tests/test_run.py::test_retry fails; cd {work}")
+    assert settle(engine, ref) == End("done")
+    [(number, text)] = tracker.comments
+    assert number == 41 and str(tmp_path) not in text
+    assert "Reproduction: .venv/bin/python -m pytest tests/test_run.py::test_retry fails; cd ." in text
+
+
+def test_a_comment_with_another_forbidden_word_is_still_refused(tmp_path):
+    engine, ref, tracker = guarded_comment_world(tmp_path, lambda work, checkout: f"{work}/tests/test_run.py fails; {tmp_path}-other/file")
+    assert isinstance(settle(engine, ref), Ask) and tracker.comments == []
 
 
 def test_comment_on_a_closed_task_comments_nowhere_and_asks_the_owner(tmp_path):
