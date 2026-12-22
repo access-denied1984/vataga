@@ -4,7 +4,7 @@ Feature: A task is stepped under a lease
 
   Rule: One executor holds a task at a time
 
-    @target @task-1290
+    @task-1290
     Scenario: Two executors that ask for one ready task
       Given task 1 is ready
       When the executors alpha and beta ask for work at once
@@ -12,21 +12,21 @@ Feature: A task is stepped under a lease
       And the other was given nothing for task 1
       And the store holds one lease of task 1
 
-    @target @task-1290
+    @task-1290
     Scenario: A renewal keeps the lease while its run goes on
       Given alpha holds the lease of task 1 and its worker runs
       When three times the lease's ttl pass
       Then alpha still holds the lease of task 1
       And no other executor was given task 1
 
-    @target @task-1290
+    @task-1290
     Scenario: A core started again takes back the leases of its machine at once
       Given the core of alpha holds the leases of tasks 1 and 2 under its epoch 7
       When the core of alpha is killed and started again under its epoch 8
       Then it holds the leases of tasks 1 and 2 at once, under its epoch 8
       And the leases of tasks 1 and 2 did not expire meanwhile
 
-    @target @task-1290
+    @task-1290
     Scenario: A renewal with a generation that is not the holder's is lost
       Given alpha holds the lease of task 1 with the generation (1, "alpha", 5)
       When beta renews task 1 with the generation (1, "alpha", 4)
