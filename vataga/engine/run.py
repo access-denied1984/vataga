@@ -2093,7 +2093,7 @@ def step_holds(ctx, step):
     """`{model: failure kind}` of the models a run of `step` was refused on since its last result, for a kind that holds only the step
     (`run_failures.<kind>.lasts = "step"`): its further starts do not use them."""
     found, token = {}, getattr(ctx, "token", "")
-    for entry in reversed(ctx.entries):
+    for entry in reversed(getattr(ctx, "entries", ())):
         if entries_module.token_of(entry) != token:
             continue
         if entry.get("step") == step and "result" in entry:
@@ -2404,9 +2404,6 @@ def role_recover(ctx, step, started):
     if values and not scrub_folder(ctx, info["handle"], values):        # the raw files and result.json: the result is journalled after
         return Pending(f"agent {info['handle']} is being scrubbed")
     verdict, data, head = found["verdict"], found["data"], info.get("head")
-    if verdict != FAILED and verdict not in ctx.loaded.value(f"roles.{role}.verdicts", ["done"]):
-        verdict, data = FAILED, {"reason": f"the verdict {verdict!r} is not one of the verdicts of {role}"}
-        found = {**found, "failure": {"kind": CLIENT}}
     if verdict == FAILED and (again := run_again(ctx, step, info, found, data)):
         return again
     moved = {}
