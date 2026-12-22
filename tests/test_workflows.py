@@ -128,6 +128,30 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertEqual({"contents": "write"}, self.flow["permissions"])
 
 
+class ReleaseWorkflowTest(unittest.TestCase):
+    def setUp(self):
+        self.flow = load("release.yml")
+        self.job = self.flow["jobs"]["release"]
+
+    def test_release_moves_only_after_a_green_run_of_a_push_to_master(self):
+        trigger = self.flow.get("on", self.flow.get(True))
+        self.assertEqual({"workflow_run": {"workflows": [load("pr.yml")["name"]], "types": ["completed"], "branches": ["master"]}},
+                         trigger)
+        # a pull request's run, also one of a fork's branch named master, is not a push
+        self.assertEqual("github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'",
+                         self.job["if"])
+
+    def test_the_tested_commit_is_merged_into_release(self):
+        self.assertEqual({"contents": "write"}, self.flow["permissions"])
+        self.assertEqual({"ref": "release", "fetch-depth": 0}, step_using(self.job, "actions/checkout")["with"])
+        step, = [s for s in self.job["steps"] if "run" in s]
+        # the commit the checks passed, not whatever master holds by now
+        self.assertEqual("${{ github.event.workflow_run.head_sha }}", step["env"]["SHA"])
+        self.assertIn('git merge --no-ff -m "Move release to master (${SHA:0:8})" "$SHA"', step["run"])
+        self.assertIn("git push origin HEAD:release", step["run"])
+        self.assertNotIn("--force", step["run"])
+
+
 class ExtraTest(unittest.TestCase):
     def test_the_test_extra_installs_the_yaml_parser(self):
         # without it the workflow test above would be skipped on a clean runner
