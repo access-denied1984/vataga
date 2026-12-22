@@ -65,6 +65,7 @@ Feature: An update of the daemon
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       And the daemon gave the notice of <first> and then the notice of <second>
       Then the inbox shows the notice of a refused update and the notice of newer runs
+      And each notice of the daemon carries a token of its own
 
       Examples:
         | first            | second           |
@@ -105,6 +106,27 @@ Feature: An update of the daemon
       And the daemon gave the notice of a refused update and then the notice of newer runs
       When the owner answers the notice of newer runs with "seen"
       Then the inbox shows only the notice of a refused update
+
+    @target @task-1240
+    Scenario Outline: The end of each cause closes its notice, also under the notice of newer runs
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <kind> and then the notice of newer runs
+      Then the inbox shows the notice of <kind> and the notice of newer runs
+      When the cause of the notice of <kind> is over
+      Then the inbox shows only the notice of newer runs
+
+      Examples:
+        | kind                      |
+        | a refused update          |
+        | a paused read             |
+        | a queue that stands still |
+
+    @target @task-1240
+    Scenario: The hub's refusal asked again under the notice of newer runs stays one notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of a refused machine and then the notice of newer runs
+      When the hub refuses the machine again
+      Then the inbox shows the notice of a refused machine and the notice of newer runs
 
     @task-1240
     Scenario: A notice an earlier release gave without a token is still closed by its cause

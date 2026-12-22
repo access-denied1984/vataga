@@ -395,8 +395,17 @@ def _one_notice(scene):
 # The daemon's own calls give and close the notices; no tick runs between them, since a tick of a daemon whose code is
 # current closes a refusal by itself (`Daemon.close_refusal`).
 
-REFUSED, NEWER = "a refused update", "newer runs"
-KINDS = {NOT_UPDATED: REFUSED, run.NEWER_RUNS: NEWER}
+REFUSED, NEWER, PAUSED, IDLE, REVOKED = "a refused update", "newer runs", "a paused read", "a queue that stands still", "a refused machine"
+
+
+def kind_of(asked):
+    from vataga.engine.daemon import IDLE as IDLE_ASK, RATE_LIMITED
+    from vataga.engine.fleet.runner import REVOKED as REVOKED_ASK
+    for prefix, kind in ((NOT_UPDATED, REFUSED), (run.NEWER_RUNS, NEWER), (RATE_LIMITED, PAUSED), (IDLE_ASK, IDLE),
+                         (REVOKED_ASK, REVOKED)):
+        if asked.startswith(prefix):
+            return kind
+    return asked
 
 
 def notices(scene):
@@ -404,16 +413,50 @@ def notices(scene):
 
 
 def shown(scene):
-    """The kinds of the daemon's notices the inbox lists for alpha (`_daemon_notices` lists `open_asks` of journal 0)."""
-    return sorted(KINDS.get(asked["asked"], asked["asked"]) for asked in inbox.open_asks(notices(scene).read()))
+    """The kinds of the notices of journal 0 the inbox lists for alpha (`inbox.listing`)."""
+    world = world_of(scene)
+    rows = inbox.listing(world.state, lambda repository: world.engines.get(repository))
+    return sorted(kind_of(row.step) for row in rows if row.id == "0" and row.reference.startswith("alpha"))
+
+
+class Reads:
+    """GitHub's requests as `pause_reads` reads them: paused until `until`, or not paused (None)."""
+    def __init__(self, until):
+        self.until, self.remaining = until, 3
+
+    def paused_until(self, reserve):
+        return self.until
+
+
+def idle_daemon(world):
+    """The daemon's facts for `watch_idle`: a slot is free and a task could start, but none has started for long."""
+    daemon, value = world.daemon, world.daemon.value
+    daemon.value = lambda key: 60 if key == "daemon.idle_notice" else value(key)
+    daemon.may_start = lambda repository: True
+    daemon.free_for = lambda repository: 1
+    daemon.could_start = lambda repository, engine: True
+    daemon.moved_to = daemon.update_asked = daemon.paused_until = None
+    daemon.started["alpha"] = 0.0
+    return daemon
 
 
 def give(scene, kind):
     world = world_of(scene)
+    daemon = world.daemon
     if kind == REFUSED:
-        world.daemon.not_updated(world.engine("alpha"), "main", None, "the local branch main has diverged from origin/main")
-    else:
+        daemon.not_updated(world.engine("alpha"), "main", None, "the local branch main has diverged from origin/main")
+    elif kind == NEWER:
         run.newer_run(SimpleNamespace(engine=world.engine("alpha")), scene.handle)
+    elif kind == PAUSED:
+        daemon.stats = Reads(time.time() + 600)
+        daemon.pause_reads()
+    elif kind == IDLE:
+        idle_daemon(world).watch_idle(1000.0)
+    elif kind == REVOKED:
+        from vataga.engine.fleet.runner import Runner
+        Runner.notice(SimpleNamespace(loaded=SimpleNamespace(value=lambda key: "https://hub.example"), noticed=False), daemon)
+    else:
+        raise AssertionError(f"no notice {kind!r}")
 
 
 @given(parsers.parse("the daemon gave the notice of {first} and then the notice of {second}"))
@@ -440,6 +483,25 @@ def _newer_runs_end(scene):
     world.daemon.close_newer(world.engine("alpha"))
 
 
+@when(parsers.parse("the cause of the notice of {kind} is over"))
+def _cause_over(scene, kind):
+    world = world_of(scene)
+    if kind == REFUSED:
+        _update_goes_through(scene)
+    elif kind == PAUSED:
+        world.daemon.stats = Reads(None)
+        world.daemon.pause_reads()
+    elif kind == IDLE:
+        world.daemon.moving("alpha")
+    else:
+        raise AssertionError(f"no cause of {kind!r}")
+
+
+@when("the hub refuses the machine again")
+def _refused_again(scene):
+    give(scene, REVOKED)
+
+
 @when(parsers.parse('the owner answers the notice of newer runs with "{option}"'))
 def _owner_sees_newer(scene, option):
     entries = notices(scene).read()
@@ -448,9 +510,15 @@ def _owner_sees_newer(scene, option):
     inbox.see_notice(world_of(scene).engine("alpha"), qid, option)
 
 
-@then("the inbox shows the notice of a refused update and the notice of newer runs")
-def _shows_both(scene):
-    assert shown(scene) == sorted([REFUSED, NEWER])
+@then(parsers.parse("the inbox shows the notice of {one} and the notice of {other}"))
+def _shows_both(scene, one, other):
+    assert shown(scene) == sorted([one, other])
+
+
+@then("each notice of the daemon carries a token of its own")
+def _own_tokens(scene):
+    tokens = [asked.get("token") for asked in inbox.open_asks(notices(scene).read())]
+    assert all(tokens) and len(set(tokens)) == len(tokens), tokens
 
 
 @then(parsers.parse("the inbox shows only the notice of {kind}"))

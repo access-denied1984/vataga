@@ -2,6 +2,7 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It amends decision 5 of
 `0006-a-task-is-cut-by-whoever-files-it.md` (the key of the shipped list).
+Its reader `inbox.open_daemon_notice` is withdrawn by `0017-a-notice-of-a-repository-stands-on-its-own.md`.
 
 ## Context
 

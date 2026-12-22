@@ -75,7 +75,7 @@ threads (`pool.shutdown(wait=True)`, `daemon.py:1988`), and systemd kills it aft
      So its task waits, and nothing else is started in its worktree.
    - The recover of a step whose run is of a newer format records nothing and adds its handle to one inbox notice of the
      repository, `a newer release started runs here`, which names every such run. The notice is closed when no task of the
-     repository waits on such a run, as the notice of a refused update is (`close_refusal`, `daemon.py:647-652`).
+     repository waits on such a run, as the notice of a refused update is (`close_refusal`, `daemon.py:695-700`).
    - A contract test keeps a run folder of each format, from format 0 (written by today's code) on, and reads them all.
 3. **After a start, the daemon records first and reads the queue after.**
    - Before the first poll the daemon knows the tasks whose journal has a started step with no result (`run.unfinished`), from
