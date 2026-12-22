@@ -1,5 +1,6 @@
 """The engine's git adapter on temporary repositories (a bare `origin` and a clone); nothing leaves the temp directory."""
 from vataga import shipped
+import shutil
 import socket
 import subprocess
 from pathlib import Path
@@ -408,6 +409,45 @@ def test_worktree_starts_from_the_remote_branch_or_from_start(world, tmp_path):
     folder = git.worktree("feat/y", "pr-2", None)         # a relative folder is under the worktrees directory
     assert folder == str(tmp_path / "work" / "pr-2") and (Path(folder) / "y.txt").exists()
     assert not (Path(git.worktree("feat/z", "pr-3", "origin/master")) / "y.txt").exists()
+
+
+def test_worktree_reuses_a_branch_whose_registered_folder_is_gone(world, tmp_path):
+    repo, origin, git = world
+    gone = git.worktree("feat/x", str(tmp_path / "work" / "a"), None)
+    shutil.rmtree(gone)        # deleted by hand: git still lists it, with the branch checked out
+    folder = git.worktree("feat/x", str(tmp_path / "work" / "b"), None, fetch=False)
+    assert folder == str(tmp_path / "work" / "b") and run(folder, "branch", "--show-current") == "feat/x"
+
+
+def test_worktree_moves_the_branch_to_a_detached_head_ahead_of_it(world, tmp_path):
+    repo, origin, git = world
+    folder = git.worktree("feat/x", str(tmp_path / "work" / "a"), None)
+    run(folder, "checkout", "-q", "--detach")
+    commit(folder, "ahead.txt")
+    head = run(folder, "rev-parse", "HEAD")
+    assert git.worktree("feat/x", str(tmp_path / "work" / "a"), None, fetch=False) == folder
+    assert run(folder, "branch", "--show-current") == "feat/x" and run(repo, "rev-parse", "feat/x") == head
+    assert (Path(folder) / "ahead.txt").exists()
+
+
+def test_worktree_checks_the_branch_out_in_a_detached_folder_that_is_not_ahead(world, tmp_path):
+    repo, origin, git = world
+    folder = git.worktree("feat/x", str(tmp_path / "work" / "a"), None)
+    commit(folder, "own.txt")
+    head = run(repo, "rev-parse", "feat/x")
+    run(folder, "checkout", "-q", "--detach", "HEAD~1")        # behind the branch: the branch keeps its commit
+    assert git.worktree("feat/x", str(tmp_path / "work" / "a"), None, fetch=False) == folder
+    assert run(folder, "branch", "--show-current") == "feat/x" and run(repo, "rev-parse", "feat/x") == head
+
+
+def test_worktree_refuses_a_detached_head_that_diverged_from_the_branch(world, tmp_path):
+    repo, origin, git = world
+    folder = git.worktree("feat/x", str(tmp_path / "work" / "a"), None)
+    commit(folder, "own.txt")
+    run(folder, "checkout", "-q", "--detach", "HEAD~1")
+    commit(folder, "other.txt")
+    with pytest.raises(ValueError, match="diverged"):
+        git.worktree("feat/x", str(tmp_path / "work" / "a"), None, fetch=False)
 
 
 def fake_pull(repo, origin):
