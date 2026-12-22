@@ -159,7 +159,7 @@ def run_worker(tmp_path, monkeypatch, used):
     monkeypatch.setattr(runtimes, "managed", lambda loaded, provider: sys._getframe(1).f_code.co_name == "record")     # the start path stays as it is
     monkeypatch.setattr(runtimes, "used", used)
     world, agent, engine = test_run.build(tmp_path, test_run.SCRIPT)
-    test_run.drive(engine, 5)
+    test_run.drive(engine, 6)
     return test_run.journal(tmp_path)
 
 

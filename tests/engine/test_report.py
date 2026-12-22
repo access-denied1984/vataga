@@ -17,7 +17,7 @@ SHIPPED = run.flow_of_settings(LOADED, "task")
 
 def merged_world(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 16)
+    drive(engine, 17)
     head = world.remote[world.branch]
     journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
     return world, engine
@@ -44,7 +44,7 @@ def test_recovered_merge_records_pr(tmp_path):
 
 def test_end_is_journaled_once(tmp_path):
     world, engine = merged_world(tmp_path)
-    drive(engine, 3)                        # merge, status done, close
+    drive(engine, 4)                        # merge, status done, close
     for _ in range(3):
         engine_step(engine)
     assert [e["ended"] for e in journal(tmp_path).read() if "ended" in e] == ["done"]

@@ -601,6 +601,17 @@ class GitHubCodeHost:
                                  "comments": [{"path": c["path"], "line": c["line"], "side": "RIGHT", "body": c["body"]} for c in comments]})
         return str(row["id"])
 
+    def close_pr(self, pr, note):
+        if self._pr(pr).state != "open":
+            return False
+        me, comments = self.me(), f"/repos/{self.repo}/issues/{pr}/comments"
+        if not any(row.get("body") == note and (row.get("user") or {}).get("login") == me for row in self.http.pages(comments)):
+            self.http.send("POST", comments, {"body": note})        # a retry after a failed close posts no second note
+        self.http.send("PATCH", f"/repos/{self.repo}/pulls/{pr}", {"state": "closed"})
+        if self._pr(pr).state == "open":
+            raise GitHubError(f"GitHub: PR #{pr} is still open after it was closed", reason="conflict")
+        return True
+
     def retarget(self, pr, base):
         if self._pr(pr).base == base:
             return False

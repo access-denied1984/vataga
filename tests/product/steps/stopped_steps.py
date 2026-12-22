@@ -45,6 +45,7 @@ def take_again(ctx):
     for _ in range(20):
         step(ctx)
         if len(names(ctx)) > before:
+            step(ctx)       # the node after `branch`: `close replaced PR`
             return
     raise AssertionError("the step branch did not run again")
 
@@ -191,8 +192,13 @@ def stop_in_queue(ctx):
 
 @given("task 1 has an open pull request and the owner stopped it")
 def open_and_stopped(scene):
+    if scene.ctx is None:
+        scene.ctx = serve(scene.tmp)
     work_until_pull_request(scene.ctx, 1)
+    scene.old = names(scene.ctx)[-1]
+    scene.folder = folder_of(scene.ctx, scene.old)
     stop_in_queue(scene.ctx)
+    on_remote(scene)
 
 
 @given("the pull request of task 1 was merged and the owner stopped it")
@@ -214,6 +220,33 @@ def shows(scene, status):
 def never_asked(scene):
     mapped = statuses_of(scene.ctx.engine.loaded, REPOSITORY)
     assert scene.ctx.world.asked and not [event for _, event in scene.ctx.world.asked if event not in mapped]
+
+
+@given("task 1 was restarted on a fresh branch and its old branch has an open pull request")
+def restarted_with_pr(scene):
+    was_in_work(scene)
+    on_remote(scene)
+    restart_task_1(scene.ctx)
+
+
+@then("the old pull request is closed with a comment that names the fresh branch")
+def closed_with_note(scene):
+    old = scene.ctx.world.prs[scene.old]
+    assert old.state == "closed"
+    (number, note), = scene.ctx.world.closed_prs
+    assert number == old.number and note == f"Task #1 was started again on {names(scene.ctx)[-1]}; this branch is kept as it was."
+    assert [e.get("data") for e in journal(scene.ctx, 1).read() if e.get("step") == "close replaced PR" and e.get("result") == "ok"] == [{"closed_pr": number}]
+
+
+@then("the old branch is still on the remote")
+def old_on_remote(scene):
+    assert scene.old in scene.ctx.world.remote
+
+
+@then("the pull request of task 1 is still open")
+def still_open(scene):
+    assert scene.ctx.world.prs[scene.old].state == "open" and not scene.ctx.world.closed_prs
+    assert [e["result"] for e in journal(scene.ctx, 1).read() if e.get("step") == "close replaced PR"][-1] == "none"
 
 
 # ---- two machines over one world
