@@ -827,7 +827,7 @@ next = "reviewer"
     else:
         pytest.fail('role did not start')
     started = next(e for e in journal(engine) if e.get('started') == 'reviewer' and 'check' in e)
-    assert started['check'] == {'sizes': ['l', 'm', 's']}
+    assert started['check'] == {'sizes': ['l', 'm', 's'], 'task': 7}
 
 
 def test_masked_stand_records_preserve_answered_role_history(context, tmp_path, monkeypatch):

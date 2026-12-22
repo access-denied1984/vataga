@@ -76,6 +76,19 @@ def test_select_carries_the_size_keys():
     assert selection == {"sizes": ["s", "xl"]} and cards_check.record(selection, str) == selection
 
 
+def test_select_carries_the_number_of_the_split_task():
+    from types import SimpleNamespace
+    loaded = SimpleNamespace(repository_value=lambda repository, key: None)
+    ctx = SimpleNamespace(loaded=loaded, engine=SimpleNamespace(repository="r"), task=SimpleNamespace(number=1058))
+    assert cards_check.select(ctx, "splitter", "folder")["task"] == 1058
+
+
+def test_after_naming_the_split_task_itself_is_refused():
+    found = cards_check.problems("split", {"tasks": [part(), part(after=[7])]}, {"task": 7})
+    assert found and "part 1" in found[0] and "#7" in found[0]
+    assert cards_check.problems("split", {"tasks": [part(), part(after=[8])]}, {"task": 7}) == []
+
+
 def test_after_is_a_list_of_task_numbers():
     assert problems("split", {"tasks": [part(after=[314]), part(after=[])]}) == []
     assert problems("split", {"tasks": [part(), part(after=["314"])]})

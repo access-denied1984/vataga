@@ -11,9 +11,12 @@ CUTTING = ("split", "remainder")
 
 
 def select(ctx, role, folder):
-    """`{"sizes": [keys of cards.size_labels]}`: what a part's `size` is checked against; empty without a settings view."""
+    """`{"sizes": [keys of cards.size_labels], "task": number}`: what a part's `size` is checked against and the task being cut (a part's `after`
+    never names it); each key is left out without its source (a settings view, a task)."""
     loaded = getattr(ctx, "loaded", None)
-    return {"sizes": sorted(loaded.repository_value(ctx.engine.repository, "cards.size_labels") or {})} if loaded is not None else {}
+    number = getattr(getattr(ctx, "task", None), "number", None)
+    return ({"sizes": sorted(loaded.repository_value(ctx.engine.repository, "cards.size_labels") or {})} if loaded is not None else {}) | \
+           ({"task": number} if isinstance(number, int) else {})
 
 
 def refusal(ctx, selection):
@@ -90,6 +93,8 @@ def problems(verdict, data, record):
             return found
     found = [f"part {i}: after is a list of task numbers, the open cards it waits for" for i, one in enumerate(parts)
              if "after" in one and not (isinstance(one["after"], list) and all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in one["after"]))]
+    own = record.get("task") if isinstance(record, dict) else None
+    found += [f"part {i}: after names #{own}, the task being split" for i, one in enumerate(parts) if own is not None and own in (one.get("after") or ())] if not found else []
     if verdict == "remainder":
         return [f"part {i}: a remainder's part has no needs" for i, one in enumerate(parts) if "needs" in one] + \
                [f"part {i}: a remainder's part has no after" for i, one in enumerate(parts) if "after" in one] + found

@@ -16,6 +16,9 @@ Git state; you read the task it came from, the code and the Git history of the w
   `body` make the card (the body holds what to do and how it is accepted, enough for a worker who has not seen this
   remainder); `result` is one sentence: what is true when the card is done, and the owner reads it beside the title.
   No `needs` and no `after`: a remainder's cards run apart.
+- `split`: `data.tasks` lists two or more parts, as in `remainder`, and a part may also carry `after`: a list of positive
+  numbers of open cards (outside the split) the part waits for, each becomes a blocker of the part. Never the number of the
+  task being split.
 - `refuse`: `data.reason` says in a few lines why nothing is filed: the remainder is covered already, or it is not work.
 
 An answer that does not keep to this is `invalid result` and you are asked again.
