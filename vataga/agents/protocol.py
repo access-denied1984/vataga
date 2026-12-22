@@ -15,8 +15,6 @@ PROTOCOL = 1
 RUN_FILE, EVENTS_FILE, OUTCOME_FILE = "run.json", "events.jsonl", "outcome.json"
 SESSION_FILE = "session"            # <home>/session: the client's session id, written as soon as it is known
 FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client")
-# a run the engine lost (ADR 0004) is not an adapter's failure: its kind is `lost`, and the settings take it beside FAILURE_KINDS
-LOST_KIND = "lost"
 
 
 class ProtocolError(Exception):

@@ -365,7 +365,10 @@ def test_describe_reads_a_remote_marketplace_plugin_by_name(tmp_path, monkeypatc
 # --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
 
 def test_usage_limit_is_a_limit_of_the_provider(tmp_path, monkeypatch):
-    """The recorded turn of a Codex app-server whose turn/completed error is `usageLimitExceeded`, with the spent window's reset."""
+    """A hand-made turn (the frames of `codex_final` with the failure written in, not a recording) whose turn/completed error is
+    `usageLimitExceeded`, with the spent window's reset. The error names are those of `CodexErrorInfo` in the schema of codex-cli 0.178.0
+    (`codex app-server generate-json-schema`): usageLimitExceeded, unauthorized, contextWindowExceeded, serverOverloaded, internalServerError,
+    and the httpConnectionFailed, responseStreamConnectionFailed, responseStreamDisconnected and responseTooManyFailedAttempts objects."""
     run = Run(tmp_path, monkeypatch, "usage_limit")
     assert run.outcome["verdict"] == "failed"
     assert run.outcome["failure"] == {"kind": "limit", "scope": "provider", "retry_after": 1900000000,
@@ -374,7 +377,9 @@ def test_usage_limit_is_a_limit_of_the_provider(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("info,kind,scope", [("unauthorized", "auth", None), ("contextWindowExceeded", "too large", "model"),
                                              ({"httpConnectionFailed": {"httpStatusCode": 503}}, "unavailable", None),
-                                             ({"httpConnectionFailed": {"httpStatusCode": 404}}, "unavailable", None)])
+                                             ({"httpConnectionFailed": {"httpStatusCode": 404}}, "unavailable", None),
+                                             ("serverOverloaded", "unavailable", None), ("internalServerError", "unavailable", None),
+                                             ("badRequest", "client", None)])
 def test_codex_failure_codes(info, kind, scope):
     failure = codex._codex_failure({"message": "the turn failed", "codexErrorInfo": info}, 1900000000)
     assert (failure["kind"], failure["scope"]) == (kind, scope)

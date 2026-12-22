@@ -202,7 +202,7 @@ def _codex_failure(error: dict, window_reset: float | None) -> dict:
         return {"kind": "too large", "scope": "model", "retry_after": None, "stage": None, "detail": detail}
     if isinstance(status, int) and 500 <= status <= 599:
         return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
-    if code in ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"):
+    if code in ("serverOverloaded", "internalServerError", "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"):
         return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
     return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": detail}
 
