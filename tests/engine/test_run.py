@@ -1308,15 +1308,17 @@ def test_setup_crash_between_spawn_and_pid(tmp_path):
     launched_again = json.loads((tmp_path / "commands" / "crashed" / "run.json").read_text())
     launched_again["created"] = time.time() - 1000                           # past launch_wait + launch_grace: the command never ran
     (tmp_path / "commands" / "crashed" / "run.json").write_text(json.dumps(launched_again))
-    assert label(engine_step(engine)) == ("setup", "failed")
+    assert label(engine_step(engine)) == ("setup", None)                    # lost, not failed
+    assert [e["lost"] for e in journal(tmp_path).read() if e.get("aborted") == "setup"] == ["process gone"]
     assert label(engine_step(engine)) == ("setup", "started")               # a retry is safe
 
 
 def test_setup_lost_process_runs_again(tmp_path):
+    import time
     world, agent, engine = setup_engine(tmp_path, "echo prepared")
-    launched(tmp_path, engine, pid=2 ** 22 - 1, pgid=2 ** 22 - 1, started="gone", created=0, launch_wait=30, launch_grace=5)
-    assert label(engine_step(engine)) == ("setup", "failed")
-    assert "lost" in setup_entries(tmp_path)[-1]["data"]["reason"]
+    launched(tmp_path, engine, pid=2 ** 22 - 1, pgid=2 ** 22 - 1, started=None, created=time.time(), launch_wait=30, launch_grace=5)
+    assert label(engine_step(engine)) == ("setup", None)
+    assert [e["lost"] for e in journal(tmp_path).read() if e.get("aborted") == "setup"] == ["process gone"]
     assert label(engine_step(engine)) == ("setup", "started")
     assert until_setup_done(engine).result == "ok"
 

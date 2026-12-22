@@ -24,7 +24,8 @@ TOKEN_ENV = "VATAGA_RUN"        # the environment key that marks every process o
 FORMAT = 1                          # of `agent.json` and a command run's `run.json`; a folder with none is format 0 (ADR 0004)
 LAUNCH_WAIT, LAUNCH_GRACE, STOP_GRACE = 30, 5, 10      # shipped `daemon.launch_wait`, `daemon.launch_grace` and `daemon.stop_grace`
 VALUES_MAX = 60000                  # bytes of the stdin payload an adapter's pipe takes before it is read (a pipe holds 64 KiB)
-LOST_CAPTURE = "the output capture ended before the agent"
+KILLED = ("137", "143")            # the exit codes of a wrapper whose command was killed by SIGKILL or SIGTERM
+STOPPED_BY, WATCHER = "stopped_by", "watcher"      # the file of a run's folder that names who stopped it
 SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ before a process is called unreadable
 NOT_STARTED = 125                   # the exit code of a wrapper that saw no `go` file: the command never ran
 
@@ -34,6 +35,25 @@ def waiting(directory, launch_wait):
     seconds, then exits 125 without running anything."""
     return (f't=$(($(date +%s)+{int(launch_wait)})); until [ -e "${directory}/go" ]; do '
             f'[ "$(date +%s)" -lt "$t" ] || exit {NOT_STARTED}; sleep 0.05; done; ')
+
+
+class LeftoverUnknown(Exception):
+    """A lost run left a process whose owner cannot be told."""
+
+
+def lost_reason(home):
+    """Why the run of the folder `home` was lost: the orphan watcher stopped it (`daemon gone`), else `process gone`."""
+    try:
+        by = (Path(home) / STOPPED_BY).read_text().strip()
+    except OSError:
+        by = ""
+    return "daemon gone" if by == WATCHER else "process gone"
+
+
+def exit_code(home):
+    """What the wrapper wrote in `<home>/exit`, None when it wrote none."""
+    path = Path(home) / "exit"
+    return path.read_text().strip() if path.exists() else None
 
 
 def wrapper(directory, command, launch_wait=LAUNCH_WAIT):

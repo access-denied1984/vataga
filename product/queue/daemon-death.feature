@@ -4,7 +4,7 @@ Feature: A daemon that died
 
   Rule: A lost run is run again and is not a failure
 
-    @target @task-1124
+    @task-1124
     Scenario: A worker killed while the daemon lives is run again and has not failed
       Given task 1 is in work and its worker runs
       When the process of the worker is killed and leaves no exit code
@@ -13,7 +13,7 @@ Feature: A daemon that died
       And the worker of task 1 is started again
       And the journal of task 1 holds no failed result of the worker
 
-    @target @task-1124
+    @task-1124
     Scenario: A worker the kernel killed for memory is lost, not failed
       Given task 1 is in work and its worker runs
       When the worker is killed by a signal and its exit code is 137
@@ -21,7 +21,7 @@ Feature: A daemon that died
       Then the journal of task 1 records the worker as lost because its process was gone
       And the worker of task 1 is started again
 
-    @target @task-1124
+    @task-1124
     Scenario: What is left of a lost run is stopped before the step runs again
       Given task 1 is in work and its worker runs
       And the leader of the worker is gone but a child process of it still runs
@@ -29,7 +29,7 @@ Feature: A daemon that died
       Then the child process of the worker is stopped
       And then the worker of task 1 is started again
 
-    @target @task-1124
+    @task-1124
     Scenario: What is left of a lost run that cannot be told apart asks the owner
       Given task 1 is in work and its worker runs
       And the leader of the worker is gone but a child process of it runs whose owner cannot be told
@@ -37,7 +37,7 @@ Feature: A daemon that died
       Then the inbox holds the question "worker: gave up" of task 1
       And the worker of task 1 was not started again
 
-    @target @task-1124
+    @task-1124
     Scenario: A check that ran when the daemon was killed is run again
       Given task 1 is in work and its check runs
       And the daemon is killed and the process of the check is gone
@@ -46,7 +46,7 @@ Feature: A daemon that died
       And the check of task 1 is started again
       And the inbox holds no question of task 1
 
-    @target @task-1124
+    @task-1124
     Scenario: A command node that ran when the daemon was killed is recorded as lost
       Given task 1 is at a command node and its command runs
       And the daemon is killed and the process of the command is gone
@@ -54,20 +54,20 @@ Feature: A daemon that died
       Then the journal of task 1 records the command node as lost because its process was gone
       And the command of task 1 is started again
 
-    @target @task-1124
+    @task-1124
     Scenario: A step lost again and again is given to the owner
       Given the worker of task 1 was lost 4 times in a row and its run is lost again
       When the daemon steps task 1
       Then the inbox holds the question "worker: gave up" of task 1
 
-    @target @task-1124
+    @task-1124
     Scenario: A lost run does not count toward the failures of its step
       Given the worker of task 1 failed twice and its run is now lost
       When the daemon steps task 1 until it waits
       Then the inbox holds no question "worker: gave up" of task 1
       And the worker of task 1 is started again
 
-    @target @task-1124
+    @task-1124
     Scenario: A check that exits 137 by itself has failed and is not lost
       Given task 1 is in work and its check runs
       When the check ends by itself with the exit code 137
@@ -75,7 +75,7 @@ Feature: A daemon that died
       Then the result of the check of task 1 is recorded as failed
       And nothing is recorded as lost for task 1
 
-    @target @task-1124
+    @task-1124
     Scenario: The owner's stop still ends the task
       Given task 1 is in work and its worker runs
       And the owner stops task 1
