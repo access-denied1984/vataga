@@ -660,6 +660,26 @@ The epic of a finding is the epic of the task it was seen in (`origin`); a findi
 epic` or `standalone after epic` for it is an owner item. A closed finding that came as a tracker issue gets a comment with the reason and the tasks and is closed
 (`close finding`); for any other source the journal holds them. A refactoring epic (by its labels) takes no behaviour fix: the instruction of the orchestrator says so.
 
+## `checks` and `rerun`: a test that fails on the base is not the task's
+
+With `repositories.<r>.rerun` set, a failed check command (`checks_from` `command` or `both`) is looked at test by test
+(`docs/adr/0012-a-test-that-fails-on-the-base-is-not-the-tasks.md`); without it nothing changes. Set `rerun` only for a `check` that is one
+test command: a check with more steps fails in ways no test id names.
+
+- `rerun` (a machine setting, as `check`): the command that runs the failed tests again; `{tests}` is their ids, each quoted for the shell. It runs as
+  the check does (`sh -c`, the same isolation), so repeat the environment assignments of `check` in its text. Its output reports one outcome per test.
+- `checks.failures_from` (regex, one group): the id of a failed test, matched per line of the whole output of the check. `checks.failed_count_from`
+  (list of regexes, one group each): every match is summed to the count of failed tests. When no id is found, fewer ids than the count, or more
+  than `checks.rerun_max`, the check is `failed` as before.
+- `checks.outcome_from` (regex, groups outcome and id): the outcome one test reports in a rerun's output; a skipped test is reported with no id, so it stays the task's.
+- `checks.rerun_max` (shipped 20; 0 turns it off) and `checks.rerun_timeout` (seconds, shipped 900, for each rerun and the setup of the base).
+
+The failed tests are run again on the head and on the base (the last commit of the task's base branch that the head holds, set up with the
+repository's `setup` in a worktree of its own). A test is **flaky** when it passes on the head and is in no file the task changed, a **base failure**
+when it fails on the head and on the base, and otherwise the task's. Only the task's tests send the task back to the worker; with none the checks
+pass and `{check_notes}` of `pr_body` names the others. On the target a flaky test or a base failure is entered once as a finding; a stacked
+task whose blocker's branch fails the test waits (`checks: base moved` ends the wait when the base or the head moves).
+
 ## `rules`: a task does not change the rules
 
 `repositories.<r>.rules` (also a table of `repository_defaults`) says which files are the repository's rules: the examples of its

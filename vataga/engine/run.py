@@ -2459,7 +2459,7 @@ ACTIONS = {      # the actions a node's `do` names
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "rules": action("git", run_rules, "ok", "changed"),
-    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
+    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", "base moved", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),

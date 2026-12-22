@@ -222,3 +222,14 @@ def test_an_uncounted_edge_to_a_node_that_does_not_run_is_refused(target):
 def test_an_uncounted_edge_from_a_step_or_an_ask_to_a_node_that_runs_is_allowed(kind):
     assert not uncounted("work", "virtual", kind=kind)
     assert not uncounted("virtual", "work", kind="ask")
+
+
+def test_a_return_on_a_result_that_follows_a_real_move_needs_no_limit():
+    """`base moved` (docs/adr/0012) only follows a move of the base or the head: its edge is no unbounded loop."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "checks", "passes": ["passed"], "next": "review"}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: base moved"] = {"from": "gate", "to": "work", "when": "result == 'base moved'", "return": True}
+    assert [p for p in run(t) if "cycle" in p.message] == []
+    t["edges"]["gate: base moved"]["when"] = "result == 'moved'"
+    assert [p for p in run(t) if "cycle" in p.message]

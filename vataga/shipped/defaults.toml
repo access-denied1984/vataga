@@ -874,6 +874,14 @@ when = "result == 'failed'"
 order = 1
 limit_of = "worker"
 
+# A stacked task waited at its checks for a test its blocker's branch fails, and the base or the head moved: the checks run again.
+[workflows."task".edges."checks: base moved"]
+from = "checks"
+to = "checks gate"
+when = "result == 'base moved'"
+order = 0
+return = true
+
 # The command left a tracked file edited, or the head moved under it: the result is not that of the commit; the worker gets it back.
 [workflows."task".edges."checks: changed"]
 from = "checks"
@@ -1619,6 +1627,14 @@ to = "worker"
 when = "result == 'failed'"
 order = 1
 limit_of = "worker"
+
+# A stacked task waited at its checks for a test its blocker's branch fails, and the base or the head moved: the checks run again.
+[workflows."task local".edges."checks: base moved"]
+from = "checks"
+to = "checks"
+when = "result == 'base moved'"
+order = 0
+return = true
 
 [workflows."task local".edges."checks: changed"]
 from = "checks"
@@ -5325,18 +5341,26 @@ pr_body = """
 
 ## Checks
 {checks}
-
+{check_notes}
 ## Review
 {review}
 
 Task: {task_url}
 {closing}
-"""                                  # the PR body: {summary} of the worker, {checks}, {review}, {task_url}, {closing}, {title}
+"""                                  # the PR body: {summary} of the worker, {checks}, {check_notes}, {review}, {task_url}, {closing}, {title}
 merge_waits_for_threads = true     # a task's merge waits while its PR has comment threads that need work
 reply_template = "{text}\n\n(commit {commit})"   # a reply in a comment thread: {text} of the role, {commit} the short sha it was pushed as
 pr_comments_on = "engine"          # engine: the open PRs of branches that a task of the engine works on | mine: every open PR by the user
 setup = ""                         # a shell command run in the new worktree before any role (e.g. `ln -s ../../.venv .venv`); "" = no step `setup`
 checks_from = "codehost"           # codehost: the code host's checks | command: the repository's `check` command run in the task's worktree | both
+
+# How a failed check is looked at test by test (docs/adr/0012): only with `repositories.<r>.rerun` set.
+[repository_defaults.checks]
+failures_from = '^(?:FAILED|ERROR) (\S+?)(?: - .*)?$'    # one group per line of the whole output: the id of a failed test
+failed_count_from = ["(\\d+) failed", "(\\d+) errors?"]      # one group each; every match is summed
+outcome_from = '^(PASSED|FAILED|ERROR) (\S+?)(?: - .*)?$'   # groups outcome and id, per line of a rerun's output; a skipped test has no id
+rerun_max = 20                       # most failed tests run again; more (or 0): the check is `failed` as before
+rerun_timeout = 900                  # seconds a rerun, or the setup of the base before it, may take
 
 [repository_defaults.rules]
 paths = []                         # the folders (ending in `/`), files and globs of the rules a task may not change; [] = no rules: no check, no `{rules}` part
