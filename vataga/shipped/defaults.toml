@@ -874,6 +874,14 @@ when = "result == 'failed'"
 order = 1
 limit_of = "worker"
 
+# The command left a tracked file edited, or the head moved under it: the result is not that of the commit; the worker gets it back.
+[workflows."task".edges."checks: changed"]
+from = "checks"
+to = "worker"
+when = "result == 'changed'"
+order = 1
+limit_of = "worker"
+
 [workflows."task".edges."checks: has PR"]
 from = "checks"
 to = "qa gate"

@@ -1167,20 +1167,21 @@ def host_checks(ctx, step):
         return Done("changed", {"reason": why, "commit": commit}, head=head)
     if stop := boundary_wait(ctx, folder):
         return stop
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # the command runs on the commit: what is not in it is not there
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": head, "commit": commit,
-                        "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks_token(ctx)})   # known before the process exists
+                        "branch": ctx.branch, "source": "engine", **({"cleaned": cleaned} if cleaned else {}), **isolation_mark(ctx), **marks_token(ctx)})   # known before the process exists
     command_check(ctx).start(handle, folder, command, **isolated(ctx))
     return Pending(f"command {handle}", started=True)
 
 
 def unbound(ctx, folder, commit):
     """Why a command's result would not be bound to the files it ran on, else None: the worktree's HEAD is not `commit` or the worktree has
-    modified, staged or untracked files (ignored ones, `.venv`, do not count)."""
+    modified or staged files (untracked files are removed around the command, ignored ones, `.venv`, do not count)."""
     now = ctx.git.commit(ctx.branch) if ctx.branch else run_git(folder, "rev-parse", "HEAD").strip()
     if now != commit:
         return f"HEAD is {now}, not {commit}"
-    changes = run_git(folder, "status", "--porcelain").strip()
+    changes = run_git(folder, "status", "--porcelain", "--untracked-files=no").strip()
     return f"the worktree has uncommitted changes: {changes[:300]}" if changes else None
 
 
@@ -1205,6 +1206,9 @@ def command_recover(ctx, step, started):
     data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
     if found["exit"] is None:
         data["reason"] = "the command was killed"
+    after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
+    cleaned = {**({"before": info["cleaned"]} if info.get("cleaned") else {}), **({"after": after} if after else {})}
+    data = {**data, **({"cleaned": cleaned} if cleaned else {})}
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
     return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
@@ -2227,12 +2231,15 @@ def untouched_start(ctx, role, folder):
 
 
 def untouched(ctx, info):
-    """What a role that writes no code left in its worktree, as `{"head", "paths"}`: the head moved, or git lists paths outside
-    `.vataga/` that the role did not find; `{}` when it left the worktree as it got it (the folder gone: nothing to check)."""
-    folder = info["folder"]
+    """What a role that writes no code left in its worktree: `({"head", "paths"}, cleaned)`. The untracked, not ignored files it did not find
+    are removed first (`cleaned`, journalled); then the head moved, or git lists tracked paths outside `.vataga/` that the role did not find
+    (`{}` when it left the worktree as it got it; the folder gone: nothing to check)."""
+    folder, found = info["folder"], info.get("dirty", [])
+    present = Path(folder).is_dir()
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION, *found]) if present else []
     now = ctx.git.commit(ctx.branch)
-    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in info.get("dirty", [])] if Path(folder).is_dir() else []
-    return {"head": now, "paths": paths} if now != info["local"] or paths else {}
+    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in found] if present else []
+    return ({"head": now, "paths": paths} if now != info["local"] or paths else {}), cleaned
 
 
 def answering_role(ctx):
@@ -2296,9 +2303,11 @@ def role_recover(ctx, step, started):
     if ctx.loaded.value(f"roles.{role}.writes_code"):       # nothing is pushed: the step `push` publishes what the role committed
         data = {**(data if isinstance(data, dict) else {}), **changed(ctx, info["folder"], info.get("remote"))}
     elif "local" in info:
-        moved = untouched(ctx, info)
+        moved, cleaned = untouched(ctx, info)
         if moved:
             verdict, data = "changed", moved
+        if cleaned and isinstance(data, dict):
+            data = {**data, "cleaned": cleaned}
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
     answer = data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
