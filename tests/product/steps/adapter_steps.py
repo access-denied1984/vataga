@@ -52,8 +52,9 @@ class WorkerRun:
     def __init__(self, tmp: Path, adapter: str, spec: object, frames: list | None = None, hang: bool = False,
                  agent: object | None = None, state: Path | None = None):
         self.tmp, self.adapter, self.spec, self.frames, self.hang = tmp, adapter, spec, frames, hang
-        # the adapter's socket is `<state>/<handle>/adapter.sock`, and a unix path has a 104-byte limit: keep it short
-        self.state = state or (agent.state if agent is not None else Path(tempfile.mkdtemp(prefix="vataga-")))
+        # the adapter's socket is `<state>/<handle>/adapter.sock` (handle: 32 characters), and a unix path has a 104-byte limit:
+        # the state is under /tmp, not under a $TMPDIR that may be long (the engine's own runs set one)
+        self.state = state or (agent.state if agent is not None else Path(tempfile.mkdtemp(prefix="vataga-", dir="/tmp")))
         self.agent = agent or adapter_agent.AdapterAgent(loaded(tmp), adapter, state=self.state)
         self.handle: str | None = None
         self.fake: FakeGateway | None = None
@@ -226,7 +227,7 @@ home = Path(sys.argv[2])
 """)
     # `agents.claude` is a known key: the machine layer points it at the program that writes the outcome
     machine = f'[agents.claude]\nprogram = ["{{python}}", "{program}"]\n'
-    state = Path(tempfile.mkdtemp(prefix="vataga-"))
+    state = Path(tempfile.mkdtemp(prefix="vataga-", dir="/tmp"))
     agent = adapter_agent.AdapterAgent(settings.load(None, tmp / "machine.toml", machine, shipped=shipped.DIR), "claude",
                                       state=state)
     return WorkerRun(tmp, "static", worker_spec(tmp, {}), agent=agent, state=state)
