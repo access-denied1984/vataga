@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine import shell_agent
-from tests.engine.pace import Pace, Time
+from tests.engine.pace import WAIT, Pace, Time
 from tests.engine.test_daemon import machine  # noqa: F401  (fixture)
 from vataga import shipped
 from vataga.engine import daemon, orphans, processes, settings
@@ -168,7 +168,7 @@ def watching(tmp_path, clock, roots=()):
     thread = threading.Thread(target=orphans.watch, args=(machine_file, tmp_path), kwargs=dict(
         roots=[tmp_path / "agents", *roots], clock=clock, sleep=clock.sleep, stop=stop), daemon=True)
     thread.start()
-    assert stop.looked.wait(10)
+    assert stop.looked.wait(WAIT)
     return stop, thread
 
 
@@ -193,7 +193,7 @@ def test_there_is_one_watcher_per_machine(tmp_path):
     second = threading.Thread(target=orphans.watch, args=(tmp_path / "machine.toml", tmp_path), kwargs=dict(
         roots=[], clock=Time(1.0), sleep=lambda seconds: None, stop=Pace()), daemon=True)
     second.start()
-    second.join(10)
+    second.join(WAIT)
     assert not second.is_alive() and thread.is_alive()
     stop.end(thread)
 

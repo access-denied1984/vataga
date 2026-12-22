@@ -530,7 +530,7 @@ def test_a_second_finding_on_the_location_of_an_open_task_runs_no_role(tmp_path)
     ref, entered = findings.enter(engine, record(seen="the same test failed again"))
     assert not entered and ref != first
     assert finding_journals(engine) == [first.name()]
-    assert SOURCES["command"].find(engine, "finding test", None) == [(first, "")]
+    assert SOURCES["command"].find(engine, "finding test", None) == [(first, "1")]
     [link] = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
     assert link["covered"] == ref.name() and link["tasks"] == [7]
 
@@ -572,3 +572,60 @@ def test_an_ended_finding_with_no_task_covers_nothing(tmp_path):
     filed(engine, record(), tasks=())
     _, entered = findings.enter(engine, record(seen="again"))
     assert entered
+
+
+# ---- a finding entered again (docs/adr/0012: a test that fails on the base is entered again when the first finding is done)
+
+def records_of(engine, ref):
+    return [e for e in Journal(REPOSITORY, ref.name(), engine.state).read() if "finding" in e]
+
+
+def test_a_finding_whose_round_ended_is_entered_again_with_a_restart(tmp_path):
+    engine = world_of(tmp_path)
+    ref = filed(engine, record())
+    again, entered = findings.enter(engine, record(), again=True)
+    assert (again, entered) == (ref, True)
+    entries = Journal(REPOSITORY, ref.name(), engine.state).read()
+    assert [("restart" in e, "finding" in e) for e in entries[-2:]] == [(True, False), (False, True)]
+    assert len(records_of(engine, ref)) == 2
+
+
+def test_a_finding_whose_round_is_not_ended_is_not_entered_again(tmp_path):
+    engine = world_of(tmp_path)
+    ref, _ = findings.enter(engine, record())
+    assert findings.enter(engine, record(), again=True) == (ref, False)
+    assert len(records_of(engine, ref)) == 1
+
+
+def test_a_finding_the_owner_stopped_stays_stopped(tmp_path):
+    engine = world_of(tmp_path)
+    ref, _ = findings.enter(engine, record())
+    journal = Journal(REPOSITORY, ref.name(), engine.state)
+    journal.append({"action": "stop", "source": "owner"})
+    journal.append({"ended": "done", "source": "engine"})
+    assert findings.enter(engine, record(), again=True) == (ref, False)
+    assert len(records_of(engine, ref)) == 1
+
+
+def test_a_finding_entered_again_and_ended_again_can_be_entered_a_third_time(tmp_path):
+    engine = world_of(tmp_path)
+    ref = filed(engine, record())
+    findings.enter(engine, record(), again=True)
+    Journal(REPOSITORY, ref.name(), engine.state).append({"ended": "done", "source": "engine"})
+    assert findings.enter(engine, record(), again=True) == (ref, True)
+    assert len(records_of(engine, ref)) == 3
+
+
+def test_without_again_an_ended_finding_is_left_alone(tmp_path):
+    engine = world_of(tmp_path)
+    ref = filed(engine, record())
+    assert findings.enter(engine, record()) == (ref, False)
+    assert len(records_of(engine, ref)) == 1
+
+
+def test_the_version_of_a_finding_is_the_count_of_its_records(tmp_path):
+    engine = world_of(tmp_path)
+    ref = filed(engine, record())
+    assert findings.of_command(engine, "finding test", None) == [(ref, "1")]
+    findings.enter(engine, record(), again=True)
+    assert findings.of_command(engine, "finding test", None) == [(ref, "2")]

@@ -18,7 +18,7 @@ from tests.engine.test_run import REPOSITORY, TASK, build, journal
 QUESTION = {"question": "Cache the result?", "options": [{"id": "cache", "label": "Cache it", "recommended": True}, {"id": "plain", "label": "Do not"}]}
 ANSWER = {"option": "cache", "reason": "the spec says repeated calls are common (task body)", "text": "Cache it, keyed by the arguments."}
 ANALYSIS = {"reason": "the choice changes the price of the plan; I would take the cheaper one"}
-ESCALATION_OUTPUT = 'orchestrator: escalate {"reason": "the choice changes the price of the plan; I would take the cheaper one"}'
+ESCALATION_OUTPUT = "the choice changes the price of the plan; I would take the cheaper one"
 NO_GO = ("no_go", {"findings": ["power(0, 0) is not defined"]})
 
 
@@ -204,11 +204,21 @@ def test_the_orchestrator_may_stop_a_task_at_the_round_limit(tmp_path):
 
 
 @pytest.mark.parametrize("data", [{"text": "fix the zero case"}, {"option": "merge it", "text": "go"}])
-def test_an_answer_to_an_ask_that_names_no_option_of_it_asks_the_owner(tmp_path, data):
-    script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 3, "orchestrator": [("answer", data)]}
+def test_an_answer_to_an_ask_that_names_no_option_of_it_runs_again_and_the_owner_gets_the_ask_when_it_never_does(tmp_path, data):
+    script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 3, "orchestrator": [("answer", data)] * 5}
     world, agent, engine = orchestrated(tmp_path, script)
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
-    assert [a["asked"] for a in asked(tmp_path)] == ["reviewer: round limit"] and roles(agent).count("orchestrator") == 1
+    assert [a["asked"] for a in asked(tmp_path)] == ["reviewer: round limit"] and roles(agent).count("orchestrator") == 5
+    prompts = [a["prompt"] for a in agent.started if a["role"] == "orchestrator"]
+    assert "none of the options" in prompts[1]
+
+
+def test_an_answer_to_an_ask_that_names_no_option_of_it_is_run_again_and_the_second_one_goes_on(tmp_path):
+    script = {"worker": [("done", {})] * 4, "reviewer": [NO_GO] * 3 + [("go", {})],
+              "orchestrator": [("answer", {"text": "fix the zero case"}), ("answer", {"option": "stop", "text": "a dead end"})]}
+    world, agent, engine = orchestrated(tmp_path, script)
+    seen = until(engine, tmp_path, lambda d: type(d).__name__ == "End")
+    assert roles(agent).count("orchestrator") == 2 and seen[-1].reason == "stop"
 
 
 def test_an_orchestrator_that_escalates_a_round_limit_asks_the_owner(tmp_path):
@@ -247,7 +257,8 @@ def test_the_history_of_the_orchestrator_starts_after_its_last_run():
 # ---- any role of the settings may answer (#646)
 
 ADVISOR = ('[repositories.demo.questions]\nanswered_by = "advisor"\n[roles.advisor]\ninstruction = "roles/orchestrator.md"\n'
-             'models = ["claude:sonnet"]\neffort = "medium"\nwrites_code = false\nverdicts = ["answer", "escalate"]\npasses = ["answer"]\nrounds = 5\n')
+             'models = ["claude:sonnet"]\neffort = "medium"\nwrites_code = false\nverdicts = ["answer", "escalate"]\n'
+             'answers = ["answer"]\nescalates = ["escalate"]\ncheck = "answer"\npasses = ["answer"]\nrounds = 5\n')
 
 
 def test_another_role_answers_the_questions_of_a_task(tmp_path):
