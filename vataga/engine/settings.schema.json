@@ -192,6 +192,17 @@
         }
       }
     },
+    "lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ttl": {
+          "type": "integer",
+          "minimum": 10,
+          "description": "Seconds a lease of a task lasts without a renewal; the executor renews it every third of it."
+        }
+      }
+    },
     "writes": {
       "type": "object",
       "additionalProperties": false,
