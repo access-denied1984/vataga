@@ -43,9 +43,10 @@ def pytest_make_collect_report(collector):
 
 
 @pytest.fixture
-def scene(tmp_path):
+def scene(tmp_path, nothing_left_running):
     """What the steps of every area share: the folder, the context and what a step noted for a later one."""
     ns = SimpleNamespace(tmp=tmp_path / "scene", ctx=None, items=None, before=None, added=None, starts=None, boundary=None)
+    nothing_left_running.append(ns)
     yield ns
     world = getattr(ns, "update", None)      # a threaded world must not outlive its scenario
     if world is not None:

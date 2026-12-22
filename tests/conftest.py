@@ -91,18 +91,28 @@ def describe_starts_no_client(request, monkeypatch):
     monkeypatch.setattr(describe, "of", stand_in)
 
 
-def _is_descendant(pid, ancestor):
-    """Whether `pid` is a descendant of `ancestor` by the parent chain (an orphan counts through the subreaper that adopted it)."""
+def _parent_of(pid):
+    """The parent of `pid`, 0 when its stat cannot be read."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as file:
+            stat = file.read()
+        return int(stat[stat.rindex(b")") + 2:].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _is_descendant(pid, ancestor, parents):
+    """Whether `pid` is a descendant of `ancestor` by the parent chain (an orphan counts through the subreaper that adopted it).
+    `parents` (pid -> parent pid) is filled on the way, so that a pid is read once; None: nothing is kept."""
+    parents = {} if parents is None else parents
     for _ in range(4096):
         if pid == ancestor:
             return True
         if pid <= 1:
             return False
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text()
-            pid = int(stat[stat.rindex(")") + 2:].split()[1])
-        except (OSError, ValueError, IndexError):
-            return False
+        if pid not in parents:
+            parents[pid] = _parent_of(pid)
+        pid = parents[pid]
     return False
 
 
@@ -111,21 +121,32 @@ def scan_sees_only_its_own_processes():
     """The scan of `processes.owned` runs over every process of the user, and one it cannot read, started after the run, makes a
     stop `unknown` (production's rule: doubt is `unknown`). A test must not depend on what else the host starts meanwhile (the
     sshd-session of a new login): a process that is not a descendant of the test and whose environ cannot be read is taken as
-    holding no token. Pytest is a child subreaper, so a setsid child whose leader died (reparented) is still the test's own."""
+    holding no token. Pytest is a child subreaper, so a setsid child whose leader died (reparented) is still the test's own.
+    The parents read are kept for one scan only: a pid may be another process by the next one."""
     from vataga.engine import processes
     libc = ctypes.CDLL(None, use_errno=True)
     libc.prctl(36, 1)           # PR_SET_CHILD_SUBREAPER
-    real, me = processes.environ_of, os.getpid()
+    real, scan, me = processes.environ_of, processes.owned, os.getpid()
+    parents = None              # of the scan that runs
 
     def environ_of(pid):
         try:
             return real(pid)
         except OSError:
-            if _is_descendant(pid, me):
+            if _is_descendant(pid, me, parents):
                 raise
             return b""
+
+    def owned(*args, **kwargs):
+        nonlocal parents
+        parents = {}
+        try:
+            return scan(*args, **kwargs)
+        finally:
+            parents = None
     patch = pytest.MonkeyPatch()        # its own: a test's `monkeypatch.undo()` must not lift the isolation
     patch.setattr(processes, "environ_of", environ_of)
+    patch.setattr(processes, "owned", owned)
     yield
     patch.undo()
     libc.prctl(36, 0)
