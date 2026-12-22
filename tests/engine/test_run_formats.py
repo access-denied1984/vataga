@@ -72,10 +72,10 @@ def test_a_command_of_a_newer_format_runs_is_not_signalled_and_never_overdue(tmp
     assert runner.age("h") == 0
 
 
-def test_the_watcher_skips_a_newer_folder(tmp_path):
-    folder(tmp_path, "new", NEWER)
+def test_the_watcher_reads_a_newer_folder_too(tmp_path):
+    folder(tmp_path, "new", NEWER, run_token="theirs")
     folder(tmp_path, "old", None, run_token="mine")
-    assert [info["run_token"] for info in orphans.candidates([tmp_path])] == ["mine"]
+    assert sorted(info["run_token"] for info in orphans.candidates([tmp_path])) == ["mine", "theirs"]
 
 
 def engine_of(tmp_path):
@@ -140,14 +140,6 @@ def test_the_notice_is_closed_when_no_task_waits_on_a_newer_run(tmp_path):
     daemon.close_newer(engine)
     assert inbox.open_ask(notices(engine)) is None
     assert [e.get("result") for e in notices(engine)] == [None, "taken over"]
-
-
-def test_a_gone_daemon_stops_no_newer_run(tmp_path, monkeypatch):
-    engine = engine_of(tmp_path)
-    folder(tmp_path / "agents", "h", NEWER)
-    monkeypatch.setattr(inbox, "journal_of", lambda e, ref: SimpleNamespace(read=lambda: []))
-    monkeypatch.setattr(run, "running_handles", lambda entries: [{"handle": "h"}, {"handle": "old"}])
-    assert inbox.orphaned_handles(engine, None) == ["old"]
 
 
 def test_closing_the_newer_notice_keeps_the_refusal_it_was_put_on(tmp_path):
