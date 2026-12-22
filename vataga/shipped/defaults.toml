@@ -122,7 +122,7 @@ watch_interval = 2               # the agents' exits, the owner's answers and th
 failures = 3                     # the same step failing this many times in a row: an inbox entry, no more tries
 lock_wait = 600                  # seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next poll
 stop_grace = 10                  # seconds a Stop waits after SIGTERM before it sends SIGKILL to what still runs
-orphan_grace = 600               # seconds the runs of a gone daemon go on (a restart within it recovers them); then they are stopped and journalled `daemon gone`; 0 = at once
+orphan_grace = 600               # seconds the runs go on after nobody holds the daemon's lock (a restart within it recovers them); then the watcher stops them and the next daemon records them lost, `daemon gone`; 0 = at once
 launch_wait = 30                 # seconds a started process waits for the engine to record it (its `go` file) before it exits 125 without running the command
 launch_grace = 5                 # seconds after `launch_wait` a run with no recorded pid still counts as running (the Stop waits them out)
 setup_timeout = 600              # seconds the step `setup` may run; then its process group is killed and the step fails
@@ -242,6 +242,9 @@ min_memory = 0                   # bytes of available memory a managed runtime n
 
 [models]
 banned = []                      # provider:model never used
+
+[lease]
+ttl = 120                                         # seconds a lease lasts without a renewal; renewed every third of it
 
 [writes]
 recheck_after = 600                               # seconds an open write operation waits before it is rechecked
@@ -868,6 +871,14 @@ to = "@owner"
 from = "checks"
 to = "worker"
 when = "result == 'failed'"
+order = 1
+limit_of = "worker"
+
+# The command left a tracked file edited, or the head moved under it: the result is not that of the commit; the worker gets it back.
+[workflows."task".edges."checks: changed"]
+from = "checks"
+to = "worker"
+when = "result == 'changed'"
 order = 1
 limit_of = "worker"
 

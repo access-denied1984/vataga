@@ -220,7 +220,7 @@ has the same rows in `repositories`; `vataga engine queue` prints them (without 
 `repository_defaults.stack_in_epic` / `repositories.<r>.stack_in_epic` (bool, shipped `false`, next to `stack_on_blockers`). With `epic_branch`
 on, a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers; when the blocker merges,
 its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest, and the
-`merge gate` holds it until it is on the epic branch. A member waits when no blocker holds the others or a blocker has no PR. `task local` ignores it. The setting needs
+`merge gate` holds it until it is on the epic branch. A member waits (is held, with the base kept) when no open blocker's PR holds the others; a blocker without an open PR is waited for but does not move the member off the open member blocker's branch. `task local` ignores it. The setting needs
 `merge_method = "merge"`: squash and rebase rewrite the blocker's commits, so the settings check refuses the pair, naming both keys.
 
 ## `daemon.queue_refresh`
@@ -916,13 +916,13 @@ systemd) such a run stays `unknown` until the owner restarts the machine or stop
 ## A daemon stopped for good leaves nothing running
 
 `daemon.orphan_grace` (seconds, shipped 600): the unit runs with `KillMode=process`, so a restart finds its agents and checks and
-recovers them. When no daemon is back after the grace, the runs (found by their run token) get SIGTERM, SIGKILL after
-`daemon.stop_grace`, and each journal gets the entry a Stop writes with `source = "engine"` and the reason `daemon gone`. Two things
-do it: a small watcher process (`vataga/engine/orphans.py`) the daemon starts in a session of its own, so that stopping the unit
-leaves it running; it reads the daemon's heartbeat (`daemon/alive` in the state folder, written every tick and at the end) while no
-daemon holds the lock, and only signals; and the next daemon start, which finds the heartbeat older than the grace and writes the
-`stopping` and stop entries of every unfinished run. A restart within the grace changes nothing. With `0` the runs are stopped as
-soon as the daemon is gone, so a restart (`Restart=on-failure`, an update) stops them too.
+recovers them. A daemon is gone only when nobody holds its lock (`daemon/lock` in the state folder), whatever its ticks do. A small
+watcher process (`vataga/engine/orphans.py`, one per machine, started by the daemon in a session of its own so that stopping the unit
+leaves it running, and never ending by itself) looks at the lock: the first time it finds it free it writes `daemon/gone_since`, which
+the next daemon that takes the lock removes. When no daemon holds the lock for `daemon.orphan_grace` seconds since then, the watcher
+marks each run `stopped_by = watcher` in its state folder and gives its processes SIGTERM, SIGKILL after `daemon.stop_grace`, and goes on
+watching. It writes no journal: the next daemon records each of those runs as lost, `daemon gone`, and the task goes on (a lost run, see
+above). A restart within the grace changes nothing. With `0` the runs are stopped as soon as the watcher sees the lock free.
 
 ## `provider_defaults` and the runtime of a `local` provider
 
@@ -1020,6 +1020,12 @@ when = "local_hour < 8 || local_hour >= 22 || local_weekday == 'sun'"   # allowe
 action = "prepend"
 models = ["local:big"]
 ```
+
+## `lease`: who holds a task
+
+`lease.ttl` (any layer; at least 10, shipped 120) is the seconds a lease of a task lasts without a renewal; its executor renews
+it every third of that while it holds the task. Two executors never hold one task: a grant is one transaction of the core's store
+(`docs/adr/0015-work-is-pulled-under-a-lease.md`).
 
 ## `writes`: open write operations
 

@@ -391,6 +391,9 @@ SPEC = Table({
     "placement": Table({
         "rank": Leaf("list", enum=PLACEMENT_RANKS, unique=True, description="How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."),
     }),
+    "lease": Table({
+        "ttl": Leaf("int", minimum=10, description="Seconds a lease of a task lasts without a renewal; the executor renews it every third of it."),
+    }),
     "writes": Table({
         "recheck_after": Leaf("int", minimum=60, description="Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."),
         "notice_after": Leaf("int", minimum=60, description="Seconds a held write operation waits before one inbox notice tells the owner."),
@@ -602,7 +605,7 @@ SPEC = Table({
         "failures": Leaf("int", minimum=1),             # the same step failing this many times in a row goes to the inbox
         "lock_wait": Leaf("int", minimum=0, description="Seconds a merge into a target waits for the integration lock another merge holds; after that the step is `locked` and tried again at the next poll."),
         "stop_grace": Leaf("int", minimum=0, description="Seconds a Stop waits after SIGTERM before it sends SIGKILL to the processes of the task that still run."),
-        "orphan_grace": Leaf("int", minimum=0, description="Seconds a run of the engine (agent or check) may go on after its daemon is gone; after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and its journal gets a stop entry with the reason `daemon gone`. 0: at once."),
+        "orphan_grace": Leaf("int", minimum=0, description="Seconds a run of the engine (agent or check) may go on after nobody holds the daemon's lock (counted from `daemon/gone_since`, which the watcher writes); after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records it as lost, `daemon gone`. 0: at once."),
         "launch_wait": Leaf("int", minimum=1, description="Seconds a started agent or check waits for the engine to record its process before it exits 125 without running the command."),
         "launch_grace": Leaf("int", minimum=0, description="Seconds after `daemon.launch_wait` that a run whose process was never recorded still counts as running."),
         "setup_timeout": Leaf("int", minimum=1, description="Seconds the step `setup` may run; after that its process group is killed and the step fails."),
@@ -653,7 +656,7 @@ SPEC = Table({
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
         "wait_for_blockers": Leaf("bool"),  # a task whose blocker is open and has no PR does not start before it
         "pr_body": _text(),             # the body of the PR, with {summary} {checks} {review} {task_url} {closing} {title}
@@ -700,7 +703,7 @@ SPEC = Table({
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
         "close_reason": _text(),
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),
         "wait_for_blockers": Leaf("bool"),
         "checks_from": _text(enum=CHECKS_FROM),

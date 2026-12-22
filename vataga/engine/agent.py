@@ -26,6 +26,7 @@ class AgentResult(TypedDict):
     data: dict
     session: str | None     # the agent's own session id, as its output reports it; none when the output had none
     usage: dict | None      # {"input", "output", "cache_read", "cache_write", "reasoning"} token counts; none when unknown
+    failure: dict | None    # {"kind", "scope", "retry_after", "stage", "detail"} when the verdict is failed or lost; none otherwise
 
 
 class Agent(Protocol):

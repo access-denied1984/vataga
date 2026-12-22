@@ -192,6 +192,17 @@
         }
       }
     },
+    "lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ttl": {
+          "type": "integer",
+          "minimum": 10,
+          "description": "Seconds a lease of a task lasts without a renewal; the executor renews it every third of it."
+        }
+      }
+    },
     "writes": {
       "type": "object",
       "additionalProperties": false,
@@ -2584,7 +2595,7 @@
         "orphan_grace": {
           "type": "integer",
           "minimum": 0,
-          "description": "Seconds a run of the engine (agent or check) may go on after its daemon is gone; after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and its journal gets a stop entry with the reason `daemon gone`. 0: at once."
+          "description": "Seconds a run of the engine (agent or check) may go on after nobody holds the daemon's lock (counted from `daemon/gone_since`, which the watcher writes); after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records it as lost, `daemon gone`. 0: at once."
         },
         "launch_wait": {
           "type": "integer",
@@ -3191,7 +3202,7 @@
         },
         "stack_in_epic": {
           "type": "boolean",
-          "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
+          "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
         },
         "stack_on_blockers": {
           "type": "boolean"
@@ -3462,7 +3473,7 @@
           },
           "stack_in_epic": {
             "type": "boolean",
-            "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
+            "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
           },
           "stack_on_blockers": {
             "type": "boolean"

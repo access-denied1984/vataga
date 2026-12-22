@@ -58,7 +58,9 @@ def _layer_imports(scene, layer, name, target):
 @when("the boundary check runs")
 def _runs(scene):
     plan = plan_of(scene)
-    for name in plan["modules"]:
+    missing, planned = plan.get("missing", []), plan.get("planned", [])
+    built = {importer for importer, _, _ in plan["imports"]}
+    for name in [m for m in plan["modules"] if m not in missing] + [m for m in planned if m in built]:
         for layer in boundaries.LAYERS:
             touch(layer_path(scene, name, layer) / "__init__.py")
         touch(scene.tmp / ROOT / name / "__init__.py")
@@ -67,11 +69,14 @@ def _runs(scene):
     touch(scene.tmp / ROOT / "__init__.py")
     for importer, layer, target in plan["imports"]:
         folder = scene.tmp / ROOT / importer
-        touch((folder / layer if importer in plan["modules"] else folder) / "uses.py", import_line(target))
-    rows = "".join(f"| {name} | supporting | `{ROOT}/{name}` | |\n" for name in plan["modules"])
+        touch((folder / layer if importer in plan["modules"] or importer in planned else folder) / "uses.py", import_line(target))
+    row = lambda name: f"| {name} | supporting | `{ROOT}/{name}` | |\n"
+    table = "| Context | Kind | Module | What |\n|---|---|---|---|\n"
+    rows = "".join(row(name) for name in plan["modules"])
+    later = f"## Planned\n\n{table}" + "".join(row(name) for name in planned) + "\n" if planned else ""
     legacy = "".join(f"- `{ROOT}/{name}`\n" for name in plan["legacy"])
     contexts = scene.tmp / "contexts.md"
-    contexts.write_text(f"| Context | Kind | Module | What |\n|---|---|---|---|\n{rows}\n## Legacy\n\n{legacy}", "utf-8")
+    contexts.write_text(f"{table}{rows}\n{later}## Legacy\n\n{legacy}", "utf-8")
     scene.passed, scene.output = boundaries.check(scene.tmp, contexts, scene.tmp)
 
 
@@ -102,3 +107,29 @@ def _fails_naming_folder(scene, name):
     assert not scene.passed
     assert "Unlisted code folders" in scene.output, scene.output
     assert f"{ROOT}/{name}" in scene.output, scene.output
+
+
+@given(parsers.parse('the folder of "{name}" is not in the tree'))
+def _not_in_tree(scene, name):
+    plan_of(scene).setdefault("missing", []).append(name)
+
+
+@given(parsers.parse('the contexts plan the module "{name}"'))
+def _planned(scene, name):
+    plan_of(scene).setdefault("planned", []).append(name)
+
+
+@given(parsers.parse('the contexts list the legacy module "{name}" and no module'))
+def _only_legacy(scene, name):
+    plan_of(scene)["legacy"].append(name)
+
+
+@then(parsers.parse('it fails, naming the missing module "{name}"'))
+def _fails_naming_missing(scene, name):
+    assert not scene.passed
+    assert f"{ROOT}.{name}" in scene.output and "Unlisted code folders" not in scene.output, scene.output
+
+
+@then("it fails, saying it built no import rule")
+def _fails_no_rule(scene):
+    assert not scene.passed and "no import rule" in scene.output, scene.output

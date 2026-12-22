@@ -111,7 +111,7 @@ that works on it; a runner has no journal of a blocker another machine works on 
 
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
 `merge_method = "merge"`) a member is stacked on the blocker whose open PR holds the heads of the PRs of its other open blockers and,
-when that blocker merges, retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest. It waits when no blocker holds the others or a blocker has no PR.
+when that blocker merges, retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest. It waits when no open blocker's PR holds the others. A blocker without an open PR (outside the epic, or a member not offered) is named held and waited for, but does not stop the member from stacking on the open member blocker's branch.
 
 A failure is raised as a subclass of `vataga.ports.tracker.TrackerError`, so the commands report it instead of
 failing with a traceback.
@@ -162,8 +162,8 @@ The word **target** is the branch the work is delivered into; **epic branch**, *
 `product/glossary.md`.
 
 **`task local`** is `task` with no PR and no code host: `base_from = "local"` (the target is read from the local repository),
-`fetch = false`, `checks_from = "command"`. The repository's `check` command runs on the committed files only; uncommitted or
-changed files make the result `changed` and send the task back to the worker. The owner's yes approves the local head, and
+`fetch = false`, `checks_from = "command"`. The repository's `check` command runs on the committed files only: untracked files are removed before and after it
+(journalled in `data.cleaned`), and edited or staged tracked files make the result `changed` and send the task back to the worker. The owner's yes approves the local head, and
 `merge locally` makes the merge commit (`merge_message`) on the target: the target ref moves only if it is still the head the
 commit was built on, then the main checkout follows. A main checkout that is not on the target or has changes makes the step wait
 with one inbox notice; it goes on by itself when the checkout is clean. If the target moved meanwhile the result is `behind` and
@@ -328,7 +328,7 @@ removed only when the last reference that keeps it ends its round.
 | `merge_via` | `host` | `host`: the code host merges and the target is checked after it (`merge: unchecked` when it moved meanwhile); `push`: the engine pushes the merge commit over the exact target head (`merge: refused` on a protected target) |
 | `daemon.lock_wait` | 600 | seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next poll |
 | `daemon.stop_grace` | 10 | seconds a Stop of the owner waits after SIGTERM before it sends SIGKILL to the task's processes that still run |
-| `daemon.orphan_grace` | 600 | seconds the agents and checks of a gone daemon may go on (a restart within it recovers them as always); after that they get SIGTERM, SIGKILL after `daemon.stop_grace`, and each journal gets the stop entry with `source = "engine"` and the reason `daemon gone`; 0 stops them at once |
+| `daemon.orphan_grace` | 600 | seconds the agents and checks may go on after nobody holds the daemon's lock (a restart within it recovers them as always); after that the watcher gives them SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records each as lost, `daemon gone`; 0 stops them at once |
 | `daemon.launch_wait` | 30 | seconds a started agent or check waits for the engine to record its process (the `go` file); after that it exits 125 without running the command |
 | `daemon.launch_grace` | 5 | seconds after `launch_wait` that a run whose process was never recorded still counts as running (a Stop waits them out); then it is finished and a retry is safe, the command never ran |
 | `daemon.setup_timeout` | 600 | seconds the step `setup` (the repository's `setup` command, run in the new worktree before any role) may run; then its process group is killed and the step fails |
