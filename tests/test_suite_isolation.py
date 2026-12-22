@@ -2,6 +2,8 @@
 starts a real client to describe it (tests/conftest.py)."""
 import os
 import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -59,3 +61,37 @@ def test_a_test_may_ask_for_the_real_describe(tmp_path):
     loaded = settings.load(None, tmp_path / "machine.toml", "", shipped=shipped.DIR)
     found = describe.of(loaded, "claude", {"binary": str(tmp_path / "no-such-client")}, 0.0)
     assert isinstance(found, str)       # the real program ran and could not start the missing client
+
+
+def test_the_scan_of_processes_ignores_an_unreadable_one_that_is_not_the_tests(tmp_path):
+    """The fixture of tests/conftest.py covers every suite that stops real processes (tests/engine, tests/product): an unreadable
+    environ of a process outside the test's tree reads as empty, one of its own descendants stays unreadable (doubt)."""
+    import ctypes
+    import signal
+    import subprocess
+    from vataga.engine import processes
+    code = "import ctypes,time; ctypes.CDLL(None).prctl(4,0); time.sleep(60)"
+    libc = ctypes.CDLL(None)
+    libc.prctl(36, 0)           # not a subreaper for a moment, so that the orphan below goes to init, not to pytest
+    try:
+        stranger = int(subprocess.run(["sh", "-c", f"{sys.executable} -c '{code}' </dev/null >/dev/null 2>&1 & echo $!"],
+                                      check=True, capture_output=True, text=True).stdout)
+    finally:
+        libc.prctl(36, 1)
+    own = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        for pid in (stranger, own.pid):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    (Path("/proc") / str(pid) / "environ").read_bytes()
+                except OSError:
+                    break
+                time.sleep(0.01)
+        assert processes.environ_of(stranger) == b""
+        with pytest.raises(OSError):
+            processes.environ_of(own.pid)
+    finally:
+        os.kill(stranger, signal.SIGKILL)
+        own.kill()
+        own.wait()
