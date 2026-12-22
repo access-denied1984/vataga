@@ -36,6 +36,10 @@ class AppServerError(Exception):
     pass
 
 
+class AppServerRefusal(AppServerError):
+    pass
+
+
 def _policy(client: dict):
     value = client.get("approval_policy", DEFAULTS["approval_policy"])
     if isinstance(value, str) and value.lstrip().startswith("{"):
@@ -113,7 +117,7 @@ class Server:
                     continue
                 if message.get("id") == wanted and "method" not in message:
                     if "error" in message:
-                        raise AppServerError(f"{method}: {message['error'].get('message') if isinstance(message['error'], dict) else message['error']}")
+                        raise AppServerRefusal(f"{method}: {message['error'].get('message') if isinstance(message['error'], dict) else message['error']}")
                     return message.get("result") or {}
                 if hold is not None:
                     hold.append(message)
@@ -171,6 +175,40 @@ def describe(client: dict) -> dict:
             "version": version}
 
 
+def _codex_failure(error: dict, window_reset: float | None) -> dict:
+    """The failure of a failed Codex turn: the code of its turn/completed error, else the HTTP status the error carries."""
+    info = error.get("codexErrorInfo") or {}
+    detail = str(error.get("message") or "the turn failed")[:500]
+    status, code = None, None
+    if isinstance(info, dict):
+        for key in ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected",
+                    "responseTooManyFailedAttempts"):
+            inner = info.get(key)
+            if isinstance(inner, dict):
+                status = inner.get("httpStatusCode")
+                break
+        if "httpConnectionFailed" in info or any(key in info for key in ("responseStreamConnectionFailed", "responseStreamDisconnected",
+                                                                        "responseTooManyFailedAttempts")):
+            code = "httpConnectionFailed"
+        else:
+            code = info.get("code") or info.get("type")
+    elif isinstance(info, str):
+        code = info
+    if code == "usageLimitExceeded":
+        return protocol.failure("limit", scope="provider", retry_after=window_reset, detail=detail)
+    if code == "unauthorized":
+        return protocol.failure("auth", detail=detail)
+    if code == "contextWindowExceeded":
+        return protocol.failure("too large", scope="model", detail=detail)
+    if isinstance(status, int) and 500 <= status <= 599:
+        return protocol.failure("unavailable", detail=detail)
+    if code == "httpConnectionFailed" and isinstance(status, int):
+        return protocol.failure("client", detail=detail)      # ADR 0009: only a 5xx httpConnectionFailed is unavailable
+    if code in ("serverOverloaded", "internalServerError", "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"):
+        return protocol.failure("unavailable", detail=detail)
+    return protocol.failure("client", detail=detail)
+
+
 def _windows(limits: dict) -> list[dict]:
     found = []
     for kind in ("primary", "secondary"):
@@ -222,6 +260,9 @@ class Run:
         self.decisions: dict[str, str] = {}
         self.final: str | None = None
         self.last_message: str | None = None
+        self.error: str = ""
+        self.error_info: dict = {}          # the turn/completed error object, with its codexErrorInfo
+        self.window_reset: float | None = None      # the resetsAt of the last spent window the app-server reported
 
     def event(self, **event) -> None:
         protocol.append_event(self.home, event)
@@ -335,7 +376,16 @@ class Run:
                 self.usage[key] += value
             self.event(type="usage", **step)
         elif method == "account/rateLimits/updated":
-            self.event(type="limits", windows=_windows(params.get("rateLimits") or {}))
+            windows = _windows(params.get("rateLimits") or {})
+            self.event(type="limits", windows=windows)
+            self.window_reset = None
+            for key in ("primary", "secondary"):
+                window = (params.get("rateLimits") or {}).get(key)
+                if isinstance(window, dict) and isinstance(window.get("usedPercent"), (int, float)) and window["usedPercent"] >= 100:
+                    reset = window.get("resetsAt")
+                    if isinstance(reset, (int, float)) and not isinstance(reset, bool):
+                        self.window_reset = reset
+                        break
 
     # one turn
     def turn_over(self, server: Server, prompt: str) -> str:
@@ -367,7 +417,8 @@ class Run:
                 turn = (message.get("params") or {}).get("turn") or {}
                 status = turn.get("status") or "completed"
                 if status == "failed":
-                    self.error = str((turn.get("error") or {}).get("message") or "the turn failed")
+                    self.error_info = turn.get("error") or {}
+                    self.error = str(self.error_info.get("message") or "the turn failed")
             elif method:
                 self.on_notification(message)
             elif message.get("id") == wanted:
@@ -377,10 +428,13 @@ class Run:
         self.turn = None
         return status
 
-    error = ""
 
-    def outcome(self, verdict: str, data: dict | None = None) -> dict:
-        return {"verdict": verdict, "data": data or {}, "session": self.session, "usage": dict(self.usage) if self.seen_usage else None}
+    def outcome(self, verdict: str, data: dict | None = None, failure: dict | None = None) -> dict:
+        result = {"verdict": verdict, "data": data or {}, "session": self.session,
+                  "usage": dict(self.usage) if self.seen_usage else None}
+        if failure is not None:
+            result["failure"] = failure
+        return result
 
     def run(self) -> dict:
         spec, self.changes = self.spec, {}
@@ -390,10 +444,16 @@ class Run:
             server.start()
             params = self.thread_params()
             if spec.resume:
-                started = server.call("thread/resume", {"threadId": spec.resume, **params})
+                try:
+                    started = server.call("thread/resume", {"threadId": spec.resume, **params})
+                except AppServerRefusal as error:
+                    detail = str(error)[:500]
+                    return self.outcome("failed", {"errors": [detail]}, failure=protocol.failure("client", stage="resume", detail=detail))
             else:
                 started = server.call("thread/start", params)
             self.session = (started.get("thread") or {}).get("id") or spec.resume
+            if self.session:
+                protocol.write_session(self.home, self.session)
             self.event(type="session", id=self.session)
             if spec.title:
                 server.call("thread/name/set", {"threadId": self.session, "name": spec.title})
@@ -409,14 +469,16 @@ class Run:
                 if status == "interrupted" or _STOP.is_set():
                     return self.outcome("stopped")
                 if status == "failed":
-                    return self.outcome("failed", {"errors": [self.error]})
+                    return self.outcome("failed", {"errors": [self.error]},
+                                        failure=_codex_failure(self.error_info, self.window_reset))
                 if spec.kind == "chat":
                     return self.outcome("replied")
                 errors = self.problems()
                 if not errors:
                     return self.outcome(self.value["verdict"], self.value["data"])
                 if retries >= spec.result_retries:
-                    return self.outcome("failed", {"errors": errors})
+                    return self.outcome("failed", {"errors": errors},
+                                        failure=protocol.failure("no result", detail="; ".join(errors)[:500]))
                 retries += 1
                 prompt = ("Your final message was not a valid result:\n" + "\n".join(f"- {e}" for e in errors)
                           + "\nAnswer again with one JSON object only.")

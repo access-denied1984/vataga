@@ -360,3 +360,61 @@ def test_describe_reads_a_remote_marketplace_plugin_by_name(tmp_path, monkeypatc
         ['client', {'id': 4, 'method': 'plugin/read', 'params': {'pluginName': 'superpowers', 'remoteMarketplaceName': 'openai-curated-remote'}}],
         ['server', {'id': 4, 'result': {'plugin': {'skills': [{'name': 'verification-before-completion', 'enabled': True}]}}}]])
     assert 'superpowers:verification-before-completion' in skills
+
+
+# --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
+
+def test_usage_limit_is_a_limit_of_the_provider(tmp_path, monkeypatch):
+    """A hand-made turn (the frames of `codex_final` with the failure written in, not a recording) whose turn/completed error is
+    `usageLimitExceeded`, with the spent window's reset. The error names are those of `CodexErrorInfo` in the schema of codex-cli 0.178.0
+    (`codex app-server generate-json-schema`): usageLimitExceeded, unauthorized, contextWindowExceeded, serverOverloaded, internalServerError,
+    and the httpConnectionFailed, responseStreamConnectionFailed, responseStreamDisconnected and responseTooManyFailedAttempts objects."""
+    run = Run(tmp_path, monkeypatch, "usage_limit")
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"] == {"kind": "limit", "scope": "provider", "retry_after": 1900000000,
+                                      "stage": None, "detail": "usage limit exceeded"}
+
+
+@pytest.mark.parametrize("info,kind,scope", [("unauthorized", "auth", None), ("contextWindowExceeded", "too large", "model"),
+                                             ({"httpConnectionFailed": {"httpStatusCode": 503}}, "unavailable", None),
+                                             ({"httpConnectionFailed": {"httpStatusCode": 404}}, "client", None),
+                                             ({"httpConnectionFailed": {"httpStatusCode": 429}}, "client", None),
+                                             ({"httpConnectionFailed": {}}, "unavailable", None),
+                                             ("serverOverloaded", "unavailable", None), ("internalServerError", "unavailable", None),
+                                             ("badRequest", "client", None)])
+def test_codex_failure_codes(info, kind, scope):
+    failure = codex._codex_failure({"message": "the turn failed", "codexErrorInfo": info}, 1900000000)
+    assert (failure["kind"], failure["scope"]) == (kind, scope)
+
+
+def test_session_is_persisted(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, "final")
+    assert (run.home / "session").read_text() == run.outcome["session"]
+
+
+def test_spent_secondary_window_reset(tmp_path, monkeypatch):
+    def edit(entries):
+        for who, frame in entries:
+            if who == "server" and frame.get("method") == "account/rateLimits/updated":
+                limits = frame["params"]["rateLimits"]
+                limits["primary"]["usedPercent"] = 20
+                limits["secondary"] = {"usedPercent": 100, "resetsAt": 1900001000}
+        return entries
+    run = Run(tmp_path, monkeypatch, "usage_limit", edit=edit)
+    assert run.outcome["failure"]["retry_after"] == 1900001000
+
+
+def test_refused_resume_reports_stage(tmp_path, monkeypatch):
+    def refuse(entries):
+        for who, frame in entries:
+            if who == "server" and frame.get("id") == 2 and "result" in frame:
+                frame.pop("result")
+                frame["error"] = {"code": -32000, "message": "session missing"}
+                break
+        return entries
+
+    run = Run(tmp_path, monkeypatch, "resume", edit=refuse, resume=session_of("resume"))
+    assert run.outcome["verdict"] == "failed"
+    assert run.outcome["failure"]["kind"] == "client"
+    assert run.outcome["failure"]["stage"] == "resume"
+    assert "session missing" in run.outcome["failure"]["detail"]
