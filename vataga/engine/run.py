@@ -1921,11 +1921,25 @@ def rules_part(ctx, role: str) -> str:
     return ""
 
 
+def last_result(ctx, role):
+    """The latest result entry of a run of `role` on the reference, or None."""
+    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
+    return next((e for e in reversed(ctx.entries) if "result" in e and entries_module.is_role_source(e) and entries_module.role_of(e, roles, renames) == role), None)
+
+
+def demoted(ctx, role):
+    """The models the choice for `role` leaves for last (ADR 0011, decision 3): the one whose run was the previous run of `role` when that ended
+    as no progress. () otherwise; it is picked again only when no other model of the role is open."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != questions.NO_PROGRESS or not last.get("model"):
+        return ()
+    return (last["model"],)
+
+
 def no_progress_part(ctx, role):
     """The `{no_progress}` part of the prompt (ADR 0011, decision 4): empty, or what the previous run of `role` on the reference ended as when
     that was no progress, which facts held, and that unfinished work is done in the run, not asked about."""
-    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
-    last = next((e for e in reversed(ctx.entries) if "result" in e and entries_module.is_role_source(e) and entries_module.role_of(e, roles, renames) == role), None)
+    last = last_result(ctx, role)
     if last is None or last["result"] != questions.NO_PROGRESS:
         return ""
     facts = "; ".join(last["data"]["facts"])
@@ -2072,7 +2086,7 @@ def role_ready(ctx, step):
     now = ctx.engine.now()
     state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
     ctx.lacks = either(tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None, capability_lacks(ctx, role))
-    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
+    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role), demote=demoted(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
@@ -2200,7 +2214,8 @@ def role_run(ctx, step):
             return stop
         with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
             pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}),
-                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role))
+                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role),
+                                     demote=demoted(ctx, role))
             if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
                 return Pending("model choice changed while preparing; chosen again")
             ctx.rules, ctx.commits = pick.rules, pick.commits

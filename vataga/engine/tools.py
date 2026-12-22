@@ -98,12 +98,12 @@ def lacking(loaded, tools: list[str], now: float, state: Path) -> Callable[[str]
     return lacks
 
 
-def pick(engine, role: str, tools: list[str], now: float, task=None) -> str:
+def pick(engine, role: str, tools: list[str], now: float, task=None, demote=()) -> str:
     """`ok` when the role has a model with the tools, `no tool` when every model is out for a missing tool or a ban, else `closed`. `task` (`choice_facts.TaskFacts`) is passed
-    to the choice when it is for a task, as the role step passes it."""
+    to the choice when it is for a task, as the role step passes it, with `demote`."""
     from . import journal, providers
     state = Path(engine.state) if engine.state is not None else journal.state_root()
-    chosen = engine.choose(role, engine.loaded, engine.now(), lacks=lacking(engine.loaded, tools, now, state), **({"task": task} if task is not None else {}))
+    chosen = engine.choose(role, engine.loaded, engine.now(), lacks=lacking(engine.loaded, tools, now, state), **({"task": task} if task is not None else {}), demote=demote)
     if not isinstance(chosen, providers.Wait):
         return "ok"
     reasons = [reason.partition(": ")[2] for reason in chosen.reasons]

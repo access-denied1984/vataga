@@ -192,7 +192,7 @@ def test_pick_words(home, tmp_path):
         return SimpleNamespace(loaded=loaded, state=tmp_path, choose=choose, now=lambda: 5)
     seen = {}
 
-    def ok(role, loaded_, now, lacks=None):
+    def ok(role, loaded_, now, lacks=None, demote=()):
         seen["lacks"] = lacks
         return providers.Pick("anthropic:opus", (), ())
     assert tools.pick(engine(ok), "qa", ["browser"], 1.0) == "ok"
