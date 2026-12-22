@@ -111,14 +111,15 @@ def test_unknown_section_and_repository_are_404(tmp_path):
 
 def test_view_without_section_unchanged_for_cli(tmp_path):
     server = server_of(tmp_path)
-    keys = {"version", "repository", "listener", "editable", "sections", "tables", "providers", "roles"}
+    keys = {"version", "repository", "listener", "editable", "sections", "tables", "providers", "roles"}   # a write answers `read` and its sections
     direct = settings_view.view(server.daemon.machine_file, None, "local", state=server.daemon.state)
     assert set(direct) == keys and len({s["segments"][0] for s in direct["sections"]}) > 5
     status, found = get(server, {"repository": "owner/project0"})
     assert status == 200 and set(found) == keys and found["repository"] == "owner/project0"
     body = json.dumps({"version": found["version"], "set": {"queue.parallel": 4}}).encode()
     status, written = api.ROUTES[("PUT", "/api/settings")](server, {}, {}, body)
-    assert status == 200 and set(written) == keys
+    assert status == 200 and written["read"] == ["queue"] and {s["segments"][0] for s in written["sections"]} == {"queue"}
+    assert set(written) == (keys - {"providers", "roles"}) | {"read"}
 
 
 def test_providers_use_stored_readings_no_probe(tmp_path, no_probe):

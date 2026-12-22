@@ -943,7 +943,8 @@ def _is_default_workflows(key):
 
 def put_settings(server, query, headers, body):
     """`PUT /api/settings {version, repository?, set?, reset?}` (C5): the keys go into the machine's engine.toml when the edited
-    layer passes every check `settings.load` runs; the answer is the whole view, every section."""
+    layer passes every check `settings.load` runs; the answer is `settings_saved`: the sections of the keys set or reset (`read`,
+    sorted; `[]` when no key is), with `providers` / `roles` as the read of that section carries them, not the whole view."""
     submitted = {}
 
     def work():
@@ -969,8 +970,9 @@ def put_settings(server, query, headers, body):
             settings.validate(server.daemon.machine_file, new)
             return new
         commit(server, headers, version, set_, reset, build)
+        read = sorted({settings.parse_key(key)[0] for key in [*set_, *reset]})
         return 200, settings_view.view(server.daemon.machine_file, repository, headers.get(":listener", LOCAL),
-                                       state=getattr(server.daemon, "state", None))
+                                       state=getattr(server.daemon, "state", None), read=read)
     return guarded(server, submitted, work)
 
 
