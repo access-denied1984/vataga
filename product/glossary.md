@@ -76,6 +76,7 @@ added here first.
 | **waiting entry** | the journal entry a step writes when it waits, with its reason, what it waits for and the entry's time | a waiting entry with `waiting_for: tracker_read` | name:vataga.engine.run.journal_waiting |
 | **context** | one part of what vataga does, with its own words and rules; `product/contexts.md` lists each with its kind and module | `plan` | — |
 | **module** | the code of one context: a package with the layers `domain`, `application` and `adapters` | `vataga/plan` | — |
+| **planned module** | the module of a context an accepted ADR designs and no code holds yet, listed under `## Planned` of `product/contexts.md`; it may be absent, and once its folder exists it is checked like a listed module | `vataga/dispatch` before its first task | — |
 | **layer** | one of the three parts of a module, depending inward: `domain` (rules, no I/O), `application` (use cases), `adapters` (command line, trackers, files, legacy code) | `domain` of `plan` | — |
 | **use case** | one action of a context, in its `application` layer, named with glossary words; the `When` step of an example calls one | filing an issue | — |
 | **legacy code** | code written before the contexts, listed in `product/contexts.md`; not checked, moved into a module only when reworked heavily | `vataga/engine` | — |
