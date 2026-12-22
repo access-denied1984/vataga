@@ -98,7 +98,7 @@ waits with that reason.
 
 A task stacks on the one blocker whose open PR holds the heads of the PRs of its other open blockers; when none does, it waits (with `wait_for_blockers = false` it starts on the target instead). The heads are
 compared as they are fetched locally, so a head not fetched yet waits too. A begun task keeps the base it started on (a blocker's branch while that blocker's PR is open). It still reads its blockers and
-names in `blocked` those whose code that base does not hold, without stopping the round under way.
+names in `blocked` those whose code that base does not hold, without stopping the round under way. When that blocker's PR is closed (not gone), the task never takes another blocker's branch: it wants the target and names its other open blockers in `blocked`; a PR that is gone is stacked again as before.
 
 **The name of a task's branch** is made once, by the round's step `branch` (`branch`, shipped `feat/sp-{number}/{slug}`), and journalled in its
 result (`data.name`, with `data.base` the branch the round starts on); every later read takes it from the journal, so a title renamed in the tracker

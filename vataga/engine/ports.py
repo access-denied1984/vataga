@@ -338,7 +338,7 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
     """(wanted, blocked, read): `read` is False when a read failed. Choose an open blocker whose current head contains all the other open blockers.
 
     A begun round keeps its base (`begun_on`: the target, or the branch of a blocker
-    while that PR is open) and still reads its blockers: it names as held each one
+    while that PR is open; a PR that is closed, not gone, sends it back to the target) and still reads its blockers: it names as held each one
     whose code that base does not hold. Ancestry is read from the local commits
     unless `fetch`: a head not fetched yet is not held. A failed read never chooses
     a guessed base: a task begun on a blocker keeps `begun_on`.
@@ -347,13 +347,15 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
         default = epic.branch
     if not stack and not wait and epic is None:
         return default, (), True
-    base, base_head = default, None
+    base, base_head, base_closed = default, None, False
     kept = begun_on if stack and begun_on and begun_on != default else default
     try:
         if stack and begun_on and begun_on != default:
             pr = host.pr_for_branch(begun_on)
             if pr is not None and pr.state == "open":
                 base, base_head = begun_on, pr.head
+            elif pr is not None:        # closed or merged, not gone: it never re-stacks on another blocker
+                base_closed = True
         blockers = sorted(tracker.blockers(number))
         branch_of = branch_of or (lambda blocker: None)
         offered, held = {}, []
@@ -384,7 +386,7 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
         try:
             if base_head is not None:       # begun on a blocker: its PR holds the other's head, or that code is missing
                 held.extend(blocker for blocker, pr in offered.items() if pr.branch != base and not git.contains(pr.head, base_head, fetch))
-            elif begun_on == default:       # begun on the target: it holds the code of no open PR
+            elif begun_on == default or base_closed:       # begun on the target, or on a blocker whose PR is closed: it holds the code of no open PR
                 held.extend(offered)
             else:
                 holder = next((candidate for candidate in offered.values()
