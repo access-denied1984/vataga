@@ -1,0 +1,30 @@
+name: release
+# The daemon runs the branch `release` (daemon.code_ref): it takes every commit of master whose checks passed.
+on:
+  workflow_run:
+    workflows: [pr]
+    types: [completed]
+    branches: [master]
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    # a push only: a pull request's run, also one of a fork's branch named master, must not reach `release`
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release
+          fetch-depth: 0
+      # A merge, not a fast-forward: `release` holds merge commits master lacks. An older commit than the one already there
+      # changes nothing, and a conflict fails the job with `release` left as it was.
+      - env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-ff -m "Move release to master (${SHA:0:8})" "$SHA"
+          git push origin HEAD:release
