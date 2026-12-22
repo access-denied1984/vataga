@@ -111,7 +111,7 @@ def test_a_pr_body_alone_with_a_forbidden_word_is_refused(tmp_path):
 
 def test_a_pr_body_without_one_is_written(tmp_path):
     world, agent, engine = public(tmp_path)
-    runs.drive(engine, 17)
+    runs.drive(engine, 18)
     assert world.created == 1
 
 
@@ -119,7 +119,7 @@ def test_a_repository_not_public_is_not_checked(tmp_path):
     world, agent, engine = runs.build(tmp_path, runs.SCRIPT)
     engine.tracker.task = lambda number: Task(number, "calc: Quuxbert", "open", world.status, "https://t/7", "")
     world.branch = "feat/sp-7/calc-quuxbert"                            # the branch is named by the title, once
-    runs.drive(engine, 17)
+    runs.drive(engine, 18)
     assert world.created == 1
 
 

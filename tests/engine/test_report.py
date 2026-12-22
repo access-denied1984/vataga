@@ -17,7 +17,7 @@ SHIPPED = run.flow_of_settings(LOADED, "task")
 
 def merged_world(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
+    drive(engine, 18)
     head = world.remote[world.branch]
     journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
     return world, engine

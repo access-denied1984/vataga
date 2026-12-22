@@ -50,7 +50,7 @@ def at_round_limit(tmp_path):
 
 def at_merge_question(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
+    drive(engine, 18)
     assert engine_step(engine).decision == Wait("owner yes on merge")
     return world, agent, engine
 
