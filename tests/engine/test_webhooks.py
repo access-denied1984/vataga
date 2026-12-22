@@ -15,9 +15,13 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import cli
-from vataga.engine import api, daemon, events, settings, webhooks
+from vataga.adapters.github.issues_transport import GitHubError, Stats
+from vataga.engine import api, daemon, events, inbox, settings, webhooks
+from vataga.engine.decisions import Wait
+from vataga.engine.journal import Journal
 from vataga.engine.ports import Facts, Pr
 from vataga.engine.refs import Ref
+from vataga.engine.run import Outcome
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github" / "hooks"
@@ -411,6 +415,85 @@ def test_without_a_webhook_it_is_polled_at_the_poll_interval(machine):  # noqa: 
         found.tick()
         machine.time += 60
     assert len(found.polls) == 10
+
+
+WEBHOOK_ON = ('[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\nfailures = 3\n'
+              f'[repositories.{REPOSITORY}.webhooks]\ngithub = true\n')
+
+
+def merge_raises(machine, error):
+    def behaviour(engine, number):
+        Journal(engine.repository, number, engine.state).append({"started": "merge", "source": "engine"})
+        raise error
+    machine.behaviour = behaviour
+
+
+def test_with_a_webhook_on_a_failed_step_is_tried_again_after_the_poll_interval_until_it_gave_up(machine):  # noqa: F811
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    merge_raises(machine, OSError("down"))
+    found = machine.daemon()
+    found.tick()
+    assert machine.calls == [1]
+    machine.time += 59
+    found.tick()
+    assert machine.calls == [1]                         # not at once
+    machine.time += 2
+    found.tick()
+    assert machine.calls == [1, 1]                      # not only at the repository's next poll, half an hour later
+    for _ in range(5):
+        machine.time += 61
+        found.tick()
+    assert machine.calls == [1, 1, 1]                   # `daemon.failures`: the owner is asked, nothing more is tried
+    assert inbox.open_ask(machine.journal(1).read())["asked"] == "merge: gave up"
+
+
+def test_with_a_webhook_on_a_transient_error_is_tried_again_after_its_backoff(machine):  # noqa: F811
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    merge_raises(machine, GitHubError("GitHub: 503", 503, "transient"))
+    found = machine.daemon()
+    found.tick()
+    machine.time += 61
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 61                                  # the second wait is two intervals long
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 60
+    found.tick()
+    assert machine.calls == [1, 1, 1]
+
+
+def test_with_a_webhook_on_a_failed_step_waits_while_the_reads_are_paused(machine):  # noqa: F811
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    merge_raises(machine, OSError("down"))
+    found = machine.daemon(stats=Stats(clock=lambda: machine.time))
+    found.tick()
+    found.stats.remaining, found.stats.reset = 0, int(machine.time) + 600
+    machine.time += 61
+    found.tick()
+    assert machine.calls == [1]                         # the requests left are kept for what must be written
+    machine.time += 600
+    found.tick()
+    assert machine.calls == [1, 1]
+
+
+def test_with_a_webhook_on_a_wait_is_looked_at_again_only_at_the_poll(machine):  # noqa: F811
+    """A check that runs is such a wait: its end wakes the task, a step each minute would only spend requests."""
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    machine.behaviour = lambda engine, number: Outcome(Wait("checks"), None, "command c1 is running")
+    found = machine.daemon()
+    found.tick()
+    for _ in range(5):
+        machine.time += 61
+        found.tick()
+    assert machine.calls == [1]
+    machine.time += 1800
+    found.tick()
+    assert machine.calls == [1, 1]
 
 
 def test_the_first_tick_is_a_full_poll_and_so_is_the_first_after_the_machine_slept(machine):  # noqa: F811

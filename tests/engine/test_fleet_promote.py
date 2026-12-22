@@ -2,24 +2,18 @@
 import hashlib
 import json
 import shutil
-import socket
 import tomllib
 from types import SimpleNamespace
 
 import pytest
 
+from tests.ports import free_port
 from vataga import cli, shipped
 from vataga.engine import api, daemon as daemon_, settings
 from vataga.engine.fleet import routes, runner as runner_, store, writers
 
 TOKEN_A = "synthetic-token-of-alpha-0001"
 SHA = {"alpha": hashlib.sha256(TOKEN_A.encode()).hexdigest(), "beta": "b" * 64, "gamma": "c" * 64}
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def write_settings(folder, hub="", listen="http://hub.example:8080", port=True, name="beta"):
