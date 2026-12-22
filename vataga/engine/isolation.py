@@ -97,6 +97,9 @@ def program_paths():
                 target = os.readlink(component)
                 path = os.path.normpath(os.path.join(os.path.dirname(component), target, *parts[index + 1:]))
                 found.add(path)
+                if index < len(parts) - 1:
+                    # a linked folder: mounted under its own name it shows the folder it leads to, with the `lib` next to the interpreter
+                    found.add(component)
                 break
         else:
             break
