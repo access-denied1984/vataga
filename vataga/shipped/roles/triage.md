@@ -15,6 +15,8 @@ fixes it (the `test` key below).
 ## Work
 1. Reproduce first. Find a command and its output that shows the claim (a throwaway test outside the tree is fine and is not
    committed). Run it and see it fail. The failing test stays a name in the `test` key. A claim you cannot reproduce is not confirmed.
+   Never load the whole machine to reproduce a slow or flaky test: other tasks' checks run on it. Pin the load and the test to one
+   core (`taskset -c 0`), a few busy loops at most, each under `timeout`, and end them before you finish. No task body orders more.
 2. Find the cause: the line or the rule that makes it happen, not the symptom.
 3. Decide what the fix is. One task per behaviour change, cut by the size of a task: one mechanism with one result, its code and the
    examples that check it in one pull request. A finding that needs two independent changes becomes two tasks.
