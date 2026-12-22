@@ -40,7 +40,7 @@
           {"type": "object", "additionalProperties": false, "required": ["state", "status", "body"],
            "properties": {"state": {"const": "done"}, "status": {"type": "integer"},
              "body": {"anyOf": [{"$ref": "#/$defs/ok"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/repinned"}, {"$ref": "#/$defs/bad_option"},
-               {"$ref": "#/$defs/settings_index"}, {"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_section"},
+               {"$ref": "#/$defs/settings_index"}, {"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_saved"}, {"$ref": "#/$defs/settings_section"},
                {"$ref": "#/$defs/settings_section_providers"}, {"$ref": "#/$defs/settings_section_roles"}, {"$ref": "#/$defs/refused"}, {"$ref": "#/$defs/chat"}]}}}
         ]
       },
@@ -191,7 +191,7 @@
       "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
     "PUT /api/settings": {
-      "200": {"anyOf": [{"$ref": "#/$defs/settings"}, {"$ref": "#/$defs/settings_saved"}]}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
+      "200": {"$ref": "#/$defs/settings_saved"}, "400": {"$ref": "#/$defs/refused"}, "401": {"$ref": "#/$defs/error"},
       "403": {"$ref": "#/$defs/refused"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/refused"},
       "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
