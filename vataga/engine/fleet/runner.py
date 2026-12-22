@@ -738,7 +738,7 @@ class Runner:
         if repository is None:
             return
         notices = Journal(repository, 0, engines[repository].state)
-        ask = inbox.open_ask(notices.read())
+        ask = inbox.open_ask_of(notices.read())
         if not (ask and ask["asked"] == REVOKED):
             notices.append({"asked": REVOKED, "options": {}, "head": None, "reason": self.loaded.value("hub.url"), "source": "daemon"})
             daemon.inbox_changed = True
