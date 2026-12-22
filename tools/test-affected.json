@@ -5,9 +5,9 @@
   "suites": {
     "engine": {
       "concurrency": "independent: temporary folders and repositories, fake commands, HTTP on port 0",
-      "cmd": ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "6", "--dist", "loadfile", "tests/engine", "tests/agents", "tests/plan"],
+      "cmd": ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "6", "--dist", "loadfile", "tests/engine", "tests/agents", "tests/plan", "tests/dispatch"],
       "partial": {
-        "files": ["tests/engine/test_*.py", "tests/engine/*/test_*.py", "tests/agents/test_*.py", "tests/plan/test_*.py"],
+        "files": ["tests/engine/test_*.py", "tests/engine/*/test_*.py", "tests/agents/test_*.py", "tests/plan/test_*.py", "tests/dispatch/test_*.py"],
         "cmd": [
           "python3",
           "-m",
@@ -309,6 +309,7 @@
     {"glob": "tests/engine/*", "suites": ["engine"], "despite_ignore": true},
     {"glob": "tests/agents/*", "suites": ["engine"], "despite_ignore": true},
     {"glob": "tests/plan/*", "suites": ["engine"], "despite_ignore": true},
+    {"glob": "tests/dispatch/*", "suites": ["engine"], "despite_ignore": true},
     {"glob": "tests/engine/__init__.py", "suites": ["core"]},
     {"glob": "tests/engine/test_fleet_hub.py", "suites": ["product"]},
     {"glob": "tests/engine/test_command_node.py", "suites": ["product"]},
