@@ -72,7 +72,7 @@ def check(engine, port, method, detail, evidence=None):
 def test_the_entries_are_the_methods_with_a_named_guarantee():
     assert set(verify.VERIFY) == {("host", "merge"), ("git", "push"), ("git", "push_branch"), ("git", "ensure_branch"),
                                   ("git", "push_merge"), ("host", "post_review"), ("host", "reply"), ("host", "open_pr"),
-                                  ("host", "edit_pr"), ("tracker", "create_task"), ("tracker", "split"), ("tracker", "comment"),
+                                  ("host", "edit_pr"), ("host", "close_pr"), ("tracker", "create_task"), ("tracker", "split"), ("tracker", "comment"),
                                   ("tracker", "set_status"), ("tracker", "close"), ("tracker", "add_blocker"), ("tracker", "attach")}
 
 
@@ -125,6 +125,12 @@ def test_the_body_of_the_edited_pr(engine):
     assert check(engine, "host", "edit_pr", {"pr": 21, "marker": PR_MARK}) == (True, True)
     assert check(engine, "host", "edit_pr", {"pr": 21, "marker": PR_MARK}, "21") == (True, True)
     assert check(engine, "host", "edit_pr", {"pr": 21, "marker": OTHER}) == (False, None)
+
+
+@pytest.mark.parametrize("state, found", [("closed", (True, True)), ("open", (False, None))])
+def test_a_closed_pr_proves_the_close(state, found):
+    engine = SimpleNamespace(host=SimpleNamespace(pr=lambda number: SimpleNamespace(state=state)))
+    assert verify.VERIFY[("host", "close_pr")](engine, SimpleNamespace(detail={"pr": 21}), None) == found
 
 
 def test_the_marked_issue_of_a_created_task(engine):

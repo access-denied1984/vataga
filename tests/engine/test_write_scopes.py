@@ -66,6 +66,7 @@ ROWS = [
     ("host", "open_pr", {"branch": "topic", "base": "main", "title": "a title", "body": "a text"}, ("branch:topic",),
      {"branch": "topic", "marker": MARK}, "body"),
     ("host", "edit_pr", {"pr": 9, "body": "a text"}, ("pr:9",), {"pr": 9, "marker": MARK}, "body"),
+    ("host", "close_pr", {"pr": 9, "note": "a text"}, ("pr:9",), {"pr": 9}, None),
     ("host", "retarget", {"pr": 9, "base": "next"}, ("pr:9", "branch:main", "branch:next"), {"pr": 9}, None),
     ("host", "post_review", {"pr": 9, "head": "sha-head", "draft": DRAFT, "marker": "own"}, ("pr:9",), {"pr": 9, "marker": "own"}, None),
     ("host", "reply", {"pr": 9, "thread_id": "th", "body": "a text", "marker": "own"}, ("pr:9",),

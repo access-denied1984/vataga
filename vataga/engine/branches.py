@@ -109,6 +109,17 @@ def fresh_name(flow, entries: list[dict], template: str, number: int, exists: Ca
     return name, n
 
 
+def replaced_of(flow, entries: list[dict]) -> str | None:
+    """The branch a fresh round replaces: the last name the journal holds before the last restart that did not keep the branch. None with
+    no such restart, after a later restart that kept the branch (that round replaces nothing), or when the task never had a branch."""
+    cut = cut_of(entries)
+    if cut is None or any(kept(e) for e in entries[cut:]):
+        return None
+    before = entries[:cut - 1]
+    named = _named(flow, before, "name")
+    return named[-1]["data"]["name"] if named else _first_name(flow, before)
+
+
 def begun_since_restart(entries: list[dict], on_end: str | None) -> bool:
     """Whether the current round has begun since the last owner restart."""
     return begun(entries[restart_cut(entries):], on_end)
