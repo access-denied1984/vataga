@@ -128,6 +128,7 @@ def fake_processes(monkeypatch):
     monkeypatch.setattr(os, "pidfd_open", lambda pid, *args: real_pidfd_open(os.getpid() if pid in fake.parents else pid, *args))
     monkeypatch.setattr(processes, "process_start", lambda pid: 1)
     monkeypatch.setattr(processes, "no_memory", lambda pid: False)
+    monkeypatch.setattr(processes, "progress_of", lambda pid: ("S", 0, 0))     # no progress: the scan gives up after its tries
     monkeypatch.setattr(processes, "SCAN_PAUSE", 0)
     return fake
 
