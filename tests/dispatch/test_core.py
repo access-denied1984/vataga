@@ -1,4 +1,6 @@
 """The core's own rules over the fake world of `tests/product/update_world.py`: a step that raises, a slot, the order."""
+import time
+
 import pytest
 
 from tests.product.update_world import UpdateWorld
@@ -105,3 +107,65 @@ def test_with_every_thread_hung_the_core_starts_no_step_and_the_notice_says_so(w
     found.core.flights["alpha#2"].future.result(timeout=10)
     found.tick()
     assert not any("every thread" in text for text in shown()) and not any("alpha#2" in text for text in shown())
+
+
+def test_a_new_epoch_does_not_report_the_hung_steps_of_an_earlier_one(world):
+    found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False))
+    found.core.store.connection().execute("INSERT INTO hung VALUES (?, ?, ?)", ("alpha#9", "worker", found.clock()))
+    found.kill_core()
+    core = found.start_core()
+    assert core.store.hung() == {}
+
+
+def test_the_runs_of_a_step_in_flight_are_marked_as_it_goes(world):
+    found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False))
+    found.world.labels[1] = "backlog"
+    marked = []
+    found.core.mark = lambda reference, engine, ref: marked.append(reference)
+    found.block("alpha", 2)
+    record_event(found.core.store, "hook", "alpha", "alpha#2", {}, found.clock())
+    found.tick()
+    marked.clear()
+    found.advance(found.core.value("core.watch_interval"))
+    found.tick()
+    assert "alpha#2" in marked, "a run the step began after it was marked is marked at the next look"
+    found.release("alpha", 2)
+
+
+def test_a_poll_that_blocks_does_not_stop_the_finding_of_a_hung_step(world):
+    import asyncio
+    import threading
+    found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False))
+    found.world.labels[1] = "backlog"
+    found.block("alpha", 2)
+    record_event(found.core.store, "hook", "alpha", "alpha#2", {}, found.clock())
+    found.tick()
+    found.advance(found.core.value("core.step_timeout"))
+    gate, stop = threading.Event(), threading.Event()
+    entered = threading.Event()
+
+    def stuck(now):
+        entered.set()
+        gate.wait(10)
+    found.core.harvest = stuck
+
+    seen = []
+
+    def watch():
+        entered.wait(10)
+        for _ in range(100):
+            if found.core.flights["alpha#2"].hung:
+                break
+            time.sleep(0.01)
+        seen.append(found.core.flights["alpha#2"].hung)
+        gate.set()
+        stop.set()
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        asyncio.run(found.core.serve(stop))
+        watcher.join(10)
+        assert seen == [True], "the hung step is found while a turn is stuck in an outside call"
+    finally:
+        found.release("alpha", 2)

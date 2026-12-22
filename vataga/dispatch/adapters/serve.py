@@ -2,10 +2,11 @@
 
 One per machine (`<state>/core/lock`). It finds the tasks of a pulled repository with a discovery pass, makes a task ready by an event, takes the
 ready tasks into free slots under a lease, steps them on its own pool and applies each outcome in one transaction of its store. Its loop makes no
-outside call: a step, a pass and a look at the runs run on the pool. The journals stay the truth: a store that is gone is made again from them,
+outside call: a step and a pass run on the pool, and the work that polls an agent or connects (`work`) runs on a thread of its own (`turns`), so
+that the loop goes on finding the steps that hang (`hang_the_slow`) while a poll blocks. The journals stay the truth: a store that is gone is made again from them,
 and a restart of the core stops nothing (a new epoch takes back the leases of the machine's earlier ones at once).
 
-`Core.tick` is one turn of the loop; `serve` repeats it on an asyncio loop until it is told to stop.
+`Core.tick` is `hang_the_slow` and `work` in turn; `serve` runs `work` on its own thread and `hang_the_slow` on the asyncio loop until it is told to stop.
 """
 import asyncio
 import fcntl
@@ -123,6 +124,7 @@ class Core:
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
         self.pulled = set(self.pulled_in(self.loaded))
+        self.turns, self.guard = ThreadPoolExecutor(max_workers=1, thread_name_prefix="core-turn"), threading.Lock()
         self.exit_code, self.pooled = None, None        # `pooled`: the repository whose journal 0 holds the notice that every thread is hung
 
     # ---- the start
@@ -136,6 +138,7 @@ class Core:
         base = folder(self.state)
         self.store = Store(base / "core.db", ttl=self.loaded.value("lease.ttl"), keep=self.loaded.value("core.events_keep"))
         now = self.clock()
+        self.store.connection().execute("DELETE FROM hung")     # the threads of an earlier epoch died with its process
         self.executor = Executor(self.machine, self.store.take_epoch(self.machine, base / "epoch"))
         if self.store.meta("restored") is None:
             count = restore(self.store, self.journals(self.pulled), bool(self.loaded.value("hub.port")), now)
@@ -164,6 +167,7 @@ class Core:
 
     def shutdown(self):
         self.pool.shutdown(wait=False)
+        self.turns.shutdown(wait=False)
         if self.store is not None:
             self.store.close()
 
@@ -187,24 +191,37 @@ class Core:
     # ---- one turn
 
     def tick(self):
+        self.hang_the_slow(self.clock())
+        self.work()
+
+    def work(self):
+        """The part of a turn that may call outside (a poll of an agent, a connection): `serve` runs it on the `turns` thread."""
         now = self.clock()
         self.look_at_settings(now)
         self.harvest(now)
-        self.hang_the_slow(now)
         self.watch_runs(now)
         self.run_passes(now)
         self.renew(now)
         self.dispatch(now)
 
     async def serve(self, stop):
-        """Turn until `stop` (an Event) is set; the turns of the loop make no outside call."""
+        """Turn until `stop` (an Event) is set. `work` runs on its own thread; the loop only looks for the steps that hang, so a blocked poll
+        never stops it."""
         loop = asyncio.get_running_loop()
+        step = min(self.value("core.watch_interval"), 1)
         while not stop.is_set() and self.exit_code is None:
+            turn = loop.run_in_executor(self.turns, self.work)
+            while not turn.done():
+                try:
+                    self.hang_the_slow(self.clock())
+                except Exception as error:
+                    self.log(f"core: {error!r}")
+                await asyncio.wait({turn}, timeout=step)
             try:
-                self.tick()
+                turn.result()
             except Exception as error:      # the core outlives any one failing turn
                 self.log(f"core: {error!r}")
-            await loop.run_in_executor(None, stop.wait, min(self.value("core.watch_interval"), 1))
+            await loop.run_in_executor(None, stop.wait, step)
 
     # ---- the settings
 
@@ -396,10 +413,11 @@ class Core:
         for reference, flight in list(self.flights.items()):
             if not flight.future.done():
                 continue
-            del self.flights[reference]
-            if flight.hung:
-                self.close_notice(flight.ref.repository, reference)
-                self.notify_pool()
+            with self.guard:
+                del self.flights[reference]
+                if flight.hung:
+                    self.close_notice(flight.ref.repository, reference)
+                    self.notify_pool()
             if flight.ref.repository not in self.pulled:        # the owner took it back meanwhile: the daemon serves it from its journal
                 self.store.connection().execute("DELETE FROM hung WHERE reference = ?", (reference,))
                 continue
@@ -444,17 +462,18 @@ class Core:
     def hang_the_slow(self, now):
         """A step in flight past `core.step_timeout` is hung: its slot is freed, its lease kept (renewed), the owner told once. A thread is never killed."""
         limit = self.value("core.step_timeout")
-        for reference, flight in self.flights.items():
-            if flight.hung or now - flight.started < limit:
-                continue
-            flight.hung = True
-            node = self.node_of(flight)
-            events.hang(self.store, flight.lease, node, now)
-            minutes = int((now - flight.started) // 60)
-            text = f"step {node} of {reference} hung for {minutes} min"
-            self.notify(flight.ref.repository, reference, text, text)
-            self.log(f"core: {reference}: {text}")
-        self.notify_pool()
+        with self.guard:        # `harvest` takes the same lock: a step that ended is not marked hung, nor its notice left open
+            for reference, flight in list(self.flights.items()):
+                if flight.hung or flight.future.done() or now - flight.started < limit:
+                    continue
+                flight.hung = True
+                node = self.node_of(flight)
+                events.hang(self.store, flight.lease, node, now)
+                minutes = int((now - flight.started) // 60)
+                text = f"step {node} of {reference} hung for {minutes} min"
+                self.notify(flight.ref.repository, reference, text, text)
+                self.log(f"core: {reference}: {text}")
+            self.notify_pool()
 
     def notify(self, repository, token, text, reason):
         """One inbox notice in journal 0 of the repository, of its own `token`, so that the notices of several hung steps are open together."""
@@ -500,10 +519,17 @@ class Core:
             events.record_event(self.store, "lease lost", lost.reference.rpartition("#")[0], lost.reference, {}, now)
 
     def watch_runs(self, now):
-        """Every `core.watch_interval` seconds: a held task with fewer running agents than before has a run that ended (ADR 0015 decision 7)."""
+        """Every `core.watch_interval` seconds: a held task with fewer running agents than before has a run that ended (ADR 0015 decision 7), and
+        the runs a step in flight has begun since it started are marked as the core's (ADR 0015 decision 9)."""
         if now < self.next_watch:
             return
         self.next_watch = now + self.value("core.watch_interval")
+        for reference, flight in list(self.flights.items()):
+            if not flight.future.done() and flight.ref.repository in self.pulled:
+                try:
+                    self.mark(reference, flight.engine, flight.ref)
+                except OSError as error:
+                    self.log(f"core: the runs of {reference} are not marked: {error}")
         for reference in list(self.flying):
             if reference not in self.flights:
                 self.look_at_runs(reference, now, self.flying[reference])
