@@ -1083,7 +1083,7 @@ def newer_run(ctx, handle):
     from . import inbox         # the inbox imports this module
     with _NEWER_LOCK:
         journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
-        ask = inbox.open_ask(journal.read())
+        ask = inbox.open_ask_of(journal.read())
         named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
         if handle in named:
             return
@@ -2047,7 +2047,8 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
     else:
         pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
         why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
-    notice(ctx, hide(f"{role} waits for a pool: {why}"))
+    if not (pools and all(": held: " in line for line in pick.reasons)):      # the notice of a hold, in journal 0, says it for every task
+        notice(ctx, hide(f"{role} waits for a pool: {why}"))
     return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
 
 
