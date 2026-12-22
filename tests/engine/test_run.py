@@ -5,6 +5,7 @@ Everything outside is a fake: tracker, code host, git and agent. The journal is 
 from vataga import shipped
 import fcntl
 import json
+import os
 from dataclasses import replace
 from types import SimpleNamespace
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine.numbered import Numbered
-from vataga.engine import adapter_agent, agents, providers, run, settings, test_runs
+from vataga.engine import adapter_agent, agents, processes, providers, run, settings, test_runs
 from vataga.engine.journal import state_root
 from vataga.engine.adapters.git import clean, status_outside
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
@@ -619,6 +620,25 @@ def test_merge_without_owner_does_not_skip_review_and_checks_on_a_new_head(tmp_p
 
 # ---- checks by the repository's command
 
+@pytest.fixture
+def own_runs_only(tmp_path, monkeypatch):
+    """The process scan finds the live processes of this test's command runs by their session (its leader is the recorded pid), not by
+    their environ: what else runs on the host, and which environ can be read, is no part of the test. The scan itself is tested in
+    test_agents.py."""
+    def owned(token, since=None, name=processes.TOKEN_ENV):
+        records = [json.loads(record.read_text()) for record in (tmp_path / "commands").glob("*/run.json")]
+        leaders = {record["pid"] for record in records if record["run_token"] == token}
+        found = processes.Owned()
+        for pid in (int(entry) for entry in os.listdir("/proc") if entry.isdigit()):
+            try:
+                if os.getsid(pid) in leaders and processes.process_start(pid) is not None:
+                    found.fds.append(os.pidfd_open(pid))
+            except ProcessLookupError:
+                pass                    # it ended since it was listed
+        return found
+    monkeypatch.setattr(processes, "owned", owned)
+
+
 def command_engine(tmp_path, command, checks_from="command", script=None):
     from vataga.engine.adapters.command_check import CommandCheck
     (tmp_path / "engine.toml").write_text(
@@ -1116,7 +1136,7 @@ def stop_command(engine, handle, force=False):
     return run.stop_handles(engine, entries, stopping, force), stopping
 
 
-def test_stop_during_command_checks(tmp_path):
+def test_stop_during_command_checks(tmp_path, own_runs_only):
     world, agent, engine = command_engine(tmp_path, "trap '' TERM; sleep 30 & wait")
     to_checks(engine)
     assert label(engine_step(engine)) == ("checks", "started")
@@ -1139,7 +1159,7 @@ def test_stop_during_command_checks(tmp_path):
     assert not [e for e in journal(tmp_path).read() if e.get("step") == "checks"]
 
 
-def test_stop_during_both_mode_command(tmp_path):
+def test_stop_during_both_mode_command(tmp_path, own_runs_only):
     world, agent, engine = command_engine(tmp_path, "trap '' TERM; sleep 30 & wait", checks_from="both")
     world.checks_result = "passed"                                 # the host passed: the command runs
     to_checks(engine)
@@ -1299,7 +1319,22 @@ def launched(tmp_path, engine, **info):
     return handle
 
 
-def test_setup_crash_between_spawn_and_pid(tmp_path):
+@pytest.fixture
+def unreadable_neighbour(monkeypatch):
+    """A young process that is not of the run, on a host where no other process shows its environ (a sandbox)."""
+    def environ_of(pid):
+        if pid != os.getpid():
+            raise PermissionError(pid)
+        return real(pid)
+    real = processes.environ_of
+    monkeypatch.setattr(processes, "environ_of", environ_of)
+    neighbour = subprocess.Popen(["sleep", "60"])
+    yield
+    neighbour.kill()
+    neighbour.wait()
+
+
+def test_setup_crash_between_spawn_and_pid(tmp_path, own_runs_only, unreadable_neighbour):
     import time
     world, agent, engine = setup_engine(tmp_path, "echo prepared")
     launched(tmp_path, engine, pid=None, started=None, created=time.time(), launch_wait=30, launch_grace=5)
@@ -1313,7 +1348,7 @@ def test_setup_crash_between_spawn_and_pid(tmp_path):
     assert label(engine_step(engine)) == ("setup", "started")               # a retry is safe
 
 
-def test_setup_lost_process_runs_again(tmp_path):
+def test_setup_lost_process_runs_again(tmp_path, own_runs_only, unreadable_neighbour):
     import time
     world, agent, engine = setup_engine(tmp_path, "echo prepared")
     launched(tmp_path, engine, pid=2 ** 22 - 1, pgid=2 ** 22 - 1, started=None, created=time.time(), launch_wait=30, launch_grace=5)
@@ -1349,7 +1384,7 @@ def test_no_role_before_setup(tmp_path):
     assert agent.started == [] and not [e for e in journal(tmp_path).read() if e.get("step") in ("worker", "merge base")]
 
 
-def test_setup_timeout(tmp_path):
+def test_setup_timeout(tmp_path, own_runs_only):
     import time
     world, agent, engine = setup_engine(tmp_path, "sleep 30", extra="")
     (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[daemon]\nsetup_timeout = 1\n[repositories.{REPOSITORY}]\nsetup = "sleep 30"\n')
@@ -1366,7 +1401,7 @@ def test_setup_timeout(tmp_path):
     assert engine.command.stop(handle) == "gone"
 
 
-def test_stop_during_setup(tmp_path):
+def test_stop_during_setup(tmp_path, own_runs_only):
     import time
     world, agent, engine = setup_engine(tmp_path, "trap '' TERM; sleep 30 & wait")
     drive(engine, 3)
