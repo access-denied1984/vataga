@@ -104,6 +104,7 @@ class Outcome:
     more: bool = False          # another Step stays launchable (a fork's other branch)
     tokens: int = 1             # how many tokens are active
     retry: bool = True          # a wait with a note: the daemon tries it again at its next poll
+    retry_at: float | None = None   # a wait that is due at this time (a busy source, ADR 0016): the core steps the task again then
 
 
 @dataclass(frozen=True)

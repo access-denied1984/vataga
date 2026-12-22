@@ -246,6 +246,12 @@ banned = []                      # provider:model never used
 [lease]
 ttl = 120                                         # seconds a lease lasts without a renewal; renewed every third of it
 
+[core]
+step_timeout = 1800                               # seconds after which a step in flight is hung: its slot is freed, its lease kept
+spare_threads = 4                                 # threads of the core's pool beyond queue.parallel
+watch_interval = 1                                # seconds between the core's looks at the settings files and the checkout's HEAD
+events_keep = 10000                               # the events the core's store keeps
+
 [writes]
 recheck_after = 600                               # seconds an open write operation waits before it is rechecked
 notice_after = 900                                # seconds a held write waits before one inbox notice

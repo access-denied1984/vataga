@@ -38,6 +38,7 @@ ENV_CONFIG = "VATAGA_CONFIG"
 SHIPPED, REPOSITORY, FLEET, MACHINE = "shipped", "repository", "fleet", "machine"
 END = "end"
 HANDED = "new"            # the value of `repositories.<name>.engine` that hands a repository over
+PULLED = "pull"           # the value of `repositories.<name>.core` that makes the core serve a repository
 WINDOW = re.compile(r"\d\d:\d\d-\d\d:\d\d")
 # IPv6 alternatives count the 16-bit groups on either side of a single compression.
 _H16 = r"[0-9A-Fa-f]{1,4}"
@@ -394,6 +395,12 @@ SPEC = Table({
     "lease": Table({
         "ttl": Leaf("int", minimum=10, description="Seconds a lease of a task lasts without a renewal; the executor renews it every third of it."),
     }),
+    "core": Table({
+        "step_timeout": Leaf("int", minimum=60, description="Seconds after which a step in flight on the core is hung: its slot is freed, its lease kept, the owner told."),
+        "spare_threads": Leaf("int", minimum=1, description="Threads of the core's pool beyond `queue.parallel`, for passes, timed jobs and hung steps."),
+        "watch_interval": Leaf("int", minimum=1, description="Seconds between the core's looks at the settings files and at the checkout's `HEAD`."),
+        "events_keep": Leaf("int", minimum=100, description="The events the core's store keeps; the oldest go first."),
+    }),
     "writes": Table({
         "recheck_after": Leaf("int", minimum=60, description="Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."),
         "notice_after": Leaf("int", minimum=60, description="Seconds a held write operation waits before one inbox notice tells the owner."),
@@ -680,6 +687,7 @@ SPEC = Table({
         "parallel": Leaf("int", minimum=1, own=True, description="Most of the `queue.parallel` slots the repository's agents hold at once; unset: no cap of its own."),
         "host_url": Leaf("str", machine=True, description="The Forgejo server (`https://host[:port]`) of a repository whose tracker is `forgejo:owner/name`."),
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
+        "core": Leaf("str", machine=True, enum=(PULLED,), description="`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."),
         "engine": Leaf("str", machine=True, enum=(HANDED,),   # the handover: the engine serves this repository, the old code leaves it
                        description="`new`: the engine serves this repository and the old code starts no work for it."),
         "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`.")
@@ -1521,6 +1529,7 @@ class Settings:
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_pulled()
         self.check_rules()
         self.check_role_effort()
         self.check_live_check()
@@ -1642,6 +1651,18 @@ class Settings:
                         self.fail(path, f"names the tool {tool!r}, which is not one of {', '.join(TOOLS)}")
             elif parts[0] == "agents" and len(parts) == 5 and parts[2] == "tools" and parts[3] not in TOOLS:
                 self.fail(path, f"names the tool {parts[3]!r}, which is not one of {', '.join(TOOLS)}")
+
+    def check_pulled(self):
+        """A pulled repository is handed over (`engine = "new"`), and no runner is on for it: until #1297 the fleet's leases and the core's
+        never hold one repository (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 1 and 10)."""
+        for repository in self.names("repositories"):
+            path = f"repositories.{repository}.core"
+            if self.values.get(path, (None,))[0] != PULLED:
+                continue
+            if not handed_over(self, repository):
+                self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
+            if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
+                self.fail(path, f'= "{PULLED}" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)', repository)
 
     def check_answered_by(self):
         """`questions.answered_by` is `owner` or the name of a role of `roles.*`; the error names the path, the key and the repository."""
@@ -1892,6 +1913,11 @@ def repository_table(loaded, repository):
 def handed_over(loaded, repository):
     """Whether the machine's settings hand `repository` over to the engine."""
     return loaded.value(f"repositories.{repository}.engine") == HANDED
+
+
+def pulled(loaded, repository):
+    """Whether the core serves `repository` (`core = "pull"`): the daemon's loop skips it."""
+    return loaded.value(f"repositories.{repository}.core") == PULLED
 
 
 def require_handed_over(loaded, repository):
