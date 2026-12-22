@@ -170,6 +170,19 @@ def restarted_with_pr(scene):
     restart_task_1(scene.ctx)
 
 
+@given(parsers.parse('the owner stopped task 1 right after it named its branch with "{suffix}" at the end'))
+def stopped_after_naming(scene, suffix):
+    """The fresh round journals its branch, and the owner stops it before its step `close replaced PR` runs."""
+    before = len(names(scene.ctx))
+    for _ in range(20):
+        step(scene.ctx)
+        if len(names(scene.ctx)) > before:
+            break
+    assert names(scene.ctx)[-1] == FIRST + suffix
+    assert [e for e in journal(scene.ctx, 1).read() if e.get("step")][-1]["step"] == "branch"
+    stop(scene.ctx)
+
+
 @given("task 1 has an open pull request and the owner stopped it")
 def has_pr(scene):
     was_in_work(scene)
