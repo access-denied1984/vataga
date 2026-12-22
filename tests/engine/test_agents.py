@@ -73,7 +73,7 @@ def test_claude_gets_the_shipped_adapter_for_a_worker_and_its_session_is_read(en
     tmp_path, folder = env
     result, argv = run_agent(tmp_path, folder, '[agent]\nadapter = "claude"\n', "worker", "claude:sonnet")
     assert result == {"verdict": "done", "data": {"n": 1}, "session": CLAUDE_SESSION,
-                      "usage": {"input": 11, "output": 7, "cache_read": 3, "cache_write": 2, "reasoning": 0}}
+                      "usage": {"input": 11, "output": 7, "cache_read": 3, "cache_write": 2, "reasoning": 0}, "failure": None}
     assert argv[:9] == ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--effort"]
     assert argv[9:13] == ["high", "--permission-mode", "bypassPermissions", "--permission-prompt-tool"]
     assert "--name" in argv and argv[argv.index("--name") + 1] == "worker"
@@ -875,5 +875,5 @@ def test_old_home_without_mark_is_failed_with_reason(env, model):
     (home / "exit").write_text("0")
     agent = agents.connect(load(tmp_path, '[providers.hermes]\nagent = "hermes"\n'))
     assert agent.poll("old") == "finished"
-    assert agent.result("old") == {"verdict": "failed", "data": {"reason": "started by a removed agent path"}, "session": None, "usage": None}
+    assert agent.result("old") == {"verdict": "failed", "data": {"reason": "started by a removed agent path"}, "session": None, "usage": None, "failure": {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": ""}}
     assert agent.result("old")["verdict"] == "failed"
