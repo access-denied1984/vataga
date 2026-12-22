@@ -1,21 +1,23 @@
-"""A daemon stopped for good leaves nothing running.
+"""A daemon is gone only when nobody holds its lock.
 
-The unit runs with `KillMode=process`, so a restart finds its agents and checks still going. When no daemon comes back within
-`daemon.orphan_grace` seconds, the runs are stopped (SIGTERM, SIGKILL after `daemon.stop_grace`):
+The unit runs with `KillMode=process`, so a restart finds its agents and checks still going. The watcher (`python -m
+vataga.engine.orphans`) is a process of its own that the daemon starts in a new session, so that stopping the unit leaves it alone:
+one per machine (`watcher.lock`), and it never ends by itself. It looks at the daemon's lock every few seconds:
 
-- by the watcher (`python -m vataga.engine.orphans`), a process of its own that the daemon starts in a new session, so that
-  stopping the unit leaves it alone. It looks at the daemon's heartbeat (`<state>/daemon/alive`, the daemon's clock, written every
-  tick and at the end) while no daemon holds the lock, and stops the run folders it finds under the agent and check states;
-- or by the next daemon start, which finds the heartbeat older than the grace and writes the stop of every unfinished run.
+- the lock is held: a daemon serves, whatever its ticks do; it removes `<state>/daemon/gone_since` when it takes the lock;
+- the lock is free: the watcher writes `gone_since` (the first time it finds the lock free). When `daemon.orphan_grace` seconds have
+  passed since then, it marks each run `stopped_by = watcher` in its state folder and stops it (SIGTERM, SIGKILL after
+  `daemon.stop_grace`), and goes on watching: the next daemon that starts records those runs as lost, `daemon gone`.
 
-The journal entries are the daemon's: the watcher only signals. A daemon that starts after the stop writes, for each unfinished
-run, the `stopping` entry and the stop entry of the owner's Stop with `source = "engine"` and the reason `daemon gone`.
+The journal entries are the daemon's: the watcher only signals. It keeps the code of the release that started it, so it reads of a run
+only what every format has (`processes.launch_info`), never `read_launch`.
 """
 import fcntl
 import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,34 +25,35 @@ from pathlib import Path
 from . import processes
 
 LOG = logging.getLogger("vataga.orphans")
-REASON = "daemon gone"
-ALIVE, LOCK, WATCHER = "alive", "lock", "watcher.lock"      # `lock` is the file the daemon holds while it serves
+GONE_SINCE, LOCK, WATCHER = "gone_since", "lock", "watcher.lock"      # `lock` is the file the daemon holds while it serves
 GIVE_UP = 30                                                # seconds after SIGKILL that the watcher waits for a run to be gone
 POLL = 1
 
 
-def beat(directory, clock=time.time):
-    """Record that a daemon is alive now."""
-    directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / ALIVE
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(repr(clock()))
-    os.replace(temporary, path)
-
-
-def gone_for(directory, clock=time.time):
-    """Seconds since the last heartbeat, None when there was never one (no daemon has run here)."""
+def gone_since(directory):
+    """When the watcher first found the daemon's lock free (this absence), None when a daemon holds it or none was missed."""
     try:
-        return clock() - float((Path(directory) / ALIVE).read_text())
+        return float((Path(directory) / GONE_SINCE).read_text())
     except (OSError, ValueError):
         return None
 
 
-def expired(directory, grace, clock=time.time):
-    """Whether the last heartbeat is older than `grace` seconds (any age, with a grace of 0)."""
-    gone = gone_for(directory, clock)
-    return gone is not None and (grace <= 0 or gone > grace)
+def mark_gone(directory, now):
+    """Record that nobody held the lock at `now`."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / GONE_SINCE
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(repr(now))
+    os.replace(temporary, path)
+
+
+def arrived(directory):
+    """A daemon took the lock: the absence is over."""
+    try:
+        (Path(directory) / GONE_SINCE).unlink()
+    except FileNotFoundError:
+        pass
 
 
 @contextmanager
@@ -68,56 +71,76 @@ def held(directory, name=LOCK):
 
 
 def candidates(roots):
-    """The records of the runs under the state folders `roots` that may still run: a token, and no `exit` unless the leader lives."""
+    """The runs under the state folders `roots` that may still run, as `processes.launch_info` reads them (and their `home`): a token,
+    and no `exit` unless the leader lives."""
     for root in roots:
         for home in sorted(Path(root).glob("*")):
-            try:
-                info = processes.read_launch(home)
-            except (OSError, ValueError):
+            info = processes.launch_info(home)
+            if not info.get("run_token"):
                 continue
-            if info and info.get("run_token") and ((home / "exit").exists() is False or processes.alive(info)):
-                yield info      # None: a newer release's run, left alone
+            leader = processes.alive(info) if info.get("started") is not None else processes.process_start(info.get("pid")) is not None
+            if not (home / "exit").exists() or leader:
+                yield {**info, "home": home}
 
 
 def stop_runs(roots, stop_grace, clock=time.time, sleep=time.sleep):
-    """SIGTERM to every process of every run under `roots`, SIGKILL after `stop_grace` seconds, until none is left (or `GIVE_UP`
-    seconds after the SIGKILL)."""
+    """Mark every run under `roots` that may still run as stopped by the watcher, then SIGTERM to every process of it, SIGKILL after
+    `stop_grace` seconds, until none is left (or `GIVE_UP` seconds after the SIGKILL)."""
     start = clock()
     while True:
         waited = clock() - start
-        states = [processes.stop_run(info, waited > stop_grace, clock()) for info in candidates(roots)]
+        states = []
+        for info in candidates(roots):
+            marker = info["home"] / processes.STOPPED_BY
+            if not marker.exists():
+                marker.write_text(processes.WATCHER)
+            states.append(processes.stop_run(info, waited > stop_grace, clock()))
         if "signalled" not in states or waited > stop_grace + GIVE_UP:
             return states
         sleep(POLL)
 
 
-def watch_once(directory, roots, grace, stop_grace, clock=time.time, sleep=time.sleep):
-    """One look: when no daemon holds the lock and the heartbeat is older than `grace`, the runs are stopped (with the lock held, so
-    that no daemon starts meanwhile). Whether they were."""
-    if not expired(directory, grace, clock):
-        return False
+def look(directory, roots, grace, stop_grace, clock=time.time, sleep=time.sleep, stopped=None):
+    """One look at the lock. Held: nothing (a daemon serves). Free: the time is marked the first time; once `grace` seconds have passed
+    since it, the runs are stopped (with the lock held, so that no daemon starts meanwhile). `stopped`: the mark of the absence whose runs
+    were stopped already; they are not looked for again. Returns the mark of the absence whose runs are stopped, None when there is none."""
     with held(directory) as free:
-        if not free or not expired(directory, grace, clock):
-            return False
+        if not free:
+            return None
+        now = clock()
+        since = gone_since(directory)
+        if since is None:
+            since = now
+            mark_gone(directory, now)
+        if since == stopped:
+            return stopped
+        if grace > 0 and now - since <= grace:
+            return None
         stop_runs(roots, stop_grace, clock, sleep)
-        return True
+        return since
 
 
-def watch(machine_file, state=None, interval=10):
-    """The watcher: one per machine (its own lock), until it has stopped the runs of a gone daemon."""
+def watch(machine_file, state=None, interval=10, roots=None, clock=time.time, sleep=time.sleep, stop=None):
+    """The watcher: one per machine (its own lock), until `stop` (an Event) is set; it goes on after it stopped the runs of a gone daemon.
+    `sleep` is the pause of the stop of the runs, `stop.wait(interval)` the one between two looks."""
     from . import daemon, settings
     from .. import shipped
     from .adapters import command_check
     directory = daemon.folder(state)
+    roots = roots if roots is not None else [processes.STATE, command_check.STATE]
+    stop = stop if stop is not None else threading.Event()
     with held(directory, WATCHER) as first:
         if not first:
             return
-        while True:
-            loaded = settings.load(None, machine_file, shipped=shipped.DIR)
-            grace, stop_grace = loaded.value("daemon.orphan_grace"), loaded.value("daemon.stop_grace")
-            if watch_once(directory, [processes.STATE, command_check.STATE], grace, stop_grace):
+        stopped = None
+        while not stop.is_set():
+            try:
+                loaded = settings.load(None, machine_file, shipped=shipped.DIR)
+                stopped = look(directory, roots, loaded.value("daemon.orphan_grace"), loaded.value("daemon.stop_grace"), clock, sleep, stopped)
+            except Exception:       # the watcher outlives a settings file being written or a run folder that cannot be read
+                LOG.exception("the watcher could not look")
+            if stop.wait(interval):
                 return
-            time.sleep(interval)
 
 
 def spawn(machine_file, state=None):
