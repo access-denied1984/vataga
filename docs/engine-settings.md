@@ -180,7 +180,8 @@ checks_from = "codehost"
 The shipped `task local` workflow sets `checks_from = "command"`, so the workflow override above is required for it.
 Set the same override for every other workflow that explicitly sets `checks_from`; a repository-level value alone does not replace those values.
 
-Before that, make sure the host has something to report: the repository needs a workflow that runs on `pull_request` (this repository's
+Before that, make sure the host has something to report: the repository needs a workflow that runs on a push to a task's
+branch (`feat/**` as shipped), since the workflow `task` reads the checks before it opens the pull request (this repository's
 is `.github/workflows/pr.yml`) and that is green on its default branch; a `check` command is no longer needed.
 
 What the engine then waits for, for the head commit of the task's PR (GitHub: check runs plus the combined commit status):
