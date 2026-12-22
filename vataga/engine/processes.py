@@ -148,12 +148,24 @@ def scrub_file(path, values):
 
 def process_start(pid):
     """The start time of a process in clock ticks, or None when it is gone or a zombie."""
+    fields = _stat_fields(pid)
+    return None if fields is None or fields[0] == "Z" else int(fields[19])
+
+
+def _stat_fields(pid):
+    """The fields of /proc/<pid>/stat from the state on (field 3), or None when it cannot be read."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
     except OSError:
         return None
-    fields = stat[stat.rindex(")") + 2:].split()    # after the command name, which may hold spaces
-    return None if fields[0] == "Z" else int(fields[19])
+    return stat[stat.rindex(")") + 2:].split()    # after the command name, which may hold spaces
+
+
+def no_memory(pid):
+    """Whether a process has released its address space (`vsize`, field 23, is 0): it is exiting, not yet a zombie, and its environ
+    is unreadable for as long as the teardown takes."""
+    fields = _stat_fields(pid)
+    return fields is not None and int(fields[20]) == 0
 
 
 def boot_ticks(epoch):
@@ -267,8 +279,8 @@ def owned(token, since=None, name=TOKEN_ENV):
                     break
                 except OSError:
                     started = process_start(pid)
-                    if started is None or (since is not None and started < since):      # gone, a zombie, or older than the launch
-                        break
+                    if started is None or (since is not None and started < since) or no_memory(pid):
+                        break       # gone, a zombie, older than the launch, or exiting with no address space
                     if attempt == SCAN_TRIES - 1:
                         found.certain = False
                     else:
