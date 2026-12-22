@@ -83,6 +83,8 @@ def _hermes_failure(surface: dict | None, error: str) -> dict:
     code = surface.get("code")
     retry_after = surface.get("resets_at")
     if code:
+        if code == "free_tier_rate_limited":
+            retry_after = None                       # ADR 0009: no retry_after for the free tier
         if code == "unknown" and re.search(r"HTTP 5\d\d", error or ""):
             kind, scope = "unavailable", None          # the classification Hermes could not make, but the status says 5xx
         else:
@@ -392,7 +394,7 @@ class Run:
                     return "interrupted"
                 self.last_message = payload.get("text") or payload.get("content") or ""
                 if outcome != "completed":
-                    self.error = payload.get("error") or self.last_message or f"the turn ended: {outcome}"
+                    self.error = str(payload.get("error") or self.last_message or f"the turn ended: {outcome}")
                     self.failure_surface = payload.get("error_surface")
                     return "failed"
                 self.event(type="message", text=self.last_message)
