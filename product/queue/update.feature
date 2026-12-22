@@ -138,9 +138,20 @@ Feature: An update of the daemon
       Then the inbox shows no notice of the daemon
 
     @target @task-1240
-    Scenario: The notice of a pause an earlier daemon gave is closed once reads go on
-      Given an earlier daemon gave the notice of a paused read
+    Scenario Outline: The notice of a pause an earlier daemon gave is closed once reads go on
+      Given <who> gave the notice of a paused read
       When the daemon reads with no pause
+      Then the inbox shows no notice of the daemon
+
+      Examples:
+        | who                                   |
+        | an earlier daemon                     |
+        | an earlier release without a token    |
+
+    @target @task-1240
+    Scenario: The notice of a still queue an earlier daemon gave is closed once a step starts
+      Given an earlier daemon gave the notice of a queue that stands still
+      When a step of the repository starts
       Then the inbox shows no notice of the daemon
 
     @task-1240

@@ -483,6 +483,25 @@ def _earlier_daemon_paused(scene):
     world.restart()
 
 
+@given("an earlier release without a token gave the notice of a paused read")
+def _earlier_release_paused(scene):
+    from vataga.engine.daemon import RATE_LIMITED
+    notices(scene).append({"asked": f"{RATE_LIMITED}: reads paused until 2026-12-22T10:00:00+00:00", "options": {}, "head": None,
+                           "reason": "GitHub has 3 requests left", "source": "daemon"})
+
+
+@given("an earlier daemon gave the notice of a queue that stands still")
+def _earlier_daemon_idle(scene):
+    world = world_of(scene)
+    give(scene, IDLE)
+    world.restart()
+
+
+@when("a step of the repository starts")
+def _step_starts(scene):
+    world_of(scene).daemon.moving("alpha")
+
+
 @when("the daemon gives the notice of newer runs again for another run")
 def _newer_again(scene):
     run.newer_run(SimpleNamespace(engine=world_of(scene).engine("alpha")), "another-run")

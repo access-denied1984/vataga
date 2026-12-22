@@ -63,10 +63,17 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 4. **A notice asked by an earlier release** (no token) is still found by its kind and closed by the same step as a
    notice of this release, without a token. Asking a notice again while such an ask of its kind is open first closes it
    with that step, so one notice is one row.
-5. **A pause of reads the daemon does not know is over.** A daemon starts with no pause (`paused_until = None`,
-   `daemon.py:432`), so the notice of a pause an earlier daemon asked would never get its `resumed`. `pause_reads`, when
-   reads are not paused, closes an open notice of `rate limit` (or of the kind `GitHub rate limit` without a token)
-   whoever asked it. With this, an update to this release leaves none of the daemon's notices open for good.
+5. **A notice an earlier daemon asked is closed by this daemon's first look at its cause.** A daemon starts knowing no
+   pause (`paused_until = None`, `daemon.py:432`) and no idle notice (`idle_open` empty, `:474`), so a notice of either
+   that an earlier daemon asked would never get its `resumed` or `moving`:
+   - `pause_reads`, when reads are not paused, closes an open notice of `rate limit` (or of the kind `GitHub rate limit`
+     without a token) in the journal 0 of every served repository, whoever asked it;
+   - `moving`, at a repository's first start after the daemon starts, closes an open notice of `idle` (or of the kind
+     `the queue stands still` without a token) whoever asked it.
+
+   `update` and `newer runs` are found again from the journals by their cause (`close_refusal` at the next current
+   poll, `close_newer` each tick). `revoked` has no cause that ends while the daemon runs: it ends by the owner's `seen`.
+   With this, an update to this release leaves none of the daemon's notices open for good, but `revoked`.
 6. No screen changes. The inbox already lists every open notice of journal 0, one row each, and an answer names its qid
    when the repository has more than one (`inbox.py:482`).
 
@@ -97,7 +104,8 @@ REVOKED_TOKEN = "revoked"
 `Runner.notice` read their notice with `open_ask_of(entries, <token>, <kind>)`, write the token into the ask, and write
 the token of the ask they close into its step (none for an ask without one). An ask again first closes an open ask of
 its kind without a token, with the step that closes it by its cause. `pause_reads` with reads not paused closes an open
-notice of `rate limit` (decision 5) before it returns.
+notice of `rate limit` (decision 5) before it returns; `moving` keeps the repositories it has looked at since the
+daemon started.
 
 ```json
 {"asked": "daemon: cannot update", "token": "update", "options": {}, "head": "<sha>", "reason": "<why>", "source": "daemon"}
@@ -110,7 +118,9 @@ notice of `rate limit` (decision 5) before it returns.
 
 - #1240 builds this ADR and turns green the examples tagged `@task-1240` of `product/queue/update.feature`.
 - #1194 (ADR 0009) also adds `open_ask_of`, for the hold notices; whichever task merges first adds it, the other uses it.
-- #1154 (ADR 0008) no longer builds `open_daemon_notice` and leaves the daemon's readers to #1240; its body says so.
+- #1154 (ADR 0008) no longer builds `open_daemon_notice` and leaves the daemon's readers to #1240; it comes after
+  #1240, since its example "The owner's seen of the notice of findings keeps the daemon's own notice open" needs
+  `watch_idle` to find its notice by its token.
 
 ## Consequences
 
@@ -118,8 +128,8 @@ notice of `rate limit` (decision 5) before it returns.
 - A reader of journal 0 must not use `inbox.open_ask`: a step of one token would hide every notice before it. The
   decision moves every reader of the daemon's notices to `open_ask_of`; the engine tests that read journal 0 with
   `open_ask` (`tests/engine/test_run_formats.py:118-171`) are rewritten by the task.
-- Three examples of the rule pass already (the two rows of the end of the newer runs, and a notice without a token
-  closed by its cause) and stay so: today's `close_newer` asks again the refusal it was put on. They keep that true once
+- Four examples of the rule pass already (the two rows of the end of the newer runs, a notice without a token closed
+  by its cause, and a notice without a token asked again) and stay so: today's `close_newer` asks again the refusal it was put on. They keep that true once
   nothing is put on top.
 - An earlier release run on the same state (the case behind the notice of newer runs) closes only asks without a token:
   the rows this release asked stay until this release runs again or the owner answers `seen`.
