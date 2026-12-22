@@ -5,7 +5,6 @@ port: every port of the engine is behind a `Recorder`, so what a step or a pass 
 `run.step` on an engine whose ports are `Cached`; "the source reads" is `Intake.read_wanted`, "the pass comes" is `Intake.source_pass`.
 """
 import dataclasses
-import re
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +23,7 @@ from vataga.intake.adapters.store import FactStore
 from vataga.intake.adapters.wrapped import Intake
 from vataga.intake.application.passes import is_stale
 from vataga.intake.domain.cache import Key
-from tests.product.steps.workflow_steps import BRANCH, REFERENCE, journal, reach_the_ask, serve, step_until_it_waits
+from tests.product.steps.workflow_steps import BRANCH, REFERENCE, journal, reach_the_ask, serve
 from tests.product.world import Git, Host, REPOSITORY, World, build, go
 
 NOW = 10_000.0
