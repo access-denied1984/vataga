@@ -1636,6 +1636,22 @@
             },
             "description": "The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."
           },
+          "answers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that answer the open question it was given: the check `answer` holds their data to the options offered."
+          },
+          "escalates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that pass the open question it was given to the owner: the check `answer` needs a reason in their data."
+          },
           "passes": {
             "type": "array",
             "minItems": 1,
@@ -2699,6 +2715,11 @@
       "properties": {}
     },
     "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "answer": {
       "type": "object",
       "additionalProperties": false,
       "properties": {}
@@ -3811,6 +3832,11 @@
             }
           },
           "question": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          },
+          "answer": {
             "type": "object",
             "additionalProperties": false,
             "properties": {}

@@ -49,7 +49,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
-from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import adapter_agent, agent_hooks, answer_check, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -1691,6 +1691,9 @@ def answered_run(journal, mine, k):
     return answer is not None and all(is_engine_entry(e) for i, e in enumerate(interval) if i != first and i != answer)
 
 
+REFUSED = (question_check.INVALID, answer_check.INVALID)      # a refused result reaches the next prompt of its role through the check, not the history
+
+
 def history(journal, role):
     """What was recorded since this role last ran (its last entry of `source: role`): the other steps' findings and
     reasons, and the owner's answers, with their text, to this role's own questions.
@@ -1706,7 +1709,7 @@ def history(journal, role):
     seen = journal[mine[k] + 1:] if k >= 0 else journal
     heading = ANSWERED_HEADING if k < len(mine) - 1 else "Recorded since you last ran:"
     lines = [f"- {e['step']}: {e.get('result') or e.get('answer')}" + (f" {json.dumps(e['data'], ensure_ascii=False)}" if e.get("data") else "")
-             for e in seen if e.get("step") and (e.get("data") or e.get("source") == "owner")]
+             for e in seen if e.get("step") and e.get("result") not in REFUSED and (e.get("data") or e.get("source") == "owner")]
     return heading + "\n" + "\n".join(lines) + "\n" if lines else ""
 
 
@@ -2672,7 +2675,7 @@ def record_answer(ctx, entry, started):
     node = ctx.flow.scheme.nodes.get(asker) if asker and isinstance(ctx.flow, SchemeFlow) else None
     data = entry.get("data")
     option = data.get("option") if isinstance(data, dict) else None
-    if node is None or node.kind != "ask" or entry["result"] != "answer" or option not in node.options:
+    if node is None or node.kind != "ask" or entry["result"] not in ctx.loaded.value(f"roles.{entry.get('role')}.answers", []) or option not in node.options:
         return
     ctx.journal.append({"step": asker, "result": option, "head": started.get("head", entry["head"]), "source": entry["role"],
                         **{key: started[key] for key in ("per",) if key in started},

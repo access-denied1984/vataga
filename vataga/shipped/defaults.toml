@@ -272,6 +272,8 @@ writes_code = true
 verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
 asks = ["ask_owner"]                # the verdicts that are a question (see [roles.orchestrator])
+answers = []
+escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
 rounds = 3
@@ -285,6 +287,8 @@ writes_code = false
 verdicts = ["go", "no_go", "escalate"]
 skills = []
 asks = ["escalate"]                # the verdicts that are a question (see [roles.orchestrator])
+answers = []
+escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["go"]
 rejects = ["no_go"]               # the verdicts that send the reviewed work back
@@ -302,6 +306,9 @@ verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are fo
 skills = []
 inputs = ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
 asks = []
+answers = ["answer"]                # the verdicts that answer the open question (check `answer`)
+escalates = ["escalate"]            # the verdicts that pass the open question to the owner, with a reason
+check = "answer"                    # the result check (checks.py): an answer that is not valid is `invalid answer`; a run that answers no question is not checked
 passes = ["answer"]
 rounds = 5                       # answers a task takes before the owner is asked
 
@@ -316,6 +323,8 @@ writes_code = false
 verdicts = ["confirmed", "disproved", "escalate"]
 skills = ["systematic-debugging", "verification-before-completion"]
 asks = []
+answers = []
+escalates = []
 passes = ["confirmed", "disproved"]
 rounds = 3
 
@@ -328,6 +337,8 @@ writes_code = true
 verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]
 asks = ["ask_owner"]                # the verdicts that are a question (see [roles.orchestrator])
+answers = []
+escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]
 rounds = 3
@@ -343,6 +354,8 @@ skills = ["verification-before-completion"]
 check = "walk"                                  # the result check (checks.py): its prompt part, and the words above
 tail_lines = 40                                 # lines of a failed check command's output in the prompt
 asks = []
+answers = []
+escalates = []
 passes = ["pass"]
 rounds = 3
 
@@ -359,6 +372,8 @@ skills = []
 inputs = ["open_cards"]
 check = "cards"                                  # the result check (checks.py)
 asks = []
+answers = []
+escalates = []
 passes = ["remainder", "refuse"]
 rounds = 3                                       # answers a card takes before the owner is asked
 
@@ -371,6 +386,8 @@ writes_code = false
 verdicts = ["draft", "skip"]
 skills = []
 asks = []
+answers = []
+escalates = []
 passes = ["draft"]
 rounds = 3
 
@@ -495,6 +512,13 @@ return = true
 from = "orchestrator"
 to = "orchestrator"
 when = "result == 'changed'"
+order = 1
+return = true
+
+[workflows."task".edges."orchestrator: invalid answer"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'invalid answer'"
 order = 1
 return = true
 
@@ -1825,6 +1849,13 @@ when = "result == 'changed'"
 order = 1
 return = true
 
+[workflows."task local".edges."orchestrator: invalid answer"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'invalid answer'"
+order = 1
+return = true
+
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
@@ -2727,6 +2758,13 @@ when = "result == 'changed'"
 order = 1
 return = true
 
+[workflows."epic".edges."orchestrator: invalid answer"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'invalid answer'"
+order = 1
+return = true
+
 [workflows.epic.edges."orchestrator: owner"]
 from = "orchestrator"
 to = "@owner"
@@ -3565,6 +3603,13 @@ when = "result == 'changed'"
 order = 1
 return = true
 
+[workflows."epic local".edges."orchestrator: invalid answer"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'invalid answer'"
+order = 1
+return = true
+
 [workflows."epic local".edges."orchestrator: owner"]
 from = "orchestrator"
 to = "@owner"
@@ -4157,6 +4202,13 @@ when = "result == 'changed'"
 order = 1
 return = true
 
+[workflows."epic close".edges."orchestrator: invalid answer"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'invalid answer'"
+order = 1
+return = true
+
 [workflows."epic close".edges."orchestrator: owner"]
 from = "orchestrator"
 to = "@owner"
@@ -4606,6 +4658,13 @@ return = true
 from = "orchestrator"
 to = "orchestrator"
 when = "result == 'changed'"
+order = 1
+return = true
+
+[workflows."pr comments".edges."orchestrator: invalid answer"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'invalid answer'"
 order = 1
 return = true
 
@@ -5260,6 +5319,13 @@ return = true
 from = "orchestrator"
 to = "orchestrator"
 when = "result == 'changed'"
+order = 1
+return = true
+
+[workflows."remainder".edges."orchestrator: invalid answer"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'invalid answer'"
 order = 1
 return = true
 
