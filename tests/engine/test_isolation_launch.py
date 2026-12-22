@@ -385,7 +385,8 @@ def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, actio
     ctx = SimpleNamespace(loaded=SimpleNamespace(value=lambda key, default=None: values.get(key, default)), branch="b",
                           engine=SimpleNamespace(repository="demo", command=runner), flow=SimpleNamespace(name="task"),
                           facts=SimpleNamespace(head="c0", commit="c0"), works=SimpleNamespace(exact_head=False),
-                          journal=SimpleNamespace(append=entries.append))
+                          journal=SimpleNamespace(append=entries.append),
+                          git=SimpleNamespace(clean=lambda folder, keep: []))
     found = action(ctx, "step")
     if reason:
         assert found == run.Pending(f"isolation required for demo: {reason}")

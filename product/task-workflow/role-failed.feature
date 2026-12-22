@@ -112,7 +112,7 @@ Feature: A role that failed
 
   Rule: An untracked file is removed before and after the checks
 
-    @target @task-1115
+    @task-1115
     Scenario: An untracked file the worker left is removed before the checks run
       Given the checks of the repository run its check command
       And the worker of task 1 leaves the untracked file "uv.lock"
@@ -120,7 +120,7 @@ Feature: A role that failed
       Then the checks of task 1 passed
       And the journal of task 1 names "uv.lock" as removed before the checks
 
-    @target @task-1115
+    @task-1115
     Scenario: A file the check command writes is removed after it
       Given the checks of the repository run its check command
       And the check command writes the untracked file "tests/__pycache__/x.pyc"
@@ -129,7 +129,7 @@ Feature: A role that failed
       And the worktree of task 1 holds no untracked file
       And the journal of task 1 names "tests/__pycache__/x.pyc" as removed after the checks
 
-    @target @task-1115
+    @task-1115
     Scenario: An ignored file and the engine's own folder stay
       Given the checks of the repository run its check command
       And the repository ignores ".venv"
@@ -139,7 +139,7 @@ Feature: A role that failed
 
   Rule: A role that only reads leaves no untracked file behind
 
-    @target @task-1115
+    @task-1115
     Scenario: An untracked file a reviewer leaves is removed and the review stands
       Given the reviewer of task 1 leaves the untracked file "tests/__pycache__/x.pyc"
       When the engine steps task 1 until it waits
@@ -148,7 +148,7 @@ Feature: A role that failed
 
   Rule: Checks that are changed go back to the `worker`
 
-    @target @task-1115
+    @task-1115
     Scenario: A tracked file edited under the check sends the task back to the worker
       Given the checks of the repository run its check command
       And the check command edits the tracked file "README.md" in its first run only
@@ -158,7 +158,7 @@ Feature: A role that failed
       And the worker of task 1 was run 2 times
       And the inbox holds no question of task 1 but the owner's yes on merge
 
-    @target @task-1115
+    @task-1115
     Scenario: Checks that are changed every time stop at the rounds of the worker
       Given the checks of the repository run its check command
       And the check command edits the tracked file "README.md" in every run

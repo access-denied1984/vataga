@@ -656,18 +656,33 @@ def test_no_check_command_is_a_question_and_nothing_is_merged(tmp_path, monkeypa
     assert ("checks", "none") in seen and sh(repo, "rev-parse", "master") == before
 
 
-def test_uncommitted_work_that_makes_the_command_pass_is_changed_and_goes_to_the_worker(tmp_path, monkeypatch, world):
-    repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository='check = "test -f left.txt"')
+def checks_entry(tmp_path, kind):
+    return [e for e in entries(tmp_path) if (e.get("started") if kind == "started" else e.get("step")) == "checks" and (kind == "started" or "result" in e)][-1]
+
+
+def test_an_untracked_file_the_worker_left_is_removed_before_the_command_and_journalled(tmp_path, monkeypatch, world):
+    repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository='check = "test ! -e left.txt"')
     engine.agent.leave = "left.txt"
+    seen = drive_until(engine, ("checks", "passed"))
+    assert ("checks", "changed") not in seen
+    assert checks_entry(tmp_path, "started")["cleaned"] == ["left.txt"]
+    assert checks_entry(tmp_path, "result")["data"]["cleaned"] == {"before": ["left.txt"]}
+
+
+def test_a_file_the_command_writes_is_removed_after_it_and_journalled(tmp_path, monkeypatch, world):
+    repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository='check = "mkdir -p tests/__pycache__ && touch tests/__pycache__/x.pyc"')
+    seen = drive_until(engine, ("checks", "passed"))
+    assert ("checks", "changed") not in seen
+    entry = checks_entry(tmp_path, "result")
+    assert entry["data"]["cleaned"] == {"after": ["tests/__pycache__/x.pyc"]} and "cleaned" not in checks_entry(tmp_path, "started")
+    assert sh(Path(git.folder(7)), "status", "--porcelain") == ""
+
+
+def test_a_tracked_file_the_command_edits_is_changed_not_passed(tmp_path, monkeypatch, world):
+    repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository='check = "echo x >> work0.txt"')
     seen = drive_until(engine, ("checks", "changed"))
     assert ("checks", "passed") not in seen
     assert base.label(lstep(engine)) == ("worker", "started")
-
-
-def test_a_file_changed_during_the_command_is_changed_not_passed(tmp_path, monkeypatch, world):
-    repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository='check = "touch made-by-the-command"')
-    seen = drive_until(engine, ("checks", "changed"))
-    assert ("checks", "passed") not in seen
 
 
 # ---- the shipped scheme of `task local`: `merge locally` is settled after a crash from its recorded `{old, new}`, and the busy notice clears itself
