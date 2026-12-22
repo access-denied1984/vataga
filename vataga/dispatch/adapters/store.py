@@ -81,10 +81,10 @@ class Store:
         db.execute("BEGIN IMMEDIATE")
         try:
             yield Tx(db)
+            db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
             raise
-        db.execute("COMMIT")
 
     def close(self) -> None:
         with self._guard:

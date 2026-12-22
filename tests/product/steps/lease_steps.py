@@ -24,7 +24,7 @@ def ref(number):
 
 @pytest.fixture
 def lease_world(scene):
-    """The lease lease_world of the scenario: the store, the clock and what the steps noted."""
+    """The world of the lease scenarios: the store, the clock and what the steps noted."""
     scene.tmp.mkdir(parents=True, exist_ok=True)
     (scene.tmp / "machine.toml").write_text("")
     ttl = settings.load(None, scene.tmp / "machine.toml", shipped=shipped.DIR).value("lease.ttl")
