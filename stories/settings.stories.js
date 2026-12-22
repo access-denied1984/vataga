@@ -90,8 +90,7 @@ export const SavedRoles = story(["settings/section_roles.json", "settings/saved_
 }, "settings-section", [savedRoles], "roles");
 
 // A save from the search results: the answer holds only the queue section, and the screen puts it in place of the queue section
-// it read for the search, so a search of another section still finds its keys. `!test`: the story half of `@target`; the task
-// of the design (product/settings/save-answer.feature) makes it pass and removes the tag.
+// it read for the search, so a search of another section still finds its keys.
 const searchSaves = [];
 const savedFromSearch = handlerOf(fixtureOf("settings/saved_queue.json"), (body) => searchSaves.push(body));
 
@@ -103,7 +102,6 @@ export const SavedFromSearch = story(["settings/look.json", "settings/section_in
   const row = await typeInto(root, "queue.parallel", "2");
   await waitFor(() => expect(searchSaves.length).toBe(1));
   await waitFor(() => expect(row().querySelector("input").value).toBe("2"));
-  search("theme");
+  search("look.theme");
   await waitFor(() => expect(paths(root)).toEqual(["look.theme"]));
 }, "settings", [savedFromSearch]);
-SavedFromSearch.tags = ["!test"];
