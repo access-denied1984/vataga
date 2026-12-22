@@ -3,6 +3,7 @@
 It holds no truth the journals do not (decision 4). Every grant or renewal is one `BEGIN IMMEDIATE` transaction, so two
 executors, in threads or in processes, never hold one task. A thread has its own connection.
 """
+import json
 import os
 import sqlite3
 import threading
@@ -21,6 +22,11 @@ CREATE TABLE IF NOT EXISTS leases  (reference TEXT PRIMARY KEY, repository TEXT 
                                     epoch INTEGER NOT NULL, term_number INTEGER NOT NULL, term_name TEXT NOT NULL,
                                     seq INTEGER NOT NULL, since REAL NOT NULL, until REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS epochs  (machine TEXT PRIMARY KEY, epoch INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hung    (reference TEXT PRIMARY KEY, node TEXT NOT NULL, since REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS refs    (reference TEXT PRIMARY KEY, repository TEXT NOT NULL, workflow TEXT NOT NULL,
+                                    ended INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS events  (id INTEGER PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL, reference TEXT,
+                                    repository TEXT, body TEXT);
 CREATE TABLE IF NOT EXISTS meta    (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 LEASE = "reference, machine, epoch, term_number, term_name, seq, since, until"
@@ -50,6 +56,43 @@ class Tx:
                         (lease.reference, repository_of(lease.reference), lease.executor.machine, lease.executor.epoch,
                          *lease.generation, lease.since, lease.until))
 
+    def put_ready(self, item: Ready) -> None:
+        """One row per task: a second event keeps the first `since` and the earliest `due`."""
+        self.db.execute("INSERT INTO ready VALUES (?, ?, ?, ?, ?) ON CONFLICT(reference) DO UPDATE SET reason = excluded.reason, "
+                        "due = MIN(due, excluded.due)", (item.reference, item.repository, item.reason, item.since, item.due))
+
+    def drop_lease(self, reference: str) -> None:
+        self.db.execute("DELETE FROM leases WHERE reference = ?", (reference,))
+
+    def ref(self, reference: str) -> tuple[str, bool] | None:
+        """`(workflow, ended)` of a reference known, else None."""
+        row = self.db.execute("SELECT workflow, ended FROM refs WHERE reference = ?", (reference,)).fetchone()
+        return None if row is None else (row[0], bool(row[1]))
+
+    def put_ref(self, reference: str, repository: str, workflow: str, ended: bool) -> None:
+        self.db.execute("INSERT INTO refs VALUES (?, ?, ?, ?) ON CONFLICT(reference) DO UPDATE SET workflow = excluded.workflow, "
+                        "ended = excluded.ended", (reference, repository, workflow, int(ended)))
+
+    def set_ended(self, reference: str, ended: bool) -> None:
+        self.db.execute("UPDATE refs SET ended = ? WHERE reference = ?", (int(ended), reference))
+
+    def live_refs(self, repository: str) -> list[str]:
+        """The references of the repository whose round has not ended."""
+        rows = self.db.execute("SELECT reference FROM refs WHERE repository = ? AND ended = 0 ORDER BY reference", (repository,))
+        return [row[0] for row in rows]
+
+    def put_hung(self, reference: str, node: str, since: float) -> None:
+        self.db.execute("INSERT OR REPLACE INTO hung VALUES (?, ?, ?)", (reference, node, since))
+
+    def drop_hung(self, reference: str) -> None:
+        self.db.execute("DELETE FROM hung WHERE reference = ?", (reference,))
+
+    def add_event(self, at: float, kind: str, repository: str | None, reference: str | None, body: dict, keep: int) -> None:
+        """The event, and no more than `keep` of them: the oldest go first."""
+        self.db.execute("INSERT INTO events (at, kind, reference, repository, body) VALUES (?, ?, ?, ?, ?)",
+                        (at, kind, reference, repository, json.dumps(body, sort_keys=True)))
+        self.db.execute("DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?", (keep,))
+
     def drop_ready(self, reference: str) -> bool:
         """Whether the task was still ready: another executor may have taken it between the look and this transaction."""
         return self.db.execute("DELETE FROM ready WHERE reference = ?", (reference,)).rowcount > 0
@@ -59,8 +102,8 @@ class Store:
     """`ttl` is the settings' `lease.ttl`; `generation` gives the generation a grant of a reference carries (the hub's
     `(term, seq)`; off a hub the constant)."""
 
-    def __init__(self, path, ttl: int, generation: Callable[[str], Generation] = lambda reference: NO_GENERATION):
-        self.path, self.ttl, self.generation = Path(path), ttl, generation
+    def __init__(self, path, ttl: int, generation: Callable[[str], Generation] = lambda reference: NO_GENERATION, keep: int = 10000):
+        self.path, self.ttl, self.generation, self.keep = Path(path), ttl, generation, keep
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local, self._open, self._guard = threading.local(), [], threading.Lock()
         self.connection().executescript(SCHEMA)
@@ -96,16 +139,33 @@ class Store:
     # ---- the ready tasks
 
     def add_ready(self, item: Ready) -> None:
-        """One row per task: a second event keeps the first `since` and the earliest `due`."""
         with self.transaction() as tx:
-            tx.db.execute("INSERT INTO ready VALUES (?, ?, ?, ?, ?) ON CONFLICT(reference) DO UPDATE SET reason = excluded.reason, "
-                       "due = MIN(due, excluded.due)", (item.reference, item.repository, item.reason, item.since, item.due))
+            tx.put_ready(item)
 
     def ready(self, now: float | None = None) -> list[Ready]:
         """The ready tasks, the earliest due first; with `now`, only those due."""
         where, args = ("WHERE due <= ?", (now,)) if now is not None else ("", ())
         rows = self.connection().execute(f"SELECT reference, repository, reason, since, due FROM ready {where} ORDER BY due, since, reference", args)
         return [Ready(*row) for row in rows]
+
+    # ---- the events, the references, the hung steps
+
+    def events(self, reference: str | None = None, kind: str | None = None) -> list[tuple[int, float, str, str | None, str | None, dict]]:
+        """`(id, at, kind, reference, repository, body)` of the events kept, oldest first; of a `reference` and a `kind` when given."""
+        where = " AND ".join(f"{column} = ?" for column, value in (("reference", reference), ("kind", kind)) if value is not None)
+        args = tuple(value for value in (reference, kind) if value is not None)
+        rows = self.connection().execute(f"SELECT id, at, kind, reference, repository, body FROM events {'WHERE ' + where if where else ''} ORDER BY id", args)
+        return [(id, at, kind, reference, repository, json.loads(body)) for id, at, kind, reference, repository, body in rows]
+
+    def refs(self, repository: str | None = None) -> list[tuple[str, str, str, bool]]:
+        """`(reference, repository, workflow, ended)` of every reference known, of a `repository` when given."""
+        where, args = ("WHERE repository = ?", (repository,)) if repository is not None else ("", ())
+        rows = self.connection().execute(f"SELECT reference, repository, workflow, ended FROM refs {where} ORDER BY reference", args)
+        return [(reference, repository, workflow, bool(ended)) for reference, repository, workflow, ended in rows]
+
+    def hung(self) -> dict[str, tuple[str, float]]:
+        """`{reference: (node, since)}` of the steps whose threads are hung."""
+        return {reference: (node, since) for reference, node, since in self.connection().execute("SELECT reference, node, since FROM hung")}
 
     # ---- the leases
 

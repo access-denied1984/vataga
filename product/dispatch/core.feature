@@ -5,7 +5,7 @@ Feature: The core serves the repositories that are pulled
 
   Rule: A repository is served by the core when its settings say so
 
-    @target @task-1291
+    @task-1291
     Scenario: A pulled repository is stepped by the core and read by nobody else
       Given the repositories alpha and beta each have a queued task
       And the settings of alpha say core = "pull"
@@ -14,7 +14,7 @@ Feature: The core serves the repositories that are pulled
       And the daemon stepped task 1 of beta
       And the daemon made no request for alpha and stepped nothing of it
 
-    @target @task-1291
+    @task-1291
     Scenario: A repository taken back from the core is served by the daemon from its journal
       Given task 1 of alpha was begun by the core and waits for its worker
       When the owner removes core = "pull" from the settings of alpha
@@ -23,14 +23,14 @@ Feature: The core serves the repositories that are pulled
       And the core steps nothing of alpha
       And the core holds no lease of alpha and no run of task 1 is marked as the core's
 
-    @target @task-1291
+    @task-1291
     Scenario: The daemon's death does not stop the runs of a pulled repository
       Given task 1 of the pulled repository alpha is in work and its worker runs
       When the daemon dies and nobody holds its lock for longer than daemon.orphan_grace
       Then the worker of task 1 still runs
       And the journal of task 1 holds no stop
 
-    @target @task-1291
+    @task-1291
     Scenario: A pulled repository that is not handed over is refused
       Given the settings of alpha say core = "pull" and do not say engine = "new"
       When the settings are loaded
@@ -84,7 +84,7 @@ Feature: The core serves the repositories that are pulled
 
   Rule: A restart of the core stops nothing
 
-    @target @task-1291
+    @task-1291
     Scenario: A worker goes on while the core is killed and started again
       Given task 1 is in work and its worker runs
       When the core is killed
@@ -95,7 +95,7 @@ Feature: The core serves the repositories that are pulled
       Then the result of the worker of task 1 is recorded once
       And the journal of task 1 holds no stop
 
-    @target @task-1291
+    @task-1291
     Scenario: A core whose store is gone makes it again from the journals
       Given task 1 is in work and its worker has finished
       And task 2 has ended
@@ -107,14 +107,14 @@ Feature: The core serves the repositories that are pulled
 
   Rule: An event makes a task ready once
 
-    @target @task-1291
+    @task-1291
     Scenario: Events that come before the task is taken are one step
       Given task 1 is queued and no slot is free
       When three deliveries for task 1 come
       And a slot becomes free
       Then task 1 is stepped once
 
-    @target @task-1291
+    @task-1291
     Scenario: A task that waits for a later time is ready at that time
       Given the step of task 1 returns a wait that is due in 120 seconds
       When 119 seconds pass
@@ -124,7 +124,7 @@ Feature: The core serves the repositories that are pulled
 
   Rule: A step that hangs holds its task and frees its slot
 
-    @target @task-1291
+    @task-1291
     Scenario: A step that does not end is hung and the owner is told
       Given the repositories alpha and beta each have a queued task
       And queue.parallel is 1
