@@ -26,7 +26,7 @@ from .processes import HIDDEN_FILE, TOKEN_ENV, VALUES_MAX
 
 LOG = processes.LOG
 REMOVED_PATH = "started by a removed agent path"
-CLIENT_FAILURE = {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": ""}
+CLIENT_FAILURE = protocol.failure_of(protocol.Failure("client"))
 
 
 def pythonpath() -> str:
@@ -310,7 +310,8 @@ class AdapterAgent:
                     "failure": failure}
         elif why := self.lost(handle):
             done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)},
-                    "session": protocol.read_session(home), "usage": None, "failure": CLIENT_FAILURE}
+                    "session": protocol.read_session(home), "usage": None,
+                    "failure": {**CLIENT_FAILURE, "kind": "lost", "detail": why}}
         else:
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip() if (home / "err.txt").exists() else ""
             reason = f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"

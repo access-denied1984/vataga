@@ -195,16 +195,16 @@ def _codex_failure(error: dict, window_reset: float | None) -> dict:
     elif isinstance(info, str):
         code = info
     if code == "usageLimitExceeded":
-        return {"kind": "limit", "scope": "provider", "retry_after": window_reset, "stage": None, "detail": detail}
+        return protocol.failure("limit", scope="provider", retry_after=window_reset, detail=detail)
     if code == "unauthorized":
-        return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+        return protocol.failure("auth", detail=detail)
     if code == "contextWindowExceeded":
-        return {"kind": "too large", "scope": "model", "retry_after": None, "stage": None, "detail": detail}
+        return protocol.failure("too large", scope="model", detail=detail)
     if isinstance(status, int) and 500 <= status <= 599:
-        return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+        return protocol.failure("unavailable", detail=detail)
     if code in ("serverOverloaded", "internalServerError", "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"):
-        return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
-    return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+        return protocol.failure("unavailable", detail=detail)
+    return protocol.failure("client", detail=detail)
 
 
 def _windows(limits: dict) -> list[dict]:
@@ -447,7 +447,7 @@ class Run:
                     started = server.call("thread/resume", {"threadId": spec.resume, **params})
                 except AppServerRefusal as error:
                     detail = str(error)[:500]
-                    return self.outcome("failed", {"errors": [detail]}, failure={"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": detail})
+                    return self.outcome("failed", {"errors": [detail]}, failure=protocol.failure("client", stage="resume", detail=detail))
             else:
                 started = server.call("thread/start", params)
             self.session = (started.get("thread") or {}).get("id") or spec.resume
@@ -477,8 +477,7 @@ class Run:
                     return self.outcome(self.value["verdict"], self.value["data"])
                 if retries >= spec.result_retries:
                     return self.outcome("failed", {"errors": errors},
-                                        failure={"kind": "no result", "scope": None, "retry_after": None, "stage": None,
-                                                 "detail": "; ".join(errors)[:500]})
+                                        failure=protocol.failure("no result", detail="; ".join(errors)[:500]))
                 retries += 1
                 prompt = ("Your final message was not a valid result:\n" + "\n".join(f"- {e}" for e in errors)
                           + "\nAnswer again with one JSON object only.")

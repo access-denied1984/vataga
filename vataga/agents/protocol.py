@@ -183,6 +183,11 @@ def read_session(home: Path) -> str | None:
     return value or None
 
 
+def failure(kind: str, scope=None, retry_after=None, stage=None, detail: str = "") -> dict:
+    """A `Failure` as the dict an outcome carries."""
+    return failure_of(Failure(kind, scope, retry_after, stage, detail))
+
+
 def failure_of(value) -> dict | None:
     """The failure of an outcome as a dict; an unknown kind reads as client, absent keys as None."""
     if isinstance(value, Failure):

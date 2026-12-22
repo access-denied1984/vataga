@@ -141,14 +141,14 @@ def _claude_failure(result: dict, rejected_reset: float | None, rejected: bool =
     status = result.get("api_error_status")
     status = int(status) if isinstance(status, (int, float)) and not isinstance(status, bool) else None
     if status == 429 or rejected or rejected_reset is not None:
-        return {"kind": "limit", "scope": "provider", "retry_after": rejected_reset, "stage": None, "detail": detail}
+        return protocol.failure("limit", scope="provider", retry_after=rejected_reset, detail=detail)
     if status in (401, 403):
-        return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+        return protocol.failure("auth", detail=detail)
     if status == 529 or (status is not None and 500 <= status <= 599):
-        return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+        return protocol.failure("unavailable", detail=detail)
     if status == 413 or "prompt is too long" in text:
-        return {"kind": "too large", "scope": None, "retry_after": None, "stage": None, "detail": detail}
-    return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": detail}
+        return protocol.failure("too large", detail=detail)
+    return protocol.failure("client", detail=detail)
 
 
 def _resume_refused(spec: protocol.RunSpec, text: str) -> bool:
@@ -424,7 +424,7 @@ def run(home: Path, spec: protocol.RunSpec, secrets: dict) -> dict:
                 session.stderr_thread.join(timeout=CLOSE_WAIT)
                 detail = ''.join(session.stderr)[-STDERR_TAIL:].strip()
                 if _resume_refused(spec, detail):
-                    failure = {"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": detail[:500]}
+                    failure = protocol.failure("client", stage="resume", detail=detail[:500])
                     return session.outcome("failed", {"errors": [detail]}, failure=failure)
                 raise RuntimeError(f"the client ended without a result: {detail}")
             session.account(result)
@@ -444,8 +444,7 @@ def run(home: Path, spec: protocol.RunSpec, secrets: dict) -> dict:
                 return session.outcome(value["verdict"], value["data"])
             if retries <= 0:
                 return session.outcome("failed", {"errors": errors},
-                                       failure={"kind": "no result", "scope": None, "retry_after": None, "stage": None,
-                                                "detail": "; ".join(errors)[:500]})
+                                       failure=protocol.failure("no result", detail="; ".join(errors)[:500]))
             retries -= 1
             prompt = ("Your last answer is not a valid result: " + "; ".join(errors) +
                       ". Call the StructuredOutput tool now with an object that follows its schema.")

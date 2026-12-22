@@ -92,16 +92,16 @@ def _hermes_failure(surface: dict | None, error: str) -> dict:
     if match:
         status = int(match.group(1))
         if status == 429:
-            return {"kind": "limit", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+            return protocol.failure("limit", detail=(error or "")[:DETAIL_MAX])
         if status == 401:
-            return {"kind": "auth", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+            return protocol.failure("auth", detail=(error or "")[:DETAIL_MAX])
         if status == 403:
-            return {"kind": "unavailable", "scope": "model", "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+            return protocol.failure("unavailable", scope="model", detail=(error or "")[:DETAIL_MAX])
         if status == 413:
-            return {"kind": "too large", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+            return protocol.failure("too large", detail=(error or "")[:DETAIL_MAX])
         if 500 <= status <= 599:
-            return {"kind": "unavailable", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
-    return {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+            return protocol.failure("unavailable", detail=(error or "")[:DETAIL_MAX])
+    return protocol.failure("client", detail=(error or "")[:DETAIL_MAX])
 
 
 def _major(version) -> int | None:
@@ -444,7 +444,7 @@ class Run:
                 if not spec.resume:
                     raise
                 detail = str(error)[:500]
-                return self.outcome("failed", {"errors": [detail]}, failure={"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": detail})
+                return self.outcome("failed", {"errors": [detail]}, failure=protocol.failure("client", stage="resume", detail=detail))
             if self.stored:
                 protocol.write_session(self.home, self.stored)
             self.write_map(self.stored)
@@ -470,7 +470,7 @@ class Run:
                 if not errors:
                     return self.outcome(self.value["verdict"], self.value["data"])
                 if retries >= spec.result_retries:
-                    return self.outcome("failed", {"errors": errors}, failure={"kind": "no result", "scope": None, "retry_after": None, "stage": None, "detail": "; ".join(errors)[:500]})
+                    return self.outcome("failed", {"errors": errors}, failure=protocol.failure("no result", detail="; ".join(errors)[:500]))
                 retries += 1
                 prompt = ("Your final message was not a valid result:\n" + "\n".join(f"- {e}" for e in errors)
                           + "\nAnswer again with one JSON object only.")
