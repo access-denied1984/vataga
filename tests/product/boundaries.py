@@ -23,11 +23,12 @@ def dotted(path):
 
 
 def _entries(text):
-    """(kind, path) for every module row and legacy bullet, in file order."""
-    entries, in_legacy = [], False
+    """(kind, path) for every module row, planned row and legacy bullet, in file order."""
+    entries, in_legacy, in_planned = [], False, False
     for line in text.splitlines():
         if line.startswith("#"):
             in_legacy = line.strip().lower() == "## legacy"
+            in_planned = line.strip().lower() == "## planned"
         elif in_legacy:
             found = re.match(r"-\s+`([^`]+)`", line)
             if found:
@@ -35,7 +36,7 @@ def _entries(text):
         elif line.startswith("|"):
             cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
             if len(cells) >= 3 and re.fullmatch(r"`[^`]+`", cells[2]):
-                entries.append(("module", cells[2].strip("`")))
+                entries.append(("planned" if in_planned else "module", cells[2].strip("`")))
     return entries
 
 
@@ -43,8 +44,14 @@ def read_contexts(text):
     """(modules, legacy) as dotted names: the Module column of the table and the bullets under `## Legacy`."""
     modules, legacy = [], []
     for kind, path in _entries(text):
-        (modules if kind == "module" else legacy).append(dotted(path))
+        if kind != "planned":
+            (modules if kind == "module" else legacy).append(dotted(path))
     return modules, legacy
+
+
+def read_planned(text):
+    """The dotted names of the modules under `## Planned`: they may be absent, and are checked once their folder exists."""
+    return [dotted(path) for kind, path in _entries(text) if kind == "planned"]
 
 
 def legacy_folders(text):
@@ -239,6 +246,8 @@ def check(root, contexts, workdir):
     modules, legacy = read_contexts(contexts_text)
     if not modules and not legacy:
         return False, "the contexts list no module and no legacy folder"
+    missing = [name for name in modules if not exists(root, name)]
+    modules = modules + [name for name in read_planned(contexts_text) if exists(root, name)]   # a planned module is checked once it exists
     folders = legacy_folders(contexts_text)
     package = (modules or legacy)[0].split(".")[0]
     package_dir = Path(root, package)
@@ -246,9 +255,11 @@ def check(root, contexts, workdir):
         unlisted = scan_folders(root, package, modules, folders)
         if unlisted:
             return False, "Unlisted code folders: " + ", ".join(unlisted)
+    if missing:
+        return False, "Listed modules missing from the tree: " + ", ".join(missing)
     rules = contracts(root, modules, legacy)
     if not rules:
-        return True, "no contract to check"
+        return False, "the check built no import rule: no listed module has a layer to check"
     ini = Path(workdir) / "boundaries.ini"
     ini.write_text(config(rules, package, namespace_roots(root, modules)), "utf-8")
     done = subprocess.run([sys.executable, "-c", RUN, str(ini), "--no-cache", "--no-logo"],

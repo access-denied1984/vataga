@@ -25,6 +25,47 @@ def test_every_legacy_path_and_the_parent_of_every_module_exist():
     assert [m for m in modules if not boundaries.exists(ROOT, m.rsplit(".", 1)[0])] == []
 
 
+def _questions_module(tree):
+    """The other listed module of the real contexts file, so that a scratch tree has every listed module."""
+    _touch(tree / "vataga" / "questions" / "__init__.py")
+
+
+def test_every_listed_module_exists_and_the_real_tree_builds_an_import_rule():
+    text = (ROOT / "product" / "contexts.md").read_text("utf-8")
+    modules, legacy = boundaries.read_contexts(text)
+    assert [m for m in modules if not boundaries.exists(ROOT, m)] == []
+    planned = boundaries.read_planned(text)
+    assert not set(planned) & set(modules)
+    assert boundaries.contracts(ROOT, modules + [m for m in planned if boundaries.exists(ROOT, m)], legacy)
+
+
+def test_a_listed_module_missing_from_the_tree_fails(tmp_path):
+    _plan_module(tmp_path)
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n| gone | core | `app/gone` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed and "app.gone" in output
+
+
+def test_a_check_that_builds_no_import_rule_fails(tmp_path):
+    (tmp_path / "app" / "engine").mkdir(parents=True)
+    contexts = _contexts(tmp_path, "## Legacy\n- `app/engine`\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed and "no import rule" in output
+
+
+def test_a_planned_module_may_be_absent_and_is_checked_once_it_exists(tmp_path):
+    _plan_module(tmp_path)
+    contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n## Planned\n| later | core | `app/later` | |\n")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
+    _touch(tmp_path / "app" / "later" / "__init__.py")
+    _touch(tmp_path / "app" / "later" / "adapters" / "__init__.py")
+    _touch(tmp_path / "app" / "later" / "domain" / "__init__.py")
+    (tmp_path / "app" / "later" / "domain" / "x.py").write_text("from app.later import adapters\n", "utf-8")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed and "domain layer of later" in output
+
+
 def test_real_contexts_file_runs_against_a_tree_with_a_plan_domain(tmp_path):
     tree = tmp_path / "tree"
     modules, legacy = boundaries.read_contexts((ROOT / "product" / "contexts.md").read_text("utf-8"))
@@ -41,6 +82,7 @@ def test_real_contexts_file_runs_against_a_tree_with_a_plan_domain(tmp_path):
         (tree / "vataga" / "plan" / layer).mkdir(parents=True)
         (tree / "vataga" / "plan" / layer / "__init__.py").touch()
     (tree / "vataga" / "plan" / "__init__.py").touch()
+    _questions_module(tree)
     work = tmp_path / "work"
     work.mkdir()
     passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
@@ -60,6 +102,7 @@ def test_a_domain_importing_its_own_sibling_module_is_not_a_legacy_import(tmp_pa
     (tree / "vataga" / "plan" / "shared.py").touch()
     (domain / "goal.py").write_text("from vataga.plan.domain import horizon\nfrom vataga.plan import shared\n", "utf-8")
     (domain / "horizon.py").touch()
+    _questions_module(tree)
     work = tmp_path / "work"
     work.mkdir()
     passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
@@ -73,6 +116,7 @@ def test_domain_import_of_legacy_root_is_reported(tmp_path):
     for package in (tree / "vataga", tree / "vataga" / "plan", domain):
         (package / "__init__.py").touch()
     (domain / "goal.py").write_text("import vataga\n", "utf-8")
+    _questions_module(tree)
     work = tmp_path / "work"
     work.mkdir()
     passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
@@ -89,6 +133,7 @@ def test_layer_initializer_import_of_legacy_root_is_reported(tmp_path):
         for package in (tree / "vataga", tree / "vataga" / "plan"):
             (package / "__init__.py").touch()
         (source / "__init__.py").write_text("import vataga\n", "utf-8")
+        _questions_module(tree)
         work = tmp_path / layer / "work"
         work.mkdir()
         passed, output = boundaries.check(tree, ROOT / "product" / "contexts.md", work)
@@ -377,8 +422,9 @@ def test_hidden_folder_with_code_fails(tmp_path):
 
 
 def test_listed_folders_and_caches_are_allowed(tmp_path):
-    for name in ("plan", "old", "__pycache__"):
-        (tmp_path / "app" / name).mkdir(parents=True)
+    _plan_module(tmp_path)      # a listed module with layers, so that an import rule is built
+    _touch(tmp_path / "app" / "old" / "__init__.py")
+    (tmp_path / "app" / "__pycache__").mkdir(parents=True)
     contexts = _contexts(tmp_path, "| plan | core | `app/plan` | |\n## Legacy\n- `app/old`\n")
     passed, output = boundaries.check(tmp_path, contexts, tmp_path)
     assert passed, output
