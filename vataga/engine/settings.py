@@ -1659,7 +1659,7 @@ class Settings:
                     break
 
     def check_no_progress_roles(self):
-        """Every role of `questions.no_progress_roles` is a role of `roles.*`."""
+        """Every role of `questions.no_progress_roles` is a role of `roles.*` that writes code: no progress is judged by the commits of the run."""
         roles = self.names("roles")
         for repository in ["", *self.names("repositories")]:
             for head in ([f"repositories.{repository}"] if repository else []) + ["repository_defaults"]:
@@ -1667,6 +1667,8 @@ class Settings:
                     for name in self.values[path][0]:
                         if name not in roles:
                             self.fail(path, f"names {name!r}, which is not a role of roles.*", repository or None)
+                        elif not self.values.get(f"roles.{name}.writes_code", (False,))[0]:
+                            self.fail(path, f"names {name!r}, which does not set roles.{name}.writes_code: no progress is judged by the commits of the run", repository or None)
                     break
 
     def check_rules(self):

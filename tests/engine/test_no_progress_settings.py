@@ -27,6 +27,11 @@ def test_an_unknown_role_is_refused(tmp_path, role):
         load(tmp_path, f'[repositories.demo.questions]\nno_progress_roles = ["{role}"]\n')
 
 
+def test_a_role_that_writes_no_code_is_refused(tmp_path):
+    with pytest.raises(settings.SettingsError, match="writes_code"):
+        load(tmp_path, '[repositories.demo.questions]\nno_progress_roles = ["reviewer"]\n')
+
+
 def test_the_schema_on_disk_is_the_spec():
     import json
     assert json.loads(settings.SCHEMA_FILE.read_text()) == settings.schema()
