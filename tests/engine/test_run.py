@@ -271,6 +271,21 @@ def engine_step(engine):
     return run.step(engine, TASK)
 
 
+def test_a_task_taken_again_with_its_pr_open_goes_back_to_review_not_to_taken(tmp_path):
+    world, agent, engine = build(tmp_path, SCRIPT)
+    engine.tracker.statuses = {"review": "in review"}
+    world.pr_number, world.remote[world.branch] = 12, "c1"
+    assert label(engine_step(engine)) == ("back to review", "ok")
+    assert world.statuses == ["review"]
+
+
+def test_a_task_taken_again_with_its_pr_open_skips_an_unmapped_review_status(tmp_path):
+    world, agent, engine = build(tmp_path, SCRIPT)
+    world.pr_number, world.remote[world.branch] = 12, "c1"
+    assert label(engine_step(engine)) == ("back to review", "ok")
+    assert world.statuses == []
+
+
 def test_a_task_goes_from_take_to_done_through_a_no_go_review(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     seen = [label(o) for o in drive(engine, 18)]
