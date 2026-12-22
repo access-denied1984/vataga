@@ -222,6 +222,11 @@
           "minimum": 1,
           "description": "Seconds between the core's looks at the settings files and at the checkout's `HEAD`."
         },
+        "run_check_interval": {
+          "type": "integer",
+          "minimum": 5,
+          "description": "Seconds between the core's looks at the leaders of the runs of the tasks it holds: a run whose leader is gone with no `exit` has ended."
+        },
         "events_keep": {
           "type": "integer",
           "minimum": 100,
