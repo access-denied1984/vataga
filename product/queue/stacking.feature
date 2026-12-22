@@ -56,7 +56,7 @@ Feature: A task starts on the work of its blockers
 
   Rule: A begun task whose blocker's pull request is closed goes back to the target
 
-    @target @task-1249
+    @task-1249
     Scenario: A begun task whose blocker's pull request is closed does not move to another blocker
       Given task 3 is blocked by tasks 1 and 2 and began on the branch of task 2
       And the pull request of task 2 is closed

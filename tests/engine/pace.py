@@ -1,6 +1,8 @@
 """What a test of the orphan watcher runs it with: a clock the test sets and the stop whose pause is a handshake, never a wait of time."""
 import threading
 
+WAIT = 25       # seconds; it only ends a hang, below the 30 s of a test
+
 
 class Time:
     """A clock the test sets; its sleep passes the time it is asked to sleep, so no test waits."""
@@ -24,7 +26,7 @@ class Pace(threading.Event):
 
     def wait(self, timeout=None):
         self.looked.set()
-        assert self.go.wait(10)
+        self.go.wait()          # no bound: this is the watcher's thread (a daemon thread), and a slow test must not end it
         self.go.clear()
         return self.is_set()
 
@@ -32,10 +34,10 @@ class Pace(threading.Event):
         """Let the watcher look once more; returns when it has."""
         self.looked.clear()
         self.go.set()
-        assert self.looked.wait(10)
+        assert self.looked.wait(WAIT)
 
     def end(self, thread):
         self.set()
         self.go.set()
-        thread.join(10)
+        thread.join(WAIT)
         assert not thread.is_alive()

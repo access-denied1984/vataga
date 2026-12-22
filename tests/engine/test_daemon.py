@@ -423,6 +423,32 @@ def test_an_agent_that_exits_wakes_its_task(machine):
     assert machine.calls[1] == 1 and machine.journal(1).read()[-1]["step"] == "worker"
 
 
+def test_a_check_that_ends_wakes_its_task_once(machine):
+    """Also one that ended before this daemon looked: nobody has to see it running."""
+    machine.tracker.add(1)
+    ends = {"old": RUNNING}
+    connect = machine.connect
+    machine.connect = lambda loaded, repository: replace(connect(loaded, repository),
+                                                         command=SimpleNamespace(poll=lambda handle: ends.get(handle, UNKNOWN)))
+    found = machine.daemon()
+    found.tick()
+    reference = f"{REPOSITORY}#1"
+    machine.journal(1).append({"started": "checks", "handle": "old", "runs": "command", "source": "engine"})
+    found.woken.clear()
+    found.watch_agents()
+    assert reference not in found.woken                             # it runs
+    ends["old"] = FINISHED
+    found.watch_agents()
+    assert found.woken == {reference: "command finished"}
+    found.woken.clear()
+    found.watch_agents()
+    assert found.woken == {}                                        # told once
+    machine.journal(1).append({"started": "checks", "handle": "new", "runs": "command", "source": "engine"})
+    ends["new"] = FINISHED
+    found.watch_agents()
+    assert found.woken == {reference: "command finished"}           # it ended between two looks
+
+
 def test_an_inbox_answer_signals_the_daemon_which_wakes_that_task_only(machine):
     machine.set("[queue]\nparallel = 3\n")
     for number in (1, 2):

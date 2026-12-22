@@ -43,13 +43,23 @@ def nothing_left_running():
             info = processes.launch_info(home)
             if "run_token" not in info:
                 continue
-            found = processes.owned(info["run_token"], None, info.get("token_env", processes.TOKEN_ENV))
-            for fd in found.fds:
-                try:
-                    signal.pidfd_send_signal(fd, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            found.close()
+            kill_run(info)
+
+
+def kill_run(info):
+    """Every process of the run is killed, looked for until none is found: one that was being forked or was in the middle of an exec
+    during a look is found by a later one."""
+    empty, end = 0, time.monotonic() + WAIT
+    while empty < 3 and time.monotonic() < end:
+        found = processes.owned(info["run_token"], processes.launch_start(info), info.get("token_env", processes.TOKEN_ENV))
+        empty = 0 if found.fds else empty + 1       # an uncertain look counts: another program's process may stay unreadable for good
+        for fd in found.fds:
+            try:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        found.close()
+        time.sleep(0.02)
 
 
 def entries(world):

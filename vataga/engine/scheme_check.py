@@ -4,7 +4,7 @@ import importlib
 from dataclasses import dataclass
 
 from ..questions import application as questions
-from . import cel
+from . import answer_check, cel
 from . import journal_facts  # noqa: F401  (registers the journal facts)
 from .fact_registry import FACTS
 from .agent import FAILED
@@ -45,10 +45,15 @@ def _names(text):
     return calls, names
 
 
-def _successors(scheme):
+MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head (docs/adr/0012)
+
+
+def _successors(scheme, loops=True):
+    """`{node: targets}`; without `loops` the edges of `MOVED` are left out: each return needs a move of what the step read, so it is no
+    unbounded loop and a cycle through it needs no limited node."""
     out = {id: [] for id in scheme.nodes}
     for e in scheme.edges:
-        if e.from_ in out:
+        if e.from_ in out and (loops or e.when != MOVED):
             out[e.from_].append(e.to)
     return out
 
@@ -162,7 +167,7 @@ def check_graph(scheme, live):
         return bool(has_limit and node.on_limit and node.on_limit in nodes and nodes[node.on_limit].kind == "ask")
 
     free = {id for id, n in nodes.items() if not limited(n)}
-    cycle = _cycle(free, out)
+    cycle = _cycle(free, _successors(scheme, loops=False))
     if cycle:
         err(top, "edges", "cycle without a limited node: " + " -> ".join(cycle + cycle[:1]))
 
@@ -226,6 +231,12 @@ def _check_words(live, role):
     return getattr(live, "check_words", lambda role: ())(role)
 
 
+def _node_words(live, node, role):
+    """The results the check of `role` gives beside its verdicts, and for an answering node those of the answer check whatever the role's check."""
+    words = _check_words(live, role)
+    return words + tuple(w for w in (answer_check.NONE, answer_check.INVALID) if w not in words) if answers_questions(node) else words
+
+
 def _domain(scheme, live, node):
     """The results an edge guard may name for the node it leaves, empty when the node has no closed domain."""
     if node is None:
@@ -233,7 +244,7 @@ def _domain(scheme, live, node):
     if node.kind == "role":
         role = role_of(node, live)
         verdicts = tuple(live.verdicts(role) or ())
-        return verdicts + engine_results(live, role) + _check_words(live, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
+        return verdicts + engine_results(live, role) + _node_words(live, node, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
     if node.kind == "action":
         found = _actions().get(_do(node))
         return tuple(sorted(found.results)) if found else ()
@@ -585,7 +596,7 @@ def _check_role(scheme, live, node, path, err):
     if not verdicts:
         err(path, "role", f"the setting {key} names {role!r}, a role with no verdicts")
         return
-    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role) + _check_words(live, role)]
+    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role) + _node_words(live, node, role)]
     if missing:
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 

@@ -1636,6 +1636,22 @@
             },
             "description": "The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."
           },
+          "answers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that answer the open question it was given: the check `answer` holds their data to the options offered."
+          },
+          "escalates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that pass the open question it was given to the owner: the check `answer` needs a reason in their data."
+          },
           "passes": {
             "type": "array",
             "minItems": 1,
@@ -2703,6 +2719,11 @@
       "additionalProperties": false,
       "properties": {}
     },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
     "repository_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -3135,6 +3156,40 @@
             }
           }
         },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "failures_from": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A regular expression with one group, matched per line of the whole output of the check command: the id of a failed test."
+            },
+            "failed_count_from": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Regular expressions with one group each (a number): every match in the output is summed to the count of failed tests."
+            },
+            "outcome_from": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A regular expression with the groups outcome and id, matched per line of the output of a rerun: the outcome one test reports (`PASSED`, `FAILED`, `ERROR`)."
+            },
+            "rerun_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Most failed tests that are run again; more (or 0) and a failed check is `failed` as before."
+            },
+            "rerun_timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."
+            }
+          }
+        },
         "findings": {
           "type": "object",
           "additionalProperties": false,
@@ -3403,6 +3458,11 @@
           "check": {
             "type": "string",
             "minLength": 1
+          },
+          "rerun": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The command that runs the failed tests of `check` again: `{tests}` is their ids, each quoted for the shell; its output reports one outcome per test (`checks.outcome_from`). Set only for a check that is one test command; unset: a failed check is not looked at test by test."
           },
           "base": {
             "type": "string",
@@ -3784,6 +3844,40 @@
               }
             }
           },
+          "checks": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "failures_from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A regular expression with one group, matched per line of the whole output of the check command: the id of a failed test."
+              },
+              "failed_count_from": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Regular expressions with one group each (a number): every match in the output is summed to the count of failed tests."
+              },
+              "outcome_from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A regular expression with the groups outcome and id, matched per line of the output of a rerun: the outcome one test reports (`PASSED`, `FAILED`, `ERROR`)."
+              },
+              "rerun_max": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Most failed tests that are run again; more (or 0) and a failed check is `failed` as before."
+              },
+              "rerun_timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."
+              }
+            }
+          },
           "walk": {
             "type": "object",
             "additionalProperties": false,
@@ -3843,6 +3937,11 @@
             }
           },
           "question": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          },
+          "answer": {
             "type": "object",
             "additionalProperties": false,
             "properties": {}
