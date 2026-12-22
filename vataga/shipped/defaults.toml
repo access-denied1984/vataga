@@ -255,6 +255,7 @@ ttl = 120                                         # seconds a lease lasts withou
 step_timeout = 1800                               # seconds after which a step in flight is hung: its slot is freed, its lease kept
 spare_threads = 4                                 # threads of the core's pool beyond queue.parallel
 watch_interval = 1                                # seconds between the core's looks at the settings files and the checkout's HEAD
+run_check_interval = 30                           # seconds between the core's looks at the leaders of the runs of the held tasks
 events_keep = 10000                               # the events the core's store keeps
 
 [writes]
