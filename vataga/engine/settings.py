@@ -24,7 +24,7 @@ from ..accounts.governor import CREDITS
 from . import machine_file
 from . import scheme as schemes
 from .agents import NAMES
-from .checks import CHECKS
+from .checks import CHECKS, TABLE as RERUN_TABLE
 from .inputs import INPUTS
 from .skills import SKILL_SETS
 from .tools import TOOLS
@@ -149,6 +149,15 @@ RULES = Table({
     "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
     "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
     "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
+})
+
+# `repository_defaults.checks` and `repositories.<r>.checks`: how the failed tests of a check command are read and run again (docs/engine-settings.md, "checks").
+CHECKS_TABLE = Table({
+    "failures_from": Leaf("str", description="A regular expression with one group, matched per line of the whole output of the check command: the id of a failed test."),
+    "failed_count_from": Leaf("list", empty=True, description="Regular expressions with one group each (a number): every match in the output is summed to the count of failed tests."),
+    "outcome_from": Leaf("str", description="A regular expression with the groups outcome and id, matched per line of the output of a rerun: the outcome one test reports (`PASSED`, `FAILED`, `ERROR`)."),
+    "rerun_max": Leaf("int", minimum=0, description="Most failed tests that are run again; more (or 0) and a failed check is `failed` as before."),
+    "rerun_timeout": Leaf("int", minimum=1, description="Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."),
 })
 
 # `repository_defaults.languages` and `repositories.<r>.languages`: the language each kind of writing is in (docs/engine-settings.md,
@@ -655,6 +664,7 @@ SPEC = Table({
         "hooks": Each(HOOK),
         "questions": QUESTIONS,
         "rules": RULES,
+        RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
@@ -690,6 +700,7 @@ SPEC = Table({
         "tracker": _text(),
         "code_host": Leaf("str", description="Which code host serves the repository: `github`, `forgejo` (the Forgejo at `host_url`), or `process:<name>` (an adapter of `[adapters.<name>]`)."),
         "check": _text(machine=True),     # the command the step `checks` runs in the task's worktree (checks_from command | both)
+        "rerun": Leaf("str", machine=True, description="The command that runs the failed tests of `check` again: `{tests}` is their ids, each quoted for the shell; its output reports one outcome per test (`checks.outcome_from`). Set only for a check that is one test command; unset: a failed check is not looked at test by test."),
         "base": Leaf("str", description="The branch the work is delivered into: a name, or a glob (`release-*`) resolved by `base_order` and `base_date_pattern`; unset: the code host's default branch (remote workflows only)."),
         "base_order": BASE_ORDER,
         "base_date_pattern": Leaf("str", empty=True, description="A regular expression with the named groups `day`, `month` and optionally `year`: the key `name date` of `base_order` reads a branch name by it."),
@@ -716,6 +727,7 @@ SPEC = Table({
         "hooks": Each(HOOK),
         "questions": QUESTIONS,
         "rules": RULES,
+        RERUN_TABLE: CHECKS_TABLE,
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,

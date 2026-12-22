@@ -20,7 +20,7 @@ from pathlib import Path
 from dataclasses import asdict, dataclass
 
 from ..ports.tracker import TrackerError
-from . import refs
+from . import refs, rounds
 from .journal import Journal
 
 UNVERIFIED = "unverified"
@@ -187,10 +187,25 @@ def link_if_covered(engine, workflow, ref, finding):
     return True
 
 
-def enter(engine, finding, source=SOURCE, issue=None, task=None):
+def reentered(engine, ref, journal, finding, source, issue, task):
+    """True when the finding of `journal` was entered once more: its last round ended and the owner did not stop it, so a `restart` and a new
+    record follow (the next step begins a round of the workflow again; the record count is the version the daemon wakes on)."""
+    from . import run       # it imports this module
+    entries = journal.read()
+    last = rounds.last_ended(entries)
+    if last < 0 or "ended" not in entries[last] or rounds.stopped_round(entries, run.workflow_of(engine, ref).on_end()):
+        return False
+    journal.append({"restart": True, "source": "engine"})
+    journal.append({"finding": asdict(finding), "marker": marker(finding), "source": source, **({"issue": issue} if issue is not None else {}),
+                    **({"task": task} if task is not None else {})})
+    return True
+
+
+def enter(engine, finding, source=SOURCE, issue=None, task=None, again=False):
     """`(Ref, entered)`: the finding's journal, made now (`entered`) or there already. The record is written once, under the journal's lock;
     `issue` is the number of the tracker issue it came from, `task` the task whose role's result held it (no part of the marker: the same finding
-    seen from two tasks is one, and keeps the first)."""
+    seen from two tasks is one, and keeps the first). With `again` a journal whose last round ended, and was not stopped by the owner, gets a
+    `restart` and the record once more (`entered`): the finding is looked into again."""
     loaded, repository = engine.loaded, engine.repository
     name = workflow_of(loaded, repository, source)
     prefix = loaded.workflow_value(repository, name, "prefix") or ""
@@ -200,13 +215,16 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None):
     if Journal(repository, ref.name(), engine.state).listed() == [] and link_if_covered(engine, name, ref, finding):
         return ref, False
     journal = Journal(repository, ref.name(), engine.state, first={"workflow": name, "source": "engine"})
+    if again and journal.listed() != []:
+        return ref, reentered(engine, ref, journal, finding, source, issue, task)
     entered = journal.append({"finding": asdict(finding), "marker": marker(finding), "source": source, **({"issue": issue} if issue is not None else {}),
                               **({"task": task} if task is not None else {})}, only_new=True)
     return ref, entered is not None
 
 
 def of_command(engine, workflow, since):
-    """The journals of this repository that belong to `workflow`: the findings the command entered. The version is empty: a finding is not changed from outside."""
+    """The journals of this repository that belong to `workflow`: the findings the command entered. The version is the count of the finding
+    records of the journal: a finding entered again has a new one, and the daemon steps it."""
     found = []
     for repository, name in Journal.all(engine.state):
         if repository != engine.repository:
@@ -216,7 +234,7 @@ def of_command(engine, workflow, since):
         except ValueError:
             continue
         if ref.workflow == workflow:
-            found.append((ref, ""))
+            found.append((ref, str(sum("finding" in entry for entry in Journal(repository, name, engine.state).listed()))))
     return found
 
 

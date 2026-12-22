@@ -44,10 +44,15 @@ def _names(text):
     return calls, names
 
 
-def _successors(scheme):
+MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head (docs/adr/0012)
+
+
+def _successors(scheme, loops=True):
+    """`{node: targets}`; without `loops` the edges of `MOVED` are left out: each return needs a move of what the step read, so it is no
+    unbounded loop and a cycle through it needs no limited node."""
     out = {id: [] for id in scheme.nodes}
     for e in scheme.edges:
-        if e.from_ in out:
+        if e.from_ in out and (loops or e.when != MOVED):
             out[e.from_].append(e.to)
     return out
 
@@ -161,7 +166,7 @@ def check_graph(scheme, live):
         return bool(has_limit and node.on_limit and node.on_limit in nodes and nodes[node.on_limit].kind == "ask")
 
     free = {id for id, n in nodes.items() if not limited(n)}
-    cycle = _cycle(free, out)
+    cycle = _cycle(free, _successors(scheme, loops=False))
     if cycle:
         err(top, "edges", "cycle without a limited node: " + " -> ".join(cycle + cycle[:1]))
 

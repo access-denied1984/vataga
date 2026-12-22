@@ -1185,8 +1185,18 @@ def unbound(ctx, folder, commit):
     return f"the worktree has uncommitted changes: {changes[:300]}" if changes else None
 
 
+def command_data(ctx, runner, info, cleaned=None):
+    """The `data` of the result of the check command that `info` started: its command, exit, output and what was cleaned around it."""
+    found = runner.result(info["handle"])
+    data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
+    if found["exit"] is None:
+        data["reason"] = "the command was killed"
+    return {**data, **({"cleaned": cleaned} if cleaned else {})}
+
+
 def command_recover(ctx, step, started):
-    """The run a started entry names: still going (wait) or ended (its result, for the head it was started on)."""
+    """The run a started entry names: still going (wait) or ended (its result, for the head it was started on). The entries of the reruns of a failed
+    check (`purpose`, check_reruns.py) follow the start of the check command; the last one is the run looked at."""
     begun = [e for e in started if e.get("handle")]
     if not begun:
         return None
@@ -1198,20 +1208,23 @@ def command_recover(ctx, step, started):
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
+    if info.get("purpose"):
+        from . import check_reruns      # it imports this module
+        return check_reruns.recover(ctx, step, begun, info, state)
     if state != "finished":
         return Pending(f"command {info['handle']} is running")
     found = runner.result(info["handle"])
     if found.get("lost"):
         return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
-    data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
-    if found["exit"] is None:
-        data["reason"] = "the command was killed"
     after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
     cleaned = {**({"before": info["cleaned"]} if info.get("cleaned") else {}), **({"after": after} if after else {})}
-    data = {**data, **({"cleaned": cleaned} if cleaned else {})}
+    data = command_data(ctx, runner, info, cleaned)
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
-    return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
+    if found["exit"] == 0:
+        return Done("passed", data, info.get("head"))
+    from . import check_reruns
+    return check_reruns.begin(ctx, step, info, runner, cleaned) or Done("failed", data, info.get("head"))
 
 
 def pr_body(ctx):
@@ -2462,7 +2475,7 @@ ACTIONS = {      # the actions a node's `do` names
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "rules": action("git", run_rules, "ok", "changed"),
-    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
+    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", "base moved", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),

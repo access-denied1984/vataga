@@ -87,7 +87,7 @@ journalled; `checks: failed` goes to the worker with that tail.
 
 The PR body is the setting `pr_body` (`[repository_defaults]`, a repository may override) filled from the journal of the current
 head: `{summary}` (the last worker's `data.summary`), `{checks}` (command, exit and the last `pr_body_check_lines` lines of the
-tail), `{review}` (the reviewer's verdict and its findings that are not `must`), `{task_url}`, `{closing}`, `{title}`; a field
+tail), `{check_notes}` (the flaky tests and base failures of the checks, `docs/adr/0012-a-test-that-fails-on-the-base-is-not-the-tasks.md`; empty when none), `{review}` (the reviewer's verdict and its findings that are not `must`), `{task_url}`, `{closing}`, `{title}`; a field
 with nothing behind it reads `none`. The code host port's `edit_pr(pr, body)` writes it again when the text changed (a new head,
 checks or review); the journal entry `{pr_body: <digest>}` remembers the last text written. The write passes the forbidden-words guard.
 
