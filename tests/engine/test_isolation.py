@@ -129,6 +129,20 @@ def test_bwrap_argv(tmp_path):
                     "--", *ARGV]
 
 
+def test_bwrap_does_not_mount_inside_a_mounted_folder(tmp_path):
+    """A read-only path under one already mounted read-only shows through it: bwrap refuses to mount over what the folder holds
+    (an interpreter behind a symlinked folder, #1330: `Can't mount on symlink destination .../alias/python`)."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "python").symlink_to("/usr/bin/env")
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    loaded = load(tmp_path, table(adapter="bwrap", expose=[], hide=[]))
+    command = isolation._bwrap(loaded, ARGV, ENV, [], readable=[str(alias), str(alias / "python"), str(real / "python")])
+    binds = [command[i + 1] for i, word in enumerate(command) if word == "--ro-bind"]
+    assert binds == [str(alias), str(real / "python")]
+
+
 def test_unshare_argv(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", "/var/my state")
     monkeypatch.setattr(os, "getpid", lambda: 42)
