@@ -138,7 +138,6 @@ def test_direct_calls_are_checked(server, api_contract, monkeypatch):
         api_contract.clear()
 
 
-@pytest.mark.timeout(120)      # each answer is the whole settings view (~4 MB), checked against the API schema: ~2 s a check
 def test_settings_shapes_are_closed(server, tmp_path, api_contract):
     """The list of sections, one section and the whole view are three answers; a mix of them is none."""
     server.daemon.machine_file = tmp_path / "machine.toml"
@@ -151,9 +150,11 @@ def test_settings_shapes_are_closed(server, tmp_path, api_contract):
     for wrong in ({**index, "editable": True}, {**web, "providers": []}, without(providers, "providers"), {**providers, "roles": []},
                   without(roles, "roles"), without(roles, "providers"), without(full, "providers"), without(full, "roles")):
         assert problems("GET /api/settings", 200, wrong), sorted(wrong)
-    for found in (index, web):
+    for found in (index, web, full):
         assert problems("PUT /api/settings", 200, found)
-    assert problems("PUT /api/settings", 200, full) == []
+    saved = api.settings_view.view(server.daemon.machine_file, None, "local", read=["queue", "roles"])
+    assert problems("PUT /api/settings", 200, saved) == [] and saved["read"] == ["queue", "roles"] and "roles" in saved
+    assert problems("PUT /api/settings", 200, without(saved, "read"))
 
 
 def test_one_answer_is_checked_once(server, api_contract, monkeypatch):

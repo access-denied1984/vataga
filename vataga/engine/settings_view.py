@@ -341,13 +341,15 @@ def index(machine_path):
             "sections": [{"path": name, "title": name.replace("_", " ").capitalize()} for name in settings.SPEC.keys]}
 
 
-def view(machine_path, repository, listener, now_=None, section=None, state=None):
+def view(machine_path, repository, listener, now_=None, section=None, state=None, read=None):
     """The settings of `repository` (None: the merge without one) as seen from `listener`: all of them, or with `section` (the
     first segment of the keys) that section's leaves and tables, with `providers` for the providers and roles sections and
-    `roles` for the roles one. Providers and roles are judged by the readings stored in `state`, no probe runs. Every string
+    `roles` for the roles one. With `read` (the names of sections, sorted) the answer of a write: only those sections, `read`
+    itself, and `providers` / `roles` when `read` names the providers or roles section (the roles one holds both). Providers and roles are judged by the readings stored in `state`, no probe runs. Every string
     that quotes a secret is already `***`. `UnknownRepository` when the machine's settings list no such repository, `UnknownSection` when there is no such section."""
-    if section is not None and section not in settings.SPEC.keys:
-        raise UnknownSection(f"unknown section {section!r}")
+    for name in ([section] if section is not None else []) + list(read or []):
+        if name not in settings.SPEC.keys:
+            raise UnknownSection(f"unknown section {name!r}")
     now_ = now_ or providers.now()
     text, version = machine_file.read(settings.engine_file(machine_path))
     base = settings.load(None, machine_path, text, shipped=shipped.DIR)
@@ -357,8 +359,12 @@ def view(machine_path, repository, listener, now_=None, section=None, state=None
     merges = _merges(base, names, machine_path, text)
     loaded = merges[repository] if repository is not None else base
     leaves, tables = [], []
-    node, at = (settings.SPEC, ()) if section is None else (settings.SPEC.keys[section], (section,))
-    _walk(loaded, node, at, leaves, tables)
+    if read is not None:
+        for name in read:
+            _walk(loaded, settings.SPEC.keys[name], (name,), leaves, tables)
+    else:
+        node, at = (settings.SPEC, ()) if section is None else (settings.SPEC.keys[section], (section,))
+        _walk(loaded, node, at, leaves, tables)
     schema = settings.schema()
     body = {"version": version, "repository": repository, "listener": listener,
             "editable": listener in loaded.value("web.settings_edit"),
@@ -367,9 +373,12 @@ def view(machine_path, repository, listener, now_=None, section=None, state=None
                         "names": names_} for prefix, _, names_ in tables]}
     if section is not None:
         body["section"] = section
+    if read is not None:
+        body["read"] = list(read)
     stored = providers.stored_readings(state, now_, loaded)
-    if section in (None, "providers", "roles"):
+    named = set(read) if read is not None else None
+    if (named is None and section in (None, "providers", "roles")) or (named and named & {"providers", "roles"}):
         body["providers"] = _providers(loaded, [base, *merges.values()], now_, stored)
-    if section in (None, "roles"):
+    if (named is None and section in (None, "roles")) or (named and "roles" in named):
         body["roles"] = _roles(loaded, now_, stored, state)
     return redact(body, secrets([base, *merges.values()]))
