@@ -75,53 +75,57 @@ def look(tmp_path, now, grace=600, stopped=None):
     return orphans.look(tmp_path / "daemon", [tmp_path / "agents"], grace, 1, clock, clock.sleep, stopped)
 
 
-def test_the_first_look_at_a_free_lock_marks_the_time_and_stops_nothing(run_of):
-    adapter, tmp = run_of
-    assert look(tmp, 1000.0) is None
-    assert orphans.gone_since(tmp / "daemon") == 1000.0 and adapter.poll("h") == "running"
+@pytest.fixture
+def stops(monkeypatch):
+    """`orphans.stop_runs` replaced by a record of its calls: the grace rule lives in `look`, it needs no process."""
+    calls = []
+    monkeypatch.setattr(orphans, "stop_runs", lambda *args: calls.append(args))
+    return calls
 
 
-def test_the_grace_is_counted_from_gone_since(run_of):
-    adapter, tmp = run_of
-    look(tmp, 1000.0)
-    assert look(tmp, 1600.0) is None and adapter.poll("h") == "running"               # the grace is not over yet
-    assert look(tmp, 1601.0) == 1000.0
+def test_the_first_look_at_a_free_lock_marks_the_time_and_stops_nothing(tmp_path, stops):
+    assert look(tmp_path, 1000.0) is None
+    assert orphans.gone_since(tmp_path / "daemon") == 1000.0 and stops == []
+
+
+def test_the_grace_is_counted_from_gone_since(tmp_path, stops):
+    look(tmp_path, 1000.0)
+    assert look(tmp_path, 1600.0) is None and stops == []               # the grace is not over yet
+    assert look(tmp_path, 1601.0) == 1000.0 and len(stops) == 1
+
+
+def test_a_zero_grace_stops_at_the_first_look(tmp_path, stops):
+    assert look(tmp_path, 1000.0, grace=0) == 1000.0 and len(stops) == 1
+
+
+def test_the_stop_signals_the_run_and_marks_it_stopped_by_the_watcher(run_of):
+    _, tmp = run_of
+    assert look(tmp, 1000.0, grace=0) == 1000.0
     assert not processes.owned(token_of(tmp)).fds
     assert (tmp / "agents" / "h" / processes.STOPPED_BY).read_text() == processes.WATCHER
 
 
-def test_a_zero_grace_stops_at_the_first_look(run_of):
-    _, tmp = run_of
-    assert look(tmp, 1000.0, grace=0) == 1000.0
-    assert not processes.owned(token_of(tmp)).fds
-
-
-def test_a_held_lock_is_never_gone(run_of):
-    adapter, tmp = run_of
-    with orphans.held(tmp / "daemon") as free:
+def test_a_held_lock_is_never_gone(tmp_path, stops):
+    with orphans.held(tmp_path / "daemon") as free:
         assert free
-        assert look(tmp, 1000.0, grace=0) is None
-    assert orphans.gone_since(tmp / "daemon") is None and adapter.poll("h") == "running"
+        assert look(tmp_path, 1000.0, grace=0) is None
+    assert orphans.gone_since(tmp_path / "daemon") is None and stops == []
 
 
-def test_a_daemon_that_takes_the_lock_takes_the_mark_away(run_of):
-    _, tmp = run_of
-    look(tmp, 1000.0)
-    with daemon.serving(tmp):
-        assert orphans.gone_since(tmp / "daemon") is None
+def test_a_daemon_that_takes_the_lock_takes_the_mark_away(tmp_path, stops):
+    look(tmp_path, 1000.0)
+    with daemon.serving(tmp_path):
+        assert orphans.gone_since(tmp_path / "daemon") is None
 
 
-def test_a_gone_time_is_stopped_once_and_the_next_one_again(run_of, monkeypatch):
-    _, tmp = run_of
-    stops = []
-    monkeypatch.setattr(orphans, "stop_runs", lambda *args: stops.append(1))
-    look(tmp, 1000.0)
-    done = look(tmp, 2000.0)
-    assert done == 1000.0 and look(tmp, 3000.0, stopped=done) == done and len(stops) == 1      # not scanned again
-    with daemon.serving(tmp):
+def test_a_gone_time_is_stopped_once_and_the_next_one_again(tmp_path, stops):
+    look(tmp_path, 1000.0)
+    done = look(tmp_path, 2000.0)
+    assert done == 1000.0 and look(tmp_path, 3000.0, stopped=done) == done and len(stops) == 1      # not scanned again
+    with daemon.serving(tmp_path):
         pass
-    look(tmp, 4000.0)
-    assert look(tmp, 5000.0, stopped=done) == 4000.0 and len(stops) == 2
+    look(tmp_path, 4000.0)
+    assert look(tmp_path, 5000.0, stopped=done) == 4000.0 and len(stops) == 2
 
 
 def test_the_watcher_signals_a_run_of_a_newer_format(run_of):
