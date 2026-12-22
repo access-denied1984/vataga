@@ -202,6 +202,8 @@ def _codex_failure(error: dict, window_reset: float | None) -> dict:
         return protocol.failure("too large", scope="model", detail=detail)
     if isinstance(status, int) and 500 <= status <= 599:
         return protocol.failure("unavailable", detail=detail)
+    if code == "httpConnectionFailed" and isinstance(status, int):
+        return protocol.failure("client", detail=detail)      # ADR 0009: only a 5xx httpConnectionFailed is unavailable
     if code in ("serverOverloaded", "internalServerError", "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"):
         return protocol.failure("unavailable", detail=detail)
     return protocol.failure("client", detail=detail)

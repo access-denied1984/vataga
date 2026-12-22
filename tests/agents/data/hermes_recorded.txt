@@ -30,7 +30,7 @@ setup: HOME, HERMES_HOME and the XDG folders temporary; `hermes profile create w
    model saw the earlier user messages.
 
 Failed turns (task #1191): hermes_failed_429.jsonl, hermes_failed_503.jsonl and hermes_failed_413.jsonl are turns of the stock client
-against a fake provider that answers that status. The error_surface codes are `rate_limit`, `unknown` (the text says HTTP 503) and
+against a fake provider that answers that status. The error_surface codes are `rate_limit`, `overloaded` and
 `context_overflow`. A 429 of the Nous Portal's free models is not recorded (it needs the Portal): a stock Hermes stamps the free plan
 on that 429 and `error_surface._with_limit_details` renames its code to `free_plan_limit`, which the adapter's table reads as
 {limit, provider} (test_a_nous_free_plan_429_is_a_free_plan_limit).

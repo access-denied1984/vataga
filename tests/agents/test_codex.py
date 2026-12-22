@@ -377,7 +377,9 @@ def test_usage_limit_is_a_limit_of_the_provider(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("info,kind,scope", [("unauthorized", "auth", None), ("contextWindowExceeded", "too large", "model"),
                                              ({"httpConnectionFailed": {"httpStatusCode": 503}}, "unavailable", None),
-                                             ({"httpConnectionFailed": {"httpStatusCode": 404}}, "unavailable", None),
+                                             ({"httpConnectionFailed": {"httpStatusCode": 404}}, "client", None),
+                                             ({"httpConnectionFailed": {"httpStatusCode": 429}}, "client", None),
+                                             ({"httpConnectionFailed": {}}, "unavailable", None),
                                              ("serverOverloaded", "unavailable", None), ("internalServerError", "unavailable", None),
                                              ("badRequest", "client", None)])
 def test_codex_failure_codes(info, kind, scope):

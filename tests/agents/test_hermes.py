@@ -423,6 +423,13 @@ def test_hermes_failure_table(code, kind, scope):
     assert failure["stage"] is None and failure["retry_after"] is None
 
 
+def test_hermes_free_tier_limit_drops_retry_after_and_checks_its_type():
+    free = hermes._hermes_failure({"code": "free_tier_rate_limited", "resets_at": 1900000000}, "slow down")
+    assert free["kind"] == "limit" and free["retry_after"] is None
+    assert hermes._hermes_failure({"code": "rate_limit", "resets_at": 1900000000}, "x")["retry_after"] == 1900000000
+    assert hermes._hermes_failure({"code": "rate_limit", "resets_at": "soon"}, "x")["retry_after"] is None
+
+
 def test_hermes_unknown_code_with_a_5xx_is_unavailable():
     assert hermes._hermes_failure({"code": "unknown"}, "HTTP 502: bad gateway")["kind"] == "unavailable"
     assert hermes._hermes_failure({"code": "unknown"}, "HTTP 429: rate limited")["kind"] == "client"

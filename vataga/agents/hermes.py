@@ -82,6 +82,8 @@ def _hermes_failure(surface: dict | None, error: str) -> dict:
     surface = surface if isinstance(surface, dict) else {}
     code = surface.get("code")
     retry_after = surface.get("resets_at")
+    if isinstance(retry_after, bool) or not isinstance(retry_after, (int, float)):
+        retry_after = None                           # the failure field is epoch seconds
     if code:
         if code == "free_tier_rate_limited":
             retry_after = None                       # ADR 0009: no retry_after for the free tier
