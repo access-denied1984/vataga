@@ -1061,6 +1061,24 @@ models = ["local:big"]
 it every third of that while it holds the task. Two executors never hold one task: a grant is one transaction of the core's store
 (`docs/adr/0015-work-is-pulled-under-a-lease.md`).
 
+## `core`: the process that steps the repositories that are pulled
+
+A repository whose settings say `repositories.<r>.core = "pull"` (machine layer only; it needs `engine = "new"`, and no runner may be on for
+it: `on` names no machine but this one) is stepped and read by the core, `vataga engine core` (the unit `vataga-core.service`, written by
+`vataga engine install`), and by nobody else. The daemon still answers the API for it; its loop skips it in every phase. Removing the key
+gives the repository back to the daemon at once: the core lets go of its leases and of the marks on its runs, and the daemon steps its tasks
+from their journals (`docs/adr/0015-work-is-pulled-under-a-lease.md`).
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `core.step_timeout` | 1800 | Seconds after which a step in flight is hung (at least 60): its slot is freed, its lease kept and renewed, and one inbox notice `step <node> of <reference> hung for <m> min` tells the owner until the step ends. A thread is never killed. |
+| `core.spare_threads` | 4 | Threads of the core's pool beyond `queue.parallel` (at least 1), for the discovery passes and for hung steps. |
+| `core.watch_interval` | 1 | Seconds between the core's looks at the settings files and at the runs of the tasks it holds (at least 1). |
+| `core.events_keep` | 10000 | The events the core's store keeps (at least 100); the oldest go first. |
+
+The core's store (`<state>/core/core.db`) holds no truth: a store that is gone is made again from the journals, and a restart of the core
+stops no run.
+
 ## `writes`: open write operations
 
 A write whose outcome is unknown (a crash or a lost answer during the call) holds the writes that overlap it until a read proves

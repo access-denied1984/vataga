@@ -203,6 +203,32 @@
         }
       }
     },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "step_timeout": {
+          "type": "integer",
+          "minimum": 60,
+          "description": "Seconds after which a step in flight on the core is hung: its slot is freed, its lease kept, the owner told."
+        },
+        "spare_threads": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Threads of the core's pool beyond `queue.parallel`, for passes, timed jobs and hung steps."
+        },
+        "watch_interval": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds between the core's looks at the settings files and at the checkout's `HEAD`."
+        },
+        "events_keep": {
+          "type": "integer",
+          "minimum": 100,
+          "description": "The events the core's store keeps; the oldest go first."
+        }
+      }
+    },
     "writes": {
       "type": "object",
       "additionalProperties": false,
@@ -3419,6 +3445,14 @@
                 "description": "The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`)."
               }
             }
+          },
+          "core": {
+            "type": "string",
+            "minLength": 1,
+            "enum": [
+              "pull"
+            ],
+            "description": "`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."
           },
           "engine": {
             "type": "string",

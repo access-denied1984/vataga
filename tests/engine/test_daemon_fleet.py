@@ -444,3 +444,13 @@ def test_a_daemon_with_a_hub_port_uses_the_hub(machine):
     from vataga.engine.fleet.hub import Hub
     machine.set('[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n')
     assert isinstance(machine.daemon().fleet, Hub)
+
+
+def test_the_start_scrub_leaves_the_folders_of_a_pulled_repository(machine):
+    machine.set('[repositories.other]\nengine = "new"\ntracker = "github:acme/other"\ncore = "pull"\n')
+    found = machine.daemon()
+    found.add(Ref(REPOSITORY, 'task', '1', ''), 'test')
+    Journal('other', 1, machine.state).append({'started': 'worker', 'handle': 'pulled-run', 'source': 'engine'})
+    machine.agent.pending = ['pulled-run', 'left-over']
+    found.scrub_leftovers()
+    assert machine.agent.scrubs == [('left-over', None)]      # a run the core has not recorded yet keeps its result

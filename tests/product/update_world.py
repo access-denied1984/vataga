@@ -11,6 +11,7 @@ from __future__ import annotations
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
@@ -161,6 +162,7 @@ class ControlledAgent(Agent):
             self.chat_turns.append({"spec": spec, "handle": handle})
             return handle
         verdict, data = self.verdicts.get((role, number), ("done" if role == "worker" else "go", {}))
+        (self.runs_root / handle).mkdir(parents=True, exist_ok=True)       # a run has its folder, which the core marks
         self.results[handle] = {"verdict": verdict, "data": data, "session": "s"}
         self.state[handle] = RUNNING
         return handle
@@ -239,38 +241,56 @@ class Running:
         self.thread.join(timeout=5)
 
 
+class Tapped:
+    """A port that notes each call it gets, with who made it and for which repository: `calls` holds `(who, repository, method)`."""
+
+    def __init__(self, inner, calls, who, repository):
+        self.inner, self.calls, self.who, self.repository = inner, calls, who, repository
+
+    def __getattr__(self, name):
+        found = getattr(self.inner, name)
+        if not callable(found):
+            return found
+
+        def call(*args, **kwargs):
+            self.calls.append((self.who, self.repository, name))
+            return found(*args, **kwargs)
+        return call
+
+
 class UpdateWorld:
-    """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs."""
+    """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs.
+
+    `pulled`: the repositories whose settings say `core = "pull"`: a `Core` serves them (`start_core`), and `tick` turns it after the daemon.
+    `numbers`: the number of each repository's one card (the default keeps alpha's 1 and beta's 2). `fake`: `fake(engine, ref)` stands for
+    `run.step` where given. `tap`: the daemon and the core get each its own tapped ports, and `calls` notes what they ask of them.
+    """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5, repository_extra="", engine_extra="",
-                 command=None):
+                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None):
         self.tmp = Path(tmp_path)
+        self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
+        self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
         self.state = self.tmp / "state"
         self.remote = Remote(self.tmp)
         self.remote.clone()
         self.clock = Clock()
-        self.world = World(states={TASK_OF[name]: "open" for name in repositories},
-                           blockers={TASK_OF[name]: [] for name in repositories},
-                           members={}, labels={TASK_OF[name]: "queue" for name in repositories})
+        self.world = World(states={self.numbers[name]: "open" for name in repositories},
+                           blockers={self.numbers[name]: [] for name in repositories},
+                           members={}, labels={self.numbers[name]: "queue" for name in repositories})
         self.agent = ControlledAgent(self.world, self.tmp / "runs")
         self.blocked = {}       # (repository, task number) -> the Event that ends the step
         self.block_worker = {}  # (repository, task number) -> the Event that ends the worker step, once the task is at it
         self.engines = {}
         machine = self.tmp / "machine.toml"
         machine.write_text("")
-        engine_file = self.tmp / "engine.toml"
-        engine_file.write_text(
-            '[skills]\nadapter = "none"\n'
-            + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n{repository_extra}' for name in repositories)
-            + f'[daemon]\ncode_repository = "{repositories[0]}"\ncode_ref = "release"\n'
-              f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {update_wait}\n'
-              f'poll_interval = {poll_interval}\nsafety_interval = 100000000\n'
-              + '[queue]\nparallel = 4\n' + engine_extra
-        )
+        self.repositories, self.repository_extra, self.engine_extra = repositories, repository_extra, engine_extra
+        self.update_wait, self.poll_interval, self.queue = update_wait, poll_interval, {"parallel": 4, **(queue or {})}
+        self.write_settings()
         self.loaded = settings.load(None, machine, shipped=shipped.DIR)
         for name in repositories:
             self.engines[name] = run.Engine(
-                settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, TASK_OF[name]),
+                settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, self.numbers[name]),
                 Host(self.world), Git(self.world, self.tmp), self.agent, state=self.state,
                 choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
             self.engines[name].command = command
@@ -281,10 +301,37 @@ class UpdateWorld:
         self.daemon.look_at_code()
         self.daemon.flush_chats()
         self.running.start()
+        if self.pulled:
+            self.start_core()
 
-    def _daemon(self):
+    def write_settings(self):
+        """The machine's `engine.toml` as the world is now: what the owner edits (`pull`, `unpull`, `set_queue`) is written here, and read again by whoever reloads."""
+        names = self.repositories
+        (self.tmp / "engine.toml").write_text(
+            '[skills]\nadapter = "none"\n'
+            + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n'
+                      + ('core = "pull"\n' if name in self.pulled else "") + self.repository_extra for name in names)
+            + f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\n'
+              f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {self.update_wait}\n'
+              f'poll_interval = {self.poll_interval}\nsafety_interval = 100000000\n'
+              + "[queue]\n" + "".join(f"{key} = {value}\n" for key, value in self.queue.items()) + self.engine_extra)
+
+    def pull(self, *names):
+        self.pulled |= set(names)
+        self.write_settings()
+
+    def unpull(self, *names):
+        self.pulled -= set(names)
+        self.write_settings()
+
+    def set_queue(self, **values):
+        self.queue.update(values)
+        self.write_settings()
+
+    def _step(self, who):
         def step(engine, ref):
-            """The real step, except the one the test blocks: that one waits for its Event before it runs."""
+            """The real step (or `fake`), except the one the test blocks: that one waits for its Event before it runs."""
+            self.steps.append((who, engine.repository, ref.text()))
             key = (engine.repository, ref.name())
             event = self.blocked.get(key)
             if event is not None:
@@ -295,12 +342,43 @@ class UpdateWorld:
                 last = next((e.get("step") for e in reversed(entries) if e.get("step") and e.get("result")), None)
                 if last == "merge base":
                     self.block_worker[key].wait()
-            return run.step(engine, ref)
+            return (self.fake or run.step)(engine, ref)
+        return step
 
+    def _connect(self, who):
+        def connect(loaded, repository):
+            engine = self.engines[repository]
+            if not self.tap:
+                return engine
+            return replace(engine, tracker=Tapped(engine.tracker, self.calls, who, repository), host=Tapped(engine.host, self.calls, who, repository))
+        return connect
+
+    def _daemon(self):
         return daemon_module.Daemon(
-            self.tmp / "machine.toml", state=self.state, connect=lambda loaded, repository: self.engines[repository],
-            step=step, clock=self.clock, now=self.clock.now, log=lambda text: None,
+            self.tmp / "machine.toml", state=self.state, connect=self._connect("daemon"),
+            step=self._step("daemon"), clock=self.clock, now=self.clock.now, log=lambda text: None,
             pool=ThreadPoolExecutor(max_workers=8))
+
+    def start_core(self):
+        """A core starts over the world's state (a new epoch); a core before it is left as it is, as a killed one is."""
+        from vataga.dispatch.adapters.serve import Core
+        self.core = Core(self.tmp / "machine.toml", state=self.state, connect=self._connect("core"), step=self._step("core"), clock=self.clock,
+                         log=lambda text: None, pool=ThreadPoolExecutor(max_workers=8), machine="alpha-machine")
+        self.core.start()
+        self.cores.append(self.core)
+        return self.core
+
+    def kill_core(self):
+        """The core is killed: its threads are left to end, nothing is released or settled."""
+        found, self.core = self.core, None
+        found.pool.shutdown(wait=False)
+        found.store.close()
+
+    def core_steps(self, repository=None):
+        return [step for who, found, step in self.steps if who == "core" and repository in (None, found)]
+
+    def in_flight(self, reference):
+        return reference in self.daemon.busy or any(reference in found.flights for found in self.cores)
 
     # -- the world the steps drive
 
@@ -332,6 +410,8 @@ class UpdateWorld:
 
     def tick(self):
         self.running.tick()
+        if self.core is not None:
+            self.core.tick()
 
     def advance(self, seconds):
         self.clock.advance(seconds)
@@ -422,4 +502,8 @@ class UpdateWorld:
         self.running.stop()
         for event in (*self.blocked.values(), *self.block_worker.values()):  # release every unfinished step
             event.set()
+        for found in getattr(self, "cores", ()):
+            found.pool.shutdown(wait=True)
+            if found.store is not None:
+                found.store.close()
         self.daemon.pool.shutdown(wait=True)
