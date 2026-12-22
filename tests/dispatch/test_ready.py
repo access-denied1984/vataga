@@ -3,7 +3,8 @@ import pytest
 
 from vataga.dispatch.adapters.store import Store
 from vataga.dispatch.application.leases import take_ready
-from vataga.dispatch.application.ready import found, hang, record_event, release, restore, run_ended, settle
+from vataga.dispatch.application.ready import found, hang, record_event, release, run_ended, settle
+from vataga.dispatch.application.restore import restore
 from vataga.dispatch.domain.lease import Executor, Ready
 from vataga.dispatch.domain.ready import After, after, ended, order
 from vataga.engine.decisions import Ask, End, Step, Wait

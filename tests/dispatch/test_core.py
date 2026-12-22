@@ -84,3 +84,24 @@ def test_a_task_that_a_hook_names_is_stepped_even_when_no_pass_found_it(world):
     found.tick()
     quiet(found)
     assert "alpha#5" in found.core_steps("alpha")
+
+
+def test_with_every_thread_hung_the_core_starts_no_step_and_the_notice_says_so(world):
+    from vataga.engine import inbox
+    found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False), queue={"parallel": 1}, engine_extra="[core]\nspare_threads = 1\n")
+    found.world.labels[1] = "backlog"
+    for number in (2, 3, 4):
+        found.block("alpha", number)
+        record_event(found.core.store, "hook", "alpha", f"alpha#{number}", {}, found.clock())
+    found.tick()
+    found.advance(found.core.value("core.step_timeout"))
+    found.tick()                                    # alpha#2 is hung: its slot is freed, alpha#3 starts
+    found.advance(found.core.value("core.step_timeout"))
+    found.tick()                                    # alpha#3 is hung too: both threads of the pool are
+    shown = lambda: [item.step for item in inbox.listing(found.state, found.engines.get, lambda reference: None) if item.id == "0"]
+    assert len(shown()) == 3 and any("every thread of the core's pool is hung" in text for text in shown())
+    assert sorted(found.core.flights) == ["alpha#2", "alpha#3"], "alpha#4 waits: no thread is free"
+    found.release("alpha", 2)
+    found.core.flights["alpha#2"].future.result(timeout=10)
+    found.tick()
+    assert not any("every thread" in text for text in shown()) and not any("alpha#2" in text for text in shown())
