@@ -1,7 +1,8 @@
 """A minimal OpenAI-compatible chat-completions server for the Hermes tests: each completion request that carries `tools`
 answers the next scripted step; any other request (a title) answers "title". `requests` keeps every body.
 
-A step is `{"text": str}` or `{"call": {"name": str, "arguments": dict}}`, with an optional `"wait": seconds` before it answers.
+A step is `{"text": str}` or `{"call": {"name": str, "arguments": dict}}`, with an optional `"wait": seconds` before it answers,
+or `{"error": {"status": int, "message": str, "type": str, "code": str}}` for a provider answer with that HTTP status.
 """
 import json
 import threading
@@ -31,12 +32,24 @@ class FakeChat:
                 with outer._lock:
                     outer.requests.append(body)
                     if body.get("tools"):
-                        step = outer.steps.pop(0) if outer.steps else {"text": outer.fallback}
+                        step = outer.steps[0] if outer.steps else {"text": outer.fallback}
+                        if not (isinstance(step, dict) and "error" in step):
+                            outer.steps.pop(0)      # an error answer is the provider's answer to every attempt: it stays
                     else:
                         step = {"text": "title"}
                     number = len(outer.requests)
                 if "wait" in step:
                     threading.Event().wait(step["wait"])
+                if isinstance(step, dict) and "error" in step:              # the provider answers an HTTP error: the gateway reports it as a failed turn
+                    error = step["error"]
+                    body = json.dumps({"error": {"message": error.get("message", "the provider refused the request"),
+                                                 "type": error.get("type", "server_error"),
+                                                 "code": error.get("code")}}).encode()
+                    self.send_response(error.get("status", 500))
+                    self.send_header("content-type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 message = {"role": "assistant", "content": step.get("text")}
                 finish = "stop"
                 if "call" in step:
