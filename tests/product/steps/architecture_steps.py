@@ -132,4 +132,4 @@ def _fails_naming_missing(scene, name):
 
 @then("it fails, saying it built no import rule")
 def _fails_no_rule(scene):
-    assert not scene.passed and scene.output != "the contexts list no module and no legacy folder", scene.output
+    assert not scene.passed and "no import rule" in scene.output, scene.output
