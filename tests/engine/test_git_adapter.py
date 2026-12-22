@@ -521,12 +521,10 @@ def test_exists_asks_the_remote(world):
 
 
 def test_git_exists_remote_branch_is_a_read(world):
+    # present/local-only are covered by test_exists_asks_the_remote above
     from vataga.engine.writes import scopes
     repo, origin, git = world
-    run(repo, "branch", "only-here")
     assert "exists" in vars(ports.Git) and "exists" in scopes.READS["git"]
-    assert git.exists("master") is True          # on the remote
-    assert git.exists("only-here") is False      # local only
     assert git.exists("no-such-branch") is False
 
 
