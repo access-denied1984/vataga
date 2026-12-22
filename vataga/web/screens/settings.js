@@ -13,7 +13,7 @@ const labels = (prefix, values) => Object.fromEntries(values.map((value) => [val
 const clock = (iso) => String(iso || "").slice(11, 16);
 
 export function register(PAGES, { el, button, notice, guard, refresh, show, look }) {
-  let view = null;                 // the sections the page shown has read, merged (or the whole view a PUT answers)
+  let view = null;                 // the sections the page shown has read, merged (the sections a PUT answers put in place of theirs)
   let reading = [];                // the names of those sections
   let whole = false;               // whether `view` holds every section
   let listed = null;               // the last list of sections
@@ -22,6 +22,7 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
   let toast = null;                // {text, undo?: change}
   let timer = null;
   let shown = null;                // the page last painted: a re-render of it (the `settings` event) keeps the toast and errors
+  let query = "";                  // what the search of the root page holds: a repaint after a write keeps it, opening the page clears it
 
   const list_ = async () => { listed = await SP.get("/api/settings"); return listed; };
   // The first answer's version is kept: were it older than another's, the next write is a conflict and all is read again.
@@ -43,12 +44,24 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
   const fieldOf = (path) => { const section = view.sections.find((s) => s.path === path); return section ? describe(section, view) : null; };
   const sections = (test) => view.sections.filter((section) => test(section.segments)).map((section) => describe(section, view));
 
+  // What a write answers (`settings_saved`) put in place of what the screen holds: the sections named in `read` and their tables
+  // are dropped and the answer's added, the version is the answer's, and `providers` / `roles` are replaced only when the answer
+  // holds them. What was read of other sections stays, so a search over every section still finds every key.
+  const merged = (held, saved) => {
+    const named = (path) => saved.read.some((name) => path === name || path.startsWith(name + "."));
+    const next = Object.assign({}, held, { version: saved.version, repository: saved.repository, listener: saved.listener, editable: saved.editable,
+      sections: held.sections.filter((one) => !saved.read.includes(one.segments[0])).concat(saved.sections),
+      tables: (held.tables || []).filter((one) => !named(one.path)).concat(saved.tables) });
+    if (saved.providers) next.providers = saved.providers;
+    if (saved.roles) next.roles = saved.roles;
+    return next;
+  };
+
   // One write: the keys go into engine.toml with the version read; what the server refuses is shown, never lost.
   async function save(change, repaint, { undo = null, text = "settings.saved" } = {}) {
     const body = Object.assign({ version: view.version }, change);
     try {
-      view = await SP.put("/api/settings", body);
-      whole = true;
+      view = merged(view, await SP.put("/api/settings", body));
     } catch (error) {
       if (error.status === 409) { await load(reading); errors = {}; notice(t("settings.conflict")); repaint(); return false; }
       if (error.status === 400 && error.body && error.body.path) { errors[error.body.path] = error.message; repaint(); return false; }
@@ -89,7 +102,7 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
       async render(root, arg) {
         const key = name + "\u0000" + String(arg);
         const opened = key !== shown;
-        if (opened) { errors = {}; toast = null; }
+        if (opened) { errors = {}; toast = null; query = ""; }
         shown = key;
         if (early && (root.fresh || opened)) root.replaceChildren(...early());
         const read = fetch ? fetch() : load(reads(arg));
@@ -147,7 +160,6 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
   const loading = () => el("p", { class: "muted" }, t("page.loading"));
 
   page("settings", (repaint, _arg, found) => {
-    let query = "";
     let searching = null;        // the read of every section, made at the first search
     const results = el("div", {});
     const looks = lookRows(found, repaint);
@@ -160,7 +172,7 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
         results.replaceChildren(found.length ? list(found, repaint) : el("p", { class: "muted" }, t("settings.search_none")));
       } else results.replaceChildren(...groups(looks));
     };
-    const bar = el("ion-searchbar", { "data-search": "", placeholder: t("settings.search") });
+    const bar = el("ion-searchbar", { "data-search": "", value: query, placeholder: t("settings.search") });
     bar.addEventListener("ionInput", (event) => { query = (event.detail && event.detail.value) || ""; paintResults(); });
     paintResults();
     return [bar, results];
