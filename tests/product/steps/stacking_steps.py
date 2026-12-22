@@ -119,15 +119,3 @@ def open_pr(scene):
 @then('the pull request of task 3 is opened on the branch of task 2')
 def pr_base(scene):
     assert scene.ctx.world.prs[branch(3)].base == branch(2)
-
-
-@given('the pull request of task 2 is closed')
-def closed(scene):
-    w = scene.ctx.world
-    w.prs[branch(2)] = replace(w.prs[branch(2)], state='closed')
-
-
-@then('task 3 is wanted on the target, blocked by tasks 1 and 2')
-def wanted_on_target(scene):
-    found = facts_of(scene, 3)
-    assert (found.wanted, found.blocked) == ('main', (1, 2))

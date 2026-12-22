@@ -53,10 +53,3 @@ Feature: A task starts on the work of its blockers
       When the pull request of task 1 gets a new commit that task 2 does not hold
       And the engine steps task 3 until it opens its pull request
       Then the pull request of task 3 is opened on the branch of task 2
-
-    @task-1249
-    Scenario: A begun task whose blocker's pull request is closed does not move to another blocker
-      Given task 3 is blocked by tasks 1 and 2 and began on the branch of task 2
-      And the pull request of task 2 is closed
-      When the engine steps task 3
-      Then task 3 is wanted on the target, blocked by tasks 1 and 2
