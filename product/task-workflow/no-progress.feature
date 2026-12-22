@@ -4,7 +4,7 @@ Feature: A run that did no work
 
   Rule: A question with no work and no decision is no progress
 
-    @target @task-1229
+    @task-1229
     Scenario: A worker that commits nothing and asks how to go on is run again and the orchestrator is not asked
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 commits nothing and asks "how should I go on?" with the option "continue" in its first run and finishes in its second
@@ -13,7 +13,7 @@ Feature: A run that did no work
       And the worker of task 1 was run 2 times
       And the orchestrator was not started for task 1
 
-    @target @task-1229
+    @task-1229
     Scenario Outline: A question that may stop a worker
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 <work> and asks "<question>" with <options>
@@ -29,7 +29,7 @@ Feature: A run that did no work
         | commits nothing  | which key?          | the option "owner-key" and the kind "keys" | ask_owner   |
         | commits one file | how do I go on?     | the option "continue"                      | ask_owner   |
 
-    @target @task-1229
+    @task-1229
     Scenario: The ids that mean going on are a setting
       Given the repository's questions.continue_ids are "keep-going"
       And the worker of task 1 commits nothing and asks "how?" with the option "keep-going" in its first run and finishes in its second
