@@ -10,7 +10,8 @@ from tests.product.world import REPOSITORY, go
 def _asks(scene, text, first, second):
     options = [{"id": "by-hand", "label": first, "recommended": True}, {"id": "other-way", "label": second}]   # never an option of the engine
     ctx = ctx_of(scene)
-    ctx.engine.agent.verdicts[("worker", 1)] = ("ask_owner", {"question": text, "options": options})
+    asking = ("ask_owner", {"question": text, "options": options})
+    ctx.engine.agent.verdicts[("worker", 1)] = [asking, ("done", {})] if ctx.answered else asking     # once answered, the worker goes on
     if not ctx.answered:        # the answering role is run in the scenario's own steps, after it was told what it does
         go(ctx.engine, 1, None)
 

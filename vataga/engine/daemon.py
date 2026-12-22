@@ -48,6 +48,8 @@ keeps its commit.
 
 A task whose step fails (is refused, or raises) `daemon.failures` times in a row gets one inbox entry (`<step>: gave up`,
 options retry and stop) and no more tries; before that, a failure is tried again at the next poll, not at once.
+A step that raised a transient GitHub error (a rate limit, a 5xx, a timeout) is no failure: it is tried again after the rate limit's
+reset, or after a backoff that doubles from `daemon.poll_interval` up to an hour; only a permanent error counts towards `daemon.failures`.
 """
 from .. import shipped
 import fcntl
@@ -73,7 +75,7 @@ from urllib.parse import quote, unquote
 from ..common import pathinstall, versions
 from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                model_use, runtimes, store, take, watch, webhooks)
-from .agent import FAILED, RUNNING
+from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
 from .rounds import begun, last_ended
@@ -173,6 +175,8 @@ def failures(entries, step):
             continue            # the closing of an old start that never ran: no failure round, the count goes on
         if entry.get("aborted") == step and entry.get("lost"):
             continue
+        if entry.get("error") == step and entry.get("transient"):
+            continue            # a rate limit, a 5xx or a timeout of GitHub: waited out, never a failure that asks the owner
         if entry.get("aborted") == step or entry.get("error") == step or (entry.get("step") == step and entry.get("result") == FAILED):
             found += 1
         elif "step" in entry:
@@ -184,6 +188,30 @@ def hold_closes(loaded, key):
     """How many models of the roles the hold on `key` (a provider or a model) closes."""
     return sum(1 for role in loaded.names("roles") for model in loaded.value(f"roles.{role}.models") or ()
                if model == key or model.partition(":")[0] == key)
+
+
+def transient_in_a_row(entries, step):
+    """How many transient GitHub errors of `step` in a row end the journal (they set the backoff). Any other entry of the step starts again."""
+    found = 0
+    for entry in reversed(entries):
+        if entry.get("source") == "owner":
+            break
+        if entry.get("error") == step and entry.get("transient"):
+            found += 1
+        elif step in (entry.get("aborted"), entry.get("error"), entry.get("step")):
+            break
+    return found
+
+
+def transient_reason(error):
+    """`rate_limited` or `transient` when `error` (or what it was raised from) is a GitHub failure that waiting cures, else None."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "reason", None) in ("rate_limited", "transient") and hasattr(error, "write"):
+            return error.reason
+        error = error.__cause__ or error.__context__
+    return None
 
 
 def lost_in_a_row(entries, step):
@@ -389,6 +417,7 @@ class Known:
     version: str = ""               # the mark of change the source gave it at the last poll (a PR's update time): a new one is read at once, even when quiet
     held: tuple = ()                # what held it back (`facts.blocked`) at the poll's last read
     retry: bool = False             # try again at the next poll (a failure, or a wait that nothing outside will end)
+    retry_at: float = 0.0           # but not before this time (a transient GitHub error: its backoff, or the rate limit's reset)
     facts: object = None            # the facts of that read (`ports.Facts`): what the lists and reports show; None before the first read
     pr: object = None               # the open PR of the reference's branch at that read (`ports.Pr`), None when it has none
     confirmed_at: float = 0.0       # when a restart took the stored facts for current, the list row being the stored one: counts as a read for the quiet interval
@@ -429,6 +458,7 @@ class Daemon:
         self.fleet_waits = {}
         bridge.LOG = log
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
+        self.commands_ended = {}     # reference -> the handles of its unfinished commands that ended, each told once
         self.cache, self.discovered = {}, count()
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
@@ -1127,6 +1157,8 @@ class Daemon:
             known.rested = waits
             if not resting and self.changed(engine, known):
                 self.wake(reference, "changed on the host")
+            elif known.retry and self.clock() < known.retry_at:
+                continue            # a transient GitHub error: it stays to be tried again, after its backoff or the reset
             elif known.retry and not gave_up(self.journal(engine, known.ref).read()):
                 self.wake(reference, "tried again")
             known.retry = False
@@ -1364,7 +1396,8 @@ class Daemon:
         return self.looked_at(engine, reference, ref)[0]
 
     def watch_agents(self):
-        """A task with fewer running agents than before is woken: an agent's exit. A Stop of the owner is carried on first."""
+        """A task with fewer running agents than before is woken: an agent's exit. So is one whose command (a check) ended: once per run,
+        whether or not this daemon saw it running. A Stop of the owner is carried on first."""
         self.finish_stops()
         self.release_rounds()
         self.scrub_leftovers()
@@ -1379,6 +1412,10 @@ class Daemon:
             known.tokens = max(known.tokens, len(handles))      # a restarted daemon has stepped nothing: each unfinished start is a branch
             if count := agents_running(engine, handles):
                 now[reference] = count
+            ended = {handle for handle in handles if run.command_runner(engine).poll(handle) == FINISHED}
+            if ended - self.commands_ended.get(reference, set()):
+                self.wake(reference, "command finished")
+            self.commands_ended[reference] = ended
         for reference in sorted(r for r, before in self.flying.items()
                                 if self.fleet.here(r) and r not in self.busy and now.get(r, 0) < before):
             self.wake(reference, "agent finished")
@@ -1854,6 +1891,7 @@ class Daemon:
             return
         self.flying.pop(reference, None)
         if isinstance(decision, (Ask, Wait)):
+            known.retry_at = 0.0
             known.retry = isinstance(decision, Wait) and bool(outcome.note) and outcome.retry      # a wait for a pool, or for a busy lock
         elif lost:
             pass
@@ -1871,10 +1909,28 @@ class Daemon:
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
             node, token = getattr(error, "start", None) or begun[-1]
-            journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {})})
-            self.fail(reference, node, repr(error))
+            waits = transient_reason(error)
+            journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
+                            **({"transient": True} if waits else {})})
+            if waits:
+                self.wait_out(reference, node, waits, journal)
+            else:
+                self.fail(reference, node, repr(error))
         else:
+            known.retry_at = 0.0
             known.retry = True      # before any step began (a read failed): tried again at the next poll
+
+    def wait_out(self, reference, step, reason, journal):
+        """A transient GitHub error: no failure is counted. A rate limit is tried again after GitHub's reset, anything else after a backoff
+        that doubles with each error in a row, from `daemon.poll_interval` up to an hour."""
+        known, now = self.known[reference], self.clock()
+        poll = self.value("daemon.poll_interval")
+        if reason == "rate_limited" and self.stats.reset > now:
+            known.retry_at = self.stats.reset
+        else:
+            known.retry_at = now + min(poll * 2 ** (transient_in_a_row(journal.read(), step) - 1), 3600)
+        known.retry = True
+        self.log(f"{reference}: {step} met a {reason.replace('_', ' ')} GitHub error: tried again after {known.retry_at - now:.0f}s")
 
     def fail(self, reference, step, reason):
         """A step failed: tried again at the next poll, until it has failed `daemon.failures` times in a row. A step whose run was
@@ -1897,6 +1953,7 @@ class Daemon:
                     return
         except inbox.AnswerError:       # busy: a step or an answer holds the task; tried again at the next poll
             pass
+        known.retry_at = 0.0        # an earlier transient backoff does not hold back this failure's retry
         known.retry = True
 
     # one pass

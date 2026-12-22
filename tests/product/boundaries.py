@@ -23,11 +23,12 @@ def dotted(path):
 
 
 def _entries(text):
-    """(kind, path) for every module row and legacy bullet, in file order."""
-    entries, in_legacy = [], False
+    """(kind, path) for every module row, planned row and legacy bullet, in file order."""
+    entries, in_legacy, in_planned = [], False, False
     for line in text.splitlines():
         if line.startswith("#"):
             in_legacy = line.strip().lower() == "## legacy"
+            in_planned = line.strip().lower() == "## planned"
         elif in_legacy:
             found = re.match(r"-\s+`([^`]+)`", line)
             if found:
@@ -35,7 +36,7 @@ def _entries(text):
         elif line.startswith("|"):
             cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
             if len(cells) >= 3 and re.fullmatch(r"`[^`]+`", cells[2]):
-                entries.append(("module", cells[2].strip("`")))
+                entries.append(("planned" if in_planned else "module", cells[2].strip("`")))
     return entries
 
 
@@ -43,8 +44,14 @@ def read_contexts(text):
     """(modules, legacy) as dotted names: the Module column of the table and the bullets under `## Legacy`."""
     modules, legacy = [], []
     for kind, path in _entries(text):
-        (modules if kind == "module" else legacy).append(dotted(path))
+        if kind != "planned":
+            (modules if kind == "module" else legacy).append(dotted(path))
     return modules, legacy
+
+
+def read_planned(text):
+    """The dotted names of the modules under `## Planned`: they may be absent, and are checked once their folder exists."""
+    return [dotted(path) for kind, path in _entries(text) if kind == "planned"]
 
 
 def legacy_folders(text):
@@ -57,12 +64,30 @@ def exists(root, name):
     return base.is_dir() or base.with_suffix(".py").is_file()
 
 
+def legacy_descendants(root, ancestor, modules):
+    """The code beside the listed modules beneath a legacy ancestor: its children that are neither a module nor inside one.
+
+    A child that holds a listed module is walked on; a child with no Python code is left out, it is not in the import graph.
+    """
+    found = []
+    for child in sorted(Path(root, *ancestor.split(".")).iterdir()):
+        name = f"{ancestor}.{child.name.removesuffix('.py')}"
+        if child.name in ("__init__.py", "__pycache__") or name in modules:
+            continue
+        if child.is_dir() and any(m.startswith(name + ".") for m in modules):
+            found += legacy_descendants(root, name, modules)
+        elif child.is_dir() and any(child.rglob("*.py")) or child.is_file() and child.suffix == ".py":
+            found.append(name)
+    return found
+
+
 def contracts(root, modules, legacy):
     """(name, source, forbidden) for each rule whose modules exist under `root`; a missing one has nothing to check."""
     rules = []
     legacy = [name for name in legacy if exists(root, name)]
     ancestors = [name for name in legacy if any(m.startswith(name + ".") for m in modules)]
     legacy = [name for name in legacy if name not in ancestors]
+    descendants = [d for name in ancestors for d in legacy_descendants(root, name, modules)]
     for module in (m for m in modules if exists(root, m)):
         short = module.rsplit(".", 1)[-1]
         layers = {layer: f"{module}.{layer}" for layer in LAYERS if exists(root, f"{module}.{layer}")}
@@ -73,6 +98,8 @@ def contracts(root, modules, legacy):
             if layer in NO_LEGACY and ancestors:
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own, ancestors, False))
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own + ".**", ancestors, False))
+                if descendants:
+                    rules.append((f"the {layer} layer of {short} does not import legacy code", own, descendants))
             if layer in NO_LEGACY and legacy:
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own, legacy))
         for other in (m for m in modules if m != module and exists(root, m)):
@@ -83,8 +110,23 @@ def contracts(root, modules, legacy):
     return rules
 
 
-def config(rules, package):
-    lines = ["[importlinter]", f"root_package = {package}", ""]
+def namespace_roots(root, modules):
+    """The listed modules that sit below a namespace package (a folder without `__init__.py`) under the package.
+
+    import-linter does not find a module below a namespace package from the root package alone: it reports the
+    contract's source module missing. Such a module is named as a root package of its own.
+    """
+    found = []
+    for module in modules:
+        parts = module.split(".")
+        if exists(root, module) and any(not Path(root, *parts[:depth], "__init__.py").is_file() for depth in range(2, len(parts))):
+            found.append(module)
+    return found
+
+
+def config(rules, package, extra_roots=()):
+    roots = f"root_package = {package}" if not extra_roots else "\n".join(["root_packages =", *[f"    {name}" for name in (package, *extra_roots)]])
+    lines = ["[importlinter]", roots, ""]
     for number, rule in enumerate(rules):
         name, source, forbidden = rule[:3]
         lines += [f"[importlinter:contract:{number}]", f"name = {name}", "type = forbidden", f"source_modules = {source}",
@@ -224,6 +266,8 @@ def check(root, contexts, workdir):
     modules, legacy = read_contexts(contexts_text)
     if not modules and not legacy:
         return False, "the contexts list no module and no legacy folder"
+    missing = [name for name in modules if not exists(root, name)]
+    modules = modules + [name for name in read_planned(contexts_text) if exists(root, name)]   # a planned module is checked once it exists
     folders = legacy_folders(contexts_text)
     package = (modules or legacy)[0].split(".")[0]
     package_dir = Path(root, package)
@@ -231,11 +275,13 @@ def check(root, contexts, workdir):
         unlisted = scan_folders(root, package, modules, folders)
         if unlisted:
             return False, "Unlisted code folders: " + ", ".join(unlisted)
+    if missing:
+        return False, "Listed modules missing from the tree: " + ", ".join(missing)
     rules = contracts(root, modules, legacy)
     if not rules:
-        return True, "no contract to check"
+        return False, "the check built no import rule: no listed module has a layer to check"
     ini = Path(workdir) / "boundaries.ini"
-    ini.write_text(config(rules, package), "utf-8")
+    ini.write_text(config(rules, package, namespace_roots(root, modules)), "utf-8")
     done = subprocess.run([sys.executable, "-c", RUN, str(ini), "--no-cache", "--no-logo"],
                           cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, capture_output=True, text=True)
     return done.returncode == 0, done.stdout + done.stderr

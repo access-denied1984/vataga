@@ -224,19 +224,21 @@ def test_the_template_of_a_fresh_name_needs_the_first_name(tmp_path, value, prob
         load()
 
 
-def test_replaced_of_is_the_last_name_before_the_restart_that_did_not_keep_the_branch():
+def test_replaced_of_lists_every_name_before_the_restart_that_did_not_keep_the_branch():
     named = lambda name: {"step": "branch", "result": "ok", "data": {"name": name}}
     restart = {"restart": True, "source": "owner"}
     keep = {**restart, "keep_branch": True}
     flow = FLOW
-    assert branches.replaced_of(flow, [named("a")]) is None
-    assert branches.replaced_of(flow, [named("a"), restart]) == "a"
-    assert branches.replaced_of(flow, [named("a"), restart, named("a-r2")]) == "a"
-    assert branches.replaced_of(flow, [named("a"), restart, named("a-r2"), restart, named("a-r3")]) == "a-r2"
-    assert branches.replaced_of(flow, [named("a"), restart, restart, named("a-r2")]) == "a"      # a round that named none
-    assert branches.replaced_of(flow, [{"branch": "legacy"}, restart]) == "legacy"
-    assert branches.replaced_of(flow, [restart]) is None
-    assert branches.replaced_of(flow, [named("a"), restart, named("a-r2"), keep]) is None        # the round keeps the branch: nothing replaced
+    assert branches.replaced_of(flow, [named("a")]) == []
+    assert branches.replaced_of(flow, [named("a"), restart]) == ["a"]
+    assert branches.replaced_of(flow, [named("a"), restart, named("a-r2")]) == ["a"]                  # the current round's own name is not replaced
+    assert branches.replaced_of(flow, [named("a"), restart, named("a-r2"), restart]) == ["a", "a-r2"]   # r2 stopped before `close replaced PR`
+    assert branches.replaced_of(flow, [named("a"), restart, named("a-r2"), restart, named("a-r3")]) == ["a", "a-r2"]
+    assert branches.replaced_of(flow, [named("a"), restart, named("a"), restart]) == ["a"]            # no duplicates
+    assert branches.replaced_of(flow, [named("a"), restart, restart, named("a-r2")]) == ["a"]         # a round that named none
+    assert branches.replaced_of(flow, [{"branch": "legacy"}, restart]) == ["legacy"]
+    assert branches.replaced_of(flow, [restart]) == []
+    assert branches.replaced_of(flow, [named("a"), restart, named("a-r2"), keep]) == []               # the round keeps the branch: nothing replaced
 
 
 @pytest.mark.parametrize("value, ok", [("Moved.", True), ("#{number} is on {branch} now", True), ("{title}", False)])
