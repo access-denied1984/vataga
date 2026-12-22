@@ -27,7 +27,7 @@ VALUES_MAX = 60000                  # bytes of the stdin payload an adapter's pi
 KILLED = ("137", "143")            # the exit codes of a wrapper whose command was killed by SIGKILL or SIGTERM
 STOPPED_BY, WATCHER = "stopped_by", "watcher"      # the file of a run's folder that names who stopped it
 SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ, with no progress between them, before a process is called unreadable
-SCAN_MAX = 10                       # seconds a scan waits for one process that makes progress and stays unreadable
+SCAN_MAX = 2                        # seconds a scan waits for one process that makes progress and stays unreadable
 NOT_STARTED = 125                   # the exit code of a wrapper that saw no `go` file: the command never ran
 
 
