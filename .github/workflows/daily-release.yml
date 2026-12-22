@@ -1,0 +1,44 @@
+name: daily release
+# Tasks are delivered into `develop`. Once a day the newest commit of it whose checks passed becomes `master` and is merged into
+# `release`, which the daemon runs (daemon.code_ref). A red `develop` is not released: the job fails, and GitHub tells of it.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+      # The newest finished run decides; a cancelled one says nothing. `master` is only fast-forwarded: a commit it has and
+      # `develop` lacks fails the push. A push with this token starts no workflow, so `release` is moved here and the pages
+      # and the checks of `master` (their results are the cache a new branch starts from) are started by name.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          runs=$(gh run list --workflow pr.yml --branch develop --event push --status completed --limit 50 --json conclusion,headSha --jq '.[] | "\(.conclusion) \(.headSha)"')
+          read -r conclusion sha < <(grep -v '^cancelled ' <<< "$runs") || { echo "no finished run of develop"; exit 1; }
+          if [ "$conclusion" != success ]; then
+            echo "the checks of develop are $conclusion at $sha: nothing is released"
+            exit 1
+          fi
+          if git merge-base --is-ancestor "$sha" origin/release; then
+            echo "nothing new since the last release"
+            exit 0
+          fi
+          git push origin "$sha:refs/heads/master"
+          git checkout -q --detach origin/release
+          git merge --no-ff -m "Release ${sha:0:8}" "$sha"
+          git push origin HEAD:refs/heads/release
+          gh workflow run pages.yml --ref master
+          gh workflow run pr.yml --ref master
