@@ -5361,7 +5361,7 @@ question_kind = "product"          # the kind a role marks a question about a wr
 answered_by = "owner"              # owner: every question of a task is the owner's | the name of a role (say `orchestrator`, see [roles.orchestrator]): that role answers first
 always_owner = ["money", "keys", "infrastructure", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
 continue_ids = ["continue", "resume", "proceed", "retry", "reassign"]   # the option ids that mean going on with the task (a question with no commit and no kind offering fewer than two options, or one of these, is no progress)
-no_progress_roles = ["worker"]     # the roles that write code whose question with no work and no decision is no progress, not a question
+no_progress_roles = ["worker"]     # the roles whose question with no work and no decision is no progress, not a question
 
 # The authority of an ask node: `approval` (the owner's alone) or `decision`. An ask a gated action names is an approval without a line here.
 [repository_defaults.questions.authorities]

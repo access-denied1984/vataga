@@ -21,8 +21,8 @@ def test_a_repository_sets_its_own_ids(tmp_path):
     assert loaded.repository_value("demo", "questions.continue_ids") == ["keep-going"]
 
 
-@pytest.mark.parametrize("role", ["reviewer", "nobody"])
-def test_a_role_that_writes_no_code_is_refused(tmp_path, role):
+@pytest.mark.parametrize("role", ["nobody"])
+def test_an_unknown_role_is_refused(tmp_path, role):
     with pytest.raises(settings.SettingsError, match="no_progress_roles"):
         load(tmp_path, f'[repositories.demo.questions]\nno_progress_roles = ["{role}"]\n')
 

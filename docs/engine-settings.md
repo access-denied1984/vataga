@@ -708,7 +708,7 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
   the one that used the last round).
 - `continue_ids` (shipped `["continue", "resume", "proceed", "retry", "reassign"]`): the option ids that mean going on with the
   task. An id is one of them, or one of them followed by `-` and more (`continue-worker`).
-- `no_progress_roles` (shipped `["worker"]`): the roles that write code (any other name stops the load) whose question is no
+- `no_progress_roles` (shipped `["worker"]`): the roles (a name that is not a role of `roles.*` stops the load) whose question is no
   progress when the run made no commit, the question has no `kind`, and it offers fewer than two options or one that goes on
   (`continue_ids`). That is a result of its own, `no progress`, tested before the shape of the question: the role is run again
   (the edge `worker: no progress`), nobody is asked, and the run counts toward its rounds; at the round limit the ask goes where

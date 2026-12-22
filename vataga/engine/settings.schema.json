@@ -3079,7 +3079,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The roles that write code whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
+              "description": "The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
             },
             "authorities": {
               "type": "object",
@@ -3728,7 +3728,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The roles that write code whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
+                "description": "The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
               },
               "authorities": {
                 "type": "object",
