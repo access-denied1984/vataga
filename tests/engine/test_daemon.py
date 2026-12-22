@@ -606,6 +606,23 @@ def test_a_transient_step_backs_off_longer_each_time(machine):
     assert machine.calls == [1, 1, 1]
 
 
+def test_a_failure_after_a_transient_one_is_tried_again_at_the_next_poll(machine):
+    from vataga.adapters.github.issues_transport import GitHubError
+    machine.tracker.add(1)
+    github_failing(machine, lambda: GitHubError("GitHub: limit", 429, "rate_limited"))
+    found = machine.daemon()
+    found.stats.reset = int(machine.time) + 1000
+    found.tick()
+    assert machine.calls == [1]
+    github_failing(machine, lambda: GitHubError("GitHub: no", 403, "scope"))
+    daemon.wake(machine.state, f"{REPOSITORY}#1")   # woken before the reset: the step fails for good
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 61                              # the old reset must not hold back this retry
+    found.tick()
+    assert machine.calls == [1, 1, 1]
+
+
 def test_the_entry_offers_retry_and_stop_and_a_retry_answer_lets_the_daemon_go_on(machine):
     machine.set("[daemon]\nfailures = 2\n")
     machine.tracker.add(1)

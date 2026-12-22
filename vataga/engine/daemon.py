@@ -1815,6 +1815,7 @@ class Daemon:
             return
         self.flying.pop(reference, None)
         if isinstance(decision, (Ask, Wait)):
+            known.retry_at = 0.0
             known.retry = isinstance(decision, Wait) and bool(outcome.note) and outcome.retry      # a wait for a pool, or for a busy lock
         elif lost:
             pass
@@ -1840,6 +1841,7 @@ class Daemon:
             else:
                 self.fail(reference, node, repr(error))
         else:
+            known.retry_at = 0.0
             known.retry = True      # before any step began (a read failed): tried again at the next poll
 
     def wait_out(self, reference, step, reason, journal):
@@ -1875,6 +1877,7 @@ class Daemon:
                     return
         except inbox.AnswerError:       # busy: a step or an answer holds the task; tried again at the next poll
             pass
+        known.retry_at = 0.0        # an earlier transient backoff does not hold back this failure's retry
         known.retry = True
 
     # one pass
