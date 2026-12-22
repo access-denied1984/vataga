@@ -208,6 +208,19 @@ def test_no_free_slot_leaves_blocked_task_untouched_under_solo(machine, monkeypa
     assert not [line for line in logs if 'wait' in line and 'demo#2' in line]
 
 
+def test_a_start_that_takes_the_last_slot_reads_no_blockers_of_the_tasks_after_it(machine, monkeypatch):
+    found = machine.daemon()
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    asked = []
+    blocked = found.blocked
+    monkeypatch.setattr(found, 'blocked', lambda known: asked.append(known.ref.text()) or blocked(known))
+    found.tick()
+    assert machine.calls == [1] and found.free_slots() == 0
+    assert 'demo#2' in found.woken                  # waits for a slot, woken
+    assert 'demo#2' not in asked                    # its blockers are not read (a tracker read) while no slot is free
+
+
 def test_held_queue_never_places_or_sends(machine, monkeypatch):
     from vataga.engine.fleet.ports import Elsewhere
     fleet = FakeFleet(Elsewhere('beta'))
