@@ -27,8 +27,8 @@ WRITE_SCOPES = {
     ("tracker", "attach"): lambda a: [f"issue:{a['parent']}", f"issue:{a['child']}"],
     ("tracker", "split"): lambda a: [f"issue:{a['number']}", "new-issues"],
     ("tracker", "create_task"): lambda a: ["new-issues"],
-    ("tracker", "set_epic_status"): lambda a: [f"epic:{a['id']}"],
-    ("tracker", "close_epic"): lambda a: [f"epic:{a['id']}"],
+    ("tracker", "set_epic_status"): lambda a: [f"epic:{a['id']}", f"issue:{a['id']}"],
+    ("tracker", "close_epic"): lambda a: [f"epic:{a['id']}", f"issue:{a['id']}"],
     ("host", "open_pr"): lambda a: [f"branch:{a['branch']}"],
     ("host", "edit_pr"): lambda a: [f"pr:{a['pr']}"],
     ("host", "close_pr"): lambda a: [f"pr:{a['pr']}"],
@@ -88,6 +88,12 @@ class Cached:
         bound.apply_defaults()
         return dict(list(bound.arguments.items())[1:])
 
+    def _no_fetch(self, name, args, kwargs):
+        """`args` and `kwargs` as the caller gave them, with `fetch` False: where the caller put it, else as a keyword."""
+        bound = inspect.signature(getattr(PORTS[self._kind], name)).bind(None, *args, **kwargs)
+        bound.arguments["fetch"] = False
+        return bound.args[1:], bound.kwargs
+
     def _who(self) -> str | None:
         return self._reference or context.current()[0] if context._CURRENT.get() is not None or self._reference else None
 
@@ -144,14 +150,14 @@ class Cached:
 
     def _without_fetch(self, name, found, args, kwargs):
         given = self._given(name, args, kwargs)
-        given["fetch"] = False
         holds = getattr(self._port, "holds", None)
         if name == "contains" and holds is not None:        # a commit the local refs lack is no answer: the git source's pass brings it
             for commit in (given["ancestor"], given["head"]):
                 if COMMIT.fullmatch(commit) and not holds(commit):
                     self.wait_for(Key("git", "fetch", (commit,)))
+        args, kwargs = self._no_fetch(name, args, kwargs)
         try:
-            return found(**given)
+            return found(*args, **kwargs)
         except ports.NotFetched as error:
             self.wait_for(Key("git", "fetch", (error.ref,)))
 

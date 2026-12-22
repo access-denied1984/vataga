@@ -25,7 +25,16 @@ def touched(key: Key, scope: str) -> bool:
 
 def mark_written(store, source: str, scopes: list[str]) -> None:
     """The entries of `source` a write of these scopes touched are stale: the next pass reads them."""
-    store.mark_stale([key for key in store.keys(source) if any(touched(key, scope) for scope in scopes)])
+    store.mark_stale([key for key in store.keys(source) if any(touched(key, scope) for scope in scopes) or answers_for(store, key, scopes)])
+
+
+def answers_for(store, key: Key, scopes: list[str]) -> bool:
+    """Whether `key`, the PR of a branch, holds the pull request a scope names: a write to the PR changes what its branch shows."""
+    if key.port != "host" or key.method != "pr_for_branch":
+        return False
+    entry = store.entry(key)
+    number = getattr(entry.value, "number", None) if entry is not None else None
+    return number is not None and f"pr:{number}" in scopes
 
 
 def facts_of(store, reference: str) -> dict | None:

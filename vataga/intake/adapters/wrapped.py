@@ -52,9 +52,11 @@ class Intake:
         reads it answers; `discover(engine)` then reads what the workflows start from through the cache, each thing once; then every stale entry a
         task waits for is read once. `(what discover found, [(reference, "changed" | "read")])`."""
         readied: list = []
-        through = self.through(engine, readied)
-        for kind, method, args in [*lists_of(engine), *self.plugin_lists(engine)]:
-            through[kind].read_list(method, args)
+        through, started = self.through(engine, readied), self.clock()
+        for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]:
+            entry = self.store.entry(Key(kind, method, tuple(args)))
+            if entry is None or max(entry.read_at, entry.listed_at or 0.0) < started:        # what a list read of this pass answered is read once
+                through[kind].read_list(method, args)
         found = discover(dataclasses.replace(engine, tracker=through["tracker"], host=through["host"], intake=None))
         return found, merge(readied + self.read_wanted(engine))
 
@@ -79,6 +81,13 @@ class Intake:
                 value = getattr(port, key.method)(*key.args)
                 readied += apply_read(self.store, source, key, value, None, self.clock(), answered_by(port, key, value))
         return readied
+
+    def read_waited(self, engine) -> list[tuple[str, str]]:
+        """A pass of only the keys a task of the repository waits for: the stale facts of its tracker and host, and the git remote when a step wants a ref."""
+        readied = self.read_wanted(engine)
+        if any(key.port == "git" and reference.partition("#")[0] in (engine.repository, "") for key, reference in self.store.wanted()):
+            readied += self.git_pass(engine)
+        return merge(readied)
 
     def git_pass(self, engine) -> list[tuple[str, str]]:
         """The git remote's pass: one fetch of its branches and one of the refs a step wants, each into `refs/vataga/fetched/<ref>`."""

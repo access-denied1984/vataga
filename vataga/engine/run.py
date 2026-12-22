@@ -229,11 +229,17 @@ class Ctx:
         """Whether this reference's workflow reads its base from the local branches: it asks no code host."""
         return self.source()[0] == "local"
 
+    def begun(self):
+        """Whether the round has begun since the last restart: before it, the task has no branch to read (ADR 0016 decision 4)."""
+        return branches.begun_since_restart(self.entries, self.flow.on_end())
+
     def fresh_head(self):
         if self.branch is None:         # a reference with no branch of its own (a PR to review): the head the facts read
             return self.facts.head
         if self.local():
             return self.git.branch_head(self.branch, "local")
+        if not self.begun():
+            return self.facts.head
         pr = self.host.pr_for_branch(self.branch)
         return pr.head if pr else self.host.branch_head(self.branch)
 
@@ -1614,7 +1620,8 @@ def approved_commit(flow, engine, facts, step):
 
 def question(ctx, step, options, source="engine", **more):
     """Record a question for the owner once: not again while its token has taken no step since the same one."""
-    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
+    facts = ctx.facts if ctx.begun() or not ctx.branch else replace(ctx.facts, commit=ctx.git.commit(ctx.branch))     # the question begins the round: later reads see its commit
+    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
     if per := asked_per(ctx):
         entry["per"] = per
     own = [e for e in ctx.entries if entries_module.closing_token(e) == getattr(ctx, "token", "")]
