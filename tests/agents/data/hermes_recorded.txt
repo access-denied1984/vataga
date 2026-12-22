@@ -1,5 +1,5 @@
 Hermes gateway recordings of the Hermes adapter (task #1038, step 1)
-client: Hermes Agent v1.0.6 (2026.9.24), stock (`tests/agents/data/hermes_version.txt`)
+client: Hermes Agent v1.0.6 (2026.9.24), stock (`tests/agents/data/hermes_version.txt`); only the hermes_failed_*.jsonl recordings were made with it, the older ones with v1.0.4
 command: python -m tests.agents.record_hermes   (needs `hermes` on PATH and `websockets`)
 setup: HOME, HERMES_HOME and the XDG folders temporary; `hermes profile create work`; the plugin `plugins/vataga` linked into the
        profile and enabled; the model is tests/agents/fake_chat.py. `system_prompt` is removed from the recorded frames.

@@ -426,7 +426,6 @@ class Run:
         self.turn = None
         return status
 
-    error = ""
 
     def outcome(self, verdict: str, data: dict | None = None, failure: dict | None = None) -> dict:
         result = {"verdict": verdict, "data": data or {}, "session": self.session,

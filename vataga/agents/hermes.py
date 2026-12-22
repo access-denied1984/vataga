@@ -87,7 +87,7 @@ def _hermes_failure(surface: dict | None, error: str) -> dict:
             kind, scope = "unavailable", None          # the classification Hermes could not make, but the status says 5xx
         else:
             kind, scope = _HERMES_FAILURES.get(code, ("client", None))
-        return {"kind": kind, "scope": scope, "retry_after": retry_after, "stage": None, "detail": (error or "")[:DETAIL_MAX]}
+        return protocol.failure(kind, scope, retry_after, detail=(error or "")[:DETAIL_MAX])
     match = re.match(r"HTTP (\d{3})", error or "")       # no classification: the provider's HTTP status
     if match:
         status = int(match.group(1))

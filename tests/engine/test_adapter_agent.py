@@ -212,6 +212,14 @@ def test_hidden_masked_when_the_result_is_read(world):
     assert "words" not in json.dumps(done["data"])
 
 
+def test_hide_masks_the_failure_detail():
+    done = {"verdict": "failed", "data": {}, "session": None,
+            "failure": {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": f"bad key {SECRET}"}}
+    hidden = adapter_agent.AdapterAgent.hide(done, [SECRET])
+    assert SECRET not in json.dumps(hidden) and "***" in hidden["failure"]["detail"]
+    assert hidden["failure"]["kind"] == "client"
+
+
 def test_scrub_covers_new_files(world):
     tmp_path, agent = world
     handle = agent.start(spec_for(tmp_path, "done"), env={"LIVE": SECRET})

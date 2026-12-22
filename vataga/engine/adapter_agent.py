@@ -225,7 +225,10 @@ class AdapterAgent:
         if not hidden:
             return done
         data = redact_all(done["data"], hidden)
-        return {**done, "data": data, "session": redact_all(done["session"], hidden) if isinstance(done.get("session"), str) else done.get("session")}
+        masked = {**done, "data": data, "session": redact_all(done["session"], hidden) if isinstance(done.get("session"), str) else done.get("session")}
+        if isinstance(done.get("failure"), dict):
+            masked["failure"] = redact_all(done["failure"], hidden)
+        return masked
 
     def pending_scrubs(self):
         """The handles whose folder holds a `hidden.json` and no `scrubbed`."""
