@@ -105,7 +105,8 @@ def test_finished_outcome_to_result(world):
     finished(agent, handle)
     done = agent.result(handle)
     assert done == {"verdict": "done", "data": {"words": "done now"}, "session": "s1",
-                    "usage": {"input": 1, "output": 2, "cache_read": 0, "cache_write": 0, "reasoning": 0}}
+                    "usage": {"input": 1, "output": 2, "cache_read": 0, "cache_write": 0, "reasoning": 0},
+                    "failure": None}      # the AgentResult carries the failure key, None when the verdict is not failed
     assert agent.result(handle) == done and (agent.state / handle / "result.json").exists()
 
 
@@ -189,6 +190,7 @@ def test_lost_leader_kills_left_processes(world):
         time.sleep(0.1)
     done = agent.result(handle)
     assert done["verdict"] == "lost" and done["data"] == {"reason": "process gone", "exit": None}
+    assert done["failure"] == {"kind": "lost", "scope": None, "retry_after": None, "stage": None, "detail": "process gone"}
     assert processes.process_start(child) is None
 
 
@@ -208,6 +210,14 @@ def test_hidden_masked_when_the_result_is_read(world):
     finished(agent, handle)
     done = agent.result(handle, hidden=["words"])      # `result` masks what it is told to, whatever the adapter did
     assert "words" not in json.dumps(done["data"])
+
+
+def test_hide_masks_the_failure_detail():
+    done = {"verdict": "failed", "data": {}, "session": None,
+            "failure": {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": f"bad key {SECRET}"}}
+    hidden = adapter_agent.AdapterAgent.hide(done, [SECRET])
+    assert SECRET not in json.dumps(hidden) and "***" in hidden["failure"]["detail"]
+    assert hidden["failure"]["kind"] == "client"
 
 
 def test_scrub_covers_new_files(world):

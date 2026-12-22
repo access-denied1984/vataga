@@ -73,3 +73,22 @@ def test_hidden_values_masked_in_events_and_outcome(tmp_path):
     finally:
         protocol.hide([])
     assert "synthetic-secret-1" not in (tmp_path / "events.jsonl").read_text() + (tmp_path / "outcome.json").read_text()
+
+
+def test_failure_of_normalizes_a_failure(tmp_path):
+    assert protocol.failure_of({"kind": "limit", "scope": "model", "retry_after": 5, "stage": None, "detail": "x"}) == {
+        "kind": "limit", "scope": "model", "retry_after": 5, "stage": None, "detail": "x"}
+    assert protocol.failure_of({"kind": "nope"})["kind"] == "client"          # an unknown kind reads as client
+    assert protocol.failure_of({"kind": "lost", "detail": "process gone"})["kind"] == "client"   # adapter kinds exclude lost
+    assert protocol.failure_of(protocol.Failure("auth", "provider", 7))["retry_after"] == 7
+    assert protocol.failure_of({"kind": "client", "detail": "x" * 900})["detail"] == "x" * 500
+    assert protocol.failure_of(None) is None and protocol.failure_of("limit") is None
+
+
+def test_the_session_file_names_the_session_as_soon_as_it_is_known(tmp_path):
+    assert protocol.read_session(tmp_path) is None
+    protocol.write_session(tmp_path, "s1")
+    assert protocol.read_session(tmp_path) == "s1"
+    assert (tmp_path / "session").read_text() == "s1"
+    protocol.write_session(tmp_path, "s2")
+    assert protocol.read_session(tmp_path) == "s2"
