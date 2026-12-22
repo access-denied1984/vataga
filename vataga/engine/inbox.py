@@ -18,6 +18,8 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
+from ..questions import application as questions
+from ..questions.application import Option, Question
 from . import agents, api_json, epics, orphans, pin, refs, run, settings
 from . import entries as entries_module
 from .per import PER
@@ -45,23 +47,6 @@ class BadOption(AnswerError):
     def __init__(self, message, options):
         super().__init__(message)
         self.options = options
-
-
-@dataclass(frozen=True)
-class Option:
-    id: str
-    label: str
-    detail: str = ""
-    recommended: bool = False
-
-
-@dataclass(frozen=True)
-class Question:
-    """What a role's `ask_owner` data holds, validated: the decision asked, what is and is not done, and the options."""
-    text: str
-    done: tuple[str, ...]
-    not_done: tuple[str, ...]
-    options: tuple[Option, ...]
 
 
 @dataclass(frozen=True)
@@ -101,122 +86,9 @@ class Item:
     answer_text: bool = False           # a free text alone answers it (a notice of a held write: the evidence of a recheck)
 
 
-QUESTION_KEYS = ("question", "text", "ask", "prompt")
-OPTIONS_KEYS = ("options", "choices")
-ID_KEYS = ("id", "key", "value")
-LABEL_KEYS = ("label", "title", "text", "name")
-DETAIL_KEYS = ("detail", "description")
-NESTED_KEYS = ("data", "metadata", "question", "summary", "text", "ask")     # where a role puts the whole ask
-
-
-class _Unreadable(Exception):
-    """Why an ask is no question."""
-
-
-def _first(found, keys):
-    return next((found[key] for key in keys if found.get(key) is not None), None)
-
-
-def _json_in(value):
-    """`value`, or the JSON object a text holds (alone, fenced or among prose); None when there is none."""
-    if not isinstance(value, str):
-        return value if isinstance(value, dict) else None
-    for brace in re.finditer(r"\{", value):
-        try:
-            return json.JSONDecoder().raw_decode(value, brace.start())[0]
-        except (ValueError, RecursionError):
-            continue
-    return None
-
-
-def _holder(value, depth=3):
-    """The object of `value` that has the options, with the question and lines written beside it; None when none has."""
-    found = _json_in(value)
-    if found is None or any(key in found for key in OPTIONS_KEYS):
-        return found
-    for key in NESTED_KEYS if depth else ():
-        if (inner := _holder(found.get(key), depth - 1)) is not None:
-            beside = {k: found[k] for k in ("question", "done", "not_done", "recommended", "recommendation") if k in found and k != key}
-            return {**beside, **inner}
-    return None
-
-
-def _raw_options(ask):
-    """The options of an ask as a list of objects `{id, label, detail, recommended}`, whatever keys and form the role used."""
-    raw = _first(ask, OPTIONS_KEYS)
-    if isinstance(raw, dict):
-        raw = [{"id": key, **(one if isinstance(one, dict) else {"label": one})} for key, one in raw.items()]
-    if not isinstance(raw, list):
-        return None
-    named = _first(ask, ("recommended", "recommendation"))
-    found = []
-    for one in raw:
-        if isinstance(one, str):
-            one = {"label": one}
-        if not isinstance(one, dict):
-            found.append({})
-            continue
-        ident, detail, recommended = _first(one, ID_KEYS), _first(one, DETAIL_KEYS), one.get("recommended", False)
-        found.append({"id": ident, "label": _first(one, LABEL_KEYS), "detail": "" if detail is None else detail,
-                      "recommended": True if named is not None and named == ident else recommended})
-    return found
-
-
-def _bounded(loaded, value, setting, what):
-    if not (isinstance(value, str) and value):
-        raise _Unreadable(f"{what} is not a text")
-    if len(value) > loaded.value(f"inbox.{setting}"):
-        raise _Unreadable(f"{what} is longer than inbox.{setting}")
-    return value
-
-
-def _lines(loaded, ask, key):
-    """The tuple of lines of a `done` / `not_done` value (absent: none; one text: one line)."""
-    value = ask.get(key)
-    value = [] if value is None else [value] if isinstance(value, str) else value
-    if not isinstance(value, list):
-        raise _Unreadable(f"`{key}` is not a list of texts")
-    return tuple(_bounded(loaded, line, "line_max", f"a line of `{key}`") for line in value)
-
-
-def _question(loaded, data):
-    ask = _holder(data) or _json_in(data) or {}
-    text = _first(ask, QUESTION_KEYS)
-    if text is None:
-        raise _Unreadable("the data holds no `question`")
-    text = _bounded(loaded, text, "question_max", "`question`")
-    raw = _raw_options(ask)
-    if not raw:
-        raise _Unreadable("the data holds no `options`")
-    if len(raw) > loaded.value("inbox.options_max"):
-        raise _Unreadable("there are more options than inbox.options_max")
-    options = []
-    for number, one in enumerate(raw, 1):
-        label = _bounded(loaded, one.get("label"), "label_max", f"the label of option {number}")
-        ident = one.get("id")
-        if ident is None:       # a bare text: it is its own id when the pattern takes it
-            ident = label if re.fullmatch(loaded.value("inbox.option_id"), label) else f"option-{number}"
-        if not (isinstance(ident, str) and re.fullmatch(loaded.value("inbox.option_id"), ident)):
-            raise _Unreadable(f"the id of option {number} does not match inbox.option_id")
-        detail, recommended = one["detail"], one["recommended"]
-        if not (isinstance(detail, str) and len(detail) <= loaded.value("inbox.detail_max")):
-            raise _Unreadable(f"the detail of option {number} is no text within inbox.detail_max")
-        if not isinstance(recommended, bool):
-            raise _Unreadable(f"`recommended` of option {number} is not true or false")
-        options.append(Option(ident, label, detail, recommended))
-    if len({o.id for o in options}) != len(options):
-        raise _Unreadable("two options have the same id")
-    if sum(o.recommended for o in options) > 1:
-        raise _Unreadable("more than one option is recommended")
-    return Question(text, _lines(loaded, ask, "done"), _lines(loaded, ask, "not_done"), tuple(options))
-
-
-def question_of(loaded, data):
-    """The `Question` that a role's `ask_owner` data holds (C3), or None when it holds no valid one: the bounds are the `inbox.*` settings."""
-    try:
-        return _question(loaded, data)
-    except _Unreadable:
-        return None
+def question_of(loaded, data, asker=""):
+    """The `Question` that a role's `ask_owner` data holds (C3), or None when it holds no valid one: the rule of the context `questions`."""
+    return questions.question_of(asker, data, loaded)
 
 
 def _role_ask(loaded, entries, asked):
@@ -239,7 +111,7 @@ def _role_ask(loaded, entries, asked):
 def asked_question(loaded, entries, asked):
     """The structured question behind the open ask `asked` (see `_role_ask`), or None."""
     entry = _role_ask(loaded, entries, asked)
-    return None if entry is None else question_of(loaded, entry.get("data"))
+    return None if entry is None else question_of(loaded, entry.get("data"), asked["asked"])
 
 
 def unreadable_of(loaded, entries, asked, options):
@@ -248,14 +120,13 @@ def unreadable_of(loaded, entries, asked, options):
     entry = _role_ask(loaded, entries, asked)
     if entry is None:
         return None, ()
-    try:
-        _question(loaded, entry.get("data"))
+    problems = questions.check_question(entry.get("data"), loaded)
+    if not problems:
         return None, ()
-    except _Unreadable as error:
-        reason = str(error)
+    reason = "; ".join(problems)
     action, longest = loaded.value("inbox.custom_option_action"), loaded.value("inbox.label_max")
     custom = []
-    for number, one in enumerate(_raw_options(_holder(entry.get("data")) or {}) or [] if action in options else []):
+    for number, one in enumerate(questions.raw_options(entry.get("data")) or [] if action in options else []):
         ident, label, detail = ("" if one.get(key) is None else str(one[key]).strip() for key in ("id", "label", "detail"))
         if not (shown := label or ident):
             continue
@@ -838,7 +709,8 @@ def stop_task(engine, ref):
 def orphaned_handles(engine, ref):
     """The handles of the task's unfinished processes now (what a daemon found at its start, to be stopped as orphans)."""
     entries = journal_of(engine, ref).read()
-    return [h["handle"] for h in run.running_handles(entries[last_ended(entries) + 1:])]
+    return [h["handle"] for h in run.running_handles(entries[last_ended(entries) + 1:])
+            if not run.newer_format(engine, h["handle"])]      # a newer release's run is left to it
 
 
 def stop_orphaned(engine, ref, only=None):
@@ -861,16 +733,16 @@ def restartable(engine, ref, entries):
     return run.runs_something(engine, ref) and stopped_round(entries, workflow_of(engine, ref).on_end())
 
 
-def restart_task(engine, ref):
+def restart_task(engine, ref, keep_branch=False):
     """The owner's restart of a stopped task, under the step lock: the entry `{"restart": true, "source": "owner"}` closes the round the stop ended,
-    and the next decision starts a new one from the first node; the old rounds stay in the journal. `AnswerError` unless the last round ended by the stop."""
+    and the next decision starts a new one from the first node, on a fresh branch unless `keep_branch`; the old rounds stay in the journal. `AnswerError` unless the last round ended by the stop."""
     from . import daemon        # the daemon imports this module
     journal = journal_of(engine, ref)
     with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
         entries = journal.read()
         if not restartable(engine, ref, entries):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
-        journal.append({"restart": True, "source": "owner"})
+        journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
     daemon.wake(engine.state, ref.text())
 
 

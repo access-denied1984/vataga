@@ -44,13 +44,13 @@ Feature: An update of the daemon
 
   Rule: A daemon takes over the runs of the daemon before it
 
-    @target @task-1122
+    @task-1122
     Scenario: The state of a run written by the release before is read by this release
       Given the state folder of a running agent written by the release before this one, with no format
       When this release reads it
       Then it finds the handle, the folder and the state of the run
 
-    @target @task-1122
+    @task-1122
     Scenario: A task whose run was written by a newer release waits and nothing else is started in its worktree
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       When the daemon steps task 1 until it waits
@@ -86,7 +86,7 @@ Feature: An update of the daemon
 
   Rule: A stop of the daemon ends within its time
 
-    @target @task-1127
+    @task-1127
     Scenario: A stopping daemon waits for a step in flight no longer than daemon.stop_wait
       Given task 1 is in work and its worker runs
       And a step of task 2 is in flight and does not end
@@ -95,7 +95,7 @@ Feature: An update of the daemon
       Then the daemon has exited
       And the worker of task 1 still runs
 
-    @target @task-1127
+    @task-1127
     Scenario: The unit the engine installs gives the daemon its stop time and outlives a killed agent
       Given daemon.stop_wait is 120
       When the engine writes the unit of its daemon

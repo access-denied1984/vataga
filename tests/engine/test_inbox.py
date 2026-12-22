@@ -261,8 +261,20 @@ def loaded_with(**values):
     return found
 
 
+def unchecked_build(tmp_path, script):
+    """The fakes' engine whose worker has no result check: what an ask the check would refuse looks like once it is in a journal."""
+    world = fakes.World(tmp_path)
+    loaded = settings.load(None, machine_file=fakes.no_skills_machine(), shipped=shipped.DIR)
+    loaded.values["roles.worker.check"] = ("", "machine")
+    engine = run.Engine(loaded, fakes.REPOSITORY, fakes.Tracker(world), fakes.Host(world), fakes.Git(world), fakes.Agent(world, script, 0),
+                        state=tmp_path / "state", choose=fakes.PICK)
+    return world, engine.agent, engine
+
+
 def at_worker_question(tmp_path, data=None):
-    world, agent, engine = build(tmp_path, {"worker": [("ask_owner", ASK if data is None else data), ("done", {})], "reviewer": [("go", {})]})
+    """The worker asks `data` (the valid ASK when None); any other data is one the check would refuse, so the worker has no check."""
+    script = {"worker": [("ask_owner", ASK if data is None else data), ("done", {})], "reviewer": [("go", {})]}
+    world, agent, engine = build(tmp_path, script) if data is None else unchecked_build(tmp_path, script)
     for _ in range(8):
         if isinstance(engine_step(engine).decision, Ask):
             break
@@ -345,13 +357,11 @@ def test_choice_is_retry_with_data(tmp_path):
     assert inbox.find(engine, TASK) is None
 
 
-def test_choice_id_stop_does_not_end(tmp_path):
+def test_an_option_named_like_an_action_is_no_option_of_the_role(tmp_path):
     stop = ask_data(options=[{"id": "stop", "label": "Nobody does it"}, {"id": "go", "label": "Carry on"}])
     world, agent, engine = at_worker_question(tmp_path, stop)
-    inbox.record_choice(engine, inbox.qid_of(REF, journal(tmp_path).read()), "stop", None)
-    assert next_decision(tmp_path, engine) == Step("worker")
-    last = journal(tmp_path).read()[-1]
-    assert last["result"] == "retry" and last["action"] == "retry" and last["data"]["option"] == "stop"
+    item = inbox.find(engine, TASK)
+    assert item.question is None and '"stop" is an option of the engine' in item.reason
 
 
 def test_own_answer_text_only(tmp_path):
@@ -457,17 +467,6 @@ def test_the_kind_of_an_item(tmp_path):
     assert inbox.find(engine, TASK).kind == "merge"
     world, agent, engine = at_round_limit(tmp_path / "limit")
     assert inbox.find(engine, TASK).kind == "question"
-
-
-def test_tap_agent_stop_is_not_stop(tmp_path):
-    from vataga.engine import daemon
-    stop = ask_data(options=[{"id": "stop", "label": "Nobody does it"}, {"id": "go", "label": "Carry on"}])
-    world, agent, engine = at_worker_question(tmp_path, stop)
-    fake = SimpleNamespace(engine=lambda repository: engine)
-    assert daemon.Daemon.answer_tap(fake, inbox.qid_of(REF, journal(tmp_path).read()), "a:stop", 42) == "ok"
-    last = journal(tmp_path).read()[-1]
-    assert (last["result"], last["action"], last["data"]["option"]) == ("retry", "retry", "stop")
-    assert next_decision(tmp_path, engine) == Step("worker")
 
 
 def test_tap_engine_choice(tmp_path):

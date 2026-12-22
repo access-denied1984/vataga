@@ -152,6 +152,8 @@
   "button.answer": "Answer",
   "button.stop": "Stop",
   "button.restart": "Start again",
+  "restart.fresh": "On a fresh branch",
+  "restart.keep": "On the old branch, the pull request stays",
   "button.top": "Move to top",
   "task.stop_confirm": "Stop this task?",
   "page.task": "Task",

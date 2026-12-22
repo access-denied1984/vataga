@@ -6,8 +6,11 @@ scalar of a later layer replaces the earlier one, and each entry of a workflow's
 something else (a step, a model's provider) is checked on the merged result, and the error names the file of the layer
 the value came from.
 """
+import bisect
+import hashlib
 import json
 import os
+import pickle
 import re
 import socket
 import string
@@ -169,7 +172,7 @@ CHECK_TABLES = {name: _declared(entry.SETTINGS) for name, entry in CHECKS.items(
 # `repository_defaults.cards` and `repositories.<r>.cards`: how the cards a role proposes are filed (docs/engine-settings.md, "cards").
 CARDS = Table({
     "confirm": Leaf("str", enum=CARDS_CONFIRM, description="`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."),
-    "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. Only the action `split task` turns a `size` into a label. A label the repository lacks is not created: the part is made without it and a notice says so."),
+    "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
 # `repository_defaults.qa` and `repositories.<r>.qa`: the walk of the scenarios by the role `qa` (docs/engine-settings.md, "qa").
@@ -190,16 +193,13 @@ FINDINGS = Table({
 })
 
 
-# `[agents.<adapter>]`: how an adapter starts a role, as data. A command line is a machine setting (it runs on the machine).
+# `[agents.<adapter>]`: how an adapter starts a role, as data. What names a program of the machine is a machine setting.
 ADAPTER = Table({
     "program": Leaf("list", description="The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."),
-    "command": Leaf("str", machine=True),       # the command that runs one role; the words {model} {effort} {folder} {prompt} {role} {provider} ...
     "chat": Leaf("str", machine=True),          # opens a session for the owner: {session}
-    "write_args": Leaf("str", machine=True),    # {permission_mode} / {sandbox_args} of a role that writes code
-    "read_args": Leaf("str", machine=True),     # the same for a role that does not
-    "env": Each(Leaf("str", machine=True)),     # environment variables the command gets; {config_dir} is the provider's
+    "env": Each(Leaf("str", machine=True)),     # environment variables a run gets; {config_dir} is the provider's
     "tools": Each(Table({
-        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text."),
+        "server": Leaf("list", machine=True, own=True, empty=True, description="The argv of the tool's MCP server, given to the client for one run only: `{folder}`, `{run_dir}`, `{secrets_file}` are replaced as plain text; `{secrets_file}` is a `NAME=value` list of the live-check values held in memory, never on disk."),
         "check": Leaf("str", machine=True, own=True, description="A command; exit 0 = the tool is ready."),
         "install": Leaf("str", machine=True, own=True, description="Text shown to the owner when the tool is not ready."),
     })),
@@ -260,6 +260,20 @@ def _names(description="", **more):
     return Leaf("list", empty=True, description=description, **more)
 
 
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")     # decision 2 of ADR 0009; `lost` is ADR 0004's
+
+# `[run_failures.<kind>]`: what a run that ended for this cause does (docs/adr/0009-a-run-says-why-it-ended.md, decision 2).
+RUN_FAILURE = Table({
+    "closes": Leaf("str", enum=("provider", "model", "nothing"), description="What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."),
+    "lasts": Leaf("str", enum=("time", "released", "step"), description="How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."),
+    "pause": Leaf("int", minimum=0, description="Seconds of a `time` hold when the adapter gave no reset time."),
+    "backoff": Leaf("number", minimum=1, description="The factor each further `time` hold of one key in a row lasts longer by."),
+    "pause_max": Leaf("int", minimum=0, description="The longest `time` hold the backoff reaches, in seconds."),
+    "again": Leaf("bool", description="true: the step runs again at once and the run is no failure of the role; false: the result `failed`."),
+    "resume": Leaf("bool", description="true: the run that starts again resumes the refused run's session."),
+    "notice": Leaf("str", enum=("held", "always"), description="`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."),
+})
+
 # `[workflows.<w>.nodes.<id>]`, `.edges.<id>` and `.interrupts.<id>` of a scheme workflow (docs/engine-settings.md, "Schemes"): each key is a
 # leaf of its own, so a layer changes one leaf of one node; `disabled = true` removes the entry of a lower layer.
 NODE = Table({
@@ -281,6 +295,7 @@ EDGE = Table({
     **{name: _words() for name in ("from", "to", "when", "via", "limit_of")},
     "order": Leaf("int"),
     "return": Leaf("bool"),
+    "counts": Leaf("bool", description="false: the visit this edge leads to does not count toward the node's limit (true when unset); only on an edge to a role, action or command node, and not from an xor, wait, fork or join node."),
     "disabled": Leaf("bool", description="true: the edge of a lower layer is removed."),
 })
 INTERRUPT = Table({
@@ -501,6 +516,7 @@ SPEC = Table({
         "tier_min": Leaf("str", description="The lowest tier (one of `tiers`) a model of the role may have: no rule or fallback picks below it, the role waits; unset: no floor."),
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
+        "asks": Leaf("list", empty=True, description="The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."),
         "passes": Leaf("list"),
         "rejects": Leaf("list", empty=True, description="The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."),
         "rounds": Leaf("int", minimum=1),
@@ -541,6 +557,10 @@ SPEC = Table({
         }),
     })),
     "models": Table({"banned": Leaf("list", empty=True)}),          # provider:model never used
+    "run_failures": Table({
+        **{kind: RUN_FAILURE for kind in FAILURE_KINDS},
+        "continue_prompt": Leaf("str", description="The prompt of a run that resumes a refused run's session; `{kind}` and `{detail}` are the refusal's."),
+    }),
     "provider_groups": Each(Leaf("list", description="A named set of providers: every member is a key of `providers`.")),
     "model_rules": Each(Table({
         "when": _text(),                                # a condition of the `choice` scope (bool); unset: `true`
@@ -588,6 +608,7 @@ SPEC = Table({
         "setup_timeout": Leaf("int", minimum=1, description="Seconds the step `setup` may run; after that its process group is killed and the step fails."),
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
+        "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
@@ -604,6 +625,7 @@ SPEC = Table({
         "enabled_workflows": Leaf("list", description="The workflows the daemon runs for a repository, in order: keys of `[workflows]`; each finds its references through its `starts_from`. `repositories.<r>.enabled_workflows` wins."),
         "branch": _text(),              # the task's branch name, with {number} and {slug}
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
+        "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -629,8 +651,8 @@ SPEC = Table({
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."),
-        "stack_on_blockers": Leaf("bool"),  # a task whose blocker has an open PR branches from it; the PR is retargeted when the blocker merges
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
+        "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
         "wait_for_blockers": Leaf("bool"),  # a task whose blocker is open and has no PR does not start before it
         "pr_body": _text(),             # the body of the PR, with {summary} {checks} {review} {task_url} {closing} {title}
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),
@@ -676,7 +698,7 @@ SPEC = Table({
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
         "close_reason": _text(),
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."),
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),
         "wait_for_blockers": Leaf("bool"),
         "checks_from": _text(enum=CHECKS_FROM),
@@ -702,6 +724,7 @@ SPEC = Table({
         "status_prefix": _text(),
         "branch": _text(),
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
+        "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
@@ -806,7 +829,7 @@ def moved(path):
     """The key a setting of an older layout moved to, or None."""
     parts = path.split(".")
     if parts[0] == "agent" and len(parts) == 2 and parts[1] in ("command", "chat"):
-        return f"agents.hermes.{parts[1]}"
+        return "agents.hermes.program" if parts[1] == "command" else "agents.hermes.chat"
     if parts[-1] == "per_head" and "workflows" in parts:
         return ".".join(parts[:-1] + ["per.head"])
     if parts == ["daemon", "epic_refresh"]:
@@ -911,6 +934,14 @@ def fleet_repository_to_read(machine_folder, repository):
     return legacy if not former_hub_archive(legacy.name) and not file.is_file() and legacy.is_file() else file
 
 
+# keys of the removed command-line path, each with what names the new one (`{table}` is `agents.<a>`)
+REMOVED_ADAPTER_KEYS = {
+    "command": "an adapter program runs the roles; name it in `{table}.program`",
+    "write_args": "the permission mode of a role that writes code is `{table}.client.write_mode` of the adapter `{table}.program`",
+    "read_args": "the permission mode of a role that does not write code is `{table}.client.read_mode` of the adapter `{table}.program`",
+}
+
+
 def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), renamed=None):
     """The `{path: value}` leaves of one layer's table, checked against `spec`. `segments`, when given, collects `{path: segments}`
     and refuses two different segment tuples with one dotted string (C0)."""
@@ -937,6 +968,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
             raise SettingsError(f"{file}: {here} is gone: the tool's MCP server is `{path}.server`, the argv of the server", here, toml_key(found))
         elif key == "hooks_args" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: an adapter hands the hooks to its client itself; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif key in REMOVED_ADAPTER_KEYS and re.fullmatch(r"agents\.[^.]+", path):
+            raise SettingsError(f"{file}: {here} is gone: {REMOVED_ADAPTER_KEYS[key].format(table=path)}", here, toml_key(found))
         elif key == "dirs" and path.startswith("skills.superpowers."):
             raise SettingsError(f"{file}: {here} is gone: whether a skill is available is the client's own listing (`describe`), not a folder; remove it", here, toml_key(found))
         elif key == "chat_send" and path.startswith("agents."):
@@ -1042,12 +1075,25 @@ def instruction_path(instruction, repo=None, *, shipped):
     return Path(shipped) / instruction
 
 
+_PARSED: dict = {}         # sha256 of a settings file's bytes -> its table, pickled: each read gets objects of its own
+_PARSED_KEEP = 64
+
+
 def _read(path):
-    try:
-        with path.open("rb") as handle:
-            return tomllib.load(handle)
-    except tomllib.TOMLDecodeError as error:
-        raise SettingsError(f"{path}: not valid TOML: {error}") from error
+    """The table of the TOML file `path`. A text read before is not parsed again (the shipped defaults are read at every load); the
+    cache is by content, so an edited file is always parsed."""
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).digest()
+    held = _PARSED.get(digest)
+    if held is None:
+        try:
+            table = tomllib.loads(data.decode())
+        except tomllib.TOMLDecodeError as error:
+            raise SettingsError(f"{path}: not valid TOML: {error}") from error
+        if len(_PARSED) >= _PARSED_KEEP:
+            _PARSED.pop(next(iter(_PARSED)))
+        held = _PARSED[digest] = pickle.dumps(table)
+    return pickle.loads(held)
 
 
 def engine_file(machine_file):
@@ -1156,11 +1202,27 @@ class Settings:
             table = self.scheme_table(repository, workflow)
             if table is None:
                 return None
+            key = self.scheme_key(repository, workflow)
+            if (held := _SCHEMES.get(key)) is not None:
+                return pickle.loads(held)       # a load of its own: a `Scheme` is frozen, but its `nodes` is a dict its holder may change
             try:
-                return schemes.parse(workflow, table)
+                found = schemes.parse(workflow, table)
             except schemes.SchemeError as error:
                 raise self.scheme_error(error.path, error.key, error.message, repository) from error
+            _keep(_SCHEMES, key, pickle.dumps(found))
+            return found
         return self.derived(("scheme", repository, workflow), make)      # a row of a list asks for it once per task
+
+    def host_supports(self, repository):
+        """`trackers.host_supports`, asked once per load: a `process:` host is a program started to answer, and the host check and every
+        workflow the repository runs ask."""
+        from . import trackers
+        return self.derived(("host_supports", repository), lambda: trackers.host_supports(self, repository))
+
+    def scheme_key(self, repository, workflow):
+        """What a scheme is made of, as a digest: two loads with the same table share its parse and its check."""
+        return self.derived(("scheme_key", repository, workflow),
+                            lambda: hashlib.sha256(pickle.dumps((workflow, self.scheme_table(repository, workflow)))).digest())
 
     def scheme_error(self, path, key, message, repository=None):
         """A `SettingsError` for `key` of the scheme entry at `path` (`workflows.<w>.edges.<id>`), naming the file of the layer that holds it."""
@@ -1173,7 +1235,18 @@ class Settings:
     def table(self, path):
         """The leaves directly under `path` (a table whose keys the owner chooses, e.g. `agents.codex.models`): `{key: value}`."""
         prefix = f"{path}."
-        return dict(self.derived(("table", path), lambda: {key[len(prefix):]: value for key, (value, _) in self.values.items() if key.startswith(prefix)}))
+        if not isinstance(self.values, _Values):
+            return {key[len(prefix):]: value for key, (value, _) in self.values.items() if key.startswith(prefix)}
+
+        def make():
+            keys, place = self.derived(("keys",), lambda: (sorted(self.values), {key: at for at, key in enumerate(self.values)}))
+            found = []
+            for key in keys[bisect.bisect_left(keys, prefix):]:
+                if not key.startswith(prefix):
+                    break
+                found.append(key)
+            return {key[len(prefix):]: self.values[key][0] for key in sorted(found, key=place.get)}      # in the order of the values
+        return dict(self.derived(("table", path), make))
 
     def layer(self, path):
         return self.values[path][1]
@@ -1202,6 +1275,14 @@ class Settings:
 
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
+
+    def check_run_failures(self):
+        """`notice` is read only for a kind whose hold is kept in `holds.json` (`closes` not `nothing`, `lasts` not `step`); the prompt takes `{kind}` and `{detail}`."""
+        for kind in FAILURE_KINDS:
+            path = f"run_failures.{kind}.notice"
+            if path in self.values and (self.value(f"run_failures.{kind}.closes") == "nothing" or self.value(f"run_failures.{kind}.lasts") == "step"):
+                self.fail(path, "is set for a kind that keeps no hold (closes is \"nothing\" or lasts is \"step\"); remove it")
+        self.check_fields("run_failures.continue_prompt", {"kind", "detail"})
 
     def check_approval_answer(self):
         """`agents.<a>.client.approval_answer` (what the adapter answers when the client asks to approve a command) is `deny` or `allow`."""
@@ -1238,15 +1319,17 @@ class Settings:
         return names
 
     def check_templates(self):
-        """The branch and folder templates: each needs `{number}` (else tasks collide) and only its own placeholders."""
-        allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"}}
+        """The branch and folder templates: each needs `{number}`, `branch_restart` `{name}` (else tasks collide) and only its own placeholders."""
+        allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"},
+                   "branch_restart": {"name", "n"}}
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
             if key not in allowed or head not in ("repositories", "repository_defaults"):
                 continue
-            if "number" not in self.check_fields(path, allowed[key]):
-                self.fail(path, f"must contain {{number}}: {self.values[path][0]!r}")
+            needed = "name" if key == "branch_restart" else "number"        # a task's first name holds its number
+            if needed not in self.check_fields(path, allowed[key]):
+                self.fail(path, f"must contain {{{needed}}}: {self.values[path][0]!r}")
 
     def check_stack_in_epic(self):
         """`stack_in_epic` needs `merge_method = "merge"`: squash and rebase rewrite the blocker's commits."""
@@ -1316,7 +1399,7 @@ class Settings:
         enabled = refs.enabled(self, repository)
         if not enabled:
             return
-        supported = trackers.host_supports(self, repository)
+        supported = self.host_supports(repository)
         if supported is None:
             return
         for workflow in enabled:
@@ -1416,6 +1499,7 @@ class Settings:
         self.check_templates()
         self.check_check_templates()
         self.check_approval_answer()
+        self.check_run_failures()
         self.check_base_order()
         self.check_works_on()
         self.check_stack_in_epic()
@@ -1645,7 +1729,6 @@ class Settings:
     def check_scheme(self, workflow, repository):
         """A workflow with `nodes`: not beside `steps`, and its scheme through `scheme_check.check`; the first error is raised (each names
         path, key and repository), the others are kept in `problems`, the warnings in `warnings`."""
-        from . import scheme_check, trackers
         repository = repository or None
         if self.workflow_value(repository or "", workflow, "steps") is not None:
             path = self.wpath(repository or "", workflow, "steps")
@@ -1653,8 +1736,8 @@ class Settings:
         found = self.scheme(repository, workflow)
         from . import refs
         # the host's methods matter to a workflow the repository runs (`check_host` names the host); a disabled one is not refused for them
-        supported = trackers.host_supports(self, repository) if repository and workflow in refs.enabled(self, repository) else None
-        problems = scheme_check.check(found, SettingsLive(self, repository), supported)
+        supported = self.host_supports(repository) if repository and workflow in refs.enabled(self, repository) else None
+        problems = _scheme_problems(self.scheme_key(repository, workflow), found, SettingsLive(self, repository), supported)
         self.warnings += [p for p in problems if p.level == "warning"]
         errors = [self.scheme_error(p.path, p.key, p.message, repository) for p in problems if p.level == "error"]
         if errors:
@@ -1690,6 +1773,52 @@ def is_scheme(loaded, repository, workflow):
     return loaded.is_scheme(repository, workflow)
 
 
+_SCHEMES: dict = {}            # scheme key (`Settings.scheme_key`) -> its parsed `Scheme`, pickled: each load gets objects of its own
+_SCHEME_CHECKS: dict = {}      # (scheme key, repository, host methods) -> [(what the check read of the settings, its problems)]
+_KEEP = 256
+
+
+def _keep(cache, key, value):
+    if len(cache) >= _KEEP:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+    return value
+
+
+class _Recording:
+    """A `SettingsLive` that notes each answer it gives: a later check of the same scheme may reuse the problems found only while
+    every one of those answers is still the same."""
+
+    def __init__(self, live):
+        self.live, self.read = live, {}
+
+    def __getattr__(self, name):
+        found = getattr(self.live, name)
+        if not callable(found):
+            return found
+
+        def asked(*args):
+            answer = found(*args)
+            self.read[(name, args)] = answer
+            return answer
+        return asked
+
+
+def _scheme_problems(key, scheme, live, supported):
+    """`scheme_check.check(scheme, live, supported)`, checked once for each scheme and each set of the settings it reads: a load checks
+    every workflow, and loads of the same settings follow each other (each reload, each test)."""
+    from . import scheme_check
+    held = (key, live.repository, None if supported is None else tuple(sorted(supported)))
+    for read, problems in _SCHEME_CHECKS.get(held, ()):
+        if all(getattr(live, name)(*args) == answer for (name, args), answer in read.items()):
+            return list(problems)
+    recording = _Recording(live)
+    problems = scheme_check.check(scheme, recording, supported)
+    entries = _SCHEME_CHECKS.get(held) or _keep(_SCHEME_CHECKS, held, [])
+    entries[:] = [*entries[-3:], (recording.read, list(problems))]
+    return list(problems)
+
+
 class SettingsLive:
     """The live settings the interpreter and the scheme check read (`replay.Live`), from a merge and the repository it is for."""
 
@@ -1712,6 +1841,14 @@ class SettingsLive:
 
     def tier_min(self, role):
         return self.loaded.value(f"roles.{role}.tier_min") or ""
+
+    def asks(self, role):
+        return tuple(self.loaded.value(f"roles.{role}.asks", []))
+
+    def check_words(self, role):
+        """The results the check of `role` gives beside its verdicts."""
+        entry = CHECKS.get(self.loaded.value(f"roles.{role}.check"))
+        return (entry.NONE, entry.INVALID) if entry else ()
 
     def writes_code(self, role):
         return bool(self.loaded.value(f"roles.{role}.writes_code", False))

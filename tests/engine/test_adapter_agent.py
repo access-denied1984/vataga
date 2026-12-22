@@ -15,6 +15,7 @@ from tests.engine.test_isolation import available
 from vataga import shipped
 from vataga.engine import adapter_agent, journal, processes, settings
 from vataga.engine.agent import AgentError
+from tests.collector import as_given
 
 FAKE = Path(__file__).parent / "fixtures" / "adapter_fake.py"
 SECRET = "synthetic-live-value-1001"
@@ -91,7 +92,7 @@ def test_pythonpath_pinned(world, monkeypatch):
     handle = agent.start(spec_for(tmp_path, "done"))
     finished(agent, handle)
     seen = json.loads((agent.state / handle / "seen.json").read_text())["env"]
-    assert seen["PYTHONPATH"] == ROOT == adapter_agent.pythonpath()
+    assert as_given(seen)["PYTHONPATH"] == ROOT == adapter_agent.pythonpath()
     assert seen["TMPDIR"] == str(adapter_agent.tmp_of(journal.state_root(), str(tmp_path / "work")))
     assert seen["AGENT_DIR"] == str(agent.state / handle) and seen["VATAGA_RUN"]
 
@@ -296,7 +297,7 @@ def test_isolated_start_inside_boundary(world):
     assert done["verdict"] == "done", done
     seen = json.loads((agent.state / handle / "seen.json").read_text())
     assert seen["outside"] is False and seen["secret_names"] == ["LIVE"]
-    assert seen["env"]["PYTHONPATH"] == ROOT                 # pinned inside the boundary as well
+    assert as_given(seen["env"])["PYTHONPATH"] == ROOT       # pinned inside the boundary as well
     assert seen["env"]["TMPDIR"] == str(adapter_agent.tmp_of(journal.state_root(), str(tmp_path / "work")))
 
 

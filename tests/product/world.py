@@ -37,6 +37,7 @@ class World:
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
     removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
+    started_from: dict = field(default_factory=dict)  # {branch: what its worktree was made from: the remote branch of its name when there is one, else the base}
     filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
     parents: dict = field(default_factory=dict)     # {part: the task it is a part of}
     epic_ids: dict = field(default_factory=dict)    # {task: the id of its epic} where the tracker keeps epics apart from tasks
@@ -44,6 +45,7 @@ class World:
     rules_base: dict = field(default_factory=dict)  # the files of the rules at the point a head left its target: {path: text}
     rules_head: dict | None = None                  # the files at a head ({path: text}); None: those of the fork
     rules_at: dict = field(default_factory=dict)    # {head: files} for a head of its own
+    ancestry: set | None = None  # explicit (ancestor, head) pairs; None keeps the default world
     pushes: dict = field(default_factory=dict)      # {task number or epic branch: pushes so far}
 
 
@@ -154,6 +156,7 @@ class Host:
     def me(self): return "me"
     def threads(self, pr): return []
     def open_prs(self): return []
+    def reviews_by(self, number, author): return []
 
     def open_pr(self, branch, base, title, body):
         self.w.prs[branch] = Pr(len(self.w.prs) + 10, "open", self.w.remote[branch], base, branch, "https://pr")
@@ -181,6 +184,7 @@ class Git:
     def __init__(self, w, tmp): self.w, self.tmp = w, tmp
 
     def folder(self, number, n=1): return str(self.tmp / f"sp-{number}") + (f"-r{n}" if n > 1 else "")
+    def exists(self, branch): return branch in self.w.remote
     def conflict(self, branch): return False
     def remove(self, branch, folder):
         self.w.removed.append((branch, folder))
@@ -202,6 +206,7 @@ class Git:
 
     def prepare(self, branch, folder, base=None, *_):
         self.w.prepared.append((number_of(folder), base))
+        self.w.started_from.setdefault(branch, branch if self.exists(branch) else base)
         self.w.worktrees[folder] = branch
         Path(folder).mkdir(exist_ok=True)
         import subprocess
@@ -254,7 +259,8 @@ class Git:
     def apply_merge(self, target, old, new, checkout): return "applied"
 
     def worktree_of(self, branch): return next((folder for folder, made in self.w.worktrees.items() if made == branch), None)
-    def contains(self, ancestor, head, fetch=False): return True
+    def contains(self, ancestor, head, fetch=False):
+        return ancestor == head or self.w.ancestry is None or (ancestor, head) in self.w.ancestry
     def sync_branch(self, folder, branch, fetch): return "current"
 
     def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)

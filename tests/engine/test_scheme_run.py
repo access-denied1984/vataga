@@ -119,7 +119,7 @@ def test_a_review_is_posted_by_a_node_of_any_name():
 def test_the_target_is_journalled_by_the_action_of_the_node_not_by_its_name(monkeypatch, node, do, data):
     monkeypatch.setattr(run, "workspace", lambda ctx, base=None: None)
     flow = SchemeFlow(scheme.parse("w", {"start": node, "nodes": {node: {"kind": "action", "do": do}}}), None, False)
-    ctx = SimpleNamespace(flow=flow, task=object(), branch="feat/sp-1/x", facts=SimpleNamespace(epic=None, target="main", wanted=None))
+    ctx = SimpleNamespace(flow=flow, task=object(), branch="feat/sp-1/x", entries=[], facts=SimpleNamespace(epic=None, target="main", wanted=None))
     done = run.executor(ctx, node).run(ctx, node)
     assert done.result == "ok" and (done.data or {}) == data
 

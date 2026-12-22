@@ -99,7 +99,8 @@ def run_guard(env_extra, required=None):
     env.update(env_extra)
     if required is not None:
         env["VATAGA_DENY_TERMS_REQUIRED"] = required
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-rsf", "-p", "no:cacheprovider", GUARD], cwd=ROOT,
+    # -n 0: the repository's `-n auto` would start a worker per CPU for these three tests (~3 s idle, ~28 s on a loaded machine)
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-rsf", "-n", "0", "-p", "no:cacheprovider", GUARD], cwd=ROOT,
                           env=env, capture_output=True, text=True)
 
 

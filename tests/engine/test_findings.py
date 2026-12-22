@@ -246,14 +246,14 @@ def test_no_file_or_a_missing_file_finds_nothing(tmp_path):
 
 # ---- a role's result carrying `noticed`
 
-def role_world(tmp_path, reviews, extra=SCHEME, workflows='"task", "finding test"'):
+def role_world(tmp_path, reviews, extra=SCHEME, workflows='"task", "finding test"', work=("done", {})):
     """The shipped `task` scheme with a reviewer that answers from `reviews`, and the `finding` workflow beside it."""
     folder = tmp_path / "machine"
     folder.mkdir()
     (folder / "engine.toml").write_text(f'[repository_defaults]\nworkflows = [{workflows}]\n[skills]\nadapter = "none"\n{extra}')
     loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
     world = base.World(tmp_path)
-    agent = base.Agent(world, {"worker": [("done", {})] * 3, "reviewer": list(reviews)})
+    agent = base.Agent(world, {"worker": [work] * 3, "reviewer": list(reviews)})
     return run.Engine(loaded, REPOSITORY, base.Tracker(world), base.Host(world), base.Git(world), agent,
                       state=tmp_path / "state", choose=base.PICK)
 
@@ -475,6 +475,19 @@ def test_a_finding_of_the_command_has_no_origin(tmp_path):
 
 # ---- `noticed` of any role
 
+def test_a_refused_question_keeps_what_the_role_noticed_and_left_over(tmp_path):
+    """The journal holds the refusal; the items of the answer the check refused are entered all the same."""
+    answer = ("ask_owner", {"noticed": [RECORD], "remainder": "rename the module"})
+    engine = role_world(tmp_path, [], workflows='"task", "finding test", "remainder"', work=answer)
+    for _ in range(12):
+        run.step(engine, base.TASK)
+        results = [e for e in base.journal(tmp_path).read() if e.get("step") == "worker" and "result" in e]
+        if results:
+            break
+    assert results[0]["result"] == "invalid question" and set(results[0]["data"]) == {"problems"}
+    assert entered(engine) == [f"finding-{findings.marker(record())}"]
+    assert [name for _, name in Journal.all(engine.state) if name.startswith("remainder-")]
+
 def test_findings_of_the_reviewer_are_not_entered_as_findings(tmp_path):
     engine = role_world(tmp_path, [("no_go", {"findings": [RECORD, "plain text"]})] * 2)
     drive_to_review(engine)
@@ -493,3 +506,69 @@ def test_noticed_of_any_role_is_entered_once(tmp_path):
         assert problems == [] and len(new) == 1, role
         again, _ = run.enter_noticed(ctx_engine, done.data, task=int(base.TASK.id))
         assert again == [] and len(entered(ctx_engine)) == 1, role
+
+
+# ---- a finding on a location an open task or an open finding already covers runs no role
+
+def filed(engine, finding, tasks=(7,), ended=True):
+    """Enters `finding` and records what the finding workflow records when its tasks are filed (and, with `ended`, that it ended)."""
+    ref, _ = findings.enter(engine, finding)
+    journal = Journal(REPOSITORY, ref.name(), engine.state)
+    journal.append({"step": "add tasks: standalone", "result": "ok", "data": {"tasks": list(tasks)}, "source": "engine"})
+    if ended:
+        journal.append({"ended": "done", "source": "engine"})
+    return ref
+
+
+def finding_journals(engine):
+    return [name for _, name in Journal.all(engine.state)]
+
+
+def test_a_second_finding_on_the_location_of_an_open_task_runs_no_role(tmp_path):
+    engine = world_of(tmp_path)
+    first = filed(engine, record())
+    ref, entered = findings.enter(engine, record(seen="the same test failed again"))
+    assert not entered and ref != first
+    assert finding_journals(engine) == [first.name()]
+    assert SOURCES["command"].find(engine, "finding test", None) == [(first, "")]
+    [link] = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
+    assert link["covered"] == ref.name() and link["tasks"] == [7]
+
+
+def test_a_second_finding_on_the_location_of_an_open_finding_runs_no_role(tmp_path):
+    engine = world_of(tmp_path)
+    first, _ = findings.enter(engine, record())
+    _, entered = findings.enter(engine, record(why="another reason"))
+    assert not entered and finding_journals(engine) == [first.name()]
+
+
+def test_the_link_is_written_once_per_covering_journal_and_day(tmp_path):
+    engine = world_of(tmp_path)
+    first = filed(engine, record())
+    for _ in range(3):
+        findings.enter(engine, record(seen="again"))
+    findings.enter(engine, record(seen="and another"))
+    links = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
+    assert len(links) == 1
+
+
+def test_a_finding_on_the_location_of_a_closed_task_is_entered(tmp_path):
+    engine = world_of(tmp_path)
+    filed(engine, record())
+    engine.tracker.w.closed = True
+    _, entered = findings.enter(engine, record(seen="the same test failed again"))
+    assert entered and len(finding_journals(engine)) == 2
+
+
+def test_a_finding_on_another_location_is_entered(tmp_path):
+    engine = world_of(tmp_path)
+    filed(engine, record())
+    _, entered = findings.enter(engine, record(location="other.py:3"))
+    assert entered
+
+
+def test_an_ended_finding_with_no_task_covers_nothing(tmp_path):
+    engine = world_of(tmp_path)
+    filed(engine, record(), tasks=())
+    _, entered = findings.enter(engine, record(seen="again"))
+    assert entered

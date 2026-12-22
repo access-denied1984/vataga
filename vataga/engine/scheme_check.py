@@ -11,6 +11,8 @@ from .replay import ROLE_SETTING, role_of
 from .vocabulary import OWNER as NO_ROLE
 
 OWNER = "@owner"
+RUNS = ("role", "action", "command")      # the node kinds that run a step
+VIRTUAL = ("xor", "wait", "fork", "join")      # the node kinds the token passes or holds at without a step
 ANSWERING = "{setting:questions.answered_by}"      # the `role` of the node that answers questions before the owner
 APPROVAL, DECISION = "approval", "decision"        # the authority of an ask
 
@@ -105,6 +107,11 @@ def check_graph(scheme, live):
             err(path, "to", f"names no node: {e.to}")
         if e.when and e.from_ in nodes and nodes[e.from_].kind == "fork":
             err(path, "when", f"an edge of the fork {e.from_} carries no when")
+        # the mark goes from the edge to the step it leads to: neither a passed node nor a node without a step carries it
+        if not e.counts and e.from_ in nodes and nodes[e.from_].kind in VIRTUAL:
+            err(path, "counts", f"an edge of the {nodes[e.from_].kind} node {e.from_} cannot be uncounted")
+        elif not e.counts and (e.to == OWNER or e.to in nodes and nodes[e.to].kind not in RUNS):
+            err(path, "counts", f"an uncounted edge leads to a node that runs a step, {e.to} is none")
 
     for id in sorted(nodes):
         node, path = nodes[id], f"{top}.nodes.{id}"
@@ -211,6 +218,10 @@ def engine_results(live, role):
     return ENGINE_ROLE_RESULTS if live.writes_code(role) else ENGINE_ROLE_RESULTS + (CHANGED,)
 
 
+def _check_words(live, role):
+    return getattr(live, "check_words", lambda role: ())(role)
+
+
 def _domain(scheme, live, node):
     """The results an edge guard may name for the node it leaves, empty when the node has no closed domain."""
     if node is None:
@@ -218,7 +229,7 @@ def _domain(scheme, live, node):
     if node.kind == "role":
         role = role_of(node, live)
         verdicts = tuple(live.verdicts(role) or ())
-        return verdicts + engine_results(live, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
+        return verdicts + engine_results(live, role) + _check_words(live, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
     if node.kind == "action":
         found = _actions().get(_do(node))
         return tuple(sorted(found.results)) if found else ()
@@ -352,12 +363,12 @@ def _covers(expr, option):
     return False
 
 
-def _possible_failed(expr):
-    """Possible truth values with result fixed to failed; other inputs are unknown."""
+def _possible(expr, result):
+    """Possible truth values with result fixed to `result`; other inputs are unknown."""
     if isinstance(expr, cel.Not):
-        return {not value for value in _possible_failed(expr.expr)}
+        return {not value for value in _possible(expr.expr, result)}
     if isinstance(expr, (cel.And, cel.Or)):
-        left, right = _possible_failed(expr.left), _possible_failed(expr.right)
+        left, right = _possible(expr.left, result), _possible(expr.right, result)
         if isinstance(expr, cel.And):
             return {a and b for a in left for b in right}
         return {a or b for a in left for b in right}
@@ -366,7 +377,7 @@ def _possible_failed(expr):
     if isinstance(expr, cel.Cmp):
         def value(part):
             if isinstance(part, cel.Name) and part.parts == ("result",):
-                return FAILED
+                return result
             if isinstance(part, cel.Lit):
                 return part.value
             if isinstance(part, cel.ListLit) and all(isinstance(item, cel.Lit) for item in part.items):
@@ -426,6 +437,27 @@ def _authorities(scheme, live, err):
             err(f"{top}.edges.{e.id}", "to", f"{id} is an approval: no role answers it")
         if authority(scheme, id, declared) == DECISION and routes and not mine:
             err(f"{top}.nodes.{id}", "kind", f"the decision ask {id} has no role_answers edge to the answering role")
+
+
+def _routes(scheme, live, err):
+    """Only a question reaches the answering role: an edge into an answering node, other than its own back to itself, is a route, and a
+    route from a role node can only hold for a result that is one of the questions of its role (`roles.<r>.asks`)."""
+    top = f"workflows.{scheme.name}"
+    nodes = scheme.nodes
+    for e in sorted(scheme.edges, key=lambda e: e.id):
+        target, source = nodes.get(e.to), nodes.get(e.from_)
+        if target is None or source is None or e.from_ == e.to or not answers_questions(target):
+            continue
+        path = f"{top}.edges.{e.id}"
+        if not is_route(scheme, e):
+            err(path, "to", f"only a route reaches {e.to}: an edge whose condition asks role_answers")
+            continue
+        if source.kind != "role" or _unresolved(source, live) or not hasattr(live, "asks"):
+            continue
+        asks, expr = live.asks(role_of(source, live)), _parsed(e.when)
+        other = [r for r in _domain(scheme, live, source) if r not in asks and True in _possible(expr, r)]
+        if other:
+            err(path, "when", f"{e.id} sends {e.from_} a result that is no question: {', '.join(other)}")
 
 
 def _branches(scheme, live, err):
@@ -529,7 +561,7 @@ def _check_failed_edge(scheme, live, node, path, err):
     if answers_questions(node) and role_of(node, live) == NO_ROLE:
         return
     guards = [_parsed(e.when) for e in scheme.edges if e.from_ == node.id and e.when]
-    if not any(g is not None and True in _possible_failed(g) for g in guards):
+    if not any(g is not None and True in _possible(g, FAILED) for g in guards):
         err(path, "edges", f"the role node {node.id} has no edge on result == {FAILED!r}: a run that leaves no result follows only the default edge, if there is one", "warning")
 
 
@@ -549,7 +581,7 @@ def _check_role(scheme, live, node, path, err):
     if not verdicts:
         err(path, "role", f"the setting {key} names {role!r}, a role with no verdicts")
         return
-    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role)]
+    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role) + _check_words(live, role)]
     if missing:
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 
@@ -628,6 +660,7 @@ def check_semantic(scheme, live, host_supports=None):
 
     _branches(scheme, live, err)
     _authorities(scheme, live, err)
+    _routes(scheme, live, err)
 
     if host_supports is not None:
         for path, key, method in _host_methods(scheme):

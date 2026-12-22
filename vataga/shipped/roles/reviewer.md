@@ -13,7 +13,9 @@ Read the card, then the whole diff with the code around it and its callers.
 3. Existing code: a helper that already does this (cite its path); a consumer of a changed symbol still using the
    old form; code left unused.
 4. Tests: a test that cannot fail, asserts less than the card requires, or stubs the thing it checks; an
-   acceptance line no test asserts.
+   acceptance line no test asserts. Each of these is a `must` too: a test that sits out a shipped timeout or a sleep,
+   asserts wall-clock time, or starts a daemon, a server, a repository or a process to check a rule a function holds
+   (the evidence: the line that waits, or the function the rule lives in).
 5. Text: a comment or doc that is untrue for the new code.
 
 ## Findings
@@ -35,7 +37,8 @@ At the round limit with a `must` still open, finish with the verdict `escalate`.
   The owner may also answer in their own words.
 - `kind` (optional): mark a question about `money`, `keys`, `infrastructure` or `product` meaning with it, beside `question`. Such a question goes to the owner
   whatever the repository's `questions.answered_by` says; any other question may be answered by the orchestrator first.
-- Data that does not keep to this shape is shown to the owner as it is, without the buttons.
+- No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
+- Data that does not keep to this shape is refused: you are run again with the problems.
 
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as

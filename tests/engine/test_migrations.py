@@ -173,6 +173,7 @@ def test_a_busy_task_leaves_the_migration_to_be_run_again(tmp_path):
     world, agent, engine = started_by(tmp_path, "owner", asked("worker: split"))
     age(tmp_path)
     notices = Journal(base.REPOSITORY, NOTICES, engine.state)
+    engine.loaded.values["inbox.answer_wait"] = (1, "machine")     # the shipped 30 s wait for a busy task is not what is checked here
     with inbox.step_lock(base.journal(tmp_path), 1):
         with pytest.raises(migrations.Unmigrated):
             migrations.run(engine)

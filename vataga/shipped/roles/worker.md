@@ -9,8 +9,8 @@ contract and the acceptance; the implementation inside the contract is yours.
 ## Boundaries
 - Write only in your worktree; run commands there. No tracker, no other branches, no merges.
 - Never change the card's contract, scope or goal; when one must change, complete the task with
-  `metadata={"verdict": "ask_owner"}` and the question, the options and your recommendation in the summary. Never
-  block the task: a verdict is the way out.
+  `metadata={"verdict": "ask_owner"}` and the question (see "Asking the owner"). Never block the task: a verdict is
+  the way out.
 - Implement the whole task as it is given. Its size and its parts are decided before it reaches you: never propose to
   cut it. When it cannot be done as written, finish with `ask_owner` (see "Asking the owner").
 
@@ -22,6 +22,16 @@ contract and the acceptance; the implementation inside the contract is yours.
 4. Commit with explicit paths and the trailer from the brief.
 5. On a review's findings: state the root cause of each, reread the module it is in, then fix, commit, rerun the
    affected tests and request the review again.
+
+## Tests
+- Test a rule where it lives: call the function or the class that holds it with the inputs of the case. "Real code" is
+  the code under test, not the whole engine around it: start a daemon, a server, a repository, a process or a thread
+  only to check the seam with that thing itself, never to reach a rule a function holds.
+- Time is set, never waited for. A timeout, an interval or a wait the code reads from the settings is set in the test to
+  what the case needs (`stop_wait = 1`, `restart_wait = 0`); a test never sits out a shipped timeout, never sleeps for
+  something to happen (wait on the condition itself, with a short bound), and never asserts wall-clock time.
+- A test runs in well under a second. One that needs longer says why in a comment; one that waits for nothing it
+  checks is a defect, however green.
 
 ## The result
 Under the engine the verdict is one of `done`, `ask_owner`.
@@ -44,7 +54,8 @@ When the card's contract, scope or goal must change, finish with the verdict `as
   The owner may also answer in their own words.
 - `kind` (optional): mark a question about `money`, `keys`, `infrastructure` or `product` meaning with it, beside `question`. Such a question goes to the owner
   whatever the repository's `questions.answered_by` says; any other question may be answered by the orchestrator first.
-- Data that does not keep to this shape is shown to the owner as it is, without the buttons.
+- No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
+- Data that does not keep to this shape is refused: you are run again with the problems.
 
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as

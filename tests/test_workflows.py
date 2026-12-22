@@ -17,28 +17,38 @@ def load(name):
 
 
 class PrWorkflowTest(unittest.TestCase):
-    def test_pr_workflow_runs_tests_and_stories(self):
+    def test_pr_workflow_runs_every_suite_through_test_affected(self):
         flow = load("pr.yml")
         # YAML 1.1 reads the key `on` as True
         trigger = flow.get("on", flow.get(True))
         self.assertIn("pull_request", trigger)
         self.assertFalse(trigger["pull_request"], "no filter of any kind: every PR runs")
+        self.assertEqual({"branches": ["master"]}, trigger["push"], "master's runs leave the results the pull requests start from")
         self.assertEqual({"contents": "read"}, flow["permissions"])
-        self.assertEqual({"tests", "stories"}, set(flow["jobs"]))
-        tests = str(flow["jobs"]["tests"])
-        self.assertIn("python-version-file", tests)   # the version itself is pinned by tests/test_ci_python.py
-        self.assertIn("pip install -e .[test]", tests)
-        self.assertIn("pytest", tests)
+        self.assertEqual({"tests", "lowest-python"}, set(flow["jobs"]), "the stories are the suite `stories` of `tests`")
+        job = flow["jobs"]["tests"]
+        self.assertNotIn("permissions", job, "a job's own block would replace the read-only one")
+        # the Python of each job is pinned by tests/test_ci_python.py
+        self.assertEqual(24, step_using(job, "actions/setup-node")["with"]["node-version"])
+        self.assertEqual(["pip install -e .[test]", "tools/test-affected --all"], commands(job))
         # a clean runner has no git identity, and tests that merge in a scratch repository need one
-        env = flow["jobs"]["tests"].get("env", {})
         for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
-            self.assertTrue(env.get(key), key)
-        for name, job in flow["jobs"].items():
-            self.assertNotIn("permissions", job, f"{name}: a job's own block would replace the read-only one")
-        steps = flow["jobs"]["stories"]["steps"]
-        node = [s["with"]["node-version"] for s in steps if s.get("uses", "").startswith("actions/setup-node@")]
-        self.assertEqual([24], node)
-        self.assertIn("stories/check.sh", [s.get("run") for s in steps])
+            self.assertTrue(job.get("env", {}).get(key), key)
+
+    def test_the_results_of_test_affected_are_carried_between_runs(self):
+        job = load("pr.yml")["jobs"]["tests"]
+        restore, save = step_using(job, "actions/cache/restore"), step_using(job, "actions/cache/save")
+        kept = {".git/test-affected-results", ".git/test-affected-files", ".git/test-affected-maps", ".git/test-affected-inputs",
+                ".git/test-affected-units", ".git/test-affected-times"}
+        self.assertEqual(kept, set(restore["with"]["path"].split()))
+        self.assertEqual(kept, set(save["with"]["path"].split()))
+        self.assertEqual(restore["with"]["key"], save["with"]["key"])
+        self.assertIn("github.sha", restore["with"]["key"])
+        self.assertTrue(restore["with"]["key"].startswith(restore["with"]["restore-keys"].strip()))
+        self.assertIn("always()", save["if"], "a red run keeps the results of its green suites")
+        names = [s.get("uses", s.get("run")) for s in job["steps"]]
+        self.assertLess(names.index(restore["uses"]), names.index("tools/test-affected --all"))
+        self.assertGreater(names.index(save["uses"]), names.index("tools/test-affected --all"))
 
 
 def step_using(job, action):

@@ -61,7 +61,7 @@ import tempfile
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -96,6 +96,7 @@ RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartFor
 NOT_UPDATED = "daemon: cannot update"
 LEGACY_EVERY = 5            # seconds between the sweeps of the runs started without isolation
 STEPS_AT_MOST = 1000        # one tick never loops longer than this (a step that always leads to another)
+STOP_GRACE = 1      # seconds past `daemon.stop_wait` a `serve` has to return before `guard_stop` leaves for it
 SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a task woken by its own event steps before them
 
 
@@ -164,6 +165,8 @@ def failures(entries, step):
     for entry in reversed(entries):
         if entry.get("source") == "owner":
             break
+        if entry.get("aborted") == step and entry.get("spends") is False:
+            continue            # the closing of an old start that never ran: no failure round, the count goes on
         if entry.get("aborted") == step or entry.get("error") == step or (entry.get("step") == step and entry.get("result") == FAILED):
             found += 1
         elif "step" in entry:
@@ -668,6 +671,38 @@ class Daemon:
         notices = Journal(engine.repository, 0, engine.state)
         if (ask := inbox.open_ask(notices.read())) and ask["asked"] == NOT_UPDATED:
             notices.append({"step": "daemon", "result": "updated", "head": head, "source": "daemon"})
+
+    def close_newer(self, engine):
+        """The notice of runs a newer release started is over once no task of the repository waits on one."""
+        notices = Journal(engine.repository, 0, engine.state)
+        before = notices.read()
+        if not (ask := inbox.open_ask(before)) or ask["asked"] != run.NEWER_RUNS:
+            return
+        earlier = ask
+        while earlier and earlier["asked"] == run.NEWER_RUNS:   # each further run was put on top of the notice before it
+            earlier = inbox.open_ask(before[:before.index(earlier)])
+        # `earlier` is the notice they were put on top of: closed with them, its cause may stand
+        for repository, name in Journal.all(engine.state):
+            if repository != engine.repository:
+                continue
+            entries = Journal(repository, name, engine.state).read()
+            ref = None
+            if any("stands" in entry for entry in entries):
+                try:
+                    ref = refs.of_name(self.loaded_of(repository), repository, name)
+                except ValueError:      # a journal of no workflow of the settings
+                    pass
+            if run.newer_handles(engine, ref, entries):
+                return
+        notices.append({"step": "daemon", "result": "taken over", "source": "daemon"})
+        if earlier:
+            notices.append(earlier)
+
+    def waits_on_newer(self, reference):
+        """Whether a run of the reference was started by a newer release: it counts as running, yet its task is stepped, to say so."""
+        known = self.known[reference]
+        engine = self.engine(known.repository)
+        return engine is not None and bool(run.newer_handles(engine, known.ref, self.journal(engine, known.ref).read()))
 
     def steps_ended(self):
         """Whether no step is in flight: the code may be replaced. A run (an agent, a command or a chat turn that outlives its step)
@@ -1534,8 +1569,12 @@ class Daemon:
                 self.flush_chats()
         elif self.at_start:
             return 0                        # the code is not on its ref: no step starts on this commit
+        newer = set()
         for reference in [r for r in self.woken if r in self.flying and self.known[r].tokens <= 1]:
-            del self.woken[reference]       # its agent runs: the step would only wait
+            if self.waits_on_newer(reference):
+                newer.add(reference)        # stepped once for the notice; the slot its run holds is all it needs
+            else:
+                del self.woken[reference]   # its agent runs: the step would only wait
         for reference in [r for r in self.fleet_waits if r not in self.woken]:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
         entries = {}
@@ -1543,7 +1582,7 @@ class Daemon:
             if self.held_unmigrated(reference):
                 continue                    # stays woken: its journal is neither read nor stepped
             known = self.known[reference]
-            if isinstance(self.fleet, Solo) and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+            if isinstance(self.fleet, Solo) and reference not in newer and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
                 continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             engine = self.engine(known.repository)
             if engine is not None:
@@ -1574,7 +1613,7 @@ class Daemon:
                     self.fleet_waits[reference] = placement.reason
                 continue
             self.fleet_waits.pop(reference, None)
-            needs_slot = 0 if isinstance(placement, Elsewhere) else self.takes_slot(reference)
+            needs_slot = 0 if isinstance(placement, Elsewhere) or reference in newer else self.takes_slot(reference)
             if slots <= 0 and needs_slot:
                 continue                    # stays woken until a slot is free
             if isinstance(placement, Elsewhere):
@@ -1753,7 +1792,8 @@ class Daemon:
         known = self.known[reference]
         engine = self.engine(known.repository)
         journal = self.journal(engine, known.ref)
-        begun = list(run.unfinished(journal.read()))
+        raised = getattr(error, "failed_step", None)      # the step `run.run_step` was in, which may have journalled no start yet
+        begun = [raised] if raised else list(run.unfinished(journal.read()))
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
             node, token = begun[-1]
@@ -1797,6 +1837,8 @@ class Daemon:
             self.last_poll = now
             self.poll(now, asked)
             self.inbox_changed = True
+            for engine in self.engines().values():
+                self.close_newer(engine)
             self.tend_models(now)
             if (took := self.clock() - now) > self.value("daemon.poll_interval"):
                 self.log(f"engine: the poll took {took:.0f}s (daemon.poll_interval is {self.value('daemon.poll_interval')}s); GitHub requests of the last hour: {self.stats.counts()}")
@@ -1973,7 +2015,25 @@ class Daemon:
         if done.returncode:
             self.log(f"engine: the Funnel is not reconciled: {(done.stderr or done.stdout or '').strip()[:200]}")
 
+    def wait_for_stop(self, timeout):
+        """Wait at most `timeout` seconds for the steps and chat turns already in flight."""
+        wait([*self.busy.values(), *self.chatting.values()], timeout=timeout)
+
+    def guard_stop(self, stop, served, deadline):
+        """Note in `deadline` when a told stop must be over; leave then if `serve` has not returned (a pass that does not end)."""
+        stop.wait()
+        if served.is_set():
+            return
+        seconds = self.value("daemon.stop_wait")
+        deadline.append(time.monotonic() + seconds)
+        if not served.wait(seconds + STOP_GRACE):
+            self.log("engine: the stop waited long enough: leaving")
+            self.leave(self.exit_code or 0)
+
     def serve(self, stop):
+        """Tick until `stop` is set or an exit is asked. A stop ends within `daemon.stop_wait` seconds, whatever still runs."""
+        served, deadline = threading.Event(), []
+        threading.Thread(target=self.guard_stop, args=(stop, served, deadline), daemon=True, name="stop-guard").start()
         log = self.event_log = events.Log(self.state, self.value("api.events_keep"))
         stopped = threading.Event()
         watcher = threading.Thread(target=watch.run, daemon=True, name="events", args=(
@@ -2005,25 +2065,38 @@ class Daemon:
                 delay = min(delay, max(0, since + self.value("daemon.update_wait") - self.clock()))
             self.kick.wait(delay)
             self.kick.clear()
+        if not deadline:            # an update, or the guard has not run yet
+            deadline.append(time.monotonic() + self.value("daemon.stop_wait"))
+        remaining = lambda: max(0, deadline[0] - time.monotonic())
+        if self.exit_code is None:  # an update does not wait for a step in flight (`leave`)
+            self.wait_for_stop(remaining())
         self.fleet.stop()
-        self.stop_models()
         orphans.beat(folder(self.state), self.clock)        # the grace of `daemon.orphan_grace` counts from here
-        if server is not None:
-            server.stop()
         stopped.set()
-        watcher.join()
-        self.pool.shutdown(wait=self.exit_code != RESTART_CODE)     # an update does not wait for a step in flight (`leave`)
+
+        def close():                # a unit's unload, an API request or the watcher may block: never past the deadline
+            self.stop_models()
+            if server is not None:
+                server.stop()
+            watcher.join()
+
+        closing = threading.Thread(target=close, daemon=True, name="stop-close")
+        closing.start()
+        closing.join(remaining())
+        self.pool.shutdown(wait=False)
+        served.set()
 
 
 # ---- the commands
 
-def unit_text(machine_file, python=None, path=None, clone=None):
+def unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
     """The user systemd unit: the daemon of this machine's settings, restarted on failure. Agents run in their own
     session and outlive a restart (`KillMode=process`): the new daemon finds them by their handles. `python` is the
     `daemon.python` setting (a name is looked up on the path outside virtual environments); `PYTHONPATH` names the clone,
     so any interpreter of the supported version imports the engine. The default clone is the source the install
     recorded: the running code may be a `versions/<commit>` directory that pruning removes."""
-    python = pathinstall.stable_python(python or "python3", path)
+    stop_wait = loaded.value("daemon.stop_wait") if loaded else 60
+    python = pathinstall.stable_python(python or (loaded.value("daemon.python") if loaded else None) or "python3", path)
     clone = Path(clone) if clone else versions.source_of() or Path(__file__).resolve().parents[2]
     path = (os.environ.get("PATH", "") if path is None else path).replace("%", "%%")
     command = " ".join(shlex.quote(word) for word in (python, "-m", "vataga", "--config", str(machine_file), "engine", "daemon"))
@@ -2031,7 +2104,7 @@ def unit_text(machine_file, python=None, path=None, clone=None):
         "[Unit]", "Description=vataga engine daemon: keeps the queue and moves workflows on", "After=network-online.target", "",
         "[Service]", "Type=simple", f"Environment=PATH={path}",
         f"Environment=PYTHONPATH={str(clone).replace('%', '%%')}", f"ExecStart={command.replace('%', '%%')}",
-        "Restart=on-failure", "RestartForceExitStatus=75", "RestartSec=10", "KillMode=process", "",
+        "Restart=on-failure", "RestartForceExitStatus=75", "RestartSec=10", "KillMode=process", f"TimeoutStopSec={stop_wait + 30}", "OOMPolicy=continue", "",
         "[Install]", "WantedBy=default.target", ""])
 
 
@@ -2075,7 +2148,7 @@ def install(machine_file, directory=None):
     machine_file = Path(machine_file).expanduser().resolve()
     loaded = settings.load(None, machine_file, shipped=shipped.DIR)
     clone_runtime(loaded)
-    file.write_text(unit_text(machine_file, loaded.value("daemon.python"), clone=runtime_path(loaded)))
+    file.write_text(unit_text(machine_file, loaded, clone=runtime_path(loaded)))
     return file
 
 

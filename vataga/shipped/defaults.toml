@@ -7,14 +7,11 @@ sol = "strongest"
 sonnet = "standard"
 terra = "standard"
 
-# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below
-# holding its command lines as data. One argument per word; the words {model} {effort} {folder} {prompt} {role} {provider}
-# are replaced in each argument, so a prompt needs no quoting. `{permission_mode}` is the role's `write_args` (a role that
-# writes code) or `read_args` as one word, the argument `{sandbox_args}` those arguments split into words. `command` runs in
-# `{folder}`. `--` ends the options: a role's text starts with `---` and would be read as one. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`) (a chat message is a turn of the adapter's program). `env` is added to the command's environment ({config_dir}: the provider's). `models` maps the settings' model name
-# to the CLI's where they differ. `write_args` / `read_args` are recorded from each CLI's --help (claude 2.1.306, codex-cli
-# 0.169.0); a role that must write `.vataga/result.json` cannot be given a sandbox that forbids it, so `read_args` is the
-# narrowest that still lets it.
+# The agent adapter that runs the roles: one of hermes | claude | codex (vataga/engine/agents.py). Each has a table below.
+# `program` is the adapter program that runs a role (one argument per word; `{python}` is the engine's interpreter) and `client`
+# what it needs of its client. `chat` opens a session ({session}) for the owner (`vataga engine chat <task>`) (a chat message is
+# a turn of the adapter's program). `env` is added to a run's environment ({config_dir}: the provider's). `models` maps the
+# settings' model name to the client's where they differ.
 [agent]
 adapter = "claude"                       # the adapter for every provider that has no `[providers.<p>] agent` of its own
 
@@ -131,6 +128,7 @@ launch_grace = 5                 # seconds after `launch_wait` a run with no rec
 setup_timeout = 600              # seconds the step `setup` may run; then its process group is killed and the step fails
 output_tail_lines = 20           # lines of a failed command's output kept in its journal entry
 restart_on_update = true         # the code's ref (of `code_repository`, a machine setting; unset = off) moved: no new steps; after the running ones the daemon updates its checkout and exits 75, systemd starts it again
+stop_wait = 60                   # seconds a stopping daemon waits for steps in flight
 update_wait = 120                # seconds an update waits for the steps in flight, counted from the moment the code moved; then the daemon exits 75 anyway
 code_ref = ""                    # the branch or tag the daemon runs (machine layer); "" = the base of `code_repository`
 runtime_path = ""                # the clone the daemon runs from, made by `engine install` (machine layer); "" = the checkout the package is in
@@ -269,6 +267,8 @@ tier_min = "local"
 writes_code = true
 verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion"]
+asks = ["ask_owner"]                # the verdicts that are a question (see [roles.orchestrator])
+check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
 rounds = 3
 
@@ -280,6 +280,8 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["go", "no_go", "escalate"]
 skills = []
+asks = ["escalate"]                # the verdicts that are a question (see [roles.orchestrator])
+check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["go"]
 rejects = ["no_go"]               # the verdicts that send the reviewed work back
 rounds = 3
@@ -295,6 +297,7 @@ writes_code = false
 verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are for a finding (`[workflows.finding]`): look into it with an outcome, or drop it
 skills = []
 inputs = ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
+asks = []
 passes = ["answer"]
 rounds = 5                       # answers a task takes before the owner is asked
 
@@ -308,6 +311,7 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["confirmed", "disproved", "escalate"]
 skills = ["systematic-debugging", "verification-before-completion"]
+asks = []
 passes = ["confirmed", "disproved"]
 rounds = 3
 
@@ -319,6 +323,8 @@ tier_min = "local"
 writes_code = true
 verdicts = ["done", "ask_owner"]
 skills = ["test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]
+asks = ["ask_owner"]                # the verdicts that are a question (see [roles.orchestrator])
+check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]
 rounds = 3
 
@@ -332,6 +338,7 @@ verdicts = ["pass", "fail", "no scenario", "invalid verdict"]   # the last two a
 skills = ["verification-before-completion"]
 check = "walk"                                  # the result check (checks.py): its prompt part, and the words above
 tail_lines = 40                                 # lines of a failed check command's output in the prompt
+asks = []
 passes = ["pass"]
 rounds = 3
 
@@ -347,6 +354,7 @@ verdicts = ["remainder", "refuse", "invalid result"]   # the last is the check's
 skills = []
 inputs = ["open_cards"]
 check = "cards"                                  # the result check (checks.py)
+asks = []
 passes = ["remainder", "refuse"]
 rounds = 3                                       # answers a card takes before the owner is asked
 
@@ -358,6 +366,7 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["draft", "skip"]
 skills = []
+asks = []
 passes = ["draft"]
 rounds = 3
 
@@ -416,6 +425,13 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+[workflows."task".edges."worker: invalid question"]
+from = "worker"
+to = "worker"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
 [workflows."task".nodes.push]
 kind = "action"
 do = "push"
@@ -436,6 +452,13 @@ next = "rules"
 from = "reviewer"
 to = "reviewer"
 when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."reviewer: invalid question"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'invalid question'"
 order = 1
 return = true
 
@@ -808,7 +831,7 @@ order = 1
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result != 'done' && result != 'failed' && role_answers('worker')"
+when = "result == 'ask_owner' && role_answers('worker')"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
@@ -1216,6 +1239,13 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+[workflows."task local".edges."worker: invalid question"]
+from = "worker"
+to = "worker"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
 [workflows."task local".nodes.reviewer]
 kind = "role"
 role = "reviewer"
@@ -1237,6 +1267,13 @@ next = "checks"
 from = "reviewer"
 to = "reviewer"
 when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task local".edges."reviewer: invalid question"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'invalid question'"
 order = 1
 return = true
 
@@ -1773,7 +1810,7 @@ return = true
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result != 'done' && result != 'failed' && role_answers('worker')"
+when = "result == 'ask_owner' && role_answers('worker')"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
@@ -4326,6 +4363,13 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+[workflows."pr comments".edges."fixer: invalid question"]
+from = "fixer"
+to = "fixer"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
 [workflows."pr comments".nodes.reviewer]
 kind = "role"
 role = "reviewer"
@@ -4338,6 +4382,13 @@ next = "checks gate"
 from = "reviewer"
 to = "reviewer"
 when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."pr comments".edges."reviewer: invalid question"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'invalid question'"
 order = 1
 return = true
 
@@ -5225,6 +5276,7 @@ enabled_workflows = ["task", "pr comments", "pr review", "mention", "remainder",
 code_host = "github"                 # github | process:<name>: which code host serves the repository
 branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (of the title)
 branch_fallback = "feat/sp-{number}"   # the branch when the title gives no slug (a letter outside a-z, or no letter): {number} of the task
+branch_restart = "{name}-r{n}"       # the branch of a task started again on a fresh one: {name} (its first branch) and {n} (2, then one more)
 folder = "sp-{number}"               # the task's worktree folder under the worktrees directory
 forgejo.parent_line = "Part of #{number}"   # Forgejo: the whole body line that names a task's epic; {number} is the epic's
 webhooks.github = false              # true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it at `daemon.webhook_poll_interval`
@@ -5242,9 +5294,9 @@ epic_branch_name = "epic/{number}-{slug}"   # the epic branch: {number} and {slu
 epic_branch_fallback = "epic/{number}"   # the epic branch when the epic's title gives no slug: {number} (the id) of the epic
 epic_folder = "epic-{number}"        # the worktree folder of the epic branch, under the worktrees directory
 close_reason = "completed"           # why a merged task is closed (step `close task`); GitHub: completed | not_planned
-stack_in_epic = false             # true: a member of an epic starts on the open PR of its one undelivered member blocker (needs merge_method = "merge")
-stack_on_blockers = true          # a task whose blocker has an open PR branches from it, and is retargeted when the blocker merges
-wait_for_blockers = true          # a task whose blocker is open and has no PR yet waits for it (a blocker with an open PR is stacked on)
+stack_in_epic = false             # true: a member of an epic starts on the member blocker whose open PR holds the heads of the other blockers' PRs; it waits when none does (needs merge_method = "merge")
+stack_on_blockers = true          # a task branches from the blocker whose open PR holds the other blockers' open PRs, and is retargeted when it merges
+wait_for_blockers = true          # a task whose blocker is open and has no PR yet waits for it (which PR it stacks on: stack_on_blockers)
 review_authors = "everyone"        # whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is always taken
 review_skip_drafts = true          # a draft PR is not taken for review
 review_reviewed_by_owner_counts = true   # a head I reviewed by hand counts as reviewed
@@ -5291,7 +5343,7 @@ owner = "en"               # the language of the messages the engine sends the o
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
-size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` makes for a card `size` (only `split task` reads a `size`; `add tasks` files a card with its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
+size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`
@@ -5388,3 +5440,75 @@ update_requires_checks = true
 result_keep = 200
 relay_wait = 20
 replica_batch = 262144
+
+# What a run that ended for a cause outside the model does (ADR 0009). closes: provider | model | nothing; lasts: time | released | step;
+# pause, pause_max: seconds; backoff: the factor of each further hold of a key in a row; again: the step runs again at once and the run is no
+# failure of the role; resume: the run that starts again resumes the session; notice (only where a hold is kept): held | always.
+[run_failures]
+continue_prompt = "Your last turn was cut off ({kind}: {detail}). Go on from where you were; the task and its rules are as before."
+
+[run_failures.limit]
+closes = "provider"
+lasts = "time"
+pause = 600
+backoff = 2
+pause_max = 3600
+again = true
+resume = true
+notice = "held"
+
+[run_failures.unavailable]
+closes = "provider"
+lasts = "time"
+pause = 120
+backoff = 2
+pause_max = 1800
+again = true
+resume = true
+notice = "held"
+
+[run_failures.auth]
+closes = "provider"
+lasts = "released"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = false
+notice = "always"
+
+[run_failures."too large"]
+closes = "model"
+lasts = "step"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = false
+
+[run_failures."no result"]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = false
+resume = false
+
+[run_failures.client]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = false
+resume = false
+
+[run_failures.lost]
+closes = "nothing"
+lasts = "time"
+pause = 0
+backoff = 1
+pause_max = 0
+again = true
+resume = true
