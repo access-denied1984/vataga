@@ -1,0 +1,572 @@
+"""The core: the process that steps the repositories whose settings say `core = "pull"` (`docs/adr/0015-work-is-pulled-under-a-lease.md`).
+
+One per machine (`<state>/core/lock`). It finds the tasks of a pulled repository with a discovery pass, makes a task ready by an event, takes the
+ready tasks into free slots under a lease, steps them on its own pool and applies each outcome in one transaction of its store. Its loop makes no
+outside call: a step and a pass run on the pool, and the work that polls an agent or connects (`work`) runs on a thread of its own (`turns`), so
+that the loop goes on finding the steps that hang (`hang_the_slow`) while a poll blocks. The journals stay the truth: a store that is gone is made again from them,
+and a restart of the core stops nothing (a new epoch takes back the leases of the machine's earlier ones at once).
+
+`Core.tick` is `hang_the_slow` and `work` in turn; `serve` runs `work` on its own thread and `hang_the_slow` on the asyncio loop until it is told to stop.
+"""
+import asyncio
+import fcntl
+import signal
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
+
+from vataga import shipped
+from vataga.dispatch.adapters.store import NO_GENERATION, Store
+from vataga.dispatch.adapters import runs
+from vataga.dispatch.application import ready as events
+from vataga.dispatch.application.restore import restore
+from vataga.dispatch.application.leases import renew_leases, take_ready
+from vataga.dispatch.domain.lease import Executor
+from vataga.dispatch.domain.ready import order
+from vataga.engine import daemon, inbox, queue_tree, refs, run, settings, take, webhooks, works_on
+from vataga.engine.decisions import Ask, Step, Wait
+from vataga.engine.journal import Journal, state_root
+from vataga.engine.ports import Epic, QueueEntry
+
+LOCK_HELD = 3           # the exit of `vataga engine core` when another core holds the lock
+HUNG = "step hung"      # the kind of the notice of a step past `core.step_timeout`
+POOL = "pool hung"      # the token of the notice that every thread of the pool is hung
+
+
+class AlreadyRunning(Exception):
+    """Another core holds the lock of this state."""
+
+
+def folder(state) -> Path:
+    return (Path(state) if state is not None else state_root()) / "core"
+
+
+@contextmanager
+def serving(state):
+    """Hold the core's lock; `AlreadyRunning` when another core holds it. Holding it proves that no earlier core of this machine runs."""
+    path = folder(state) / "lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise AlreadyRunning(f"engine: a core is already running (lock {path})") from None
+        yield
+
+
+def read_queue(engine, now):
+    """The tracker's queue as `works_on.QueueRead`, read from its port directly (no cache, no budget: ADR 0016 comes later); None when no
+    workflow of the repository starts from the queue. A read that fails raises: the pass fails and is made again at the next interval."""
+    loaded, repository, tracker = engine.loaded, engine.repository, engine.tracker
+    if not any(loaded.workflow_value(repository, w, "starts_from") in ("tracker queue", "epics") for w in refs.enabled(loaded, repository)):
+        return None
+    rows = tracker.queue()
+    members = {}
+
+    def entries_of(listed):
+        found = []
+        for entry in listed:
+            if entry.kind == "task":
+                task = entry.task
+                is_epic = bool(tracker.epic_tasks(str(task.number))) if task.subtasks is None else task.subtasks > 0
+                if is_epic:
+                    entry = QueueEntry("epic", epic=Epic(str(task.number), task.title, task.state, task.status, task.url, task.body, task.updated, task.labels))
+            if entry.kind == "epic":
+                members[entry.epic.id] = tracker.epic_members(entry.epic.id)
+            found.append(entry)
+        return found
+
+    if take.mode(loaded, repository) == take.ORDER:
+        named, unresolved = take.named(loaded, repository, tracker)
+        entries = entries_of(named)
+        unnamed = take.not_named(loaded, repository, rows, members)
+        unresolved += take.without_tasks(loaded, repository, entries, members)
+    else:
+        entries, unnamed, unresolved = entries_of(rows), [], []
+    tree = queue_tree.build(entries, members, None, now)
+    for number in queue_tree.blockers_due(tree):
+        tree = queue_tree.with_blockers(tree, number, tracker.blockers(number))
+    for number in queue_tree.outside_due(tree):
+        tree = queue_tree.with_outside(tree, tracker.task(number))
+    return works_on.QueueRead(replace(tree, unnamed=tuple(unnamed), unresolved=tuple(unresolved)), entries)
+
+
+@dataclass
+class Flight:
+    """A step in flight on the pool, under its lease."""
+    lease: object
+    ref: object
+    engine: object
+    future: object
+    started: float
+    hung: bool = False
+
+
+class Core:
+    """`connect(loaded, repository)` makes the engine of a repository, `step(engine, ref)` is one step of one task (`run.step`); `pool` and `clock` are
+    the tests' to set."""
+
+    def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time, log=print,
+                 load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, **kw), machine=None):
+        self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
+        self.clock, self.log, self.load = clock, log, load
+        self.loaded = load(None, self.machine_file)
+        self.machine = machine or settings.machine_name(self.loaded)
+        self.pool = pool or ThreadPoolExecutor(max_workers=self.loaded.value("queue.parallel") + self.loaded.value("core.spare_threads"),
+                                               thread_name_prefix="core")
+        self.workers = self.loaded.value("queue.parallel") + self.loaded.value("core.spare_threads")
+        self.store, self.executor = None, None
+        self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
+        self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
+        self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
+        self.pulled = set(self.pulled_in(self.loaded))
+        self.turns, self.guard = ThreadPoolExecutor(max_workers=1, thread_name_prefix="core-turn"), threading.Lock()
+        self.exit_code, self.pooled = None, None        # `pooled`: the repository whose journal 0 holds the notice that every thread is hung
+
+    # ---- the start
+
+    def pulled_in(self, loaded):
+        return [name for name in loaded.names("repositories") if settings.handed_over(loaded, name) and settings.pulled(loaded, name)]
+
+    def start(self):
+        """Take the epoch, open the store, make it again from the journals when it is gone, and take back the leases of the machine's earlier
+        epochs at once (holding the lock proves no earlier core runs)."""
+        base = folder(self.state)
+        self.store = Store(base / "core.db", ttl=self.loaded.value("lease.ttl"), keep=self.loaded.value("core.events_keep"))
+        now = self.clock()
+        self.store.connection().execute("DELETE FROM hung")     # the threads of an earlier epoch died with its process
+        self.executor = Executor(self.machine, self.store.take_epoch(self.machine, base / "epoch"))
+        if self.store.meta("restored") is None:
+            count = restore(self.store, self.journals(self.pulled), bool(self.loaded.value("hub.port")), now)
+            self.log(f"core: the store is made again from the journals: {count} tasks ready")
+        held = [(lease.reference, lease.generation) for lease in self.store.leases() if lease.executor.machine == self.machine and lease.executor != self.executor]
+        lost = renew_leases(self.store, self.executor, held, lambda reference: NO_GENERATION, now)
+        for item in lost:
+            self.log(f"core: the lease of {item.reference} is lost")
+        for lease in self.store.leases():
+            if lease.executor == self.executor:
+                self.look_at_runs(lease.reference, now, 1)      # a run it held may have ended while no core ran
+        self.log(f"core started: epoch {self.executor.epoch}, repositories {', '.join(sorted(self.pulled)) or 'none'}")
+
+    def journals(self, repositories):
+        """`(reference, entries)` of every journal of the repositories."""
+        found = []
+        for repository, name in Journal.all(self.state):
+            if repository not in repositories:
+                continue
+            try:
+                ref = refs.of_name(self.loaded_of(repository), repository, name)
+            except ValueError:      # a journal of no workflow of the settings: not the core's
+                continue
+            found.append((ref.text(), Journal(repository, name, self.state).read()))
+        return found
+
+    def shutdown(self):
+        self.pool.shutdown(wait=False)
+        self.turns.shutdown(wait=False)
+        if self.store is not None:
+            self.store.close()
+
+    # ---- the engines
+
+    def loaded_of(self, repository):
+        return self.engine(repository).loaded if self.engine(repository) is not None else self.loaded
+
+    def engine(self, repository):
+        if repository not in self.cache:
+            try:
+                self.cache[repository] = self.connect(self.load(repository, self.machine_file), repository)
+            except Exception as error:      # a repository that cannot be reached must not stop the others
+                self.log(f"core: {repository}: {error}")
+                return None
+        return self.cache[repository]
+
+    def value(self, key):
+        return self.loaded.value(key)
+
+    # ---- one turn
+
+    def tick(self):
+        self.hang_the_slow(self.clock())
+        self.work()
+
+    def work(self):
+        """The part of a turn that may call outside (a poll of an agent, a connection): `serve` runs it on the `turns` thread."""
+        now = self.clock()
+        self.look_at_settings(now)
+        self.harvest(now)
+        self.watch_runs(now)
+        self.run_passes(now)
+        self.renew(now)
+        self.dispatch(now)
+
+    async def serve(self, stop):
+        """Turn until `stop` (an Event) is set. `work` runs on its own thread; the loop only looks for the steps that hang, so a blocked poll
+        never stops it."""
+        loop = asyncio.get_running_loop()
+        step = min(self.value("core.watch_interval"), 1)
+        while not stop.is_set() and self.exit_code is None:
+            turn = loop.run_in_executor(self.turns, self.work)
+            while not turn.done():
+                try:
+                    self.hang_the_slow(self.clock())
+                except Exception as error:
+                    self.log(f"core: {error!r}")
+                await asyncio.wait({turn}, timeout=step)
+            try:
+                turn.result()
+            except Exception as error:      # the core outlives any one failing turn
+                self.log(f"core: {error!r}")
+            await loop.run_in_executor(None, stop.wait, step)
+
+    # ---- the settings
+
+    def look_at_settings(self, now):
+        """Every `core.watch_interval` seconds: a change of the settings files is a `settings` event of every pulled repository, and a repository the
+        owner took back (no `core = "pull"` any more) is let go: its leases released, its runs' marks removed (ADR 0015 decision 1)."""
+        if now < self.next_look:
+            return
+        self.next_look = now + self.value("core.watch_interval")
+        found = daemon.settings_signature(self.machine_file, self.loaded)
+        if found == self.seen:
+            return
+        self.seen = found
+        try:
+            loaded = self.load(None, self.machine_file)
+            for repository in loaded.names("repositories"):
+                self.load(repository, self.machine_file)
+        except (settings.SettingsError, OSError) as error:
+            self.log(f"core: the settings changed but are not valid, the old ones stay: {error}")
+            return
+        before, self.loaded, self.cache = self.pulled, loaded, {}
+        self.pulled = set(self.pulled_in(loaded))
+        for repository in sorted(before - self.pulled):
+            self.take_back(repository)
+        added = self.pulled - before
+        if added:
+            restore(self.store, self.journals(added), bool(loaded.value("hub.port")), now)
+        for repository in sorted(self.pulled - added):
+            events.record_event(self.store, "settings", repository, None, {}, now)
+        self.log("core: the settings changed: every task is ready")
+
+    def take_back(self, repository):
+        """The daemon serves the repository again from its journal: no lease of it is held, no run is marked as the core's."""
+        for reference, ref_repository, _workflow, _ended in self.store.refs(repository):
+            self.unmark(reference)
+        for reference in [r for r in (*self.flights, *self.flying) if r.rpartition("#")[0] == repository]:
+            self.unmark(reference)
+            self.flying.pop(reference, None)
+        events.release(self.store, repository)
+        self.next_pass.pop(repository, None)
+        self.log(f"core: {repository} is the daemon's again")
+
+    # ---- the marks
+
+    def mark(self, reference, engine, ref):
+        """The runs of the task are the core's: `<run folder>/core`, which the daemon's watcher leaves alone."""
+        runs.mark(engine, Journal(ref.repository, ref.name(), self.state).read())
+
+    def unmark(self, reference):
+        try:
+            repository = reference.rpartition("#")[0]
+            engine = self.engine(repository)
+            if engine is None:
+                return
+            ref = refs.parse(engine.loaded, reference)
+            runs.unmark(engine, Journal(repository, ref.name(), self.state).read())
+        except (ValueError, OSError) as error:
+            self.log(f"core: the marks of {reference} are not removed: {error}")
+
+    # ---- the passes
+
+    def pass_interval(self, repository):
+        loaded = self.loaded_of(repository)
+        provider = webhooks.provider_of(loaded, repository)
+        on = provider is not None and loaded.repository_value(repository, f"webhooks.{provider}")
+        return self.value("daemon.webhook_poll_interval" if on else "daemon.poll_interval")
+
+    def run_passes(self, now):
+        """A discovery pass of each pulled repository on its interval, on the pool: `find` through the ports directly. A finished pass makes
+        the references it found new or changed ready."""
+        for repository, future in list(self.passing.items()):
+            if not future.done():
+                continue
+            del self.passing[repository]
+            if repository not in self.pulled:
+                continue
+            try:
+                items = future.result()
+            except Exception as error:      # a tracker may fail in any way: the others are still read
+                self.log(f"core: {repository}: the pass failed: {error}")
+                continue
+            changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
+            for ref, version in items:
+                self.versions[ref.text()] = version
+            for reference in events.found(self.store, repository, changed, now):
+                self.log(f"core: {reference}: found")
+        for repository in sorted(self.pulled):
+            if repository in self.passing or now < self.next_pass.get(repository, 0.0):
+                continue
+            engine = self.engine(repository)
+            if engine is None:
+                continue
+            self.next_pass[repository] = now + self.pass_interval(repository)
+            self.passing[repository] = self.pool.submit(self.discover, engine)
+
+    def discover(self, engine):
+        """What the sources of the repository find: `[(Ref, version)]` (a thread of the pool)."""
+        found = daemon.find(engine, create=True, queue=read_queue(engine, self.clock()))
+        return [(ref, version) for ref, version in found]
+
+    # ---- the slots
+
+    def takes_slot(self, repository, ref):
+        return self.loaded_of(repository).workflow_value(repository, ref.workflow, "takes_slot", True)
+
+    def held_slots(self, repository=None):
+        """The slots taken: one per step in flight that is not hung, and one per running agent of a held task."""
+        total = 0
+        for reference, flight in dict(self.flights).items():
+            if (repository is None or flight.ref.repository == repository) and self.takes_slot(flight.ref.repository, flight.ref):
+                total += (0 if flight.hung else 1) + (self.flying.get(reference, 0))
+        for reference, count in dict(self.flying).items():
+            if reference in self.flights:
+                continue
+            ref_repository = reference.rpartition("#")[0]
+            if repository is None or ref_repository == repository:
+                total += count
+        return total
+
+    def free_for(self, repository):
+        cap = self.loaded_of(repository).value(f"repositories.{repository}.parallel", self.value("queue.parallel"))
+        return min(self.value("queue.parallel") - self.held_slots(), cap - self.held_slots(repository))
+
+    def may_start(self, repository):
+        loaded = self.loaded_of(repository)
+        mode = loaded.value(f"repositories.{repository}.mode", self.value("queue.mode"))
+        schedule = loaded.value(f"repositories.{repository}.schedule", self.value("queue.schedule"))
+        return mode == "always" or (mode == "schedule" and daemon.in_window(datetime.fromtimestamp(self.clock()), schedule))
+
+    # ---- the order
+
+    def class_of(self, reference):
+        """0 a finished run or a step to record, 1 another begun task, 2 a task that waits for the owner, 3 a task not begun (ADR 0004 decision 3)."""
+        repository = reference.rpartition("#")[0]
+        engine = self.engine(repository)
+        try:
+            entries = Journal(repository, refs.parse(self.loaded_of(repository), reference).name(), self.state).read()
+            if not entries:
+                return 3
+            if inbox.open_ask(entries) is not None:
+                return 2
+            return 0 if engine is not None and daemon.to_finish(engine, entries) else 1
+        except (ValueError, OSError):
+            return 3
+
+    def sort_key(self, reference):
+        named = list(self.value("queue.order"))
+        workflow_order = self.value("queue.workflow_order")
+        try:
+            workflow = refs.parse(self.loaded_of(reference.rpartition("#")[0]), reference).workflow
+        except ValueError:
+            workflow = None
+        return (reference not in named, named.index(reference) if reference in named else 0,
+                workflow_order.index(workflow) if workflow in workflow_order else len(workflow_order))
+
+    def rank(self, items):
+        return order(items, self.class_of, self.sort_key)
+
+    # ---- the steps
+
+    def dispatch(self, now):
+        """Take the ready tasks into the free slots, under a lease each, and step them on the pool."""
+        if self.exit_code is not None or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
+            return
+        free = {repository: max(0, self.free_for(repository)) for repository in self.pulled if self.may_start(repository)}
+        for lease in take_ready(self.store, self.executor, free, now, rank=self.rank):
+            self.start_step(lease, now)
+
+    def start_step(self, lease, now):
+        reference, repository = lease.reference, lease.reference.rpartition("#")[0]
+        engine = self.engine(repository)
+        try:
+            ref = refs.parse(engine.loaded, reference) if engine is not None else None
+        except ValueError as error:
+            self.log(f"core: {reference} is dropped: {error}")
+            ref = None
+        if ref is None:
+            self.release(lease, now)
+            return
+        self.log(f"core: {reference}: step")
+        self.mark(reference, engine, ref)
+        self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(self.step, engine, ref), now)
+
+    def release(self, lease, now):
+        events.settle(self.store, lease, run.Outcome(Wait("none"), None, "", retry=False), now)
+
+    def harvest(self, now):
+        """Apply the outcome of every step that ended, in one transaction; a step that raised is journalled as the daemon journals it."""
+        for reference, flight in list(self.flights.items()):
+            if not flight.future.done():
+                continue
+            with self.guard:
+                del self.flights[reference]
+                if flight.hung:
+                    self.close_notice(flight.ref.repository, reference)
+                    self.notify_pool()
+            if flight.ref.repository not in self.pulled:        # the owner took it back meanwhile: the daemon serves it from its journal
+                self.store.connection().execute("DELETE FROM hung WHERE reference = ?", (reference,))
+                continue
+            try:
+                outcome = flight.future.result()
+            except Exception as error:
+                outcome = self.failed(flight, error)
+            self.log(f"core: {reference}: {run.render(outcome)}")
+            entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()
+            running = daemon.agents_running(flight.engine, daemon.handles_of(entries))
+            if running:
+                self.flying[reference] = running
+            else:
+                self.flying.pop(reference, None)
+            self.mark(reference, flight.engine, flight.ref)
+            events.settle(self.store, flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
+
+    def failed(self, flight, error):
+        """A step that raised: journalled as an error of its step, and counted; at `daemon.failures` in a row the owner is asked."""
+        journal = Journal(flight.ref.repository, flight.ref.name(), self.state)
+        raised = getattr(error, "failed_step", None)
+        begun = [raised] if raised else list(run.unfinished(journal.read()))
+        self.log(f"core: {flight.lease.reference}: the step raised: {error!r}")
+        node = getattr(error, "start", None) or (begun[-1] if begun else None)
+        if node is None:
+            return run.Outcome(Wait("none"), None, "the step raised before it began", retry=True)
+        name, token = node
+        journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {})})
+        entries = journal.read()
+        lost = daemon.just_lost(entries, name)
+        count = daemon.lost_in_a_row(entries, name) if lost else daemon.failures(entries, name)
+        limit = self.value("daemon.lost_limit" if lost else "daemon.failures")
+        if count >= limit and not daemon.gave_up(entries):
+            head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
+            journal.append({"asked": f"{name}: {daemon.GAVE_UP}", "options": {}, "head": head, "reason": repr(error), "source": "daemon"})
+            self.log(f"core: {flight.lease.reference}: {name} failed {count} times in a row: in the inbox")
+            return run.Outcome(Ask(name, {}), None, "gave up")
+        return run.Outcome(Step(name), None, repr(error)) if not lost else run.Outcome(Step(name), "lost", "lost run", more=True)
+
+    # ---- a step that hangs
+
+    def hang_the_slow(self, now):
+        """A step in flight past `core.step_timeout` is hung: its slot is freed, its lease kept (renewed), the owner told once. A thread is never killed."""
+        limit = self.value("core.step_timeout")
+        with self.guard:        # `harvest` takes the same lock: a step that ended is not marked hung, nor its notice left open
+            for reference, flight in list(self.flights.items()):
+                if flight.hung or flight.future.done() or now - flight.started < limit:
+                    continue
+                flight.hung = True
+                node = self.node_of(flight)
+                events.hang(self.store, flight.lease, node, now)
+                minutes = int((now - flight.started) // 60)
+                text = f"step {node} of {reference} hung for {minutes} min"
+                self.notify(flight.ref.repository, reference, text, text)
+                self.log(f"core: {reference}: {text}")
+            self.notify_pool()
+
+    def notify(self, repository, token, text, reason):
+        """One inbox notice in journal 0 of the repository, of its own `token`, so that the notices of several hung steps are open together."""
+        Journal(repository, 0, self.state).append({"asked": text, "options": {}, "head": None, "reference": token, "reason": reason,
+                                                   "source": "core", "kind": HUNG, "token": token})
+
+    def close_notice(self, repository, token):
+        """Close the notice of `token` in journal 0 of the repository, when it is open."""
+        notices = Journal(repository, 0, self.state)
+        if any(ask.get("kind") == HUNG and ask.get("reference") == token for ask in inbox.open_asks(notices.read())):
+            notices.append({"step": HUNG, "result": "ended", "token": token, "reference": token, "source": "core"})
+
+    def notify_pool(self):
+        """With every thread of the pool hung the core starts no step, and one notice says so; it is closed when a thread ends."""
+        hung = [flight for flight in self.flights.values() if flight.hung]
+        repository = hung[0].ref.repository if hung else self.pooled
+        if len(hung) >= self.workers and self.pooled is None:
+            self.pooled = repository
+            self.notify(repository, POOL, f"every thread of the core's pool is hung: no step starts ({self.workers} of {self.workers})",
+                        "the core starts no step until a hung step ends")
+        elif len(hung) < self.workers and self.pooled is not None:
+            self.close_notice(self.pooled, POOL)
+            self.pooled = None
+
+    def node_of(self, flight):
+        """The step the task is at: the last it began and did not finish, else the last it ran, else `queued`."""
+        entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()
+        begun = list(run.unfinished(entries))
+        if begun:
+            return begun[-1][0]
+        return next((e["step"] for e in reversed(entries) if e.get("step")), "queued")
+
+    # ---- the leases and the runs
+
+    def renew(self, now):
+        """Every `lease.ttl / 3` seconds the leases of the tasks held: a step in flight, a run that goes on, a hung thread."""
+        if now < self.next_renew:
+            return
+        self.next_renew = now + self.value("lease.ttl") / 3
+        held = [(lease.reference, lease.generation) for lease in self.store.leases() if lease.executor == self.executor]
+        for lost in renew_leases(self.store, self.executor, held, lambda reference: NO_GENERATION, now):
+            self.log(f"core: the lease of {lost.reference} is lost")
+            events.record_event(self.store, "lease lost", lost.reference.rpartition("#")[0], lost.reference, {}, now)
+
+    def watch_runs(self, now):
+        """Every `core.watch_interval` seconds: a held task with fewer running agents than before has a run that ended (ADR 0015 decision 7), and
+        the runs a step in flight has begun since it started are marked as the core's (ADR 0015 decision 9)."""
+        if now < self.next_watch:
+            return
+        self.next_watch = now + self.value("core.watch_interval")
+        for reference, flight in list(self.flights.items()):
+            if not flight.future.done() and flight.ref.repository in self.pulled:
+                try:
+                    self.mark(reference, flight.engine, flight.ref)
+                except OSError as error:
+                    self.log(f"core: the runs of {reference} are not marked: {error}")
+        for reference in list(self.flying):
+            if reference not in self.flights:
+                self.look_at_runs(reference, now, self.flying[reference])
+
+    def look_at_runs(self, reference, now, before):
+        """Count the running agents of a held task; when fewer than `before` the end of a run is an event."""
+        repository = reference.rpartition("#")[0]
+        engine = self.engine(repository)
+        if engine is None or repository not in self.pulled:
+            return
+        try:
+            ref = refs.parse(engine.loaded, reference)
+            entries = Journal(repository, ref.name(), self.state).read()
+        except (ValueError, OSError):
+            return
+        running = daemon.agents_running(engine, daemon.handles_of(entries))
+        self.mark(reference, engine, ref)
+        if running:
+            self.flying[reference] = running
+        else:
+            self.flying.pop(reference, None)
+        if running < before:
+            events.run_ended(self.store, reference, now)
+            self.log(f"core: {reference}: a run ended")
+
+
+def run_core(machine_file, log=print):
+    """Serve in the foreground until SIGTERM or SIGINT; `AlreadyRunning` when another core holds the lock."""
+    core = Core(machine_file, log=lambda text: log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"))
+    stop = threading.Event()
+    for name in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(name, lambda *_: stop.set())
+    with serving(core.state):
+        core.start()
+        try:
+            asyncio.run(core.serve(stop))
+        finally:
+            core.shutdown()
+        core.log("core stopped")
+    return core.exit_code or 0

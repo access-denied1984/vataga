@@ -820,6 +820,21 @@ def run_engine_endpoint(args):
     return 0
 
 
+def run_engine_core(args):
+    """`engine core`: step the repositories whose settings say `core = "pull"`, in the foreground until stopped. Exit 3 when a core runs already."""
+    from .dispatch.adapters import serve
+    from .engine import settings
+    from .ports.tracker import TrackerError
+    try:
+        return serve.run_core(args.config)
+    except serve.AlreadyRunning as error:
+        print(error, file=sys.stderr)
+        return serve.LOCK_HELD
+    except (settings.SettingsError, TrackerError, OSError) as error:
+        print(f"engine: {error}", file=sys.stderr)
+        return 1
+
+
 def run_engine_install(args):
     """`engine install`: write the user systemd unit `vataga-engine.service`; nothing is enabled or started."""
     from .engine import daemon
@@ -828,7 +843,8 @@ def run_engine_install(args):
     except daemon.CannotUpdate as error:
         print(f"engine: the runtime clone is not made: {error}", file=sys.stderr)
         return 1
-    print(f"wrote {file}\nstart it with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.UNIT}")
+    print(f"wrote {file} and {file.with_name(daemon.CORE_UNIT)}\nstart them with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.UNIT}"
+          f"\nthe core (for repositories that say core = \"pull\"): systemctl --user enable --now {daemon.CORE_UNIT}")
     return 0
 
 
@@ -1016,6 +1032,8 @@ def run_engine_command(args):
             return run_engine_step(args)
         if args.action == "daemon":
             return run_engine_daemon(args)
+        if args.action == "core":
+            return run_engine_core(args)
         if args.action == "install":
             return run_engine_install(args)
         if args.action == "isolation":
@@ -1120,6 +1138,7 @@ def run(argv=None):
     eng_step = eng_actions.add_parser("step", help="read the facts and the journal, decide, do one step of the task and record it")
     eng_step.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_actions.add_parser("daemon", help="keep the queue, notice changes and move workflows on (foreground; the unit runs this)")
+    eng_actions.add_parser("core", help="step the repositories whose settings say core = \"pull\" (foreground; the unit vataga-core.service runs this)")
     eng_funnel = eng_actions.add_parser("funnel", help="the Tailscale Funnel in front of the public listener: on, off or status")
     eng_funnel.add_argument("funnel_action", choices=["on", "off", "status"])
     eng_adapter = eng_actions.add_parser("adapter", help="an adapter program (adapters.<name>) against the ports it serves")
@@ -1139,7 +1158,7 @@ def run(argv=None):
     eng_endpoint = eng_actions.add_parser("endpoint", help="print where the local API is and the token file's path, as JSON (never the token)")
     eng_endpoint.add_argument("--json", action="store_true", help="accepted for symmetry: the output is always JSON")
     eng_actions.add_parser("open", help="open the page in the default browser, signed in to the local daemon")
-    eng_install = eng_actions.add_parser("install", help="write the user systemd unit vataga-engine.service (nothing is started)")
+    eng_install = eng_actions.add_parser("install", help="write the user systemd units vataga-engine.service and vataga-core.service (nothing is started)")
     eng_install.add_argument("--unit-dir", default=None, help="where to write it (default: ~/.config/systemd/user)")
     eng_isolation = eng_actions.add_parser("isolation", help="the boundary a role runs in (`isolation.*`)")
     eng_isolation.add_argument("isolation_action", choices=["probe"], help="probe: try it on this machine and print one JSON object")
