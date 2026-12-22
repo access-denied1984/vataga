@@ -185,8 +185,8 @@ def _seen(scene):
 
 # ---- the inbox
 
-@then(parsers.parse('the inbox holds the notice "{text}"'))
-def _holds_notice(scene, text):
+def holds_notice(scene, text):
+    """The step `the inbox holds the notice "<text>"` of a scenario of this rule (core_steps keeps the step and calls it)."""
     assert text in notices(scene), notices(scene)
 
 
