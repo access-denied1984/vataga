@@ -1,0 +1,35 @@
+"""What a write does to the cache, and what the API shows of a pulled task (`docs/adr/0016-a-source-reads-within-its-budget.md` decisions 5, 6)."""
+from vataga.intake.domain.cache import Key
+
+TRACKER_LISTS = ("queue", "open_labelled", "mentions")
+
+
+def touched(key: Key, scope: str) -> bool:
+    """Whether a write whose scope is `scope` (`issue:<n>`, `epic:<id>`, `pr:<n>`, `branch:<name>`, `new-issues`, `merges`; `writes/scopes.py`) changes
+    what `key` read."""
+    kind, _, name = scope.partition(":")
+    named = key.args[:1] and str(key.args[0]) == name
+    if key.port == "tracker":
+        if kind in ("issue", "epic"):
+            return key.method in TRACKER_LISTS or bool(named)
+        return scope == "new-issues" and key.method in TRACKER_LISTS
+    if key.port == "host":
+        if kind == "pr":
+            return key.method == "open_prs" or (key.method in ("pr", "threads", "reviews_by") and bool(named))
+        if kind == "branch":
+            return key.method == "open_prs" or (key.method in ("pr_for_branch", "branch_head") and bool(named))
+        return scope == "merges" and key.method == "open_prs"
+    return False
+
+
+def mark_written(store, source: str, scopes: list[str]) -> None:
+    """The entries of `source` a write of these scopes touched are stale: the next pass reads them."""
+    store.mark_stale([key for key in store.keys(source) if any(touched(key, scope) for scope in scopes)])
+
+
+def facts_of(store, reference: str) -> dict | None:
+    """What the cache holds of the entries a task read, `{key text: value}`; None when it has read nothing."""
+    keys = store.read_by(reference)
+    if not keys:
+        return None
+    return {key.text(): entry.value for key in keys if (entry := store.entry(key)) is not None}
