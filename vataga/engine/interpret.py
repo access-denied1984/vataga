@@ -215,8 +215,8 @@ class _Chain:
         if self.is_return(edge) and edge.counts:
             counted = edge.limit_of or edge.from_
             limit = self.limit(counted)
-            if limit is None and not edge.limit_of and self.scheme.nodes[edge.from_].kind != "ask":
-                counted = edge.to       # an edge of an old pin counts a node with no limit: the role it returns to bounds it by its `rounds`
+            if limit is None and not edge.limit_of and self.scheme.nodes[edge.from_].kind in ("action", "command") and self.scheme.nodes[edge.to].kind == "role":
+                counted = edge.to       # an edge of an old pin leaves an action (checks) that has no limit: the role it returns to bounds it by its `rounds`
                 limit = self.limit(counted)
             if limit is not None and self.r.visits(counted) >= limit:
                 return self.scheme.nodes[counted].on_limit or OWNER

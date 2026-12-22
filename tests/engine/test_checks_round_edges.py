@@ -59,13 +59,14 @@ def _old_pin(workflow):
     return dataclasses.replace(scheme, edges=edges)
 
 
-def test_an_old_pin_without_limit_of_still_stops_at_the_round_limit(monkeypatch):
+@pytest.mark.parametrize("workflow", ["task", "task local"])
+def test_an_old_pin_without_limit_of_still_stops_at_the_round_limit(workflow):
     from vataga.engine import settings
     from vataga.engine.decisions import Ask, Step
     from vataga.engine.interpret import decide
     from vataga.engine.ports import Facts, Task
     from tests.engine import test_run as base
-    scheme = _old_pin('task local')
+    scheme = _old_pin(workflow)
     facts = Facts(task=Task(1, "a task", "open", None), head="h1", base="master", pr=None, checks="none", closed=False)
     live = settings.SettingsLive(base.LOADED, base.REPOSITORY)
     journal, rounds = [_entry('take task', 'ok'), _entry('merge base', 'ok')], None
