@@ -81,7 +81,6 @@ class AdapterAgent:
         self.launch_wait = loaded.value("daemon.launch_wait", processes.LAUNCH_WAIT)
         self.launch_grace = loaded.value("daemon.launch_grace", processes.LAUNCH_GRACE)
         self.stop_grace = loaded.value("agents.stop_grace", 10)
-        self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
     def given(self, values, isolate):
         """The live-check `values` a run gets: inside the boundary, none under a protected name, by the stdin payload."""
@@ -135,7 +134,7 @@ class AdapterAgent:
             os.close(read)
             os.close(write)
         processes.record_started(home, info, process, "agent.json")
-        self.children[handle] = process
+        processes.lead(handle, process)
         return handle
 
     def home(self, handle):
@@ -150,9 +149,7 @@ class AdapterAgent:
         if not (home / "agent.json").exists():
             return UNKNOWN
         info = processes.read_launch(home)
-        child = self.children.get(handle)
-        if child is not None:
-            child.poll()
+        processes.reap(handle)
         if info.get("pid") is None:        # the engine was cut off between the process and its record: see `launching`
             return RUNNING if processes.launching(info, self.clock()) else FINISHED
         if processes.alive(info):

@@ -43,7 +43,6 @@ class CommandCheck:
         self.env = env or {}          # variables every `start` adds to its own (the machine's test queue, vataga/engine/test_runs.py)
         self.state = Path(state) if state else STATE
         self.launch_wait, self.launch_grace, self.clock = launch_wait, launch_grace, clock
-        self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
     def start_argv(self, handle, folder, argv, env, given=None, isolate=False):
         """As `start`, for a program and its arguments: no shell parses them and the process gets `env` and `RUN_DIR` only. `RUN_DIR`
@@ -64,7 +63,7 @@ class CommandCheck:
             process = subprocess.Popen(["sh", "-c", script, "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,
                                        stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=environment)
         processes.record_started(home, info, process, "run.json")
-        self.children[handle] = process
+        processes.lead(handle, process)
         return handle
 
     def start(self, handle, folder, command, isolate=False):
@@ -84,7 +83,7 @@ class CommandCheck:
             process = subprocess.Popen(["sh", "-c", script, "sh", *words], cwd=folder, stdin=subprocess.DEVNULL,
                                        stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=environment)
         processes.record_started(home, info, process, "run.json")
-        self.children[handle] = process
+        processes.lead(handle, process)
         return handle
 
     def poll(self, handle):
@@ -96,9 +95,7 @@ class CommandCheck:
         if not (home / "run.json").exists():
             return UNKNOWN
         info = read_launch(home)
-        child = self.children.get(handle)
-        if child is not None:
-            child.poll()
+        processes.reap(handle)
         if info.get("pid") is None:        # the engine was cut off between the process and its record
             return RUNNING if launching(info, self.clock()) else FINISHED
         return RUNNING if alive(info) else FINISHED
