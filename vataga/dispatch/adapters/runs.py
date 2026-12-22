@@ -46,6 +46,8 @@ def leader_gone(home):
     if info.get("pid") is None or info.get("started") is None or processes.alive(info):
         return False
     return not exited(home) and not (Path(home) / "result.json").exists()    # read after the leader is seen gone
+
+
 def mark(engine, entries):
     """The runs of the journal's unfinished steps are the core's."""
     for home in homes(engine, entries):

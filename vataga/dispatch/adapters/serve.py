@@ -580,8 +580,10 @@ class Core:
         """The ends of runs the core sees at once: the `exit` file of a run's folder, and a leader of `processes.LEADERS` that exited (it is
         reaped, so it is no zombie, whichever engine object started it). Returns the `(reference, handle)` of the runs it made events of."""
         fired = set()
-        self.reaped |= set(processes.reap_leaders())
-        for reference, handle, home in self.runs_watched():
+        watched = self.runs_watched()
+        mine = {handle for _, handle, _ in watched}
+        self.reaped = (self.reaped | set(processes.reap_leaders())) & mine    # only the watched runs are kept: the set cannot grow without bound
+        for reference, handle, home in watched:
             if handle in self.reported.get(reference, ()) or not (handle in self.reaped or runs.exited(home)):
                 continue
             if self.run_ended(reference, handle, now, "exit" if runs.exited(home) else "leader exited"):
