@@ -2670,7 +2670,7 @@
         "lost_limit": {
           "type": "integer",
           "minimum": 1,
-          "description": "Lost runs of one step in a row before the owner is asked `<step>: gave up`."
+          "description": "Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`; such a run is no failure."
         },
         "update_wait": {
           "type": "integer",
