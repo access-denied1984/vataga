@@ -29,6 +29,14 @@ class IncompleteRead(Exception):
     """A paged read could not be finished: what was read is not the whole, so no decision is made on it."""
 
 
+class NotFetched(Exception):
+    """A git call without a fetch (ADR 0016 decision 4) wanted a commit or a branch the local refs do not hold; `ref` is what a fetch must bring."""
+
+    def __init__(self, ref, message=""):
+        super().__init__(message or f"{ref} is not fetched")
+        self.ref = ref
+
+
 class RemoteMoved(Exception):
     """A push was asked over a remote head that is not the expected one; nothing was pushed."""
     write = "none"

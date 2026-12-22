@@ -38,8 +38,8 @@ def stale(read_at: float, listed_at: float | None, marked: bool, now: float, max
 
 def lifetime(key: Key, value, max_age: int, poll_interval: int) -> int:
     """How long an entry of `key` holding `value` is fresh: `max_age`, or `poll_interval` for a value that says it is not final (the checks
-    `pending`, a PR whose mergeable state is unknown) and for the head of a branch, which moves while work goes on."""
-    if key.method == "branch_head" and key.port == "host":
+    `pending`, a PR whose mergeable state is unknown) for the head of a branch, which moves while work goes on, and for what the git remote had fetched."""
+    if key.port == "git" or (key.method == "branch_head" and key.port == "host"):
         return poll_interval
     if isinstance(value, str) and value in NOT_FINAL:
         return poll_interval

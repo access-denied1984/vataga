@@ -146,6 +146,7 @@ class _Gate:
             raise WriteRefused(answer.reason)
         if op.detail.get("before_event") is not None:
             self._still_last(op)
+        context.mark_sent()
         try:
             result = inner(*call.args[1:], **call.kwargs)
         except Exception as error:

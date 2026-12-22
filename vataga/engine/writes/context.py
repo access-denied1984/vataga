@@ -8,14 +8,15 @@ from contextvars import ContextVar
 from typing import Callable
 
 NO_GENERATION = (0, "", 0)
-_CURRENT = ContextVar("vataga_write_context", default=None)     # [reference, generation, step, the next ordinal]
+_CURRENT = ContextVar("vataga_write_context", default=None)     # [reference, generation, step, the next ordinal, [whether a write was sent]]
 _source = None
 
 
 @contextmanager
-def using(reference: str | None, generation, step: str):
-    """The writes made inside belong to `step` of `reference`; their ordinals count from 0."""
-    token = _CURRENT.set([reference, tuple(generation), step, 0])
+def using(reference: str | None, generation, step: str, sent=None):
+    """The writes made inside belong to `step` of `reference`; their ordinals count from 0. `sent`: the cell that holds whether a write of the
+    step was sent (an item of a step shares its step's)."""
+    token = _CURRENT.set([reference, tuple(generation), step, 0, [False] if sent is None else sent])
     try:
         yield
     finally:
@@ -37,7 +38,7 @@ def item(name):
     if found is None:
         yield
         return
-    with using(found[0], found[1], f"{found[2]}#{name}"):
+    with using(found[0], found[1], f"{found[2]}#{name}", found[4]):
         yield
 
 
@@ -65,3 +66,16 @@ def fallback_generation_source(fn: Callable[[str], tuple[int, str, int]]) -> Non
 
 def generation_of(reference: str) -> tuple[int, str, int]:
     return NO_GENERATION if _source is None else tuple(_source(reference))
+
+
+def mark_sent() -> None:
+    """The gate granted a write of the current step and is about to send it (ADR 0016 decision 6)."""
+    found = _CURRENT.get()
+    if found is not None:
+        found[4][0] = True
+
+
+def sent() -> bool:
+    """Whether a write of the current step was granted and sent: from then on the step reads the source, not the cache."""
+    found = _CURRENT.get()
+    return found is not None and found[4][0]

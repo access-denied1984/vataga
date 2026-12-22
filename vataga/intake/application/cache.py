@@ -18,7 +18,8 @@ def touched(key: Key, scope: str) -> bool:
             return key.method == "open_prs" or (key.method in ("pr", "threads", "reviews_by") and bool(named))
         if kind == "branch":
             return key.method == "open_prs" or (key.method in ("pr_for_branch", "branch_head") and bool(named))
-        return scope == "merges" and key.method == "open_prs"
+        return (scope == "merges" and key.method in ("open_prs", "branch_head")) or (
+            scope == "pushes" and key.method in ("open_prs", "branch_head", "pr_for_branch"))
     return False
 
 
