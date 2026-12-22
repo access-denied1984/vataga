@@ -136,8 +136,13 @@ def _bwrap(loaded, argv, env, writable, readable=()):
     command = ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     there = ["/dev", "/proc"]           # mounted folders: what they hold needs no `--dir`
     made = {"/", "/tmp"}
+    bound = []                          # the read-only paths mounted: one under them shows through them already
     for flag, paths in (("--ro-bind", read_only), ("--bind", writable)):
         for path in paths:
+            if flag == "--ro-bind":
+                if any(_under(path, folder) for folder in bound):
+                    continue            # bwrap refuses a mount over a link the folder holds (an interpreter behind a linked folder)
+                bound.append(path)
             parts = path.split("/")
             for parent in ("/".join(parts[:end]) for end in range(2, len(parts))):
                 if parent not in made and not any(_under(parent, folder) for folder in there):
