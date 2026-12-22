@@ -134,16 +134,27 @@ def listed_rows(server):
     """The rows of the Tasks screen: the tasks in work and queued, then those delivered this week, each with its epic and place in it."""
     from . import daemon
     daemon_ = server.daemon
-    facts = daemon_.facts()
-    rows = daemon.task_rows(server.loaded, daemon_.engines(), daemon_.state, facts)
+    pulled, facts, rows = read_rows(server)
     shown = {row.reference for row in rows}
     rows += [row for row in daemon.done_rows(server.loaded, daemon_.state, facts, daemon.week_start()) if row.reference not in shown]
-    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}))
+    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}), pulled)
 
 
-def with_holds(daemon_, rows):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
-    waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
+def read_rows(server):
+    """`(pulled, facts, rows)`: the daemon's `task_rows`, with the tasks of the repositories the core pulls from the core's store, which the daemon
+    has read nothing of. `pulled` is `{reference: dispatch.application.rows.Row}` of those (empty for a daemon that has none), `facts` the daemon's."""
+    from . import daemon
+    daemon_ = server.daemon
+    pulled = daemon_.pulled_rows() if hasattr(daemon_, "pulled_rows") else {}
+    facts = {**{reference: daemon.store.Entry(None, None, 0.0) for reference in pulled}, **daemon_.facts()}
+    rows = daemon.task_rows(server.loaded, daemon_.engines(), daemon_.state, facts, {reference: row.title for reference, row in pulled.items()})
+    return pulled, facts, rows
+
+
+def with_holds(daemon_, rows, pulled=None):
+    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`) and the core's hold of a task it serves (`rows.hold`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
+    waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)(),
+             **{reference: row.hold for reference, row in (pulled or {}).items() if row.hold}}
     from .ports import blocked_reason
     from . import rounds, run
     found = []
@@ -258,8 +269,8 @@ def get_inbox(server, query, headers, body):
 
 def get_queue(server, query, headers, body):
     """`GET /api/queue`; `?view=page`: without `tasks`, which the page has from `GET /api/tasks`."""
-    from . import daemon
-    rows = with_holds(server.daemon, daemon.task_rows(server.loaded, server.daemon.engines(), server.daemon.state, server.daemon.facts()))
+    pulled, _, tasks = read_rows(server)
+    rows = with_holds(server.daemon, tasks, pulled)
     engines = server.daemon.engines()
     found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})),
                            getattr(server.daemon, "repository_rows", list)())

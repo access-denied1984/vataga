@@ -46,7 +46,7 @@ Feature: The core serves the repositories that are pulled
       And the core's store holds a "hook" event of task 1 of alpha
       And the daemon made no request for alpha
 
-    @target @task-1292
+    @task-1292
     Scenario: The owner's answer to a task of a pulled repository steps it
       Given task 1 of the pulled repository alpha asks the owner
       When the owner answers it in the inbox
@@ -54,28 +54,28 @@ Feature: The core serves the repositories that are pulled
       And no wake file of task 1 is left
       And the core steps task 1 with the answer
 
-    @target @task-1292
+    @task-1292
     Scenario: The owner's stop of a task of a pulled repository stops its worker
       Given task 1 of the pulled repository alpha is in work and its worker runs
       When the owner stops task 1
       Then the core stops the worker of task 1
       And the journal of task 1 ends its round as stopped by the owner
 
-    @target @task-1292
+    @task-1292
     Scenario: A message to a task of a pulled repository is answered by the core
       Given task 1 of the pulled repository alpha is in work
       When the owner writes to the chat of task 1
       Then the core's store holds a "chat" event of task 1
       And the core sends the message to the chat's agent once
 
-    @target @task-1292
+    @task-1292
     Scenario: The queue shows a task of a pulled repository and why it waits
       Given task 1 of the pulled repository alpha is ready and no slot is free
       When the owner reads the queue
       Then it lists task 1 of alpha with its title
       And its hold is "ready since <time>: no free slot"
 
-    @target @task-1292
+    @task-1292
     Scenario: The core starts again on the code the daemon updated
       Given the core runs and a step of task 1 is in flight
       When the daemon updates the checkout to a new commit
@@ -138,19 +138,19 @@ Feature: The core serves the repositories that are pulled
 
   Rule: The core does the duties of the loop for its repositories
 
-    @target @task-1292
+    @task-1292
     Scenario: The safety sweep makes the begun tasks of a pulled repository ready
       Given tasks 1 and 2 of the pulled repository alpha are begun and wait
       When daemon.safety_interval passes
       Then tasks 1 and 2 are ready
 
-    @target @task-1292
+    @task-1292
     Scenario: The daemon's scrub keeps the runs of a pulled repository
       Given the worker of task 1 of the pulled repository alpha has finished and its result is not recorded yet
       When the daemon scrubs the leftovers of runs
       Then the run of the worker of task 1 is kept
 
-    @target @task-1292
+    @task-1292
     Scenario: An open write of a pulled repository is settled by the core
       Given a write of task 1 of the pulled repository alpha is open since its answer was lost
       When writes.recheck_after passes

@@ -74,7 +74,8 @@ from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
 from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
-               model_use, runtimes, store, take, watch, webhooks)
+               model_use, runtimes, stopping, store, take, watch, webhooks)
+from ..dispatch.adapters import front
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -156,8 +157,11 @@ def running(state):
         return False
 
 
-def wake(state, reference):
-    """Signal the daemon that task `reference` (`<repository>#<task>`) has something new: an answer."""
+def wake(state, reference, loaded=None, kind="answered"):
+    """Signal the daemon that task `reference` (`<repository>#<task>`) has something new: an answer. A task of a repository the core pulls (the
+    settings `loaded` say so) is told to the core instead, as the event `kind` (`answered`, or `stop` for the owner's stop): no wake file is written."""
+    if loaded is not None and front.tell(state, loaded, kind, reference):
+        return
     path = folder(state) / "wake" / quote(reference, safe="")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch()
@@ -419,6 +423,33 @@ def find(engine, create, queue=None):
     return found
 
 
+def close_newer(engine):
+    """The notice of runs a newer release started is over once no task of the repository waits on one."""
+    notices = Journal(engine.repository, 0, engine.state)
+    before = notices.read()
+    if not (ask := inbox.open_ask_of(before)) or ask["asked"] != run.NEWER_RUNS:
+        return
+    earlier = ask
+    while earlier and earlier["asked"] == run.NEWER_RUNS:   # each further run was put on top of the notice before it
+        earlier = inbox.open_ask_of(before[:before.index(earlier)])
+    # `earlier` is the notice they were put on top of: closed with them, its cause may stand
+    for repository, name in Journal.all(engine.state):
+        if repository != engine.repository:
+            continue
+        entries = Journal(repository, name, engine.state).read()
+        ref = None
+        if any("stands" in entry for entry in entries):
+            try:
+                ref = refs.of_name(engine.loaded, repository, name)
+            except ValueError:      # a journal of no workflow of the settings
+                pass
+        if run.newer_handles(engine, ref, entries):
+            return
+    notices.append({"step": "daemon", "result": "taken over", "source": "daemon"})
+    if earlier:
+        notices.append(earlier)
+
+
 # ---- the daemon
 
 @dataclass
@@ -592,6 +623,16 @@ class Daemon:
         found = {repository: self.engine(repository) for repository in self.served()}
         return {repository: engine for repository, engine in found.items() if engine is not None}
 
+    def pulled_rows(self):
+        """`{reference: dispatch.application.rows.Row}` of the tasks of the served repositories the core pulls, from the core's store: the API's
+        rows of them (the daemon reads nothing of those repositories)."""
+        pulled = [name for name in self.served() if settings.pulled(self.loaded, name)]
+        try:
+            return front.holds(self.state, self.loaded, pulled, self.clock(), settings.machine_name(self.loaded))
+        except Exception as error:      # a store that cannot be read must not stop the API
+            self.log(f"engine: the core's store is not read: {error}")
+            return {}
+
     def looped_engines(self):
         """`engines` of the repositories of `looped`."""
         found = {repository: self.engine(repository) for repository in self.looped()}
@@ -757,29 +798,7 @@ class Daemon:
 
     def close_newer(self, engine):
         """The notice of runs a newer release started is over once no task of the repository waits on one."""
-        notices = Journal(engine.repository, 0, engine.state)
-        before = notices.read()
-        if not (ask := inbox.open_ask_of(before)) or ask["asked"] != run.NEWER_RUNS:
-            return
-        earlier = ask
-        while earlier and earlier["asked"] == run.NEWER_RUNS:   # each further run was put on top of the notice before it
-            earlier = inbox.open_ask_of(before[:before.index(earlier)])
-        # `earlier` is the notice they were put on top of: closed with them, its cause may stand
-        for repository, name in Journal.all(engine.state):
-            if repository != engine.repository:
-                continue
-            entries = Journal(repository, name, engine.state).read()
-            ref = None
-            if any("stands" in entry for entry in entries):
-                try:
-                    ref = refs.of_name(self.loaded_of(repository), repository, name)
-                except ValueError:      # a journal of no workflow of the settings
-                    pass
-            if run.newer_handles(engine, ref, entries):
-                return
-        notices.append({"step": "daemon", "result": "taken over", "source": "daemon"})
-        if earlier:
-            notices.append(earlier)
+        close_newer(engine)
 
     def waits_on_newer(self, reference):
         """Whether a run of the reference was started by a newer release: it counts as running, yet its task is stepped, to say so."""
@@ -1460,74 +1479,32 @@ class Daemon:
 
     def finish_stops(self):
         """Every round with a `stopping` entry and no stop after it: its processes are signalled (SIGKILL after `daemon.stop_grace` from the
-        entry's time); when every one is gone, the one stop entry is written, and the round ends."""
-        for reference, known in list(self.known.items()):
-            if not self.fleet.here(reference) or self.failed_migration(reference):
-                continue
-            engine = self.engine(known.repository)
-            if engine is None or reference in self.busy or self.looked_at(engine, reference, known.ref)[1] is None:
-                continue
-            try:
-                self.stop_round(engine, reference, known.ref)
-            except Exception as error:      # one task's stop must not stop the others
-                self.log(f"engine: stopping {reference}: {error}")
+        entry's time); when every one is gone, the one stop entry is written, and the round ends (`stopping.finish_stops`)."""
+        for engine, found in self.rounds_of(lambda halting, releasing: halting is not None):
+            for reference in stopping.finish_stops(engine, found, self.log, self.clock):
+                self.wake(reference, "stopped by the owner")
 
     def release_rounds(self):
         """Every round with an open `releasing` entry (the owner paused the provider of its run): each run is signalled as a Stop does (SIGKILL
         after `daemon.stop_grace` from the entry's time); once it is gone and its folder scrubbed, `released` is written and the round goes on."""
+        for engine, found in self.rounds_of(lambda halting, releasing: halting is None and releasing):
+            for reference in stopping.release_rounds(engine, found, self.log, self.clock):
+                self.wake(reference, "released")
+
+    def rounds_of(self, wanted):
+        """`(engine, [Ref])` of the tasks this machine serves that are not being stepped and whose journal, as last looked at, `wanted(its open stopping
+        entry, whether it has an open releasing entry)` has."""
+        found = {}
         for reference, known in list(self.known.items()):
             if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
-            if engine is None or reference in self.busy or self.looked_at(engine, reference, known.ref)[1] is not None:
+            if engine is None or reference in self.busy:
                 continue
-            if not self.handles[reference][3]:
-                continue
-            try:
-                self.release_round(engine, reference, known.ref)
-            except Exception as error:      # one task's release must not stop the others
-                self.log(f"engine: releasing {reference}: {error}")
-
-    def release_round(self, engine, reference, ref):
-        journal = self.journal(engine, ref)
-        entries = journal.read()
-        if run.stopping_of(entries):
-            return              # the Stop of the owner ends the same processes
-        for item in run.open_releases(entries):
-            asked = {"stopping": [{"step": item["step"], "handle": item["handle"]}]}
-            force = self.clock() - datetime.fromisoformat(item["at"]).timestamp() > self.value("daemon.stop_grace")
-            found = run.stop_handles(engine, entries, asked, force)
-            if any(state != "gone" for state in found):
-                if "unknown" in found:
-                    self.log(f"engine: {reference}: cannot confirm that its process stopped")
-                continue
-            if not run.scrub_stopped(engine, entries, asked):
-                continue        # the entry that gives the run back waits for its folder to be scrubbed
-            with run.locked(journal.path.with_suffix(".lock")) as free:
-                if not free or not any(o["handle"] == item["handle"] for o in run.open_releases(journal.read())):
-                    continue
-                journal.append({"released": item["step"], "token": item.get("token", ""), "handle": item["handle"], "model": item["model"], "source": "owner"})
-            self.wake(reference, "released")
-
-    def stop_round(self, engine, reference, ref):
-        journal = self.journal(engine, ref)
-        entries = journal.read()
-        stopping = run.stopping_of(entries)
-        if stopping is None:
-            return
-        force = self.clock() - datetime.fromisoformat(stopping["at"]).timestamp() > self.value("daemon.stop_grace")
-        found = run.stop_handles(engine, entries, stopping, force) + chat.stop_turns(engine, ref, force)
-        if any(state != "gone" for state in found):
-            if "unknown" in found:
-                self.log(f"engine: {reference}: cannot confirm that its processes stopped")
-            return
-        if not run.scrub_stopped(engine, entries, stopping):
-            return              # the terminal entry (and the cleanup after it) wait for every folder to be scrubbed
-        with run.locked(journal.path.with_suffix(".lock")) as free:
-            if not free or run.stopping_of(journal.read()) is None:
-                return
-            journal.append({"action": "stop", "aborted": [item["step"] for item in stopping["stopping"]], "reason": "stopped by the owner", "source": "owner"})
-        self.wake(reference, "stopped by the owner")
+            _, halting = self.looked_at(engine, reference, known.ref)
+            if wanted(halting, self.handles[reference][3]):
+                found.setdefault(known.repository, (engine, []))[1].append(known.ref)
+        return list(found.values())
 
     def reconcile_stands(self):
         """Take down the stands no round needs any more (`stands.reconcile`); whoever waits for one that was freed is woken."""
@@ -1865,7 +1842,10 @@ class Daemon:
         self.chatting[reference] = future
 
     def ask_chat(self, ref):
-        """A message was admitted outside the daemon's loop (the API, the fleet relay): the loop flushes it, under the slot check."""
+        """A message was admitted outside the daemon's loop (the API, the fleet relay): the loop flushes it, under the slot check. For a repository
+        the core pulls it is the event `chat` of the core's store, and the core flushes it."""
+        if front.tell(self.state, self.loaded, "chat", ref.text()):
+            return
         self.chat_waiting[ref.text()] = ref
         self.kick.set()
 
@@ -2414,10 +2394,10 @@ def work_ended(ref, entries, flow, known, stored):
     return ref.text() not in stored.tasks
 
 
-def task_rows(loaded, engines, state, facts):
+def task_rows(loaded, engines, state, facts, titles=None):
     """A row for each task of `facts` (`{reference: store.Entry}`, the daemon's) and of the journals that is not closed and whose work has not ended
     (`work_ended`), in the owner's order. Nothing is read from the tracker or the code host: a reference with no stored read takes its title from the
-    stored lists (`stored_title`) and has no step; with no title there either it shows `not read yet`. A task is read from one journal of those
+    stored lists (`stored_title`), else from `titles` (`{reference: title}`, what the core's discovery pass listed it with), and has no step; with no title there either it shows `not read yet`. A task is read from one journal of those
     every machine holds (`fleet.roots.selected`). The machine of the row is the one the fleet lease holds the reference on
     (`fleet.store.leases`, one snapshot), else the one of that journal; "" for this machine."""
     found, epics = {}, {}
@@ -2464,7 +2444,7 @@ def task_rows(loaded, engines, state, facts):
             state_name = ("running" if running else "asks the owner" if inbox.held(asked)
                           else "waiting" if entries else "queued")
             if known is None:
-                listed = stored_title(ref, stored)
+                listed = stored_title(ref, stored) or (titles or {}).get(ref.text(), "")
                 title, step, pr = listed or ref.name(), "" if listed else store.NOT_READ, "none"
             else:
                 pull = entry.pr
