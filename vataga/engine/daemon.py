@@ -47,7 +47,8 @@ updated (dirty, diverged, git failed), is the inbox entry `daemon: cannot update
 keeps its commit.
 
 A task whose step fails (is refused, or raises) `daemon.failures` times in a row gets one inbox entry (`<step>: gave up`,
-options retry and stop) and no more tries; before that, a failure is tried again at the next poll, not at once.
+options retry and stop) and no more tries; before that, a failure is tried again after
+`daemon.poll_interval`, whatever the interval its repository is polled at.
 A step that raised a transient GitHub error (a rate limit, a 5xx, a timeout) is no failure: it is tried again after the rate limit's
 reset, or after a backoff that doubles from `daemon.poll_interval` up to an hour; only a permanent error counts towards `daemon.failures`.
 """
@@ -461,8 +462,8 @@ class Known:
     quiet: bool = False             # they did not differ at that read: the next read waits `daemon.quiet_poll_interval`
     version: str = ""               # the mark of change the source gave it at the last poll (a PR's update time): a new one is read at once, even when quiet
     held: tuple = ()                # what held it back (`facts.blocked`) at the poll's last read
-    retry: bool = False             # try again at the next poll (a failure, or a wait that nothing outside will end)
-    retry_at: float = 0.0           # but not before this time (a transient GitHub error: its backoff, or the rate limit's reset)
+    retry: bool = False             # try again: a failure at `retry_at`, a wait that nothing outside will end at the next poll
+    retry_at: float | None = None   # when a failure is tried again (`try_again`): the poll interval, a backoff or the rate limit's reset; None: a wait
     facts: object = None            # the facts of that read (`ports.Facts`): what the lists and reports show; None before the first read
     pr: object = None               # the open PR of the reference's branch at that read (`ports.Pr`), None when it has none
     confirmed_at: float = 0.0       # when a restart took the stored facts for current, the list row being the stored one: counts as a read for the quiet interval
@@ -1192,11 +1193,26 @@ class Daemon:
             known.rested = waits
             if not resting and self.changed(engine, known):
                 self.wake(reference, "changed on the host")
-            elif known.retry and self.clock() < known.retry_at:
-                continue            # a transient GitHub error: it stays to be tried again, after its backoff or the reset
+            elif known.retry and known.retry_at is not None:
+                continue            # a failure: `try_again` wakes it at its own time
             elif known.retry and not gave_up(self.journal(engine, known.ref).read()):
                 self.wake(reference, "tried again")
             known.retry = False
+
+    def try_again(self, now):
+        """Wake the tasks whose failed step is due (`retry_at`), whenever their repository is polled: with its webhook on that is rare. Not
+        while the reads are paused: a step reads."""
+        if self.paused_until is not None:
+            return
+        for reference, known in self.known.items():
+            if not known.retry or known.retry_at is None or now < known.retry_at or known.ended or reference in self.busy or reference in self.flying:
+                continue
+            engine = self.engine(known.repository)
+            if engine is None or known.repository not in self.looped():
+                continue
+            known.retry = False
+            if not gave_up(self.journal(engine, known.ref).read()):
+                self.wake(reference, "tried again")
 
     # webhooks
 
@@ -1661,6 +1677,7 @@ class Daemon:
             future = self.pool.submit(self.step, engine if allowed else replace(engine, hold=True), known.ref)
             future.add_done_callback(lambda _: self.kick.set())
             self.busy[reference] = future
+            known.retry = False             # this step is the try
             started += 1
             self.moving(known.repository)
         return started
@@ -1891,7 +1908,7 @@ class Daemon:
             return
         self.flying.pop(reference, None)
         if isinstance(decision, (Ask, Wait)):
-            known.retry_at = 0.0
+            known.retry_at = None
             known.retry = isinstance(decision, Wait) and bool(outcome.note) and outcome.retry      # a wait for a pool, or for a busy lock
         elif lost:
             pass
@@ -1917,8 +1934,12 @@ class Daemon:
             else:
                 self.fail(reference, node, repr(error))
         else:
-            known.retry_at = 0.0
-            known.retry = True      # before any step began (a read failed): tried again at the next poll
+            self.retry_later(known)     # before any step began (a read failed)
+
+    def retry_later(self, known):
+        """A failure is tried again after `daemon.poll_interval`; an earlier transient backoff does not hold it back."""
+        known.retry_at = self.clock() + self.value("daemon.poll_interval")
+        known.retry = True
 
     def wait_out(self, reference, step, reason, journal):
         """A transient GitHub error: no failure is counted. A rate limit is tried again after GitHub's reset, anything else after a backoff
@@ -1933,7 +1954,7 @@ class Daemon:
         self.log(f"{reference}: {step} met a {reason.replace('_', ' ')} GitHub error: tried again after {known.retry_at - now:.0f}s")
 
     def fail(self, reference, step, reason):
-        """A step failed: tried again at the next poll, until it has failed `daemon.failures` times in a row. A step whose run was
+        """A step failed: tried again after `daemon.poll_interval`, until it has failed `daemon.failures` times in a row. A step whose run was
         lost is run again at once, until `daemon.lost_limit` runs of it in a row were lost."""
         known = self.known[reference]
         engine = self.engine(known.repository)
@@ -1951,10 +1972,9 @@ class Daemon:
                 if lost and not gave_up(entries):
                     self.wake(reference, "lost run")
                     return
-        except inbox.AnswerError:       # busy: a step or an answer holds the task; tried again at the next poll
+        except inbox.AnswerError:       # busy: a step or an answer holds the task; tried again later
             pass
-        known.retry_at = 0.0        # an earlier transient backoff does not hold back this failure's retry
-        known.retry = True
+        self.retry_later(known)
 
     # one pass
 
@@ -1987,6 +2007,7 @@ class Daemon:
             self.wake_all(SWEEPS[1])
         self.read_wakes()
         self.read_hooks()
+        self.try_again(now)
         if now >= self.next_recheck:
             self.next_recheck = now + self.value("writes.recheck_after")
             self.recheck_writes(now)

@@ -2,7 +2,9 @@
 when every closed model of its role is closed by a hold."""
 from types import SimpleNamespace
 
-from vataga.engine import inbox, providers, run
+from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
+from vataga.engine import daemon, inbox, providers, run
+from vataga.engine.journal import state_root
 
 DAEMON = {"asked": "newer runs", "options": {}, "head": None, "source": "daemon"}
 HOLD = {"asked": "held: nous: limit until 07:40", "options": {}, "head": None, "token": "hold:nous", "source": "daemon"}
@@ -64,3 +66,17 @@ def test_a_role_with_a_model_closed_for_another_reason_notes_the_notice():
     ctx, _ = waiting(["nous:solar: held: limit: HTTP 429", "laptop:qwen: banned"])
     assert [e["notice"] for e in ctx.journal.entries if "notice" in e] == \
         ["worker waits for a pool: no model of tier local or higher is open (nous, laptop)"]
+
+
+def test_the_daemon_looks_at_the_holds_in_the_state_folder_of_the_machine(machine, monkeypatch):  # noqa: F811
+    """As it is started for real: no state folder is given, to the daemon or to an engine."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(machine.root / "xdg"))
+    machine.state = None
+    lines = []
+    found = machine.daemon()
+    found.log = lines.append
+    found.tick()
+    assert [line for line in lines if "holds" in line] == []
+    state_root().mkdir(parents=True, exist_ok=True)
+    (state_root() / "holds.json").write_text("{}")
+    assert found.hold_notices == set() and daemon.holds_.all_holds(None, machine.connect(found.loaded, REPOSITORY).now()) == []
