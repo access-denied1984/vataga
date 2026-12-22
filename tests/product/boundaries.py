@@ -83,8 +83,23 @@ def contracts(root, modules, legacy):
     return rules
 
 
-def config(rules, package):
-    lines = ["[importlinter]", f"root_package = {package}", ""]
+def namespace_roots(root, modules):
+    """The listed modules that sit below a namespace package (a folder without `__init__.py`) under the package.
+
+    import-linter does not find a module below a namespace package from the root package alone: it reports the
+    contract's source module missing. Such a module is named as a root package of its own.
+    """
+    found = []
+    for module in modules:
+        parts = module.split(".")
+        if exists(root, module) and any(not Path(root, *parts[:depth], "__init__.py").is_file() for depth in range(2, len(parts))):
+            found.append(module)
+    return found
+
+
+def config(rules, package, extra_roots=()):
+    roots = f"root_package = {package}" if not extra_roots else "\n".join(["root_packages =", *[f"    {name}" for name in (package, *extra_roots)]])
+    lines = ["[importlinter]", roots, ""]
     for number, rule in enumerate(rules):
         name, source, forbidden = rule[:3]
         lines += [f"[importlinter:contract:{number}]", f"name = {name}", "type = forbidden", f"source_modules = {source}",
@@ -235,7 +250,7 @@ def check(root, contexts, workdir):
     if not rules:
         return True, "no contract to check"
     ini = Path(workdir) / "boundaries.ini"
-    ini.write_text(config(rules, package), "utf-8")
+    ini.write_text(config(rules, package, namespace_roots(root, modules)), "utf-8")
     done = subprocess.run([sys.executable, "-c", RUN, str(ini), "--no-cache", "--no-logo"],
                           cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, capture_output=True, text=True)
     return done.returncode == 0, done.stdout + done.stderr

@@ -414,3 +414,23 @@ def test_legacy_file_does_not_authorize_same_named_folder(tmp_path):
     passed, output = boundaries.check(tmp_path, ROOT / "product" / "contexts.md", tmp_path)
     assert not passed
     assert "vataga/cli" in output
+
+
+def _namespace_tree(tmp_path):
+    """`app/plan/domain/sub/other` is a listed module; `sub` is a namespace package (no __init__.py)."""
+    other = tmp_path / "app" / "plan" / "domain" / "sub" / "other"
+    for package in (tmp_path / "app", other):    # only the root and the module are regular packages
+        _touch(package / "__init__.py")
+    for layer in ("domain", "application"):
+        _touch(other / layer / "__init__.py")
+    return other, _contexts(tmp_path, "| other | core | `app/plan/domain/sub/other` | |\n")
+
+
+def test_contracts_under_namespace_package(tmp_path):
+    other, contexts = _namespace_tree(tmp_path)
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
+    (other / "domain" / "goal.py").write_text("from app.plan.domain.sub.other import application\n", "utf-8")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert "the domain layer of other does not import its application layer" in output
