@@ -18,6 +18,7 @@ from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.daemon import failures
 from tests.engine import shell_agent
+from tests.product.patience import WAIT
 from tests.product.steps.update_steps import drive, worker_runs
 from tests.product.update_world import UpdateWorld
 
@@ -98,7 +99,7 @@ def descendants(pid):
 
 
 def wait_for(condition, what):
-    end = time.monotonic() + 10
+    end = time.monotonic() + WAIT
     while not condition():
         assert time.monotonic() < end, f"timed out waiting for {what}"
         time.sleep(0.01)
