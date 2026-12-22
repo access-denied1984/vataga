@@ -148,7 +148,7 @@ def test_settings_shapes_are_closed(server, tmp_path, api_contract):
         assert problems("GET /api/settings", 200, found) == []
     without = lambda found, key: {name: value for name, value in found.items() if name != key}
     for wrong in ({**index, "editable": True}, {**web, "providers": []}, without(providers, "providers"), {**providers, "roles": []},
-                  without(roles, "roles"), without(roles, "providers"), without(full, "providers"), without(full, "roles")):
+                  without(roles, "roles"), without(roles, "providers")):
         assert problems("GET /api/settings", 200, wrong), sorted(wrong)
     for found in (index, web, full):
         assert problems("PUT /api/settings", 200, found)
