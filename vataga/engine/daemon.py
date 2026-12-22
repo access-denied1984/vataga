@@ -93,6 +93,7 @@ from .ports import Epic, NotifyError, QueueEntry, blocked_reason
 from .adapters import github
 
 UNIT = "vataga-engine.service"
+CORE_UNIT = "vataga-core.service"
 GAVE_UP = "gave up"
 RATE_LIMITED = "GitHub rate limit"
 IDLE = "the queue stands still"
@@ -110,6 +111,19 @@ class AlreadyRunning(Exception):
 
 
 # ---- what is on disk: the lock and the wake files
+
+def settings_signature(machine_file, loaded):
+    """`{file: modification time}` of every settings file that counts for the machine file `machine_file` and its settings `loaded`."""
+    repo = settings.settings_repo(machine_file)
+    files = [machine_file, machine_file.parent / settings.ENGINE_FILE]
+    if repo is not None:
+        files += [repo / settings.REPOSITORY_FOLDER / f"{name}.toml" for name in loaded.names("repositories")]
+    root = machine_file.parent
+    files += [root / "fleet.toml", fleet_known.file_of(root),      # the providers of the other machines
+              *sorted((root / "fleet").rglob("*.toml")),      # what the hub sent a runner
+              *sorted((root / ".fleet-repositories").rglob("*.toml"))]      # its repositories named like a former hub's archive
+    return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
+
 
 def folder(state):
     return (Path(state) if state is not None else state_root()) / "daemon"
@@ -519,15 +533,7 @@ class Daemon:
 
     def signature(self):
         """The modification time of every settings file that counts."""
-        repo = settings.settings_repo(self.machine_file)
-        files = [self.machine_file, self.machine_file.parent / settings.ENGINE_FILE]
-        if repo is not None:
-            files += [repo / settings.REPOSITORY_FOLDER / f"{name}.toml" for name in self.loaded.names("repositories")]
-        root = self.machine_file.parent
-        files += [root / "fleet.toml", fleet_known.file_of(root),      # the providers of the other machines
-                   *sorted((root / "fleet").rglob("*.toml")),      # what the hub sent a runner
-                  *sorted((root / ".fleet-repositories").rglob("*.toml"))]      # its repositories named like a former hub's archive
-        return {str(file): file.stat().st_mtime_ns if file.exists() else None for file in files}
+        return settings_signature(self.machine_file, self.loaded)
 
     def report_renames(self, renamed):
         """Log every old key a load read as the new one, once per load."""
@@ -574,11 +580,21 @@ class Daemon:
         return self.cache[repository]
 
     def served(self):
-        """The repositories the daemon serves: those handed over to the engine (`engine = "new"`); the old code serves the rest."""
+        """The repositories the daemon serves: those handed over to the engine (`engine = "new"`); the old code serves the rest. The API, its routes
+        and its views see every one of them, a pulled one too."""
         return [name for name in self.loaded.names("repositories") if settings.handed_over(self.loaded, name)]
+
+    def looped(self):
+        """The served repositories the daemon's loop works: those the core does not pull (`core = "pull"`), whose every phase it skips."""
+        return [name for name in self.served() if not settings.pulled(self.loaded, name)]
 
     def engines(self):
         found = {repository: self.engine(repository) for repository in self.served()}
+        return {repository: engine for repository, engine in found.items() if engine is not None}
+
+    def looped_engines(self):
+        """`engines` of the repositories of `looped`."""
+        found = {repository: self.engine(repository) for repository in self.looped()}
         return {repository: engine for repository, engine in found.items() if engine is not None}
 
     def value(self, key):
@@ -587,7 +603,7 @@ class Daemon:
     def migrate(self):
         """Migrate the open journals of each repository before its tasks are stepped. A task whose journal is not migrated is held
         (`held_unmigrated`) and that journal tried again at the next pass; a failure of no one journal holds the whole repository."""
-        for repository, engine in self.engines().items():
+        for repository, engine in self.looped_engines().items():
             if repository in self.migrated:
                 continue
             before = self.unmigrated.get(repository) or {}
@@ -885,7 +901,7 @@ class Daemon:
         until = self.stats.paused_until(self.value("daemon.rate_reserve"))
         if until == self.paused_until:
             return until is not None
-        engines = self.engines()
+        engines = self.looped_engines()
         if self.paused_until is not None and self.paused_in in engines:     # the pause is over (or its reset moved): the old notice is closed
             notices = Journal(self.paused_in, 0, engines[self.paused_in].state)
             if (ask := inbox.open_ask_of(notices.read())) and ask["asked"].startswith(RATE_LIMITED):
@@ -914,7 +930,7 @@ class Daemon:
         self.look_at_code()
         if self.pause_reads():
             return
-        for repository, engine in self.engines().items():
+        for repository, engine in self.looped_engines().items():
             if due and repository not in force and repository in self.polled_at and now < self.polled_at[repository] + self.poll_interval(repository):
                 continue
             self.polled_at[repository] = now
@@ -1176,7 +1192,7 @@ class Daemon:
 
     def repository_named(self, full_name, provider="github"):
         """The served repository whose host is `provider` and whose repository there is `owner/name`, else None."""
-        for repository in self.served():
+        for repository in self.looped():
             try:
                 loaded = self.loaded_of(repository)
                 if webhooks.provider_of(loaded, repository) == provider \
@@ -1348,7 +1364,7 @@ class Daemon:
             except ValueError as error:
                 self.log(f"engine: a wake for {reference!r} is dropped: {error}")
                 continue
-            if ref.repository in self.served():
+            if ref.repository in self.looped():
                 self.add(ref, "answered")
                 self.known[reference].ended = False
                 self.woken[reference] = "inbox answer"
@@ -1360,7 +1376,7 @@ class Daemon:
         for process, params in bridge.take_changes():
             repository = params.get("repository")
             if isinstance(repository, str):
-                if repository == process.repository and repository in self.served():
+                if repository == process.repository and repository in self.looped():
                     polled.add(repository)
                 else:
                     self.log(f"engine: adapter {process.name}: the poll of {repository!r} is dropped: the process does not serve it")
@@ -1370,7 +1386,7 @@ class Daemon:
                 except ValueError as error:
                     self.log(f"engine: adapter {process.name}: the reference {reference!r} is dropped: {error}")
                     continue
-                if ref.repository != process.repository or ref.repository not in self.served():
+                if ref.repository != process.repository or ref.repository not in self.looped():
                     self.log(f"engine: adapter {process.name}: the reference {reference!r} is dropped: the process does not serve {ref.repository}")
                     continue
                 self.add(ref, "answered")
@@ -1432,6 +1448,10 @@ class Daemon:
         keep = {h for reference, known in self.known.items()
                 if self.fleet.here(reference) and (e := self.engine(known.repository)) is not None
                 for h in self.handles_in(e, reference, known.ref)}
+        pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}
+        for name, journal_name in Journal.all(self.state):      # a pulled repository's runs wait for the core to record them
+            if name in pulled:
+                keep |= set(handles_of(Journal(name, journal_name, self.state).read()))
         for engine in engines.values():
             pending = getattr(engine.agent, "pending_scrubs", None)
             for handle in pending() if pending else ():
@@ -1702,7 +1722,7 @@ class Daemon:
         limit = self.value("daemon.idle_notice")
         if limit <= 0 or self.moved_to is not None or self.update_asked is not None or self.paused_until is not None:
             return
-        for repository, engine in self.engines().items():
+        for repository, engine in self.looped_engines().items():
             if not self.may_start(repository) or self.free_for(repository) <= 0:
                 continue
             if now - self.started.setdefault(repository, now) < limit or repository in self.idle_open:
@@ -1858,7 +1878,7 @@ class Daemon:
         """At start and after an update that ends without a restart: the messages left unsent (queued, or sending without a reply)
         are sent now, or when their role ends."""
         for repository, name in chat.outboxes(self.state):
-            if repository not in self.served():
+            if repository not in self.looped():
                 continue
             try:
                 self.flush_chat(refs.of_name(self.loaded_of(repository), repository, name))
@@ -1974,7 +1994,7 @@ class Daemon:
             self.last_poll = now
             self.poll(now, asked)
             self.inbox_changed = True
-            for engine in self.engines().values():
+            for engine in self.looped_engines().values():
                 self.close_newer(engine)
             self.tend_models(now)
             if (took := self.clock() - now) > self.value("daemon.poll_interval"):
@@ -2028,7 +2048,7 @@ class Daemon:
     def recheck_writes(self, now):
         """The writes open longer than `writes.recheck_after`: those a read proves are settled (`writes/verify.py`)."""
         after = self.value("writes.recheck_after")
-        for repository in self.served():
+        for repository in self.looped():
             try:
                 old = [found.op.id for found in ledger.open_ops(self.state, repository)
                        if verify.verifiable(found.op) and now - datetime.fromisoformat(found.at).timestamp() > after]
@@ -2042,7 +2062,7 @@ class Daemon:
         if now < self.next_legacy:
             return
         self.next_legacy = now + LEGACY_EVERY
-        for repository in self.served():
+        for repository in self.looped():
             engine = self.engine(repository)
             if engine is None:
                 continue
@@ -2054,7 +2074,7 @@ class Daemon:
     def notice_writes(self):
         """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""
         self.sweep_legacy_runs(self.clock())
-        for repository in self.served():
+        for repository in self.looped():
             try:
                 if held.sync(self.state, repository, self.value("writes.notice_after"), self.clock()):
                     self.inbox_changed = True
@@ -2231,13 +2251,23 @@ def unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
     `daemon.python` setting (a name is looked up on the path outside virtual environments); `PYTHONPATH` names the clone,
     so any interpreter of the supported version imports the engine. The default clone is the source the install
     recorded: the running code may be a `versions/<commit>` directory that pruning removes."""
+    return service_text(machine_file, "daemon", "vataga engine daemon: keeps the queue and moves workflows on", loaded, python, path, clone)
+
+
+def core_unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
+    """The user systemd unit of the core (`vataga engine core`), made as the daemon's: it restarts on failure and on the exit 75 of an update,
+    and leaves the runs of its tasks going when it stops (`docs/adr/0015-work-is-pulled-under-a-lease.md`)."""
+    return service_text(machine_file, "core", "vataga engine core: steps the repositories that are pulled", loaded, python, path, clone)
+
+
+def service_text(machine_file, action, description, loaded, python, path, clone):
     stop_wait = loaded.value("daemon.stop_wait") if loaded else 60
     python = pathinstall.stable_python(python or (loaded.value("daemon.python") if loaded else None) or "python3", path)
     clone = Path(clone) if clone else versions.source_of() or Path(__file__).resolve().parents[2]
     path = (os.environ.get("PATH", "") if path is None else path).replace("%", "%%")
-    command = " ".join(shlex.quote(word) for word in (python, "-m", "vataga", "--config", str(machine_file), "engine", "daemon"))
+    command = " ".join(shlex.quote(word) for word in (python, "-m", "vataga", "--config", str(machine_file), "engine", action))
     return "\n".join([
-        "[Unit]", "Description=vataga engine daemon: keeps the queue and moves workflows on", "After=network-online.target", "",
+        "[Unit]", f"Description={description}", "After=network-online.target", "",
         "[Service]", "Type=simple", f"Environment=PATH={path}",
         f"Environment=PYTHONPATH={str(clone).replace('%', '%%')}", f"ExecStart={command.replace('%', '%%')}",
         "Restart=on-failure", "RestartForceExitStatus=75", "RestartSec=10", "KillMode=process", f"TimeoutStopSec={stop_wait + 30}", "OOMPolicy=continue", "",
@@ -2285,6 +2315,7 @@ def install(machine_file, directory=None):
     loaded = settings.load(None, machine_file, shipped=shipped.DIR)
     clone_runtime(loaded)
     file.write_text(unit_text(machine_file, loaded, clone=runtime_path(loaded)))
+    file.with_name(CORE_UNIT).write_text(core_unit_text(machine_file, loaded, clone=runtime_path(loaded)))
     return file
 
 

@@ -396,7 +396,7 @@ def test_the_daemon_flushes_after_a_step_and_at_start(tmp_path, hermes):
     found.kick = threading.Event()
     found.fleet = Solo(None, engine.state, None)
     found.engine = lambda repository: engine
-    found.served = lambda: [REPOSITORY]
+    found.looped = lambda: [REPOSITORY]
     submitted = []
     found.pool = type("P", (), {"submit": lambda self, f, *a: submitted.append((f, a)) or Future()})()
     found.journal = lambda engine, ref: Journal(REPOSITORY, ref.name(), engine.state)
