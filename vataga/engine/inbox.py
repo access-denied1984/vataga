@@ -157,6 +157,14 @@ def open_ask(entries):
     return None
 
 
+def open_ask_of(entries, token=""):
+    """The open ask of one token in a journal of notices (journal 0), else None: what `open_ask` is for the daemon's own notice, with the
+    notices of other tokens (a hold's, `hold:<key>`) beside it, neither hiding nor closing the other. A held write's and a stand's notice
+    stand on their own, as for `open_ask`. The journals of references keep `open_ask`."""
+    own = [entry for entry in entries if "write" not in entry and "stand" not in entry]
+    return next((entry for _, entry in _open(own) if entries_module.token_of(entry) == token), None)
+
+
 def _open(entries):
     """`[(index, entry)]` of the open questions, oldest first: per token the last `asked` entry that no step or start of that token has
     followed. The owner's stop, already while it is `stopping` processes, closes every one; the end of a round closes those of the branches."""

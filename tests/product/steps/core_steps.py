@@ -14,6 +14,7 @@ from vataga.engine import inbox
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 from vataga.engine.run import Outcome
+from tests.product.steps import hold_notice_steps
 from tests.product.steps.gone_steps import alive, grace, start_watching
 from tests.product.steps.lost_steps import entries
 from tests.product.steps.update_steps import drive, recorded, world_of, worker_runs
@@ -364,6 +365,8 @@ def _timeout_passes(scene):
 
 @then(parsers.parse('the inbox holds the notice "{text}"'))
 def _inbox_holds(scene, text):
+    if hasattr(scene, "hold_plan"):     # a scenario of the notices of holds (run-ended.feature)
+        return hold_notice_steps.holds_notice(scene, text)
     world = scene.update
     items = [item for item in inbox.listing(world.state, world.engines.get, lambda reference: None) if item.id == "0"]
     pattern = re.escape(text).replace(re.escape("<node>"), ".+")
