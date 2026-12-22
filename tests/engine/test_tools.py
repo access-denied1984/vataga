@@ -197,9 +197,9 @@ def test_pick_words(home, tmp_path):
         return providers.Pick("anthropic:opus", (), ())
     assert tools.pick(engine(ok), "qa", ["browser"], 1.0) == "ok"
     assert seen["lacks"]("openai:gpt") == "no tool browser"
-    missing = lambda role, loaded_, now, lacks=None: providers.Wait(None, ("openai:gpt: no tool browser", "x:y: banned"))
+    missing = lambda role, loaded_, now, lacks=None, demote=(): providers.Wait(None, ("openai:gpt: no tool browser", "x:y: banned"))
     assert tools.pick(engine(missing), "qa", ["browser"], 1.0) == "no tool"
-    closed = lambda role, loaded_, now, lacks=None: providers.Wait(None, ("openai:gpt: no tool browser", "anthropic:opus: window closed"))
+    closed = lambda role, loaded_, now, lacks=None, demote=(): providers.Wait(None, ("openai:gpt: no tool browser", "anthropic:opus: window closed"))
     assert tools.pick(engine(closed), "qa", ["browser"], 1.0) == "closed"
 
 
