@@ -111,7 +111,7 @@ that works on it; a runner has no journal of a blocker another machine works on 
 
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
 `merge_method = "merge"`) a member is stacked on the blocker whose open PR holds the heads of the PRs of its other open blockers and,
-when that blocker merges, retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest. It waits when no blocker holds the others or a blocker has no PR.
+when that blocker merges, retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest. It waits when no open blocker's PR holds the others. A blocker without an open PR (outside the epic, or a member not offered) is named held and waited for, but does not stop the member from stacking on the open member blocker's branch.
 
 A failure is raised as a subclass of `vataga.ports.tracker.TrackerError`, so the commands report it instead of
 failing with a traceback.

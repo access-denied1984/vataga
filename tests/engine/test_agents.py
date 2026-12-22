@@ -381,6 +381,7 @@ def test_cached_result_without_usage(env):
 import json
 import signal
 import subprocess
+import sys
 
 from vataga.engine.adapters.command_check import CommandCheck
 
@@ -632,6 +633,36 @@ def test_stop_dead_leader_child_survives(runner):
     assert processes.owned(token).fds
     assert agent.stop(handle) == "signalled"
     until(lambda: agent.stop(handle) == "gone")
+
+
+def test_stop_ignores_an_unreadable_process_outside_the_run(runner):
+    """A process of the user that is not the test's (an sshd-session of a new login) and whose environ nobody may read, started
+    after the run, does not make the stop `unknown`: the scan of a test looks only at its own descendants for doubt."""
+    import ctypes
+    agent = runner("agent")
+    handle = start(agent, "s", "sleep 60", runner.folder)
+    libc = ctypes.CDLL(None)
+    libc.prctl(36, 0)           # PR_SET_CHILD_SUBREAPER off, so that the orphan below goes to init, not to pytest
+    try:
+        out = subprocess.run(["sh", "-c", f"{sys.executable} -c 'import ctypes,time; ctypes.CDLL(None).prctl(4,0); time.sleep(60)' "
+                              "</dev/null >/dev/null 2>&1 & echo $!"], check=True, capture_output=True, text=True).stdout
+    finally:
+        libc.prctl(36, 1)
+    stranger = int(out)
+    try:
+        until(lambda: not _readable(stranger))
+        assert agent.stop(handle) == "signalled"
+        until(lambda: agent.stop(handle) == "gone")
+    finally:
+        os.kill(stranger, signal.SIGKILL)
+
+
+def _readable(pid):
+    try:
+        Path(f"/proc/{pid}/environ").read_bytes()
+        return True
+    except OSError:
+        return False
 
 
 def test_stop_unknown_ownership(runner, monkeypatch):
