@@ -1630,6 +1630,8 @@ class Daemon:
                 continue                    # stays woken: starting is held
             if not entries[reference] and self.passed_over(known):
                 continue                    # stays woken: a later pick may take it
+            if isinstance(self.fleet, Solo) and reference not in newer and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+                continue                    # stays woken: an earlier start of this pass took the last slot; its blockers are not read
             if not branches.begun_since_restart(entries[reference], run.workflow_of(self.engine(known.repository), known.ref).on_end()) and self.blocked(known):
                 del self.woken[reference]   # held back by its blockers: no slot; the poll wakes it when they change
                 continue
