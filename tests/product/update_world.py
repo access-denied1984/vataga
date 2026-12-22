@@ -84,6 +84,8 @@ class Clock:
 class RepoTracker(Numbered):
     """One repository's tracker: its single card, its status, no epics."""
 
+    statuses = {}       # no `statuses.review` is mapped: the step `review status` is skipped
+
     def __init__(self, world, number):
         self.w, self.number = world, number
 
