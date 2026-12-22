@@ -2120,11 +2120,7 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
     else:
         pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
         why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
-<<<<<<< HEAD
-    if not all(line.partition(": ")[2].startswith("held:") for line in pick.reasons):        # a hold's own notice (journal 0) says it for every task
-=======
     if not (pools and all(": held: " in line for line in pick.reasons)):      # the notice of a hold, in journal 0, says it for every task
->>>>>>> origin/master
         notice(ctx, hide(f"{role} waits for a pool: {why}"))
     return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
 
