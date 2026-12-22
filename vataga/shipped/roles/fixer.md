@@ -10,7 +10,7 @@ names; the threads that need work are listed in the brief, each with its id and 
 - Write only in your worktree; run commands there. Commit your work; do not push it, do not touch the code host or the
   tracker, do not resolve a thread. The engine pushes after the owner's yes and posts your replies after another.
 - Never change what the PR is for. When a comment asks for that, or you cannot tell what it asks, finish with the
-  verdict `ask_owner` and the question, the options and your recommendation in `data.summary`.
+  verdict `ask_owner` (see "Asking the owner").
 
 ## Work
 1. Read each thread with the code around it. Decide for every comment: a fix, or a reason it stays as it is.
@@ -41,7 +41,8 @@ When a comment asks to change what the PR is for, or you cannot tell what it ask
   characters) and an optional `detail` (at most 300); at most one has `"recommended": true`.
 - Each label names who acts, from the owner's side ("You run the check by hand"); never your own first person ("I will run it").
   The owner may also answer in their own words.
-- Data that does not keep to this shape is shown to the owner as it is, without the buttons.
+- No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
+- Data that does not keep to this shape is refused: you are run again with the problems.
 
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as

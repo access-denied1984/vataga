@@ -12,6 +12,10 @@ class InputUnavailable(Exception):
     """A read a block needs failed: the role is not started, the step is tried again."""
 
 
+class TrackerUnavailable(InputUnavailable):
+    """A tracker read needed for a prompt failed."""
+
+
 @dataclass(frozen=True)
 class Input:
     name: str
@@ -31,7 +35,7 @@ def open_cards(ctx):
         epic = ctx.tracker.epic_of(number) if number is not None else None
         members = ctx.tracker.epic_members(epic) if epic else []
     except TrackerError as error:
-        raise InputUnavailable(str(error)) from None
+        raise TrackerUnavailable(str(error)) from None
     if not epic:
         return "(the task is in no epic)"
     lines = [f"#{task.number} {task.title} ({task.status})" for task in members if task.state == "open"]
@@ -58,7 +62,7 @@ def origin_epic_of(ctx):
         recorded = getattr(ctx.facts, "origin_epic", None)
         return number, (recorded or (ctx.tracker.epic_of(number) if number is not None else None))
     except TrackerError as error:
-        raise InputUnavailable(str(error)) from None
+        raise TrackerUnavailable(str(error)) from None
 
 
 def finding_overlap(ctx):
@@ -107,7 +111,7 @@ def similar_tasks(ctx):
     try:
         rows = [entry.task for entry in ctx.tracker.queue() if entry.kind == "task" and entry.task.state == "open"]
     except TrackerError as error:
-        raise InputUnavailable(str(error)) from None
+        raise TrackerUnavailable(str(error)) from None
     scored = []
     for task in rows:
         text = f"{task.title} {task.body}".lower()
@@ -130,7 +134,7 @@ def epic_labels(ctx):
     try:
         labels = ctx.tracker.epic(epic).labels
     except TrackerError as error:
-        raise InputUnavailable(str(error)) from None
+        raise TrackerUnavailable(str(error)) from None
     return f"epic {epic}: " + (", ".join(labels) if labels else "(no labels)")
 
 
@@ -144,7 +148,7 @@ def question(ctx):
     if node.kind == "ask":
         return "\n".join([f"{asker}: {node.text}" if node.text else asker, *(f"- {option}" for option in node.options)])
     data = next((e.get("data") for e in reversed(ctx.round) if e.get("step") == asker and "result" in e), None)
-    found = inbox.question_of(ctx.loaded, data)
+    found = inbox.question_of(ctx.loaded, data, asker)
     if found is None:
         return f"{asker}: {json.dumps(data, ensure_ascii=False)}"
     return "\n".join([f"{asker}: {found.text}", *(f"- {o.id}: {o.label}" + (f" ({o.detail})" if o.detail else "") for o in found.options)])
@@ -164,7 +168,7 @@ def blocks(ctx, role):
         try:
             text = INPUTS[name].text(ctx)
         except InputUnavailable as error:
-            raise InputUnavailable(f"input {name}: {error}") from None
+            raise type(error)(f"input {name}: {error}") from None
         if text is not None:        # None: the block is about something the reference is not
             found.append(f"## {name}\n{text}\n")
     return "".join(found)

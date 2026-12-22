@@ -181,7 +181,7 @@ def test_a_registry_name_that_does_not_exist_is_a_settings_error(tmp_path, probe
 
 def test_a_reference_waits_while_another_on_its_branch_has_a_role_started_and_unfinished(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, running=5)
-    drive(engine, TASK, 4)                                          # take task, branch, merge base, worker started
+    drive(engine, TASK, 5)                                          # take task, branch, merge base, worker started
     assert [e["run"] for e in journal_of(engine, TASK).read() if "run" in e] == ["taken"]
     assert run.branch_users(engine, world.branch) == [TASK]
     outcome = run.step(engine, other)
@@ -191,7 +191,7 @@ def test_a_reference_waits_while_another_on_its_branch_has_a_role_started_and_un
 
 def test_the_branch_is_free_again_when_the_round_ends_or_waits_on_an_ask(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, THREE_WORKERS)
-    drive(engine, TASK, 16)
+    drive(engine, TASK, 17)
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")           # A waits on the owner
     assert run.branch_users(engine, world.branch) == [] and run.worktree_keepers(engine, world.branch) == [TASK]
     assert label(run.step(engine, other)) == ("worker", "started")                  # B takes the branch
@@ -200,7 +200,7 @@ def test_the_branch_is_free_again_when_the_round_ends_or_waits_on_an_ask(tmp_pat
 
 def test_two_references_starting_at_once_on_a_free_branch_start_one_role(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path)
-    drive(engine, TASK, 3)
+    drive(engine, TASK, 4)
     results, barrier = [], threading.Barrier(2)
 
     def go(ref):
@@ -216,14 +216,14 @@ def test_two_references_starting_at_once_on_a_free_branch_start_one_role(tmp_pat
 
 def test_a_reference_waits_while_the_round_of_another_runs_its_reviewer(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path)
-    drive(engine, TASK, 7)                                           # ... worker done, push, reviewer started
+    drive(engine, TASK, 8)                                           # ... worker done, push, reviewer started
     assert label(run.step(engine, TASK))[0] == "reviewer"
     assert run.step(engine, other).decision == Wait("branch busy: demo#7")
 
 
 def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_changed_again(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, {"worker": [("done", {})] * 3, "reviewer": [("go", {})]})
-    drive(engine, TASK, 11)                                          # worker, push, reviewer, rules, checks, open PR
+    drive(engine, TASK, 12)                                          # worker, push, reviewer, rules, checks, open PR
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")
     assert label(run.step(engine, other)) == ("worker", "started")   # B runs on the branch while A waits
     head = world.remote[world.branch]
@@ -237,7 +237,7 @@ def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_cha
 
 def test_the_cleanup_of_a_reference_keeps_the_worktree_another_still_uses(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path, THREE_WORKERS)
-    drive(engine, TASK, 16)
+    drive(engine, TASK, 17)
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")           # A waits on the owner: the branch is free
     assert label(run.step(engine, other)) == ("worker", "started")
     assert label(run.step(engine, other)) == ("worker", "done")
@@ -336,3 +336,39 @@ def test_no_branch_workflow_yields_open_epics(tmp_path, monkeypatch, epic_branch
 @pytest.mark.parametrize("workflow", ["epic", "epic local"])
 def test_epic_branch_off_yields_nothing_for_branch_workflow(tmp_path, monkeypatch, workflow):
     assert epics_found(tmp_path, monkeypatch, workflow, False) == []
+
+
+def _started(engine, number, branch, step="worker"):
+    Journal(REPOSITORY, str(number), engine.state).append(
+        {"started": step, "branch": branch, "head": f"head-{number}", "source": "engine"})
+
+
+def test_task_of_branch_reads_the_journals(tmp_path):
+    """The fixer's task comes from the journals only: the latest started entry of a task journal names its branch."""
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    assert works_on.task_of_branch(engine, "feat/sp-12/x") == 12
+
+
+def test_task_of_branch_is_none_for_a_branch_no_task_works_on(tmp_path):
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    Journal(REPOSITORY, "pr-40", engine.state).append({"started": "fixer", "branch": "feat/sp-40/x", "source": "engine"})
+    assert works_on.task_of_branch(engine, "feat/sp-40/x") is None
+    assert works_on.task_of_branch(engine, "feat/sp-13/x") is None
+
+
+def test_task_of_branch_uses_the_latest_started_entry(tmp_path):
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    _started(engine, 12, "feat/sp-13/x", step="reviewer")
+    assert works_on.task_of_branch(engine, "feat/sp-12/x") is None
+    assert works_on.task_of_branch(engine, "feat/sp-13/x") == 12
+
+
+def test_task_of_branch_skips_started_entries_without_a_branch(tmp_path):
+    """A stand record is a `started` entry with no branch; it must not hide the branch of the worker's start before it."""
+    _, _, engine = base.build(tmp_path, SCRIPT)
+    _started(engine, 12, "feat/sp-12/x")
+    Journal(REPOSITORY, "12", engine.state).append({"started": "stands down", "source": "engine"})
+    assert works_on.task_of_branch(engine, "feat/sp-12/x") == 12

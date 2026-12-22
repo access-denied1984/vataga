@@ -40,7 +40,7 @@ def settings_with(tmp_path, extra="", installed=("test-driven-development", "sys
 def worker_prompt(tmp_path, loaded):
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 4)
+    drive(engine, 5)
     return world, agent, engine
 
 
@@ -53,7 +53,7 @@ def test_a_worker_with_the_shipped_skills_is_told_to_load_the_three(tmp_path):
 
 def test_the_reviewer_is_given_no_skill(tmp_path):
     world, agent, engine = worker_prompt(tmp_path, settings_with(tmp_path))
-    drive(engine, 3)                                    # the worker's result, its push, the reviewer starts
+    drive(engine, 4)                                    # the worker's result, its push, the reviewer starts
     assert agent.started[1]["role"] == "reviewer"
     assert "working practices" not in agent.started[1]["prompt"].lower()
 
@@ -82,7 +82,7 @@ def test_a_missing_skill_starts_no_agent_and_names_it_in_the_inbox(tmp_path):
     loaded = settings_with(tmp_path, installed=("test-driven-development",))
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     outcome = engine_step(engine)
     assert outcome.decision == Wait("worker") and agent.started == []
     asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
@@ -98,7 +98,7 @@ def test_the_step_starts_once_the_skills_are_installed(tmp_path):
     loaded = settings_with(tmp_path, installed=())
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     assert engine_step(engine).decision == Wait("worker")
     install("claude", WORKER)
     engine_step(engine)
@@ -129,7 +129,7 @@ def test_skill_missing_named_with_install_hint(tmp_path):
     loaded = settings_with(tmp_path, installed=("test-driven-development",))
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     engine_step(engine)
     asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
     assert "systematic-debugging" in asked[0]["reason"] and "Install: claude plugin install" in asked[0]["reason"]
@@ -143,7 +143,7 @@ def test_describe_failure_reason_shown(tmp_path):
     assert port.ready("claude", WORKER, {}) == WORKER
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     engine_step(engine)
     asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
     assert agent.started == [] and "the client printed no system/init" in asked[0]["reason"]
@@ -191,7 +191,7 @@ def test_transient_listing_failure_is_reported_once(tmp_path, monkeypatch):
     monkeypatch.setattr(describe, "of", lambda *args: next(answers))
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     engine_step(engine)
     asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
     assert "temporary listing failure" in asked[0]["reason"]
@@ -206,7 +206,7 @@ def test_empty_skills_do_not_query_client(tmp_path, monkeypatch):
     assert probe.report_skills("worker", "claude:sonnet", loaded)[0].endswith("none")
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 4)
+    drive(engine, 5)
     assert agent.started
 
 

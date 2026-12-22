@@ -260,6 +260,20 @@ def _names(description="", **more):
     return Leaf("list", empty=True, description=description, **more)
 
 
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")     # decision 2 of ADR 0009; `lost` is ADR 0004's
+
+# `[run_failures.<kind>]`: what a run that ended for this cause does (docs/adr/0009-a-run-says-why-it-ended.md, decision 2).
+RUN_FAILURE = Table({
+    "closes": Leaf("str", enum=("provider", "model", "nothing"), description="What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."),
+    "lasts": Leaf("str", enum=("time", "released", "step"), description="How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."),
+    "pause": Leaf("int", minimum=0, description="Seconds of a `time` hold when the adapter gave no reset time."),
+    "backoff": Leaf("number", minimum=1, description="The factor each further `time` hold of one key in a row lasts longer by."),
+    "pause_max": Leaf("int", minimum=0, description="The longest `time` hold the backoff reaches, in seconds."),
+    "again": Leaf("bool", description="true: the step runs again at once and the run is no failure of the role; false: the result `failed`."),
+    "resume": Leaf("bool", description="true: the run that starts again resumes the refused run's session."),
+    "notice": Leaf("str", enum=("held", "always"), description="`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."),
+})
+
 # `[workflows.<w>.nodes.<id>]`, `.edges.<id>` and `.interrupts.<id>` of a scheme workflow (docs/engine-settings.md, "Schemes"): each key is a
 # leaf of its own, so a layer changes one leaf of one node; `disabled = true` removes the entry of a lower layer.
 NODE = Table({
@@ -502,6 +516,7 @@ SPEC = Table({
         "tier_min": Leaf("str", description="The lowest tier (one of `tiers`) a model of the role may have: no rule or fallback picks below it, the role waits; unset: no floor."),
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
+        "asks": Leaf("list", empty=True, description="The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."),
         "passes": Leaf("list"),
         "rejects": Leaf("list", empty=True, description="The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."),
         "rounds": Leaf("int", minimum=1),
@@ -542,6 +557,10 @@ SPEC = Table({
         }),
     })),
     "models": Table({"banned": Leaf("list", empty=True)}),          # provider:model never used
+    "run_failures": Table({
+        **{kind: RUN_FAILURE for kind in FAILURE_KINDS},
+        "continue_prompt": Leaf("str", description="The prompt of a run that resumes a refused run's session; `{kind}` and `{detail}` are the refusal's."),
+    }),
     "provider_groups": Each(Leaf("list", description="A named set of providers: every member is a key of `providers`.")),
     "model_rules": Each(Table({
         "when": _text(),                                # a condition of the `choice` scope (bool); unset: `true`
@@ -590,6 +609,7 @@ SPEC = Table({
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
         "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
+        "lost_limit": Leaf("int", minimum=1, description="Lost runs of one step in a row before the owner is asked `<step>: gave up`."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
@@ -607,6 +627,7 @@ SPEC = Table({
         "branch": _text(),              # the task's branch name, with {number} and {slug}
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
+        "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -632,8 +653,8 @@ SPEC = Table({
         "findings": FINDINGS,
         "cards": CARDS,
         "qa": QA,
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."),
-        "stack_on_blockers": Leaf("bool"),  # a task whose blocker has an open PR branches from it; the PR is retargeted when the blocker merges
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
+        "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
         "wait_for_blockers": Leaf("bool"),  # a task whose blocker is open and has no PR does not start before it
         "pr_body": _text(),             # the body of the PR, with {summary} {checks} {review} {task_url} {closing} {title}
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),
@@ -679,7 +700,7 @@ SPEC = Table({
         "merge_via": Leaf("str", enum=MERGE_VIA, description="How a code host merge is made: `host` (the host's merge button, the target checked after it) or `push` (the engine builds the merge commit and pushes it over the exact target head)."),
         "merge_method": _text(enum=MERGE_METHODS),
         "close_reason": _text(),
-        "stack_in_epic": Leaf("bool", description="true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."),
+        "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),
         "wait_for_blockers": Leaf("bool"),
         "checks_from": _text(enum=CHECKS_FROM),
@@ -706,6 +727,7 @@ SPEC = Table({
         "branch": _text(),
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
+        "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
@@ -1257,6 +1279,14 @@ class Settings:
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
+    def check_run_failures(self):
+        """`notice` is read only for a kind whose hold is kept in `holds.json` (`closes` not `nothing`, `lasts` not `step`); the prompt takes `{kind}` and `{detail}`."""
+        for kind in FAILURE_KINDS:
+            path = f"run_failures.{kind}.notice"
+            if path in self.values and (self.value(f"run_failures.{kind}.closes") == "nothing" or self.value(f"run_failures.{kind}.lasts") == "step"):
+                self.fail(path, "is set for a kind that keeps no hold (closes is \"nothing\" or lasts is \"step\"); remove it")
+        self.check_fields("run_failures.continue_prompt", {"kind", "detail"})
+
     def check_approval_answer(self):
         """`agents.<a>.client.approval_answer` (what the adapter answers when the client asks to approve a command) is `deny` or `allow`."""
         for adapter in self.names("agents"):
@@ -1292,16 +1322,18 @@ class Settings:
         return names
 
     def check_templates(self):
-        """The branch and folder templates: each needs `{number}`, `branch_restart` `{name}` (else tasks collide) and only its own placeholders."""
+        """The branch and folder templates and `restart_note` hold only their own placeholders. A template needs `{number}` (else tasks collide),
+        `branch_restart` needs `{name}`, which holds it, and `restart_note`, a comment, needs none."""
         allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"},
-                   "branch_restart": {"name", "n"}}
+                   "branch_restart": {"name", "n"}, "restart_note": {"number", "branch"}}
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
             if key not in allowed or head not in ("repositories", "repository_defaults"):
                 continue
-            needed = "name" if key == "branch_restart" else "number"        # a task's first name holds its number
-            if needed not in self.check_fields(path, allowed[key]):
+            needed = {"branch_restart": "name", "restart_note": None}.get(key, "number")        # a task's first name holds its number
+            found = self.check_fields(path, allowed[key])
+            if needed and needed not in found:
                 self.fail(path, f"must contain {{{needed}}}: {self.values[path][0]!r}")
 
     def check_stack_in_epic(self):
@@ -1472,6 +1504,7 @@ class Settings:
         self.check_templates()
         self.check_check_templates()
         self.check_approval_answer()
+        self.check_run_failures()
         self.check_base_order()
         self.check_works_on()
         self.check_stack_in_epic()
@@ -1813,6 +1846,14 @@ class SettingsLive:
 
     def tier_min(self, role):
         return self.loaded.value(f"roles.{role}.tier_min") or ""
+
+    def asks(self, role):
+        return tuple(self.loaded.value(f"roles.{role}.asks", []))
+
+    def check_words(self, role):
+        """The results the check of `role` gives beside its verdicts."""
+        entry = CHECKS.get(self.loaded.value(f"roles.{role}.check"))
+        return (entry.NONE, entry.INVALID) if entry else ()
 
     def writes_code(self, role):
         return bool(self.loaded.value(f"roles.{role}.writes_code", False))

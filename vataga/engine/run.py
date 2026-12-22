@@ -30,15 +30,16 @@ A base conflict is left in the worktree by `merge base` (recorded as an aborted 
 goes on after it. A write refused for a forbidden word (guard.py) aborts the step and asks the owner (`<step>: forbidden word`).
 Step `checks` follows the setting `checks_from`: the code host's checks, the repository's `check` command run in the task's
 worktree as a process of its own (adapters/command_check.py; its result is journalled with `data: {exit, head, tail}`), or both.
-A task whose blocker has an open PR is stacked on it (`ports.stacking`): its branch starts from the blocker's branch and its PR
-is opened against it; when the blocker's PR is no longer open the engine retargets the task's PR onto the repository's base
-(step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
+A task is stacked on the blocker whose open PR holds the heads of its other blockers' open PRs (`ports.stacking`): its branch
+starts from that blocker's branch and its PR is opened against it; when that PR is no longer open the engine retargets the
+task's PR onto the base wanted then (step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
 through the tracker; no shipped workflow runs it, a repository's own may.
 When the task ends (any `End`), the engine's own work on it is cleaned up once (`cleanup`, a git action).
 """
 import fcntl
 import hashlib
 import json
+import threading
 import types
 import uuid
 from contextlib import contextmanager
@@ -129,6 +130,9 @@ class Pending:
 @dataclass(frozen=True)
 class Aborted:
     reason: str                 # the action was refused, nothing happened
+    spends: bool = True         # False: closing an old start that never ran; it spends no failure round of the daemon
+    lost: str | None = None     # "process gone" | "daemon gone": a lost run, not a refusal
+    handle: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1049,6 +1053,51 @@ def command_check(ctx):
     return command_runner(ctx.engine)
 
 
+NEWER_RUNS = "a newer release started runs here"
+_NEWER_LOCK = threading.Lock()      # the steps of two tasks may add to one notice
+
+
+def newer_format(engine, handle):
+    """Whether the run `handle`, an agent's or a command's, was started by a release newer than this one."""
+    homes = []
+    if home := getattr(getattr(engine, "agent", None), "home", None):
+        homes.append(home(handle))
+    if state := getattr(getattr(engine, "command", None) or command_runner(engine), "state", None):
+        homes.append(Path(state) / handle)
+    return any(processes.format_of(one) > processes.FORMAT for one in homes)
+
+
+def newer_handles(engine, ref, entries):
+    """The runs a newer release started that the unfinished starts of `ref` wait on: those the journal names, and the `up` and `down`
+    of the stands they record (`ref` None: no claims are read)."""
+    handles = []
+    for started in unfinished(entries).values():
+        handles += [entry["handle"] for entry in started if entry.get("handle")]
+        if ref is not None and any("stands" in entry for entry in started):
+            handles += stand_actions.handles_of_claims(engine, ref, entries, started)
+    return [handle for handle in dict.fromkeys(handles) if newer_format(engine, handle)]
+
+
+def newer_run(ctx, handle):
+    """One open notice of the repository, in its journal 0, names every run a newer release started."""
+    from . import inbox         # the inbox imports this module
+    with _NEWER_LOCK:
+        journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
+        ask = inbox.open_ask(journal.read())
+        named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
+        if handle in named:
+            return
+        named = [*(one for one in named if newer_format(ctx.engine, one)), handle]
+        journal.append({"asked": NEWER_RUNS, "options": {}, "head": None, "handles": named, "source": "daemon",
+                        "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
+
+
+def newer_wait(ctx, handle):
+    """The recover of a step whose run a newer release started: nothing is recorded, the step waits."""
+    newer_run(ctx, handle)
+    return Pending(f"a newer release started the run {handle}")
+
+
 def isolated(ctx):
     """The keyword of a start: `isolate` when the repository's runs must be inside the boundary."""
     return {"isolate": True} if isolation.required(ctx.loaded, ctx.engine.repository) else {}
@@ -1076,6 +1125,21 @@ def values_wait(ctx, env, words=None):
     except (isolation.IsolationUnavailable, settings.SettingsError) as error:
         reason = str(error)
     return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
+
+
+def lost_run(ctx, step, handle, why, stop):
+    """A lost run of `step`: what is left of it is stopped first (`stop(handle, force)`), then the loss is recorded (`Aborted`).
+    While it is being stopped: `Pending`, and `force` at the next pass. `LeftoverUnknown`, which leaves the start open so that no
+    second run is started beside what is left, when its owner cannot be told or it outlives that."""
+    waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
+    state = stop(handle, bool(waited))
+    if state == "gone":
+        return Aborted(f"the run was lost: {why}", lost=why, handle=handle)
+    if state == "unknown" or any(e.get("forced") for e in waited):
+        raise processes.LeftoverUnknown(f"a process of the lost run {handle} is left: it cannot be told apart or stopped")
+    if waited:
+        return Pending(f"run {handle} was lost: what is left of it is being killed", wait={"leftover": handle, "forced": True})
+    return Pending(f"run {handle} was lost: what is left of it is being stopped", wait={"leftover": handle})
 
 
 def host_checks(ctx, step):
@@ -1128,15 +1192,19 @@ def command_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
     if state != "finished":
         return Pending(f"command {info['handle']} is running")
     found = runner.result(info["handle"])
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
     data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
     if found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
+        data["reason"] = "the command was killed"
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
     return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
@@ -1220,8 +1288,8 @@ def run_rules(ctx, step):
         ctx.git.fetch(branch, head)
     try:
         numbers = numbers_of_rules(ctx)
-    except Unreadable as why:
-        return Pending(str(why))
+    except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker (ADR 0010)
+        return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
     found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
@@ -1328,6 +1396,20 @@ def pushed_merge(ctx, number, pull, target, new, approved):
         return Done("ok", data, head=approved)
     return Done("unchecked", {**data, "approved": approved, "head": now.head, "state": now.state,
                               "reason": f"{new} was pushed to {target}, but the PR is {now.state} at {now.head} and the approved head is {approved}"}, head=approved)
+
+
+def host_close_replaced_pr(ctx, step):
+    """The open PR of the branch a fresh round replaces is closed with the comment `restart_note`; in any other round nothing is done."""
+    old = branches.replaced_of(ctx.flow, ctx.entries)
+    if old is None or old == ctx.branch:
+        return Done("none")
+    pull = ctx.host.pr_for_branch(old)
+    if pull is None or pull.state != "open":
+        return Done("none")
+    note = repository_value(ctx, "restart_note").format(number=subject_id(ctx.subject), branch=ctx.branch)
+    if not ctx.host.close_pr(pull.number, note):
+        return Done("none")
+    return Done("ok", {"closed_pr": pull.number})
 
 
 def host_retarget(ctx, step):
@@ -1553,7 +1635,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}
-{inputs}
+{inputs}{rules}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -1749,18 +1831,69 @@ def check_text(ctx, role, selection):
     return role_check(ctx, role).prompt(ctx, selection, entry, ctx.loaded.value(f"roles.{role}.tail_lines"))
 
 
+def _rules_number(ctx, role: str) -> int | None:
+    """The task the rules part of `role` is about: a task's own for a worker or a reviewer, and the task of a pull
+    request for a fixer or a reviewer. An answering role is told by its `answers`, not by a name: the task of a task
+    reference or of a pull request's task. None when the reference is no such task (a pull request of no task, an epic...)."""
+    from . import works_on
+    answering = bool(ctx.answers)
+    if ctx.works is works_on.WORKS_ON["task"]:
+        if role in ("worker", "reviewer") or answering:
+            return int(ctx.ref.id)
+        return None
+    if ctx.works is works_on.WORKS_ON["pr"] and (role in ("fixer", "reviewer") or answering):
+        return works_on.task_of_branch(ctx.engine, ctx.branch)
+    return None
+
+
+def rules_part(ctx, role: str) -> str:
+    """The `{rules}` part of the prompt of `role` (ADR 0007, decision 4): what the role may and may not change in the repository's rules.
+
+    The worker, the fixer and the reviewer are told the paths and every tag the task may turn on (its own and its parents'); the reviewer also
+    that a loosened step definition is a `must`. The answering role, when it answers a question of a task, is told that a change of the rules is
+    never an answer. Empty when the repository has no rules, when the reference is a pull request of no task, or for any other role. A parent the
+    tracker cannot read raises `inputs.InputUnavailable`, which the engine turns into `Pending`: the role is not started on that poll."""
+    paths = ctx.loaded.repository_value(ctx.engine.repository, "rules.paths")
+    if not paths:
+        return ""
+    listed = ", ".join(paths)
+    if role in ("worker", "fixer", "reviewer") or ctx.answers:
+        number = _rules_number(ctx, role)
+        if number is None:
+            return ""
+        if ctx.answers:
+            return (f"\nThe rules of this repository are {listed}. Changing them is never an answer: a question that needs it is the owner's (escalate).")
+        try:
+            parents = trackers_module.parents(ctx.tracker, number)
+        except TrackerError as error:
+            raise inputs.TrackerUnavailable(f"the parent of #{number} is not readable: {error}") from error
+        tags = " or ".join(sorted(rules_module.own_tags(ctx.loaded.repository_value(ctx.engine.repository, "rules.task_tag"),
+                                                         [number, *parents])))
+        target = ctx.loaded.repository_value(ctx.engine.repository, "rules.target_tag")
+        if role == "reviewer":
+            return (f"\nThe rules of this repository are {listed}. A change there other than taking {target} out of the tags of the examples "
+                    f"tagged {tags} is a `must`, and the verdict is `no_go`. So is a step definition that examples already use, loosened so that "
+                    f"it accepts more than it did: a task adds steps, it does not widen the ones others rely on.")
+        kind = ctx.loaded.repository_value(ctx.engine.repository, "rules.question_kind")
+        return (f"\nThe rules of this repository are {listed}. The examples tagged {tags} are the acceptance of this task: make them pass and "
+                f"take {target} out of their tags. Change nothing else there. When an example is wrong, ask, with `\"kind\": \"{kind}\"` in the "
+                f"data of your question. The engine sends back a head that changes anything else there.")
+    return ""
+
+
 def role_prompt(ctx, role, folder, selection=None):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
     words = {"remote": remote, "base": ctx.facts.base, "base_ref": targets.ref_of(remote, ctx.facts.base, ctx.source()[0])}
     writes = loaded.value(f"roles.{role}.writes_code")
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
+    rules = rules_part(ctx, role)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
                          finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection),
+                         qa=check_text(ctx, role, selection), rules=rules,
                          **words)
 
 
@@ -1992,7 +2125,9 @@ def role_run(ctx, step):
         prompt = role_prompt(ctx, role, folder, selection)
         if protect_stand_role(ctx, role):
             prompt = stand_actions.mask(ctx, role)(prompt)
-    except inputs.InputUnavailable as error:        # nothing is journalled: the step is tried again
+    except inputs.TrackerUnavailable as error:
+        return Pending(str(error), wait={"waiting_for": "tracker_read"})
+    except inputs.InputUnavailable as error:
         return Pending(str(error))
     except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
         return Done("failed", {"reason": str(error)})
@@ -2109,16 +2244,26 @@ def answering_role(ctx):
 def role_recover(ctx, step, started):
     begun = [e for e in started if e.get("handle")]
     if not begun:
-        return None
+        return Aborted("role preparation did not launch", spends=False)
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for an agent being stopped
     info, role = begun[-1], ctx.flow.role_of_node(step)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     if releasing_of(ctx.entries, step, entries_module.token_of(info)) is not None:
         return Pending("releasing")         # the owner paused its provider: the daemon ends the run; no result is recorded for it
     state = ctx.agent.poll(info["handle"])
+    orphaned = None
     if state not in (UNKNOWN, FINISHED):
-        return Pending(f"agent {info['handle']} is running")
-    if info.get("answers") and owner_answered(ctx, info["answers"], info):
+        leftover = getattr(ctx.agent, "leftover", None)      # a capture run stays `running` while something of it is left
+        orphaned = leftover(info["handle"]) if leftover is not None else None
+        if not orphaned:
+            return Pending(f"agent {info['handle']} is running")
+    if not orphaned and info.get("answers") and owner_answered(ctx, info["answers"], info):
+        lost = getattr(ctx.agent, "lost", None)
+        why = lost(info["handle"]) if state == FINISHED and lost is not None else None
+        if why and isinstance(found := lost_run(ctx, step, info["handle"], why, ctx.agent.stop), Pending):
+            return found                    # what is left of it is stopped first
         return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
@@ -2126,6 +2271,13 @@ def role_recover(ctx, step, started):
         values = live_check_env(ctx, role)        # read again on every read of the result, also after a restart
     except LiveCheckError:
         values = None
+    lost = getattr(ctx.agent, "lost", None)
+    why = orphaned or (lost(info["handle"]) if lost is not None else None)
+    if why:     # before the scrub, which waits for every process of the run to end
+        found = lost_run(ctx, step, info["handle"], why, ctx.agent.stop)
+        if isinstance(found, Aborted) and not scrub_folder(ctx, info["handle"], values):
+            return Pending(f"agent {info['handle']} is being scrubbed")
+        return found
     home = getattr(ctx.agent, "home", None)
     if values is None or (home is not None and not processes.hidden_unchanged(home(info["handle"]), values)):
         if not scrub_folder(ctx, info["handle"], None):
@@ -2149,14 +2301,15 @@ def role_recover(ctx, step, started):
             verdict, data = "changed", moved
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
+    answer = data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
     if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
     if verdict != FAILED:
-        _, problems = enter_noticed(ctx.engine, data, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
+        _, problems = enter_noticed(ctx.engine, answer, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
         for problem in problems:
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
-        enter_remainder(ctx, role, data)
+        enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
 
 
@@ -2184,6 +2337,8 @@ def setup_recover(ctx, step, started):
     if stopping_of(ctx.entries):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
+    if newer_format(ctx.engine, info["handle"]):
+        return newer_wait(ctx, info["handle"])
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
@@ -2195,6 +2350,8 @@ def setup_recover(ctx, step, started):
     found = runner.result(info["handle"])
     if found.get("timeout") and runner.kill(info["handle"]) != "gone":
         return Pending(f"command {info['handle']} is being killed")      # no result while a process of its group runs
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
     if found["exit"] == 0:
         marker = adapter_agent.setup_marker_of(state_root(), info["folder"])
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -2204,8 +2361,6 @@ def setup_recover(ctx, step, started):
     data = {"tail": "\n".join(found["tail"].splitlines()[-lines:])}
     if found.get("timeout"):
         data["reason"] = f"timeout: the command ran longer than daemon.setup_timeout ({timeout} s) and was killed"
-    elif found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
     return Done("failed", data, info.get("head"))
 
 
@@ -2300,6 +2455,7 @@ ACTIONS = {      # the actions a node's `do` names
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
+    "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
                           approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
     "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
@@ -2467,6 +2623,8 @@ def record(ctx, step, done):
         entry["commit"] = done.commit
     journal = ctx.journal.read()
     begun = unfinished(journal).get((step, getattr(ctx, "token", "")), ())
+    if not begun and isinstance(ctx.flow, SchemeFlow) and ctx.flow.role_of_node(step):
+        begun = [marks(ctx, step)]      # a role that ended before its launch has no start: the result says what the start would have
     last = next((e for e in reversed(begun) if "target" not in e), {})      # a merge's own entries (with `target`) say `via` of another thing
     entry.update({key: last[key] for key in ("role", "via", "answers") if key in last})
     if any(e.get("uncounted") for e in begun):      # a kind's own start entry (a command's process) need not repeat the mark of the step's
@@ -2523,7 +2681,8 @@ def settle(ctx, step, found):
                 return Outcome(Wait(hide("configuration")), None, hide(str(error)))
         return record(ctx, step, found)
     if isinstance(found, Aborted):
-        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **marks_token(ctx)})
+        loss = {"lost": found.lost, "handle": found.handle} if found.lost else {}
+        ctx.journal.append({"aborted": step, **loss, "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
@@ -2534,8 +2693,20 @@ def settle(ctx, step, found):
 def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
     hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
-    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine"})
-    last = next((e for e in reversed(ctx.journal.read()) if e.get("waiting") == step), None)
+    entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine", **marks_token(ctx)})
+    token = getattr(ctx, "token", "")
+    last = None
+    entries = ctx.journal.read()
+    for item in reversed(entries[last_ended(entries) + 1:]):        # a wait of a closed round is not this round's
+        if item.get("action") == "stop":
+            break
+        if entries_module.token_of(item) != token:
+            continue
+        if item.get("waiting") == step:
+            last = item
+            break
+        if item.get("step") == step or item.get("aborted") == step or (item.get("started") == step and item.get("handle")):
+            break
     if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
         ctx.journal.append(entry)
 
@@ -2590,6 +2761,14 @@ def run_step(ctx, step):
             else:
                 question(ctx, ctx.answers, {}, **shown(ctx, ctx.answers))
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
+    try:
+        return perform_step(ctx, step, kind)
+    except Exception as error:      # a role has no start yet while it is prepared (ADR 0010): the error itself says what raised it
+        error.failed_step = (step, getattr(ctx, "token", ""))
+        raise
+
+
+def perform_step(ctx, step, kind):
     masked = stand_action(ctx)
     role = ctx.flow.role_of_node(step) if kind is KINDS['role'] else None
     role_hide = stand_actions.mask(ctx, role) if role and protect_stand_role(ctx, role) else None
@@ -2604,7 +2783,10 @@ def run_step(ctx, step):
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
         entry = stand_actions.mask_record(hide, entry)
-        if not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
+        # ADR 0010: the outer role step must not record a start before preparation. The detailed
+        # start that role_run writes after preparing the prompt is the role's only start; a role
+        # whose preparation waits leaves no start behind, so a failed read cannot loop on it.
+        if kind is not KINDS['role'] and not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
             ctx.journal.append(entry)
         found = kind.run(ctx, step)
     except LiveCheckError as error:
@@ -2636,6 +2818,9 @@ def recover(ctx):
             found = kind.recover(ctx, node, started) if kind and kind.recover else None
         except guard.Forbidden as error:
             return Recovery(refuse(ctx, node, error), pending, tuple(running))
+        except processes.LeftoverUnknown as error:
+            error.start = (node, token)         # the daemon charges it to this step, not to the last one begun
+            raise
         except LiveCheckError as error:
             if ctx.do not in STAND_ACTIONS:
                 raise
@@ -2643,7 +2828,7 @@ def recover(ctx):
             found = Pending(hide(str(error)))
             return Recovery(None, found, tuple([*running, (hide("configuration"), token)]))
         if isinstance(found, Pending):
-            journal_waiting(ctx, node, found.note)
+            journal_waiting(ctx, node, found.note, found.wait)
             pending = pending or found
             running.append((node, token))
         elif found is not None:

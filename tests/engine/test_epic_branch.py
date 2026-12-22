@@ -523,13 +523,14 @@ def test_with_stack_in_epic_a_blocker_without_a_pr_is_waited_for(stacked):
     assert h.step(12)[0] == "blocked"
 
 
-def test_with_stack_in_epic_a_member_blocker_and_an_outside_blocker_with_open_prs_wait(stacked):
+def test_with_stack_in_epic_a_member_blocker_containing_an_outside_blocker_stacks(stacked):
     h = stacked(blockers={11: [], 12: [11, 20], 13: []})
     h.deliver(11, ("open PR", "ok"))
     h.w.prs["feat/sp-20/task-20"] = {"number": 200, "base": "master", "state": "open", "merge_commit": "", "body": ""}
     h.git.ensure_branch("feat/sp-20/task-20", "master", True)
     sh(h.origin, "update-ref", "refs/heads/feat/sp-20/task-20", sh(h.origin, "rev-parse", "refs/heads/master"))
-    assert h.step(12)[0] == "blocked"
+    assert h.step(12)[0] == "branch"
+    assert (Path(h.git.folder(12)) / "t11.txt").exists()
 
 
 def test_a_stacked_member_is_retargeted_onto_the_epic_branch_when_its_blocker_merges(stacked):
@@ -576,7 +577,7 @@ def test_with_stack_in_epic_a_member_blocker_and_an_outside_blocker_without_a_pr
     h = stacked(blockers={11: [], 12: [11, 20], 13: []})
     h.deliver(11, ("open PR", "ok"))
     found = works_on.task_facts(h.engine, h.ref(12), h.journal(12).read())
-    assert found.blocked == (11, 20) and found.wanted == EPIC_BRANCH, found
+    assert found.blocked == (20,) and found.wanted == BRANCH_11, found
 
 
 def test_a_restarted_member_starts_a_fresh_branch_from_the_epic_branch_and_journals_it(remote):

@@ -4,7 +4,7 @@ The words `{folder}`, `{branch}`, `{head}`, `{ref}`, `{file:PATH}` (the file's c
 `{env:NAME}` are replaced in each argument; the process gets the daemon's variables its `env` names and `RUN_DIR`, nothing else.
 In a repository that needs the boundary it runs inside it (isolation.py), which keeps protected names out of the environment.
 The result is `ok` (exit 0), `failed` or `timeout` with `data: {exit, tail}`. Nothing secret reaches the journal: an output that holds
-a secret is `***`. A run that left no result is run again (the node has `repeat = "safe"` or a `done_when`, which is asked first).
+a secret is `***`. A lost run is recorded `aborted` with `lost` and run again (the node has `repeat = "safe"` or a `done_when`, which is asked first).
 """
 import os
 import uuid
@@ -14,7 +14,7 @@ from . import interpret, processes, settings_view
 from .adapters.command_check import FINISHED, TAIL, UNKNOWN
 from .per import PER, recorded_value
 from .rounds import stopping_of
-from .run import (Done, Pending, boundary_wait, command_check, isolated, isolation_mark, marks_token,
+from .run import (Aborted, Done, Pending, boundary_wait, command_check, isolated, isolation_mark, lost_run, marks_token,
                   values_wait, workspace)
 
 
@@ -125,7 +125,7 @@ def scrub_stopped(loaded, home):
 
 
 def recover(ctx, node, started):
-    """The run a started entry names: going (waited for; killed after `node.timeout`), ended (its result), or lost (None: run again)."""
+    """The run a started entry names: going (waited for; killed after `node.timeout`), ended (its result), or lost (`Aborted`)."""
     begun = [e for e in started if e.get("handle")]
     if not begun:
         return None
@@ -133,6 +133,9 @@ def recover(ctx, node, started):
         return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
     info, runner = begun[-1], command_check(ctx)
     handle = info["handle"]
+    from . import run           # it imports this module
+    if run.newer_format(ctx.engine, handle):
+        return run.newer_wait(ctx, handle)
     state = runner.poll(handle)
     if state == UNKNOWN:
         return None             # the engine died before the process was started: nothing runs under this handle
@@ -141,12 +144,13 @@ def recover(ctx, node, started):
             runner.kill(handle)
         return Pending(f"command {handle} is running")
     found = runner.result(handle)
-    lost = found["exit"] is None
-    if (lost or found.get("timeout")) and runner.stop(handle, force=True) != "gone":
-        return Pending(f"command {handle} is being killed")      # no result and no second run while a process of it runs
-    if lost and not found.get("timeout"):
-        _tail(ctx, node, runner.state / handle, info["folder"])       # run again: nothing reads this output, so it is scrubbed now
-        return None
+    if found.get("lost"):
+        loss = lost_run(ctx, node.id, handle, found["lost"], runner.stop)
+        if isinstance(loss, Aborted):
+            _tail(ctx, node, runner.state / handle, info["folder"])       # run again: nothing reads this output, so it is scrubbed now
+        return loss
+    if found.get("timeout") and runner.stop(handle, force=True) != "gone":
+        return Pending(f"command {handle} is being killed")      # no result while a process of it runs
     result = "ok" if found["exit"] == 0 else "timeout" if found.get("timeout") else "failed"
     data = {"exit": found["exit"], "tail": _tail(ctx, node, runner.state / handle, info["folder"])}
     return Done(result, data, info.get("head"))

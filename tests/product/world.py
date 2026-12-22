@@ -45,7 +45,9 @@ class World:
     rules_base: dict = field(default_factory=dict)  # the files of the rules at the point a head left its target: {path: text}
     rules_head: dict | None = None                  # the files at a head ({path: text}); None: those of the fork
     rules_at: dict = field(default_factory=dict)    # {head: files} for a head of its own
+    ancestry: set | None = None  # explicit (ancestor, head) pairs; None keeps the default world
     pushes: dict = field(default_factory=dict)      # {task number or epic branch: pushes so far}
+    closed_prs: list = field(default_factory=list)  # (PR number, the comment) of each `close_pr`
 
 
 class Tracker(Numbered):
@@ -155,12 +157,21 @@ class Host:
     def me(self): return "me"
     def threads(self, pr): return []
     def open_prs(self): return []
+    def reviews_by(self, number, author): return []
 
     def open_pr(self, branch, base, title, body):
         self.w.prs[branch] = Pr(len(self.w.prs) + 10, "open", self.w.remote[branch], base, branch, "https://pr")
         return self.w.prs[branch]
 
     def edit_pr(self, pr, body): return True
+
+    def close_pr(self, pr, note):
+        for branch, found in self.w.prs.items():
+            if found.number == pr and found.state == "open":
+                self.w.closed_prs.append((pr, note))
+                self.w.prs[branch] = Pr(pr, "closed", found.head, found.base, branch, found.url)
+                return True
+        return False
 
     def retarget(self, pr, base):
         for branch, found in self.w.prs.items():
@@ -257,7 +268,8 @@ class Git:
     def apply_merge(self, target, old, new, checkout): return "applied"
 
     def worktree_of(self, branch): return next((folder for folder, made in self.w.worktrees.items() if made == branch), None)
-    def contains(self, ancestor, head, fetch=False): return True
+    def contains(self, ancestor, head, fetch=False):
+        return ancestor == head or self.w.ancestry is None or (ancestor, head) in self.w.ancestry
     def sync_branch(self, folder, branch, fetch): return "current"
 
     def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)

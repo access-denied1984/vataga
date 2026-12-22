@@ -41,14 +41,17 @@ def part(ctx, role="reviewer", folder=None):
     return run.check_text(ctx, role, run.check_selection(ctx, role, folder or ctx.loaded.files[settings.MACHINE].parent))
 
 
-ROLE = '[roles.reviewer]\ncheck = "walk"\ntail_lines = 40\n'
+# the reviewer gets the walk check instead of its question check, so its `invalid question` edge has no result to follow (it never fires)
+ROLE = '[roles.reviewer]\ncheck = "walk"\ntail_lines = 40\n' + "".join(
+    f'[workflows."{flow}".edges."reviewer: invalid question"]\nwhen = "result == \'failed\' && result == \'changed\'"\n'
+    for flow in ("task", "task local", "pr comments"))
 LISTED = ROLE + '[walk]\n'
 
 
 def test_shipped_settings(tmp_path):
     loaded = load(tmp_path)
     assert loaded.value("roles.qa.check") == "walk" and loaded.value("roles.qa.tail_lines") == 40
-    assert loaded.value("roles.reviewer.check") is None
+    assert loaded.value("roles.reviewer.check") == "question" and loaded.value("roles.worker.check") == "question"
     assert loaded.value("walk.subject_tags.task") == "@task-{number}"
     assert loaded.value("walk.subject_tags.epic") == "@epic-{number}"
     assert loaded.value("walk.live_tag") == "@live"
@@ -66,8 +69,8 @@ def test_a_template_with_an_unknown_field_is_refused(tmp_path, text):
 
 def test_role_without_a_check_gets_empty_qa_part(tmp_path):
     ctx = context(tmp_path, LISTED)
-    assert run.check_selection(ctx, "worker", tmp_path) is None
-    assert run.check_text(ctx, "worker", None) == ""
+    assert run.check_selection(ctx, "triage", tmp_path) is None
+    assert run.check_text(ctx, "triage", None) == ""
 
 
 def test_listed_role_gets_scenarios_checks_preview(tmp_path):
@@ -89,7 +92,7 @@ def test_listed_role_gets_scenarios_checks_preview(tmp_path):
 def test_listed_role_gets_no_format_text_from_the_engine(tmp_path):
     found = part(context(tmp_path, LISTED))
     assert '"scenarios": [' not in found and "It is valid when" not in found       # the walk format is in roles/qa.md
-    assert run.check_text(context(tmp_path, LISTED), "worker", None) == ""
+    assert run.check_text(context(tmp_path, LISTED), "triage", None) == ""
 
 
 def test_checks_of_another_head_are_not_shown(tmp_path):

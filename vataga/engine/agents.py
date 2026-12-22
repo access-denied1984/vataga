@@ -94,9 +94,13 @@ class RoutedAgent:
 
     def of(self, handle):
         try:
-            info = json.loads((self.home(handle) / "agent.json").read_text())
+            if not (self.home(handle) / "agent.json").exists():
+                return None
+            info = processes.read_launch(self.home(handle))
         except (OSError, ValueError):
             return None
+        if info is None:        # a newer release's run: its adapter may be unknown here, and any of them takes it as running
+            return self.adapter(adapter_name(self.loaded))
         # a home without the `adapter` mark was left by a removed agent path: any adapter supervises it and reads it as failed
         return self.adapter(info.get("adapter") or adapter_name(self.loaded, info.get("model", "").partition(":")[0]))
 
@@ -113,6 +117,15 @@ class RoutedAgent:
         if "hidden" not in inspect.signature(agent.result).parameters:
             raise AgentError("hidden not supported")
         return agent.result(handle, hidden=hidden)
+
+    def lost(self, handle):
+        agent = self.of(handle)
+        lost = getattr(agent, "lost", None)
+        return None if lost is None else lost(handle)
+
+    def leftover(self, handle):
+        leftover = getattr(self.of(handle), "leftover", None)
+        return None if leftover is None else leftover(handle)
 
     def scrub(self, handle, hidden=None):
         """The adapter's scrub of the agent folder (see `AdapterAgent.scrub`); an adapter without one has nothing to scrub."""

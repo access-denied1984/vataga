@@ -1,7 +1,7 @@
 """The agent port over an adapter program (`agents.<name>.program`, vataga/agents/protocol.py): a run is a detached process the
 engine starts, reads and stops through the files of its state folder.
 
-`<STATE>/<handle>/`: `agent.json` (pid, start time of the process, folder, `adapter`), `run.json` (the spec), `hidden.json`, `events.jsonl`,
+`<STATE>/<handle>/`: `agent.json` (`format`, pid, start time of the process, folder, `adapter`), `run.json` (the spec), `hidden.json`, `events.jsonl`,
 `outcome.json`, `err.txt`, `exit` (written by the adapter itself) and, once read, `result.json`. The adapter is the leader of the
 run, so a leader gone without `exit` falls under the capture-lost rule of `AdapterAgent.capture_lost`.
 A home without the `adapter` mark was left by a removed agent path: its run reads as `failed`.
@@ -21,8 +21,8 @@ import vataga
 
 from . import journal, processes, test_runs
 from ..agents import protocol
-from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError, AgentResult
-from .processes import HIDDEN_FILE, LOST_CAPTURE, TOKEN_ENV, VALUES_MAX
+from .agent import FAILED, FINISHED, LOST, RUNNING, UNKNOWN, AgentError, AgentResult
+from .processes import HIDDEN_FILE, TOKEN_ENV, VALUES_MAX
 
 LOG = processes.LOG
 REMOVED_PATH = "started by a removed agent path"
@@ -64,6 +64,11 @@ def program_of(loaded, name: str) -> list[str]:
     if not words:
         raise AgentError(f"agents.{name}.program is not set")
     return [sys.executable if word == "{python}" else word for word in words]
+
+
+def has_outcome(outcome):
+    """Whether what `outcome.json` holds is the run's answer: a verdict and its data."""
+    return bool(outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict))
 
 
 class AdapterAgent:
@@ -132,13 +137,18 @@ class AdapterAgent:
         self.children[handle] = process
         return handle
 
+    def home(self, handle):
+        return self.state / handle
+
     def poll(self, handle):
         home = self.state / handle
+        if processes.format_of(home) > processes.FORMAT:
+            return RUNNING          # a newer release's run: taken as running, never signalled
         if (home / "result.json").exists() or (home / "exit").exists():
             return FINISHED
         if not (home / "agent.json").exists():
             return UNKNOWN
-        info = json.loads((home / "agent.json").read_text())
+        info = processes.read_launch(home)
         child = self.children.get(handle)
         if child is not None:
             child.poll()
@@ -150,7 +160,8 @@ class AdapterAgent:
 
     def capture_lost(self, home, info):
         """A leader that ended without `exit` while processes of the run remain: they get SIGTERM, SIGKILL after `agents.stop_grace` from
-        the first, nothing is recorded and the run is running until none is left (then `result` fails it)."""
+        the first, nothing is recorded and the run is running until none is left (then `result` gives `lost`). It stays
+        running while their owner cannot be told or they outlive that; the bound on it is the step's recover (`leftover`)."""
         found = processes.owned(info["run_token"], processes.launch_start(info))
         try:
             if not found.certain:
@@ -170,6 +181,42 @@ class AdapterAgent:
             return RUNNING
         finally:
             found.close()
+
+    def leftover(self, handle):
+        """Why a run that `poll` still calls running is lost all the same, else None: its leader is gone with no exit code and the run
+        is kept running only for what is left of it (`capture_lost`)."""
+        home = self.state / handle
+        try:
+            info = processes.read_launch(home)
+        except (OSError, ValueError):
+            return None
+        if info is None or not info.get("capture") or info.get("pid") is None or processes.alive(info):
+            return None
+        if (home / "exit").exists() or (home / "result.json").exists():      # read after the leader is seen gone
+            return None
+        return self.loss_without_exit(home)
+
+    def loss_without_exit(self, home):
+        """Why a run whose leader wrote no exit code is lost, else None."""
+        return None if has_outcome(protocol.read_outcome(home)) else processes.lost_reason(home)
+
+    def lost(self, handle):
+        """Why a finished run is lost, else None: it has no outcome, and no exit code or one of a killed process."""
+        home = self.state / handle
+        if self.poll(handle) != FINISHED:
+            return None
+        stored = home / "result.json"
+        if stored.exists():
+            done = json.loads(stored.read_text())
+            return done["data"]["reason"] if done["verdict"] == LOST else None
+        if not json.loads((home / "agent.json").read_text()).get("adapter"):
+            return None
+        code = processes.exit_code(home)
+        if has_outcome(protocol.read_outcome(home)):
+            return None
+        if code is None or (code in processes.KILLED and not (home / protocol.OUTCOME_FILE).exists()):
+            return processes.lost_reason(home)
+        return None
 
     @staticmethod
     def hide(done, hidden):
@@ -216,9 +263,11 @@ class AdapterAgent:
         `agents.stop_grace` has passed since the first stop, every process of the run gets the signal, SIGKILL with `force`. A run
         of a removed path has no adapter to ask: every process of it gets the signal at once."""
         try:
-            info = json.loads((self.state / handle / "agent.json").read_text())
+            info = processes.read_launch(self.state / handle)
         except (OSError, ValueError):
             return "gone"
+        if info is None:
+            return "unknown"        # a newer release's run: nothing is signalled
         now, marker = self.clock(), self.state / handle / "stopped_at"
         if not marker.exists():
             processes.write_json(marker, {"at": now})
@@ -249,12 +298,14 @@ class AdapterAgent:
         if not json.loads((home / "agent.json").read_text()).get("adapter"):
             return self.store(home, {"verdict": FAILED, "data": {"reason": REMOVED_PATH}, "session": None, "usage": None})
         outcome = protocol.read_outcome(home)
-        code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
-        if outcome and isinstance(outcome.get("verdict"), str) and outcome["verdict"] and isinstance(outcome.get("data"), dict):
+        code = processes.exit_code(home)
+        if has_outcome(outcome):
             done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": outcome.get("session"), "usage": outcome.get("usage")}
+        elif why := self.lost(handle):
+            done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)}, "session": None, "usage": None}
         else:
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip() if (home / "err.txt").exists() else ""
-            reason = LOST_CAPTURE if code is None else f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"
+            reason = f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"
             done = {"verdict": FAILED, "data": {"reason": reason + (f": {tail}" if tail else "")}, "session": None, "usage": None}
         return self.store(home, self.hide(done, hidden))
 

@@ -4,7 +4,7 @@ Feature: A question and its answer are checked
 
   Rule: A question without valid options goes back to the role that asked
 
-    @target @task-1116
+    @task-1116
     Scenario: A worker that asks without options is run again and nobody is asked
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" without options in its first run and finishes in its second
@@ -13,21 +13,21 @@ Feature: A question and its answer are checked
       And the orchestrator was not started
       And the second prompt of the worker says that the question has no options
 
-    @target @task-1116
+    @task-1116
     Scenario: An option named like an action of the engine is refused
       Given the worker of task 1 asks "who?" with the options "retry" and "other-way" in its first run and finishes in its second
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 2 times
       And the second prompt of the worker says that "retry" is an option of the engine
 
-    @target @task-1116
+    @task-1116
     Scenario: An option whose label is longer than the settings allow is refused
       Given the worker of task 1 asks "who?" with an option whose label is 65 characters long in its first run and finishes in its second
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 2 times
       And the second prompt of the worker says that the label is longer than 64 characters
 
-    @target @task-1116
+    @task-1116
     Scenario: A role that never asks a valid question is asked about at its round limit
       Given the worker of task 1 asks "who?" without options in every run
       When the engine steps task 1 until it waits
@@ -36,7 +36,7 @@ Feature: A question and its answer are checked
 
   Rule: Only a question reaches the answering role
 
-    @target @task-1116
+    @task-1116
     Scenario: An edge that sends the orchestrator a result that is no question is refused
       Given the orchestrator answers the questions of the repository
       And the settings hold an edge from the worker to the orchestrator when the worker did not pass and is not asking

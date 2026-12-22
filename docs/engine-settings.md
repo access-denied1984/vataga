@@ -218,9 +218,9 @@ has the same rows in `repositories`; `vataga engine queue` prints them (without 
 ## `stack_in_epic`
 
 `repository_defaults.stack_in_epic` / `repositories.<r>.stack_in_epic` (bool, shipped `false`, next to `stack_on_blockers`). With `epic_branch`
-on, a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch; its own PR is retargeted onto the epic
-branch when the blocker merges, and the `merge gate` holds it until then. A member with two undelivered member blockers, a blocker without a PR, or
-another blocker beside the member (an outside one with an open PR included) waits as without the setting. `task local` ignores it. The setting needs
+on, a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers; when the blocker merges,
+its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest, and the
+`merge gate` holds it until it is on the epic branch. A member waits when no blocker holds the others or a blocker has no PR. `task local` ignores it. The setting needs
 `merge_method = "merge"`: squash and rebase rewrite the blocker's commits, so the settings check refuses the pair, naming both keys.
 
 ## `daemon.queue_refresh`
@@ -444,11 +444,28 @@ read with the machine's login (`gh auth token` in the repository's `path`).
 journalled before it starts, found again after a daemon restart and never started twice. On exit 0 the engine writes
 `<state_root>/setup/<sha256(realpath(worktree))[:16]>` (outside the worktree, removed with it) with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
 command makes that entry stale, and `setup` runs again before the next role (also before the worker a base conflict
-routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0, a lost process
+routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0
 or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) record `failed` with the last
 `daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until it has failed `daemon.failures` times,
-then the inbox says `setup: gave up`. A Stop during `setup` stops its process group before anything is cleaned up. The
-public listener shows `setup` and does not write it.
+then the inbox says `setup: gave up`. A `setup` that lost its process has not failed: see "A lost run". A Stop during
+`setup` stops its process group before anything is cleaned up. The public listener shows `setup` and does not write it.
+
+## A lost run
+
+A run is lost when it ended without saying how:
+
+- an agent left no result, and its wrapper wrote no exit code or the code of a killed process (137, 143);
+- a command run (a check, a setup, a command node, a stand) has no exit code and no timeout mark. A command that exits 137
+  by itself has failed, and one killed for its timeout has not been lost.
+
+The step first stops what is left of the run: SIGTERM, then SIGKILL at its next pass. Once nothing is left it records
+`aborted` with `lost` (`daemon gone`: the orphan watcher stopped the run; `process gone`: any other loss), and the daemon
+runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit`
+lost runs of one step in a row (shipped 5) the inbox says `<step>: gave up`; a result or a refusal of the step, or an
+answer of the owner, starts the count again.
+
+When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
+records `error`, which counts towards `daemon.failures`.
 
 ## `agents.<a>.program` and the adapter run settings
 
@@ -524,8 +541,8 @@ node's role) and `model_tier('<node>')` (the tier of the latest run started at t
 
 ## Result checks and `walk`: what the QA role walks
 
-`roles.<r>.check` names the result check of a role: a key of the registry `CHECKS` (`vataga/engine/checks.py`; shipped: `walk`, set on `qa`; the
-other roles have none). The check gives the `{qa}` part of the prompt, reads the report and owns the words `no scenario` (the role is not started)
+`roles.<r>.check` names the result check of a role: a key of the registry `CHECKS` (`vataga/engine/checks.py`; shipped: `walk`, set on `qa`; `cards`,
+set on `splitter`; `question`, set on `worker`, `reviewer` and `fixer`, see "`questions`" below; the other roles have none). The check gives the `{qa}` part of the prompt, reads the report and owns the words `no scenario` (the role is not started)
 and `invalid verdict` (the report fails the check); the role's `verdicts` list them. `roles.<r>.tail_lines` (`qa`: 40) is how many last lines of a
 check command's output the prompt shows. A name that is no key of `CHECKS` is refused.
 
@@ -568,8 +585,7 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 ### The role `splitter`
 
 No shipped workflow cuts a task: a task is cut by whoever files it (ADR 0006), and the worker's verdicts are `done` and `ask_owner`. A worker that
-answers `split` anyway gives a result no edge routes; it goes on by the implicit `else` edge to the answering role (`questions.answered_by`), or to the
-owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
+answers `split` anyway gives a result no edge routes; it is no question, so it goes on by the implicit `else` edge to the owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
 check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) only turns a remainder into cards, in the workflow `remainder`
 (enabled by default): see below. The action `split task` stays in the engine for a repository's own workflow, which must then add `split` to the
 role's `verdicts`.
@@ -700,6 +716,13 @@ The routes are edges that read the settings through the facts `role_answers(node
 (`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>')"`), and an ask of your own added to a shipped workflow
 needs it too; without it the load stops.
 
+A role's question is a verdict of `roles.<r>.asks` (shipped: `ask_owner` of `worker` and `fixer`, `escalate` of `reviewer`). The check
+`question` holds its `data` to one rule, with the limits of `inbox.*`: a text `question`, one to `options_max` options with different ids that
+match `option_id` and are none of `inbox.actions`, at most one of them recommended. A question that breaks it ends the step
+`invalid question`, with what is wrong in `data.problems`, and the role is run again with the problems in its prompt, up to its `rounds`.
+Only a question reaches the answering role: the load stops on an edge into its node that is not a route (other than the node's own edges back
+to itself), and on a route from a role node whose condition can hold for a result that is not in the role's `asks`.
+
 - To a role's question, the role's `answer` goes back to the step that asked, which reads the answer's `data` ("Recorded since you
   last ran").
 - To an ask, the role's `answer` must name one of the ask's options in `data.option`: it is recorded as the ask's result, with the
@@ -817,9 +840,9 @@ The values reach the adapter program in its stdin payload, never on its command 
 them to its client and replaces every one (raw and JSON-escaped) by `***` in what it writes (`events.jsonl`, `outcome.json`).
 The adapter is the leader of the run, under its token, so launch, ownership, Stop and recovery are those of any run, and it
 writes `exit` itself. A run is finished when its leader is gone and `exit` exists, or no process of its token is left. A leader
-gone without `exit` while processes of the run remain: they get SIGTERM, SIGKILL after `agents.stop_grace`; nothing is recorded
-and nothing is retried or cleaned up until none is left (the daemon's start does the same on its first look), then the step fails
-with "the output capture ended before the agent".
+gone without `exit` while processes of the run remain: the run is lost (see "A lost run"). The processes get SIGTERM, then
+SIGKILL at the next pass of the step's recover, which may come before `agents.stop_grace`; the loss is recorded and the step runs
+again only when none is left.
 
 ## `stands` and `live_check.surfaces`: what the live check runs against
 
@@ -1052,3 +1075,17 @@ The owner makes a code with `POST /api/machines/join-code` (local listener only;
 `PUT /api/machines/{m}/repositories/{r} {"on": bool, "version": str}` (both names URL-encoded; `version` is that of `GET /api/settings`) puts the machine into `repositories.<r>.on` in the hub's `engine.toml`, or takes it out, and answers the machine's row of `GET /api/machines`. It is a settings edit, so `web.settings_edit` and `web.public_readonly` apply. It is refused with 409 when `repositories.<r>.machines` does not permit the machine (an unknown machine is not permitted either) or the file has changed since `version`, and with 404 for an unknown repository or for a permitted machine that has no row yet. Turning a machine off places no new task there; a task it already holds goes on. On the hub, `vataga machine switch <m> <repository> on|off` does the same.
 
 `POST /api/machines/{m}/update` queues `update <commit>` for the machine, the commit being the hub's own. It answers 202 `{"command": id}`; 409 when the machine is offline or, with `hub.update_requires_checks`, when the checks of that commit on the code host of `daemon.code_repository` do not read `passed` (`{"error": "checks of <commit> are <state>"}`; a read that fails is refused too); 404 for an unknown machine. On the hub, `vataga machine update <m>` calls it.
+
+## `run_failures`: what a refused run holds
+
+A run that ended without a valid result says why (its failure kind, ADR 0009). `[run_failures.<kind>]` says what each kind
+does; the kinds are `limit`, `unavailable`, `auth`, `"too large"`, `"no result"`, `client` and `lost`, and another name stops
+the load. `closes` (`provider`, `model` or `nothing`) is what the run holds when its adapter named no scope; `lasts` is `time`
+(until the reset time the client gave, else `pause` seconds, `backoff` times longer for each further hold of one key in a row,
+at most `pause_max`), `released` (until `vataga engine providers release <provider>[:<model>]`) or `step`. `again`, `resume`
+and `notice` say whether the step runs again, resumes the session, and when the owner is told; `notice` is read only for a
+kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`), else it must be absent. `continue_prompt` is the prompt
+of a resumed run (`{kind}`, `{detail}`).
+
+A hold is kept in `<state>/holds.json`. `providers.status` closes a held model as `held: <kind>: <reason>` until it
+reopens, and `vataga engine providers` lists each hold with its reopening.

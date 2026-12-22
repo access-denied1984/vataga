@@ -135,7 +135,8 @@ def task_facts(engine, ref, entries):
                        loaded.repository_value(repository, "wait_for_blockers"),
                        target=known_target(loaded, repository, ref.workflow, entries, flow),
                        base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route,
-                       stack_in_epic=loaded.repository_value(repository, "stack_in_epic"), branch_of=blocker_branch(engine, ref, flow))
+                       stack_in_epic=loaded.repository_value(repository, "stack_in_epic"), branch_of=blocker_branch(engine, ref, flow),
+                       begun_on=branches.base_of(flow, entries))
     found = replace(found, title=found.task.title, url=found.task.url, branch=branch, folder=engine.git.folder(number, n))
     if route is not None:
         found = replace(found, epic=route.epic, in_epic_branch=bool(route.branch) and found.wanted == route.branch, epic_branch_ready=route.ready(),
@@ -445,6 +446,33 @@ def task_branches(engine):
         except Exception:       # a journal that is no task's or a task that cannot be read now names no branch
             continue
     return found
+
+
+def task_of_branch(engine, branch: str) -> int | None:
+    """The number of the task whose journal's latest `started` entry names `branch`, None for none. It reads the journals only, no tracker."""
+    for repository, name in Journal.all(engine.state):
+        if repository != engine.repository:
+            continue
+        try:
+            ref = of_name(engine.loaded, repository, name)
+            if engine.loaded.workflow_value(repository, ref.workflow, "works_on") != "task":
+                continue
+            entries = Journal(repository, name, engine.state).read()
+        except (
+            ValueError,
+            KeyError,
+            OSError,
+            AttributeError,
+            TypeError,
+        ):  # a journal that is no task's, or cannot be read now, names no task for this branch
+            continue
+        started = next((entry for entry in reversed(entries) if "started" in entry and entry.get("branch")), None)
+        if started is not None and started.get("branch") == branch:
+            try:
+                return int(ref.id)
+            except ValueError:
+                continue
+    return None
 
 
 def our_prs(engine, workflow, since):

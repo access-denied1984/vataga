@@ -160,16 +160,42 @@ def take_wakes(state):
 
 def failures(entries, step):
     """How many times in a row `step` has failed at the end of the journal: refused (`aborted`), raised (`error`) or a
-    `failed` result. Any other result, or an answer of the owner, starts the count again."""
+    `failed` result. Any other result, or an answer of the owner, starts the count again. A lost run is not counted."""
     found = 0
     for entry in reversed(entries):
         if entry.get("source") == "owner":
             break
+        if entry.get("aborted") == step and entry.get("spends") is False:
+            continue            # the closing of an old start that never ran: no failure round, the count goes on
+        if entry.get("aborted") == step and entry.get("lost"):
+            continue
         if entry.get("aborted") == step or entry.get("error") == step or (entry.get("step") == step and entry.get("result") == FAILED):
             found += 1
         elif "step" in entry:
             break
     return found
+
+
+def lost_in_a_row(entries, step):
+    """How many runs of `step` in a row were lost at the end of the journal. A refusal or a result of the step, or an answer of the
+    owner, starts the count again."""
+    found = 0
+    for entry in reversed(entries):
+        if entry.get("source") == "owner":
+            break
+        if entry.get("aborted") == step:
+            if not entry.get("lost"):
+                break
+            found += 1
+        elif entry.get("step") == step and "result" in entry:
+            break
+    return found
+
+
+def just_lost(entries, step):
+    """Whether the last thing that happened to `step` is the loss of its run."""
+    last = next((e for e in reversed(entries) if step in (e.get("aborted"), e.get("error"), e.get("step"))), {})
+    return bool(last.get("lost"))
 
 
 def gave_up(entries):
@@ -201,8 +227,12 @@ def handles_of(entries):
 
 
 def agents_running(engine, handles):
-    """How many of the agents of `handles` still run."""
-    return sum(engine.agent.poll(handle) == RUNNING for handle in handles)
+    """How many of the agents of `handles` still run. A run that is `running` only for what its dead capture left (`leftover`) has no
+    agent: its task is stepped, and the step stops what is left or gives up."""
+    if not handles:
+        return 0
+    leftover = getattr(engine.agent, "leftover", None)
+    return sum(engine.agent.poll(handle) == RUNNING and not (leftover is not None and leftover(handle)) for handle in handles)
 
 
 def agent_running(engine, entries):
@@ -669,6 +699,38 @@ class Daemon:
         notices = Journal(engine.repository, 0, engine.state)
         if (ask := inbox.open_ask(notices.read())) and ask["asked"] == NOT_UPDATED:
             notices.append({"step": "daemon", "result": "updated", "head": head, "source": "daemon"})
+
+    def close_newer(self, engine):
+        """The notice of runs a newer release started is over once no task of the repository waits on one."""
+        notices = Journal(engine.repository, 0, engine.state)
+        before = notices.read()
+        if not (ask := inbox.open_ask(before)) or ask["asked"] != run.NEWER_RUNS:
+            return
+        earlier = ask
+        while earlier and earlier["asked"] == run.NEWER_RUNS:   # each further run was put on top of the notice before it
+            earlier = inbox.open_ask(before[:before.index(earlier)])
+        # `earlier` is the notice they were put on top of: closed with them, its cause may stand
+        for repository, name in Journal.all(engine.state):
+            if repository != engine.repository:
+                continue
+            entries = Journal(repository, name, engine.state).read()
+            ref = None
+            if any("stands" in entry for entry in entries):
+                try:
+                    ref = refs.of_name(self.loaded_of(repository), repository, name)
+                except ValueError:      # a journal of no workflow of the settings
+                    pass
+            if run.newer_handles(engine, ref, entries):
+                return
+        notices.append({"step": "daemon", "result": "taken over", "source": "daemon"})
+        if earlier:
+            notices.append(earlier)
+
+    def waits_on_newer(self, reference):
+        """Whether a run of the reference was started by a newer release: it counts as running, yet its task is stepped, to say so."""
+        known = self.known[reference]
+        engine = self.engine(known.repository)
+        return engine is not None and bool(run.newer_handles(engine, known.ref, self.journal(engine, known.ref).read()))
 
     def steps_ended(self):
         """Whether no step is in flight: the code may be replaced. A run (an agent, a command or a chat turn that outlives its step)
@@ -1535,8 +1597,12 @@ class Daemon:
                 self.flush_chats()
         elif self.at_start:
             return 0                        # the code is not on its ref: no step starts on this commit
+        newer = set()
         for reference in [r for r in self.woken if r in self.flying and self.known[r].tokens <= 1]:
-            del self.woken[reference]       # its agent runs: the step would only wait
+            if self.waits_on_newer(reference):
+                newer.add(reference)        # stepped once for the notice; the slot its run holds is all it needs
+            else:
+                del self.woken[reference]   # its agent runs: the step would only wait
         for reference in [r for r in self.fleet_waits if r not in self.woken]:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
         entries = {}
@@ -1544,7 +1610,7 @@ class Daemon:
             if self.held_unmigrated(reference):
                 continue                    # stays woken: its journal is neither read nor stepped
             known = self.known[reference]
-            if isinstance(self.fleet, Solo) and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+            if isinstance(self.fleet, Solo) and reference not in newer and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
                 continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             engine = self.engine(known.repository)
             if engine is not None:
@@ -1564,6 +1630,8 @@ class Daemon:
                 continue                    # stays woken: starting is held
             if not entries[reference] and self.passed_over(known):
                 continue                    # stays woken: a later pick may take it
+            if isinstance(self.fleet, Solo) and reference not in newer and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+                continue                    # stays woken: an earlier start of this pass took the last slot; its blockers are not read
             if not branches.begun_since_restart(entries[reference], run.workflow_of(self.engine(known.repository), known.ref).on_end()) and self.blocked(known):
                 del self.woken[reference]   # held back by its blockers: no slot; the poll wakes it when they change
                 continue
@@ -1575,7 +1643,7 @@ class Daemon:
                     self.fleet_waits[reference] = placement.reason
                 continue
             self.fleet_waits.pop(reference, None)
-            needs_slot = 0 if isinstance(placement, Elsewhere) else self.takes_slot(reference)
+            needs_slot = 0 if isinstance(placement, Elsewhere) or reference in newer else self.takes_slot(reference)
             if slots <= 0 and needs_slot:
                 continue                    # stays woken until a slot is free
             if isinstance(placement, Elsewhere):
@@ -1732,7 +1800,11 @@ class Daemon:
             known.ended = True
             return
         known.tokens = outcome.tokens or known.tokens
-        running = agents_running(engine, handles_of(self.journal(engine, known.ref).read()))
+        entries = self.journal(engine, known.ref).read()
+        running = agents_running(engine, handles_of(entries))
+        lost = isinstance(decision, Step) and outcome.result is None and just_lost(entries, decision.name)
+        if lost:                    # woken or asked about at once, whatever else of the task runs
+            self.fail(reference, decision.name, outcome.note)
         # another branch to go on with: one stays launchable, or this one recorded a result; a wait or a refusal does not repeat itself
         if outcome.result is not None and (outcome.more or outcome.result != "started" and outcome.tokens > 1):
             self.wake(reference, "next branch")
@@ -1745,6 +1817,8 @@ class Daemon:
         self.flying.pop(reference, None)
         if isinstance(decision, (Ask, Wait)):
             known.retry = isinstance(decision, Wait) and bool(outcome.note) and outcome.retry      # a wait for a pool, or for a busy lock
+        elif lost:
+            pass
         elif outcome.result is None or (outcome.result == FAILED and "retries" in run.workflow_of(engine, known.ref).tags(decision.name)):
             self.fail(reference, decision.name, outcome.note or outcome.result or "refused")      # refused, or a step the registry has tried again: counted
         else:
@@ -1754,27 +1828,34 @@ class Daemon:
         known = self.known[reference]
         engine = self.engine(known.repository)
         journal = self.journal(engine, known.ref)
-        begun = list(run.unfinished(journal.read()))
+        raised = getattr(error, "failed_step", None)      # the step `run.run_step` was in, which may have journalled no start yet
+        begun = [raised] if raised else list(run.unfinished(journal.read()))
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
-            node, token = begun[-1]
+            node, token = getattr(error, "start", None) or begun[-1]
             journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {})})
             self.fail(reference, node, repr(error))
         else:
             known.retry = True      # before any step began (a read failed): tried again at the next poll
 
     def fail(self, reference, step, reason):
-        """A step failed: tried again at the next poll, until it has failed `daemon.failures` times in a row."""
+        """A step failed: tried again at the next poll, until it has failed `daemon.failures` times in a row. A step whose run was
+        lost is run again at once, until `daemon.lost_limit` runs of it in a row were lost."""
         known = self.known[reference]
         engine = self.engine(known.repository)
         journal = self.journal(engine, known.ref)
         try:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
                 entries = journal.read()
-                if failures(entries, step) >= self.value("daemon.failures") and not gave_up(entries):
+                lost = just_lost(entries, step)
+                found = lost_in_a_row(entries, step) if lost else failures(entries, step)
+                if found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
                     head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
                     journal.append({"asked": f"{step}: {GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
-                    self.log(f"{reference}: {step} failed {failures(entries, step)} times in a row: in the inbox")
+                    self.log(f"{reference}: {step} {'was lost' if lost else 'failed'} {found} times in a row: in the inbox")
+                    return
+                if lost and not gave_up(entries):
+                    self.wake(reference, "lost run")
                     return
         except inbox.AnswerError:       # busy: a step or an answer holds the task; tried again at the next poll
             pass
@@ -1798,6 +1879,8 @@ class Daemon:
             self.last_poll = now
             self.poll(now, asked)
             self.inbox_changed = True
+            for engine in self.engines().values():
+                self.close_newer(engine)
             self.tend_models(now)
             if (took := self.clock() - now) > self.value("daemon.poll_interval"):
                 self.log(f"engine: the poll took {took:.0f}s (daemon.poll_interval is {self.value('daemon.poll_interval')}s); GitHub requests of the last hour: {self.stats.counts()}")

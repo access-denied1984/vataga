@@ -1617,6 +1617,14 @@
               "minLength": 1
             }
           },
+          "asks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."
+          },
           "passes": {
             "type": "array",
             "minItems": 1,
@@ -1911,6 +1919,423 @@
         }
       }
     },
+    "run_failures": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "unavailable": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "too large": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "no result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "client": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "lost": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "closes": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "provider",
+                "model",
+                "nothing"
+              ],
+              "description": "What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."
+            },
+            "lasts": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "time",
+                "released",
+                "step"
+              ],
+              "description": "How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."
+            },
+            "pause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds of a `time` hold when the adapter gave no reset time."
+            },
+            "backoff": {
+              "type": "number",
+              "minimum": 1,
+              "description": "The factor each further `time` hold of one key in a row lasts longer by."
+            },
+            "pause_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest `time` hold the backoff reaches, in seconds."
+            },
+            "again": {
+              "type": "boolean",
+              "description": "true: the step runs again at once and the run is no failure of the role; false: the result `failed`."
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "true: the run that starts again resumes the refused run's session."
+            },
+            "notice": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "held",
+                "always"
+              ],
+              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+            }
+          }
+        },
+        "continue_prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The prompt of a run that resumes a refused run's session; `{kind}` and `{detail}` are the refusal's."
+        }
+      }
+    },
     "provider_groups": {
       "type": "object",
       "additionalProperties": {
@@ -2189,6 +2614,11 @@
           "minimum": 0,
           "description": "Seconds a stopping daemon waits for steps in flight."
         },
+        "lost_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Lost runs of one step in a row before the owner is asked `<step>: gave up`."
+        },
         "update_wait": {
           "type": "integer",
           "minimum": 0,
@@ -2257,6 +2687,11 @@
       "additionalProperties": false,
       "properties": {}
     },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
     "repository_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -2317,6 +2752,11 @@
           "type": "string",
           "minLength": 1,
           "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
+        },
+        "restart_note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
         },
         "folder": {
           "type": "string",
@@ -2751,7 +3191,7 @@
         },
         "stack_in_epic": {
           "type": "boolean",
-          "description": "true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."
+          "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
         },
         "stack_on_blockers": {
           "type": "boolean"
@@ -3022,7 +3462,7 @@
           },
           "stack_in_epic": {
             "type": "boolean",
-            "description": "true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."
+            "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
           },
           "stack_on_blockers": {
             "type": "boolean"
@@ -3359,6 +3799,11 @@
               }
             }
           },
+          "question": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          },
           "findings": {
             "type": "object",
             "additionalProperties": false,
@@ -3487,6 +3932,11 @@
             "type": "string",
             "minLength": 1,
             "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
+          },
+          "restart_note": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
           },
           "folder": {
             "type": "string",
