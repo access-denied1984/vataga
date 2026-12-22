@@ -1525,3 +1525,42 @@ def test_no_engine_file_in_worktree_after_setup(tmp_path):
     before = status()
     until_setup_done(engine)
     assert status() == before
+
+
+def test_close_replaced_pr_closes_the_open_pr_of_every_replaced_branch():
+    named = lambda name: {"step": "branch", "result": "ok", "data": {"name": name}}
+    restart = {"restart": True, "source": "owner"}
+    prs = {"a": Pr(41, "open", "h", "master", "a"), "a-r2": None}
+    closed = []
+
+    class Host:
+        def pr_for_branch(self, name):
+            return prs.get(name)
+
+        def close_pr(self, number, note):
+            closed.append((number, note))
+            return True
+
+    class Flow:
+        def tags(self, node):
+            return frozenset({"target_journal"} if node == "branch" else ())
+
+    def ctx(entries, branch):
+        loaded = SimpleNamespace(repository_value=lambda repository, key: "#{number} moved to {branch}")
+        return SimpleNamespace(flow=Flow(), entries=entries, branch=branch, host=Host(), loaded=loaded, engine=SimpleNamespace(repository="r"),
+                               subject=SimpleNamespace(number=7))
+
+    twice = [named("a"), restart, named("a-r2"), restart]
+    result = run.host_close_replaced_pr(ctx(twice, "a-r3"), None)
+    assert (result.result, result.data) == ("ok", {"closed_pr": 41})
+    assert closed == [(41, "#7 moved to a-r3")]
+    prs["a-r2"] = Pr(42, "open", "h", "master", "a-r2")
+    prs["a"] = Pr(41, "open", "h", "master", "a")
+    closed.clear()
+    result = run.host_close_replaced_pr(ctx(twice, "a-r3"), None)
+    assert (result.result, result.data) == ("ok", {"closed_pr": 41, "closed_prs": [41, 42]})
+    assert [number for number, _ in closed] == [41, 42]
+    prs["a"] = Pr(41, "closed", "h", "master", "a")
+    prs["a-r2"] = None
+    assert run.host_close_replaced_pr(ctx(twice, "a-r3"), None).result == "none"
+    assert run.host_close_replaced_pr(ctx([named("a")], "a"), None).result == "none"

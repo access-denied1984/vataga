@@ -1403,17 +1403,19 @@ def pushed_merge(ctx, number, pull, target, new, approved):
 
 
 def host_close_replaced_pr(ctx, step):
-    """The open PR of the branch a fresh round replaces is closed with the comment `restart_note`; in any other round nothing is done."""
-    old = branches.replaced_of(ctx.flow, ctx.entries)
-    if old is None or old == ctx.branch:
-        return Done("none")
-    pull = ctx.host.pr_for_branch(old)
-    if pull is None or pull.state != "open":
-        return Done("none")
+    """The open PR of every branch a fresh round replaces (not the round's own) is closed with the comment `restart_note`; in any other round
+    nothing is done. `closed_pr` is the first PR closed; `closed_prs` lists all of them when more than one was closed."""
     note = repository_value(ctx, "restart_note").format(number=subject_id(ctx.subject), branch=ctx.branch)
-    if not ctx.host.close_pr(pull.number, note):
+    closed = []
+    for old in branches.replaced_of(ctx.flow, ctx.entries):
+        if old == ctx.branch:
+            continue
+        pull = ctx.host.pr_for_branch(old)
+        if pull is not None and pull.state == "open" and ctx.host.close_pr(pull.number, note):
+            closed.append(pull.number)
+    if not closed:
         return Done("none")
-    return Done("ok", {"closed_pr": pull.number})
+    return Done("ok", {"closed_pr": closed[0], **({"closed_prs": closed} if len(closed) > 1 else {})})
 
 
 def host_retarget(ctx, step):
