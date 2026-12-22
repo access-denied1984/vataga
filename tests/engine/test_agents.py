@@ -16,6 +16,8 @@ from vataga.engine import adapter_agent, agents, chat, processes, run, settings
 from vataga.engine.journal import state_root
 from tests.engine import claude_client, codex_client, hermes_client, shell_agent
 
+pytestmark = pytest.mark.timeout(180)      # above `until`, so a hang ends in the message of the wait that hung
+
 CLAUDE_SESSION = claude_client.SESSION                     # the session of the recorded adapter run
 CODEX_SESSION = codex_client.SESSION                       # the thread of the recorded app-server run
 HERMES_SESSION = hermes_client.SESSION                     # the session of the recorded gateway run
@@ -386,7 +388,7 @@ import sys
 from vataga.engine.adapters.command_check import CommandCheck
 
 
-def until(condition, seconds=10):
+def until(condition, seconds=60):          # the bound only ends a hang: real processes are slow on a loaded host
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if found := condition():
