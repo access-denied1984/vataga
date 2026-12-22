@@ -3202,7 +3202,7 @@
         },
         "stack_in_epic": {
           "type": "boolean",
-          "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
+          "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
         },
         "stack_on_blockers": {
           "type": "boolean"
@@ -3473,7 +3473,7 @@
           },
           "stack_in_epic": {
             "type": "boolean",
-            "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others or a blocker has no PR); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
+            "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
           },
           "stack_on_blockers": {
             "type": "boolean"
