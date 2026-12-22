@@ -277,9 +277,10 @@ class Owned:
 
 def owned(token, since=None, name=TOKEN_ENV):
     """The processes of the user whose environ holds `token`, as pidfds (the pidfd refers to that very process, whatever happens to
-    its number). A pid that cannot be opened is gone; one whose environ cannot be read (after a few tries) makes the scan uncertain, unless
-    it has no address space (`vsize` 0: it is exiting and counts as gone) or it started before `since` (the leader's start time): no descendant is older than its ancestor, so `ssh-agent` or `systemd --user`
-    (whose environ no process may read) are not in doubt."""
+    its number). A pid that cannot be opened is gone; one whose environ cannot be read (after a few tries) makes the scan uncertain,
+    unless it has no address space (`vsize` 0: it is exiting and counts as gone) or it started before `since` (the leader's start
+    time): no descendant is older than its ancestor, so `ssh-agent` or `systemd --user` (whose environ no process may read) are
+    not in doubt."""
     found, uid = Owned(), os.getuid()
     for entry in os.listdir("/proc"):
         if not entry.isdigit() or int(entry) == os.getpid():
