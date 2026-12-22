@@ -39,6 +39,7 @@ When the task ends (any `End`), the engine's own work on it is cleaned up once (
 import fcntl
 import hashlib
 import json
+import re
 import threading
 import types
 import uuid
@@ -504,7 +505,7 @@ def run_add_tasks(ctx, node):
     for index, finding in enumerate(findings):
         marker = ADD_MARKER.format(subject=subject, generation=generation, index=index)
         title, body = finding_task(finding, index + 1, body_fields)
-        body = "\n\n".join(part for part in (body, placed) if part)
+        title, body = own_paths(ctx, title, "\n\n".join(part for part in (body, placed) if part))
         what = f"finding {index + 1}"
         try:
             found = ctx.tracker.find_marked(marker)
@@ -555,6 +556,19 @@ def linked_tasks(entries):
     return []
 
 
+def own_paths(ctx, *texts):
+    """`texts` with the machine's paths of this run turned into the repository's: the run's worktree folder and the repository's checkout are cut off the
+    paths under them (`<checkout>/.venv/bin/python` is `.venv/bin/python`), the folder itself is `.`. What a role's data says goes to the tracker through this,
+    before the guard sees it; any other path stays as it is."""
+    git = getattr(ctx, "git", None)
+    roots = [] if git is None else [workspace(ctx), git.main_checkout()]
+    roots = sorted({str(root).rstrip("/") for root in roots if root and str(root).rstrip("/")}, key=len, reverse=True)
+    if not roots:
+        return texts
+    pattern = re.compile("(?:" + "|".join(re.escape(root) for root in roots) + r")(?:(/)|(?![\w.\-]))")
+    return tuple(pattern.sub(lambda found: "" if found.group(1) else ".", text) for text in texts)
+
+
 def run_comment_task(ctx, node):
     """Comments on the open task that the verdict of the role `args.from` names (`task` of its data) with the finding, what the role `args.facts_from`
     found out (`cause`, `reproduction`, `test`) and where and why the first one placed it. A verdict that names no task, or one not open, comments nowhere: the result is `no task` and the scheme routes it (shipped: the owner)."""
@@ -572,7 +586,8 @@ def run_comment_task(ctx, node):
     lines = [f"A finding is about the same as this task. ({ctx.ref.name()})", "", getattr(ctx.facts, "finding", "")]
     lines += [f"{name.title()}: {found[name]}" for name in ("cause", "reproduction", "test") if found.get(name)]
     lines += ["", placed_note(ctx, role)]
-    comment = ctx.tracker.comment(number, "\n".join(lines).strip())
+    [text] = own_paths(ctx, "\n".join(lines).strip())
+    comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
 
 
@@ -587,7 +602,8 @@ def run_close_finding(ctx, node):
     issue = findings_module.issue_of(ctx.entries)
     data = {"reason": reason, **({"tasks": tasks} if tasks else {}), **({"issue": issue} if issue is not None else {})}
     if issue is not None and ctx.tracker.task(issue).state == "open":
-        ctx.tracker.comment(issue, "\n".join([reason, *(f"Task: #{number}" for number in tasks)]))
+        [text] = own_paths(ctx, "\n".join([reason, *(f"Task: #{number}" for number in tasks)]))
+        ctx.tracker.comment(issue, text)
         ctx.tracker.close(issue, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
     return Done("ok", data)
 

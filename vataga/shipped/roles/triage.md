@@ -31,7 +31,7 @@ The finding is real and you reproduced it.
   "tasks": [{"title": "calc: an empty list gives zero", "body": "Cause, the failing test to write first, and the acceptance."}]}}
 ```
 - `cause`: where and why it happens, with `file:line`.
-- `reproduction`: the failing test or the command with its output.
+- `reproduction`: the failing test or the command with its output. Write the command relative to the repository root (`.venv/bin/python -m pytest tests/test_calc.py`), never with the absolute path of your worktree or of the checkout.
 - `test`: the failing test the fixing task writes first (name and what it asserts).
 - `reason`: why the finding is real and why the tasks fix it.
 - `tasks`: `[{title, body}]`, one per behaviour change; each body is enough for a worker that has not seen this run.
