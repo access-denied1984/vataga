@@ -135,6 +135,7 @@ WRITES: dict[tuple[str, str], Spec] = {
     ("tracker", "create_task"): Spec(lambda args, resolve: ("new-issues",), _take("marker"), "body"),
     ("host", "open_pr"): Spec(_branch("branch"), _take("branch", "marker"), "body"),
     ("host", "edit_pr"): Spec(_pr, _take("pr", "marker"), "body"),
+    ("host", "close_pr"): Spec(_pr, _take("pr")),
     ("host", "retarget"): Spec(lambda args, resolve: (f"pr:{args['pr']}", f"branch:{resolve.pr_branches(args['pr'])[1]}",
                                                       f"branch:{args['base']}"), _take("pr")),
     ("host", "post_review"): Spec(_pr, _take("pr", "marker")),                  # `marker`: the port's own argument

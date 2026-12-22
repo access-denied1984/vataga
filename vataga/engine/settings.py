@@ -609,6 +609,7 @@ SPEC = Table({
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
         "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
+        "lost_limit": Leaf("int", minimum=1, description="Lost runs of one step in a row before the owner is asked `<step>: gave up`."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
@@ -626,6 +627,7 @@ SPEC = Table({
         "branch": _text(),              # the task's branch name, with {number} and {slug}
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
+        "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -725,6 +727,7 @@ SPEC = Table({
         "branch": _text(),
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
+        "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
@@ -1319,16 +1322,18 @@ class Settings:
         return names
 
     def check_templates(self):
-        """The branch and folder templates: each needs `{number}`, `branch_restart` `{name}` (else tasks collide) and only its own placeholders."""
+        """The branch and folder templates and `restart_note` hold only their own placeholders. A template needs `{number}` (else tasks collide),
+        `branch_restart` needs `{name}`, which holds it, and `restart_note`, a comment, needs none."""
         allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"},
-                   "branch_restart": {"name", "n"}}
+                   "branch_restart": {"name", "n"}, "restart_note": {"number", "branch"}}
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
             if key not in allowed or head not in ("repositories", "repository_defaults"):
                 continue
-            needed = "name" if key == "branch_restart" else "number"        # a task's first name holds its number
-            if needed not in self.check_fields(path, allowed[key]):
+            needed = {"branch_restart": "name", "restart_note": None}.get(key, "number")        # a task's first name holds its number
+            found = self.check_fields(path, allowed[key])
+            if needed and needed not in found:
                 self.fail(path, f"must contain {{{needed}}}: {self.values[path][0]!r}")
 
     def check_stack_in_epic(self):

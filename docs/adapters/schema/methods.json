@@ -338,6 +338,19 @@
     "type": "boolean"
    }
   },
+  "close_pr": {
+   "params": {
+    "pr": {
+     "type": "integer"
+    },
+    "note": {
+     "type": "string"
+    }
+   },
+   "result": {
+    "type": "boolean"
+   }
+  },
   "retarget": {
    "params": {
     "pr": {

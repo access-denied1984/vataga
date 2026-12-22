@@ -309,8 +309,19 @@ def _reconcile(loaded, journal_of, runner, now, where, claim, log, repository_of
     succeeded = found["exit"] == 0 and not found.get("timeout")
     if (found["exit"] is None or found.get("timeout")) and not gone(claim.down):
         return []
+    if found.get("lost") and _down_awaited(journal_of(claim.repository, claim.ref), claim.stand):
+        return [claim.ref]          # the step records the loss and asks for the `down` again (`stand_actions.down_recover`)
     stand_actions.tail_of(mask_with, claim, "down", runner.state)
     return free() if succeeded else dirty()
+
+
+def _down_awaited(entries, stand) -> bool:
+    """Whether an unfinished `stands down` of the journal `entries` waits for `stand` (its record, unlike an `up`'s, has no surfaces)."""
+    from . import run      # it imports this module
+    if entries is None or run.stopping_of(entries):
+        return False
+    return any("surfaces" not in entry and any(item["stand"] == stand for item in entry.get("stands", []))
+               for started in run.unfinished(entries).values() for entry in started)
 
 
 def _notices(where, notices_of, runner, log, repository_of, opened) -> list[str]:

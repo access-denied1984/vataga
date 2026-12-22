@@ -1296,3 +1296,42 @@ def test_the_closed_issue_is_read_back_as_closed_and_no_longer_listed():
     tracker, replay = labelled_tracker("read after close")
     assert tracker.task(FOUND).state == "closed"
     assert tracker.close(FOUND, "completed") is False and replay.writes == []
+
+
+@pytest.mark.parametrize("state, merged", [("closed", False), ("closed", True)])
+def test_close_pr_of_a_pr_that_is_not_open_writes_nothing(state, merged):
+    row = {"number": 5, "state": state, "head": {"sha": "a" * 40, "ref": BRANCH}, "base": {"ref": "master"}, "merged": merged}
+    _, host, replay = make({("GET", url("/pulls/5")): (200, row)})
+    assert host.close_pr(5, "note") is False and replay.writes == []
+
+
+def closing(comments, after="closed"):
+    row = {"number": 5, "state": "open", "head": {"sha": "a" * 40, "ref": BRANCH}, "base": {"ref": "master"}, "merged": False}
+    now = dict(row)
+
+    def patch(body):
+        now["state"] = after
+        return 200, now
+    extra = {("GET", url("/pulls/5")): (200, now), ("PATCH", url("/pulls/5")): (200, patch),
+             ("GET", url("/issues/5/comments?per_page=100")): (200, comments), ("GET", API + "/user"): (200, {"login": "me"}),
+             ("POST", url("/issues/5/comments")): (201, {"id": 1})}
+    _, host, replay = make(extra)
+    return host, replay
+
+
+def test_close_pr_comments_closes_and_reads_back():
+    host, replay = closing([{"id": 3, "user": {"login": "other"}, "body": "note"}])
+    assert host.close_pr(5, "note") is True
+    assert replay.writes == [("POST", url("/issues/5/comments"), {"body": "note"}), ("PATCH", url("/pulls/5"), {"state": "closed"})]
+
+
+def test_close_pr_does_not_post_its_note_twice():
+    host, replay = closing([{"id": 3, "user": {"login": "me"}, "body": "note"}])
+    assert host.close_pr(5, "note") is True
+    assert replay.writes == [("PATCH", url("/pulls/5"), {"state": "closed"})]
+
+
+def test_close_pr_that_stays_open_is_an_error():
+    host, _ = closing([], after="open")
+    with pytest.raises(github.GitHubError):
+        host.close_pr(5, "note")

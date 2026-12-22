@@ -50,6 +50,7 @@ class World:
     pushes: dict = field(default_factory=dict)      # {task number or epic branch: pushes so far}
     ignored: list = field(default_factory=list)     # the paths every worktree made by `prepare` ignores (its `.git/info/exclude`)
     command_effects: list = field(default_factory=list)   # f(folder, run) of each command check run: what the command does to the worktree (run 0 the first)
+    closed_prs: list = field(default_factory=list)  # (PR number, the comment) of each `close_pr`
 
 
 class Tracker(Numbered):
@@ -166,6 +167,14 @@ class Host:
         return self.w.prs[branch]
 
     def edit_pr(self, pr, body): return True
+
+    def close_pr(self, pr, note):
+        for branch, found in self.w.prs.items():
+            if found.number == pr and found.state == "open":
+                self.w.closed_prs.append((pr, note))
+                self.w.prs[branch] = Pr(pr, "closed", found.head, found.base, branch, found.url)
+                return True
+        return False
 
     def retarget(self, pr, base):
         for branch, found in self.w.prs.items():

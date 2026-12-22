@@ -105,7 +105,8 @@ result (`data.name`, with `data.base` the branch the round starts on); every lat
 does not move the branch, its PR or its worktree. A title has a slug only when it has at least one letter and every letter in it is one of `a-z` and
 `A-Z`; any other title gives `branch_fallback` (shipped `feat/sp-{number}`). A task begun before names were journalled keeps the branch its first
 `started` entry names. An owner's restart starts on a fresh branch
-(`branch_restart`) in a folder of its own, unless `--keep-branch` (or the page's keep choice) is given. The blocker of a task is looked for by the name its journal gives, on this machine or, on a hub, in the replica of the machine
+(`branch_restart`) in a folder of its own, unless `--keep-branch` (or the page's keep choice) is given. On a fresh branch the open PR of
+the old one is closed with the comment `restart_note` (the code host port's `close_pr(pr, note)`); the old branch stays. The blocker of a task is looked for by the name its journal gives, on this machine or, on a hub, in the replica of the machine
 that works on it; a runner has no journal of a blocker another machine works on and looks for the name its title gives.
 
 Inside an epic a member's blockers are waited for until delivered into the epic branch; with `stack_in_epic` (shipped false, needs
@@ -147,7 +148,7 @@ are settings. A repository changes one key with `[repositories.<r>.workflows.<na
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
-| `task` | `owner/name#12` | a task | the tracker's queue | take task, branch, merge base, worker, push, reviewer, checks, open PR, owner yes on merge, merge, task status: done, close task |
+| `task` | `owner/name#12` | a task | the tracker's queue | take task, branch, close replaced PR, merge base, worker, push, reviewer, checks, open PR, owner yes on merge, merge, task status: done, close task |
 | `task local` | `owner/name#12` | a task | the tracker's queue | take task, branch, merge base, worker, reviewer, checks, owner yes on merge, merge locally, task status: done, close task (not enabled) |
 | `epic` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, push, checks, open PR, owner yes on merge, merge, tasks status: done, close tasks, task status: done, close task (not enabled) |
 | `epic local` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, checks, owner yes on merge, merge locally, tasks status: done, close tasks, task status: done, close task (not enabled) |

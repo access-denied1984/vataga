@@ -107,6 +107,16 @@ const host = {
     save(data);
     return true;
   },
+  close_pr: ({pr: number, note}) => {
+    const data = load();
+    const found = pr(data, number);
+    if (found.state !== "open") return false;
+    found.comments = [...(found.comments || []), note];
+    found.head = branchHead(found.branch) || found.head;
+    found.state = "closed";
+    save(data);
+    return true;
+  },
   merge: ({pr: number, head}) => {
     const data = load();
     const found = pr(data, number);
