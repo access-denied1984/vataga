@@ -4,12 +4,15 @@ it is asked for: a handler through `api.ROUTES` or by its name in the module, `a
 the event stream, have no schema and are not checked."""
 import functools
 import hashlib
+import ctypes
 import json
+import os
+from pathlib import Path
 
 import jsonschema
 import pytest
 
-from vataga.engine import api
+from vataga.engine import api, processes
 
 SCHEMA_FILE = api.WEB.parent / "engine" / "api.schema.json"
 
@@ -99,3 +102,42 @@ def api_contract(monkeypatch):
         monkeypatch.setattr(api, name, replying(getattr(api, name), key_of))
     yield found
     assert not found, "\n".join(found)
+
+
+def _is_descendant(pid, ancestor):
+    """Whether `pid` is a descendant of `ancestor` by the parent chain (an orphan counts through the subreaper that adopted it)."""
+    for _ in range(4096):
+        if pid == ancestor:
+            return True
+        if pid <= 1:
+            return False
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            pid = int(stat[stat.rindex(")") + 2:].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+    return False
+
+
+@pytest.fixture(autouse=True)
+def scan_sees_only_its_own_processes():
+    """The scan of `processes.owned` runs over every process of the user, and one it cannot read, started after the run, makes a
+    stop `unknown` (production's rule: doubt is `unknown`). A test must not depend on what else the host starts meanwhile (the
+    sshd-session of a new login): a process that is not a descendant of the test and whose environ cannot be read is taken as
+    holding no token. Pytest is a child subreaper, so a setsid child whose leader died (reparented) is still the test's own."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(36, 1)           # PR_SET_CHILD_SUBREAPER
+    real, me = processes.environ_of, os.getpid()
+
+    def environ_of(pid):
+        try:
+            return real(pid)
+        except OSError:
+            if _is_descendant(pid, me):
+                raise
+            return b""
+    patch = pytest.MonkeyPatch()        # its own: a test's `monkeypatch.undo()` must not lift the isolation
+    patch.setattr(processes, "environ_of", environ_of)
+    yield
+    patch.undo()
+    libc.prctl(36, 0)
