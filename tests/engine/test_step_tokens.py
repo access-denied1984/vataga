@@ -122,7 +122,7 @@ def merged_pr(world):
 @pytest.mark.parametrize("outside", [lambda world: setattr(world, "closed", True), merged_pr], ids=["task closed", "pr merged"])
 def test_one_token_with_a_running_agent_only_waits(tmp_path, outside):
     world, agent, engine = build(tmp_path, SCRIPT, running=99)
-    drive(engine, 4)                    # the worker is started and runs on
+    drive(engine, 5)                    # the worker is started and runs on
     before = task_journal(tmp_path).read()
     outside(world)
     out = run.step(engine, TASK)
