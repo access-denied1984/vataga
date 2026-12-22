@@ -162,8 +162,8 @@ The word **target** is the branch the work is delivered into; **epic branch**, *
 `product/glossary.md`.
 
 **`task local`** is `task` with no PR and no code host: `base_from = "local"` (the target is read from the local repository),
-`fetch = false`, `checks_from = "command"`. The repository's `check` command runs on the committed files only; uncommitted or
-changed files make the result `changed` and send the task back to the worker. The owner's yes approves the local head, and
+`fetch = false`, `checks_from = "command"`. The repository's `check` command runs on the committed files only: untracked files are removed before and after it
+(journalled in `data.cleaned`), and edited or staged tracked files make the result `changed` and send the task back to the worker. The owner's yes approves the local head, and
 `merge locally` makes the merge commit (`merge_message`) on the target: the target ref moves only if it is still the head the
 commit was built on, then the main checkout follows. A main checkout that is not on the target or has changes makes the step wait
 with one inbox notice; it goes on by itself when the checkout is clean. If the target moved meanwhile the result is `behind` and
