@@ -2584,7 +2584,7 @@
         "orphan_grace": {
           "type": "integer",
           "minimum": 0,
-          "description": "Seconds a run of the engine (agent or check) may go on after its daemon is gone; after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and its journal gets a stop entry with the reason `daemon gone`. 0: at once."
+          "description": "Seconds a run of the engine (agent or check) may go on after nobody holds the daemon's lock (counted from `daemon/gone_since`, which the watcher writes); after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records it as lost, `daemon gone`. 0: at once."
         },
         "launch_wait": {
           "type": "integer",

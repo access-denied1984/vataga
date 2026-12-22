@@ -202,6 +202,26 @@ def read_launch(home) -> dict | None:
     return None if found > FORMAT else {**info, "format": found}
 
 
+def launch_info(home) -> dict:
+    """What the run in `home` records of its launch, read from any format: `run_token`, `pid` and, when the record has them, `token_env`, `started`
+    and `created` (what `stop_run` needs to tell its processes). Empty when the record cannot be read."""
+    try:
+        info = _record(home)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(info, dict):
+        return {}
+    return {key: info[key] for key, kind in (("run_token", str), ("token_env", str), ("pid", int), ("started", int), ("created", (int, float)))
+            if isinstance(info.get(key), kind) and not isinstance(info.get(key), bool)}
+
+
+def launch_identity(home) -> tuple[str | None, int | None]:
+    """`(run_token, pid)` of the run in `home`, read from any format: the two keys every format has. The watcher keeps the code of the
+    release that started it, so it reads nothing else of a run (and never `read_launch`)."""
+    info = launch_info(home)
+    return info.get("run_token"), info.get("pid")
+
+
 def format_of(home) -> int:
     """The format of the run folder `home`, whatever it is; 0 when there is no record to read."""
     try:
