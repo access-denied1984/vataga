@@ -109,11 +109,13 @@ Decision 3 (a split part may name open tasks it depends on) and its contract "Sp
      rule).
 
    The old branch stays on the remote. The new action `close replaced PR`, right after the step `branch` in `task`, closes
-   the PR of every earlier branch the task replaced (each distinct name the journal holds before the last restart, so a round that
-   named its branch and was stopped before this step is covered), if it is open, with the comment `restart_note`; in any other round
-   it does nothing. The result's `closed_pr` is the first PR closed; `closed_prs` lists them all when more than one was.
+   the PR of every earlier branch the task replaced, if it is open, with the comment `restart_note`: each distinct name the journal
+   holds before the last restart that did not keep the branch, oldest first, so a round that named its branch and was stopped
+   before this step is covered. In any other round it does nothing. The result's `closed_pr` is the first PR closed; `closed_prs`
+   lists them all when more than one was.
    - With `keep_branch` the round uses the old name and folder (the step `branch` journals the `n` it keeps), and the PR stays
-     open.
+     open. A round after a restart that kept the branch closes nothing, also when an earlier round was stopped before it closed
+     the PRs it replaced: those PRs stay open beside the kept one.
    - The owner asks for `keep_branch` on the command line, through the API, and on the page: "Start again" opens a choice,
      with "On a fresh branch" first and "On the old branch, the pull request stays" second.
    - The choice travels with the restart to the machine that holds the task.
@@ -173,6 +175,7 @@ def branch_of(flow, entries: list[dict]) -> str | None: ...
 def base_of(flow, entries: list[dict]) -> str | None: ...       # data.base of the round's step `branch`
 def n_of(flow, entries: list[dict]) -> int: ...                  # data.n of the round's step `branch`, kept across a keep restart, else 1
 def replaced_of(flow, entries: list[dict]) -> list[str]: ...     # every distinct name before the last restart that did not keep the branch, oldest first
+    # (a legacy `branch` entry when no step names one); [] with no such restart or after a later restart that kept the branch
 def fresh_name(flow, entries: list[dict], template: str, number: int, exists: Callable[[str], bool]) -> tuple[str, int]: ...
 def begun_since_restart(entries: list[dict], on_end: str | None) -> bool: ...   # rounds.begun(entries after restart_cut, on_end)
 ```
