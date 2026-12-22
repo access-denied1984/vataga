@@ -8,7 +8,7 @@ import pytest
 
 from tests.product.update_world import UpdateWorld
 from vataga import shipped
-from vataga.engine import api, daemon, orphans, settings
+from vataga.engine import api, daemon, settings
 
 
 def test_stop_wait_bounds_unfinished_steps():
@@ -97,12 +97,11 @@ def test_the_pass_and_the_steps_share_one_deadline(served, monkeypatch):
     assert not thread.is_alive() and time.monotonic() - began < 3.2
 
 
-def test_a_clean_stop_still_unloads_idle_models_and_beats(served, monkeypatch):
+def test_a_clean_stop_still_unloads_idle_models(served, monkeypatch):
     seen = []
     monkeypatch.setattr(served.daemon, "stop_models", lambda: seen.append("models"))
-    monkeypatch.setattr(orphans, "beat", lambda *args: seen.append("beat"))
     monkeypatch.setattr(api.Server, "stop", lambda self: seen.append("server"))
     thread = served.run(5)
     thread.join(5)
-    assert not thread.is_alive() and sorted(seen) == ["beat", "models", "server"]
+    assert not thread.is_alive() and sorted(seen) == ["models", "server"]
     assert served.left == []

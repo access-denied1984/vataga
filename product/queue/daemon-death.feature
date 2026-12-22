@@ -84,7 +84,7 @@ Feature: A daemon that died
 
   Rule: A daemon is gone only when nobody holds its lock, and its runs are then recorded as lost
 
-    @target @task-1125
+    @task-1125
     Scenario: A daemon gone for longer than the grace does not stop the task
       Given task 1 is in work and its worker runs
       And the daemon dies and nobody holds the lock for longer than the grace
@@ -94,7 +94,7 @@ Feature: A daemon that died
       And the round of task 1 has not ended
       And the worker of task 1 is started again
 
-    @target @task-1125
+    @task-1125
     Scenario: A daemon that made no tick for longer than the grace is not gone
       Given task 1 is in work and its worker runs
       And the daemon holds its lock but has made no tick for longer than the grace
@@ -102,7 +102,7 @@ Feature: A daemon that died
       Then the worker of task 1 is not stopped
       And nothing is recorded as lost for task 1
 
-    @target @task-1125
+    @task-1125
     Scenario: The watcher keeps watching after a daemon dies twice
       Given the daemon died, its watcher saw it and a new daemon started
       When the new daemon dies too and nobody holds the lock for longer than the grace
