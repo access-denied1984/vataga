@@ -78,7 +78,12 @@ def in_virtualenv(directory):
     """True when `directory` is the `bin` of a virtual environment (`pyvenv.cfg` beside it, or the active `VIRTUAL_ENV`)."""
     directory = Path(directory)
     active = os.environ.get("VIRTUAL_ENV")
-    return (directory.parent / "pyvenv.cfg").is_file() or bool(active and directory.parent == Path(active))
+    try:
+        if (directory.parent / "pyvenv.cfg").is_file():
+            return True
+    except OSError:  # an unreadable directory (Python before 3.14 raises) holds no `pyvenv.cfg` we can see
+        pass
+    return bool(active and directory.parent == Path(active))
 
 
 def stable_python(name="python3", path=None):
@@ -89,8 +94,11 @@ def stable_python(name="python3", path=None):
         return str(name)
     for directory in (os.environ.get("PATH", "") if path is None else path).split(os.pathsep):
         found = Path(directory or ".") / name
-        if directory and found.is_file() and os.access(found, os.X_OK) and not in_virtualenv(directory):
-            return str(found)
+        try:
+            if directory and found.is_file() and os.access(found, os.X_OK) and not in_virtualenv(directory):
+                return str(found)
+        except OSError:  # an entry that cannot be examined does not hold the interpreter
+            continue
     return getattr(sys, "_base_executable", None) or sys.executable
 
 
