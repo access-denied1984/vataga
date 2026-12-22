@@ -414,3 +414,26 @@ def test_legacy_file_does_not_authorize_same_named_folder(tmp_path):
     passed, output = boundaries.check(tmp_path, ROOT / "product" / "contexts.md", tmp_path)
     assert not passed
     assert "vataga/cli" in output
+
+
+@pytest.mark.parametrize("layer", ["domain", "application"])
+@pytest.mark.parametrize("imported", ["pkg.old.legacy", "pkg.old.legacy_pkg", "pkg.old.legacy_pkg.deep", "pkg.old"])
+def test_domain_and_application_cannot_import_legacy_ancestor_descendants(tmp_path, layer, imported):
+    # `pkg/old` is legacy and holds the listed module `pkg/old/new`; only code beside the module is legacy.
+    for name in ("domain", "application", "adapters"):
+        _touch(tmp_path / "pkg" / "old" / "new" / name / "__init__.py")
+    for init in ("pkg/__init__.py", "pkg/old/__init__.py", "pkg/old/new/__init__.py", "pkg/old/legacy.py",
+                 "pkg/old/legacy_pkg/__init__.py", "pkg/old/legacy_pkg/deep.py", "pkg/old/new/shared.py"):
+        _touch(tmp_path / init)
+    contexts = _contexts(tmp_path, "| new | core | `pkg/old/new` | |\n## Legacy\n- `pkg/old`\n")
+    source = tmp_path / "pkg" / "old" / "new" / layer / "code.py"
+
+    source.write_text("from pkg.old.new import shared\nfrom pkg.old.new.%s import code\n" % layer, "utf-8")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert passed, output
+
+    source.write_text(f"import {imported}\n", "utf-8")
+    passed, output = boundaries.check(tmp_path, contexts, tmp_path)
+    assert not passed
+    assert f"the {layer} layer of new does not import legacy code" in output
+    assert f"pkg.old.new.{layer}.code -> {imported}" in output

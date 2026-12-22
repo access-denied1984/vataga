@@ -57,12 +57,30 @@ def exists(root, name):
     return base.is_dir() or base.with_suffix(".py").is_file()
 
 
+def legacy_descendants(root, ancestor, modules):
+    """The code beside the listed modules beneath a legacy ancestor: its children that are neither a module nor inside one.
+
+    A child that holds a listed module is walked on; a child with no Python code is left out, it is not in the import graph.
+    """
+    found = []
+    for child in sorted(Path(root, *ancestor.split(".")).iterdir()):
+        name = f"{ancestor}.{child.name.removesuffix('.py')}"
+        if child.name in ("__init__.py", "__pycache__") or name in modules:
+            continue
+        if child.is_dir() and any(m.startswith(name + ".") for m in modules):
+            found += legacy_descendants(root, name, modules)
+        elif child.is_dir() and any(child.rglob("*.py")) or child.is_file() and child.suffix == ".py":
+            found.append(name)
+    return found
+
+
 def contracts(root, modules, legacy):
     """(name, source, forbidden) for each rule whose modules exist under `root`; a missing one has nothing to check."""
     rules = []
     legacy = [name for name in legacy if exists(root, name)]
     ancestors = [name for name in legacy if any(m.startswith(name + ".") for m in modules)]
     legacy = [name for name in legacy if name not in ancestors]
+    descendants = [d for name in ancestors for d in legacy_descendants(root, name, modules)]
     for module in (m for m in modules if exists(root, m)):
         short = module.rsplit(".", 1)[-1]
         layers = {layer: f"{module}.{layer}" for layer in LAYERS if exists(root, f"{module}.{layer}")}
@@ -73,6 +91,8 @@ def contracts(root, modules, legacy):
             if layer in NO_LEGACY and ancestors:
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own, ancestors, False))
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own + ".**", ancestors, False))
+                if descendants:
+                    rules.append((f"the {layer} layer of {short} does not import legacy code", own, descendants))
             if layer in NO_LEGACY and legacy:
                 rules.append((f"the {layer} layer of {short} does not import legacy code", own, legacy))
         for other in (m for m in modules if m != module and exists(root, m)):
