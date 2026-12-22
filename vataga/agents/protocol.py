@@ -13,6 +13,8 @@ from typing import Literal
 
 PROTOCOL = 1
 RUN_FILE, EVENTS_FILE, OUTCOME_FILE = "run.json", "events.jsonl", "outcome.json"
+SESSION_FILE = "session"            # <home>/session: the client's session id, written as soon as it is known
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client")
 
 
 class ProtocolError(Exception):
@@ -63,6 +65,16 @@ class RunSpec:
     title: str
     question_reply: str
     result_retries: int
+
+
+@dataclass(frozen=True)
+class Failure:
+    """Why a run ended without a result. The engine reads an unknown kind as client."""
+    kind: str                                   # one of FAILURE_KINDS
+    scope: Literal["model", "provider"] | None = None   # None reads as "none"
+    retry_after: float | None = None            # epoch seconds the failure reopens at
+    stage: Literal["resume"] | None = None      # the client refused the session to resume
+    detail: str = ""
 
 
 def write_run(home: Path, spec: RunSpec) -> None:
@@ -152,6 +164,42 @@ def read_outcome(home: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
+
+
+def write_session(home: Path, session_id: str) -> None:
+    """The client's session id, written as soon as it is known, so a run killed before its
+    outcome still names its session."""
+    home = Path(home)
+    with tempfile.NamedTemporaryFile("w", dir=home, delete=False, prefix=".session") as out:
+        out.write(session_id)
+    os.replace(out.name, home / SESSION_FILE)
+
+
+def read_session(home: Path) -> str | None:
+    try:
+        value = (Path(home) / SESSION_FILE).read_text().strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def failure(kind: str, scope=None, retry_after=None, stage=None, detail: str = "") -> dict:
+    """A `Failure` as the dict an outcome carries."""
+    return failure_of(Failure(kind, scope, retry_after, stage, detail))
+
+
+def failure_of(value) -> dict | None:
+    """The failure of an outcome as a dict; an unknown kind reads as client, absent keys as None."""
+    if isinstance(value, Failure):
+        value = {"kind": value.kind, "scope": value.scope, "retry_after": value.retry_after,
+                 "stage": value.stage, "detail": value.detail}
+    if not isinstance(value, dict):
+        return None
+    kind = value.get("kind")
+    if kind not in FAILURE_KINDS:
+        kind = "client"
+    return {"kind": kind, "scope": value.get("scope"), "retry_after": value.get("retry_after"),
+            "stage": value.get("stage"), "detail": (value.get("detail") or "")[:500]}
 
 
 def result_schema(spec: RunSpec) -> dict:
