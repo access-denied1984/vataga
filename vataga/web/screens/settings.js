@@ -22,6 +22,7 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
   let toast = null;                // {text, undo?: change}
   let timer = null;
   let shown = null;                // the page last painted: a re-render of it (the `settings` event) keeps the toast and errors
+  let query = "";                  // what the search of the root page holds: a repaint after a write keeps it, opening the page clears it
 
   const list_ = async () => { listed = await SP.get("/api/settings"); return listed; };
   // The first answer's version is kept: were it older than another's, the next write is a conflict and all is read again.
@@ -101,7 +102,7 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
       async render(root, arg) {
         const key = name + "\u0000" + String(arg);
         const opened = key !== shown;
-        if (opened) { errors = {}; toast = null; }
+        if (opened) { errors = {}; toast = null; query = ""; }
         shown = key;
         if (early && (root.fresh || opened)) root.replaceChildren(...early());
         const read = fetch ? fetch() : load(reads(arg));
@@ -159,7 +160,6 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
   const loading = () => el("p", { class: "muted" }, t("page.loading"));
 
   page("settings", (repaint, _arg, found) => {
-    let query = "";
     let searching = null;        // the read of every section, made at the first search
     const results = el("div", {});
     const looks = lookRows(found, repaint);
@@ -172,7 +172,7 @@ export function register(PAGES, { el, button, notice, guard, refresh, show, look
         results.replaceChildren(found.length ? list(found, repaint) : el("p", { class: "muted" }, t("settings.search_none")));
       } else results.replaceChildren(...groups(looks));
     };
-    const bar = el("ion-searchbar", { "data-search": "", placeholder: t("settings.search") });
+    const bar = el("ion-searchbar", { "data-search": "", value: query, placeholder: t("settings.search") });
     bar.addEventListener("ionInput", (event) => { query = (event.detail && event.detail.value) || ""; paintResults(); });
     paintResults();
     return [bar, results];

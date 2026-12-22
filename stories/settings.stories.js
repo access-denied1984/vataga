@@ -102,6 +102,6 @@ export const SavedFromSearch = story(["settings/look.json", "settings/section_in
   const row = await typeInto(root, "queue.parallel", "2");
   await waitFor(() => expect(searchSaves.length).toBe(1));
   await waitFor(() => expect(row().querySelector("input").value).toBe("2"));
-  search("theme");
+  search("look.theme");
   await waitFor(() => expect(paths(root)).toEqual(["look.theme"]));
 }, "settings", [savedFromSearch]);
