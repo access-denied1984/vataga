@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 
 from .. import isolation, processes, test_runs
-from ..processes import FORMAT, LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, format_of, launching, new_launch, read_launch, stop_run, wrapper, write_json
+from ..processes import (FORMAT, LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, format_of, launching, lost_reason, new_launch, read_launch,
+                          stop_run, wrapper, write_json)
 
 FINISHED, RUNNING, UNKNOWN = "finished", "running", "unknown"
 STATE = Path.home() / ".local" / "state" / "vataga" / "checks"
@@ -127,10 +128,13 @@ class CommandCheck:
         return self.stop(handle, force=True)
 
     def result(self, handle):
-        """`{exit, head, tail}` of a finished run: `exit` is None when the process was lost before it wrote its code; `timeout` is true when `kill` ended it."""
+        """`{exit, head, tail}` of a finished run: `exit` is None when the process was lost before it wrote its code; `timeout` is true when `kill` ended it. A lost run
+        (no code, no timeout) also has `lost`: why."""
         home = self.state / handle
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         text = (home / "out.txt").read_text(errors="replace") if (home / "out.txt").exists() else ""
         found = {"exit": int(code) if code and code.lstrip("-").isdigit() else None,
                  "head": text[:HEAD] if len(text) > TAIL else "", "tail": text[-TAIL:]}
-        return {**found, "timeout": True} if (home / "timeout").exists() else found
+        if (home / "timeout").exists():
+            return {**found, "timeout": True}
+        return found if found["exit"] is not None else {**found, "lost": lost_reason(home)}

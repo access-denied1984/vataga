@@ -644,6 +644,9 @@ class HostProxy:
     def merge(self, pr, head):
         return self._call("merge", pr=pr, head=head)
 
+    def close_pr(self, pr, note):
+        return self._call("close_pr", pr=pr, note=note)
+
     def retarget(self, pr, base):
         return self._call("retarget", pr=pr, base=base)
 

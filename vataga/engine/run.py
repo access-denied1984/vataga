@@ -131,6 +131,8 @@ class Pending:
 class Aborted:
     reason: str                 # the action was refused, nothing happened
     spends: bool = True         # False: closing an old start that never ran; it spends no failure round of the daemon
+    lost: str | None = None     # "process gone" | "daemon gone": a lost run, not a refusal
+    handle: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1125,6 +1127,21 @@ def values_wait(ctx, env, words=None):
     return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
 
 
+def lost_run(ctx, step, handle, why, stop):
+    """A lost run of `step`: what is left of it is stopped first (`stop(handle, force)`), then the loss is recorded (`Aborted`).
+    While it is being stopped: `Pending`, and `force` at the next pass. `LeftoverUnknown`, which leaves the start open so that no
+    second run is started beside what is left, when its owner cannot be told or it outlives that."""
+    waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
+    state = stop(handle, bool(waited))
+    if state == "gone":
+        return Aborted(f"the run was lost: {why}", lost=why, handle=handle)
+    if state == "unknown" or any(e.get("forced") for e in waited):
+        raise processes.LeftoverUnknown(f"a process of the lost run {handle} is left: it cannot be told apart or stopped")
+    if waited:
+        return Pending(f"run {handle} was lost: what is left of it is being killed", wait={"leftover": handle, "forced": True})
+    return Pending(f"run {handle} was lost: what is left of it is being stopped", wait={"leftover": handle})
+
+
 def host_checks(ctx, step):
     """`checks_from`: the code host's result (`codehost`); the repository's `check` command run in the task's worktree
     (`command`); both: the host first, a failed or pending host result ends the step, else the command decides."""
@@ -1183,9 +1200,11 @@ def command_recover(ctx, step, started):
     if state != "finished":
         return Pending(f"command {info['handle']} is running")
     found = runner.result(info["handle"])
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
     data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
     if found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
+        data["reason"] = "the command was killed"
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
     return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
@@ -1377,6 +1396,20 @@ def pushed_merge(ctx, number, pull, target, new, approved):
         return Done("ok", data, head=approved)
     return Done("unchecked", {**data, "approved": approved, "head": now.head, "state": now.state,
                               "reason": f"{new} was pushed to {target}, but the PR is {now.state} at {now.head} and the approved head is {approved}"}, head=approved)
+
+
+def host_close_replaced_pr(ctx, step):
+    """The open PR of the branch a fresh round replaces is closed with the comment `restart_note`; in any other round nothing is done."""
+    old = branches.replaced_of(ctx.flow, ctx.entries)
+    if old is None or old == ctx.branch:
+        return Done("none")
+    pull = ctx.host.pr_for_branch(old)
+    if pull is None or pull.state != "open":
+        return Done("none")
+    note = repository_value(ctx, "restart_note").format(number=subject_id(ctx.subject), branch=ctx.branch)
+    if not ctx.host.close_pr(pull.number, note):
+        return Done("none")
+    return Done("ok", {"closed_pr": pull.number})
 
 
 def host_retarget(ctx, step):
@@ -2220,9 +2253,17 @@ def role_recover(ctx, step, started):
     if releasing_of(ctx.entries, step, entries_module.token_of(info)) is not None:
         return Pending("releasing")         # the owner paused its provider: the daemon ends the run; no result is recorded for it
     state = ctx.agent.poll(info["handle"])
+    orphaned = None
     if state not in (UNKNOWN, FINISHED):
-        return Pending(f"agent {info['handle']} is running")
-    if info.get("answers") and owner_answered(ctx, info["answers"], info):
+        leftover = getattr(ctx.agent, "leftover", None)      # a capture run stays `running` while something of it is left
+        orphaned = leftover(info["handle"]) if leftover is not None else None
+        if not orphaned:
+            return Pending(f"agent {info['handle']} is running")
+    if not orphaned and info.get("answers") and owner_answered(ctx, info["answers"], info):
+        lost = getattr(ctx.agent, "lost", None)
+        why = lost(info["handle"]) if state == FINISHED and lost is not None else None
+        if why and isinstance(found := lost_run(ctx, step, info["handle"], why, ctx.agent.stop), Pending):
+            return found                    # what is left of it is stopped first
         return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
@@ -2230,6 +2271,13 @@ def role_recover(ctx, step, started):
         values = live_check_env(ctx, role)        # read again on every read of the result, also after a restart
     except LiveCheckError:
         values = None
+    lost = getattr(ctx.agent, "lost", None)
+    why = orphaned or (lost(info["handle"]) if lost is not None else None)
+    if why:     # before the scrub, which waits for every process of the run to end
+        found = lost_run(ctx, step, info["handle"], why, ctx.agent.stop)
+        if isinstance(found, Aborted) and not scrub_folder(ctx, info["handle"], values):
+            return Pending(f"agent {info['handle']} is being scrubbed")
+        return found
     home = getattr(ctx.agent, "home", None)
     if values is None or (home is not None and not processes.hidden_unchanged(home(info["handle"]), values)):
         if not scrub_folder(ctx, info["handle"], None):
@@ -2302,6 +2350,8 @@ def setup_recover(ctx, step, started):
     found = runner.result(info["handle"])
     if found.get("timeout") and runner.kill(info["handle"]) != "gone":
         return Pending(f"command {info['handle']} is being killed")      # no result while a process of its group runs
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
     if found["exit"] == 0:
         marker = adapter_agent.setup_marker_of(state_root(), info["folder"])
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -2311,8 +2361,6 @@ def setup_recover(ctx, step, started):
     data = {"tail": "\n".join(found["tail"].splitlines()[-lines:])}
     if found.get("timeout"):
         data["reason"] = f"timeout: the command ran longer than daemon.setup_timeout ({timeout} s) and was killed"
-    elif found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
     return Done("failed", data, info.get("head"))
 
 
@@ -2407,6 +2455,7 @@ ACTIONS = {      # the actions a node's `do` names
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
+    "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
                           approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
     "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
@@ -2632,7 +2681,8 @@ def settle(ctx, step, found):
                 return Outcome(Wait(hide("configuration")), None, hide(str(error)))
         return record(ctx, step, found)
     if isinstance(found, Aborted):
-        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
+        loss = {"lost": found.lost, "handle": found.handle} if found.lost else {}
+        ctx.journal.append({"aborted": step, **loss, "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
@@ -2768,6 +2818,9 @@ def recover(ctx):
             found = kind.recover(ctx, node, started) if kind and kind.recover else None
         except guard.Forbidden as error:
             return Recovery(refuse(ctx, node, error), pending, tuple(running))
+        except processes.LeftoverUnknown as error:
+            error.start = (node, token)         # the daemon charges it to this step, not to the last one begun
+            raise
         except LiveCheckError as error:
             if ctx.do not in STAND_ACTIONS:
                 raise
@@ -2775,7 +2828,7 @@ def recover(ctx):
             found = Pending(hide(str(error)))
             return Recovery(None, found, tuple([*running, (hide("configuration"), token)]))
         if isinstance(found, Pending):
-            journal_waiting(ctx, node, found.note)
+            journal_waiting(ctx, node, found.note, found.wait)
             pending = pending or found
             running.append((node, token))
         elif found is not None:

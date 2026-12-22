@@ -540,6 +540,10 @@ def _problem_names(scene, number, tag):
 
 @then(parsers.parse("the worker of task {number:d} was not started again"))
 def _not_again(scene, number):
+    if world := getattr(scene, "update", None):       # the threaded world of the lost runs
+        starts = [handle for role, task, handle in world.agent.starts if (role, task) == ("worker", number)]
+        assert starts == [scene.handle], starts
+        return
     assert len(worker_prompts(scene, number)) == 1
 
 

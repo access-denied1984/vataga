@@ -27,7 +27,7 @@ from tests.engine.test_command_node import table
 from vataga import cli
 from vataga.accounts import endpoint
 from vataga.common import versions
-from vataga.engine import api, chat, daemon, inbox, isolation, pin, providers, queue_tree, refs, run, settings, store, works_on
+from vataga.engine import api, chat, daemon, inbox, isolation, pin, processes, providers, queue_tree, refs, run, settings, store, works_on
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
@@ -3235,3 +3235,38 @@ def test_settings_wait_ignores_poll_and_starts_after_reload(machine):
     machine.set(POOLS + role)
     found.tick()
     assert [e["model"] for e in agent_starts(machine)] == ["paid:sonnet"]
+
+
+def test_a_lost_run_is_woken_at_once_not_at_the_next_poll(machine):
+    machine.tracker.add(1)
+
+    def losing(engine, number):
+        Journal(engine.repository, number, engine.state).append({"aborted": "merge", "lost": "process gone", "source": "engine"})
+        return Outcome(Step("merge"), None, "lost")
+
+    machine.behaviour = losing
+    found = machine.daemon()
+    found.tick()
+    found.tick()                                    # the clock has not moved: no poll
+    assert len(machine.calls) > 1
+
+
+def test_what_cannot_be_told_is_charged_to_the_step_whose_recover_raised(machine, monkeypatch):
+    machine.tracker.add(1)
+
+    def raising(ctx, node, started):
+        if node == "worker":
+            raise processes.LeftoverUnknown("a process is left")
+        return None
+
+    def recovering(engine, number):
+        journal = Journal(engine.repository, number, engine.state)
+        if not journal.read():
+            journal.append({"started": "worker", "handle": "a", "source": "engine"})
+            journal.append({"started": "reviewer", "handle": "b", "source": "engine"})
+        monkeypatch.setattr(run, "executor", lambda ctx, node: SimpleNamespace(recover=raising))
+        run.recover(SimpleNamespace(entries=journal.read(), token=""))
+
+    machine.behaviour = recovering
+    machine.daemon().tick()
+    assert [e["error"] for e in machine.journal(1).read() if "error" in e] == ["worker"]
