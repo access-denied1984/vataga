@@ -391,6 +391,9 @@ SPEC = Table({
     "placement": Table({
         "rank": Leaf("list", enum=PLACEMENT_RANKS, unique=True, description="How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."),
     }),
+    "lease": Table({
+        "ttl": Leaf("int", minimum=10, description="Seconds a lease of a task lasts without a renewal; the executor renews it every third of it."),
+    }),
     "writes": Table({
         "recheck_after": Leaf("int", minimum=60, description="Seconds an open write operation waits before the writer rechecks it; the open ones are looked at once per this long."),
         "notice_after": Leaf("int", minimum=60, description="Seconds a held write operation waits before one inbox notice tells the owner."),

@@ -1021,6 +1021,12 @@ action = "prepend"
 models = ["local:big"]
 ```
 
+## `lease`: who holds a task
+
+`lease.ttl` (any layer; at least 10, shipped 120) is the seconds a lease of a task lasts without a renewal; its executor renews
+it every third of that while it holds the task. Two executors never hold one task: a grant is one transaction of the core's store
+(`docs/adr/0015-work-is-pulled-under-a-lease.md`).
+
 ## `writes`: open write operations
 
 A write whose outcome is unknown (a crash or a lost answer during the call) holds the writes that overlap it until a read proves

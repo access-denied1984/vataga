@@ -243,6 +243,9 @@ min_memory = 0                   # bytes of available memory a managed runtime n
 [models]
 banned = []                      # provider:model never used
 
+[lease]
+ttl = 120                                         # seconds a lease lasts without a renewal; renewed every third of it
+
 [writes]
 recheck_after = 600                               # seconds an open write operation waits before it is rechecked
 notice_after = 900                                # seconds a held write waits before one inbox notice
