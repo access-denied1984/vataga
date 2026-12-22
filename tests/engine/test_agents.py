@@ -683,6 +683,36 @@ def test_stop_unknown_ownership(runner, monkeypatch):
     assert agent.stop(handle) == "signalled"
 
 
+def test_an_exiting_process_is_not_in_doubt(monkeypatch):
+    since = processes.process_start(os.getpid())
+    child = subprocess.Popen(["sleep", "60"])                  # started after `since`
+    try:
+        real = processes.environ_of
+
+        def unreadable(pid):
+            if pid == child.pid:
+                raise PermissionError(pid)
+            return real(pid)
+        monkeypatch.setattr(processes, "environ_of", unreadable)
+        monkeypatch.setattr(processes, "SCAN_TRIES", 2)
+        monkeypatch.setattr(processes, "SCAN_PAUSE", 0)
+        real_listdir = os.listdir
+        monkeypatch.setattr(os, "listdir", lambda path=".": [str(child.pid)] if path == "/proc" else real_listdir(path))   # scan the child only
+        stat = Path(f"/proc/{child.pid}/stat").read_text()
+        head, rest = stat[:stat.rindex(")") + 2], stat[stat.rindex(")") + 2:].split()
+        for vsize, certain in (("0", True), ("1048576", False)):
+            rest[0], rest[20] = "R", vsize                      # state R, field 23 (vsize)
+            fake = head + " ".join(rest)
+            real_read = Path.read_text
+            monkeypatch.setattr(Path, "read_text", lambda self, *a, fake=fake, real_read=real_read:
+                                fake if str(self) == f"/proc/{child.pid}/stat" else real_read(self, *a))
+            assert processes.owned("no-such-token", since).certain is certain
+            monkeypatch.setattr(Path, "read_text", real_read)
+    finally:
+        child.kill()
+        child.wait()
+
+
 def test_stop_after_pgid_reused(runner):
     agent = runner("agent")
     handle = start(agent, "p", "true", runner.folder)
