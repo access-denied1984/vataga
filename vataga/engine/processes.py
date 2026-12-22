@@ -10,7 +10,9 @@ import logging
 import os
 import secrets
 import signal
+import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -29,6 +31,8 @@ STOPPED_BY, WATCHER = "stopped_by", "watcher"      # the file of a run's folder 
 SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ, with no progress between them, before a process is called unreadable
 SCAN_MAX = 2                        # seconds a scan waits for one process that makes progress and stays unreadable
 NOT_STARTED = 125                   # the exit code of a wrapper that saw no `go` file: the command never ran
+LEADERS: dict[str, subprocess.Popen] = {}      # the leaders this process started (an adapter run, a command run), by handle: the only children it reaps
+LEADERS_LOCK = threading.Lock()
 
 
 def waiting(directory, launch_wait):
@@ -67,6 +71,30 @@ def capture_command_for(launch_wait):
     """The wrapper of an adapter run: after `go` the adapter takes the place of the shell (same pid and start time), so it is the
     leader, and it writes `exit` itself: a leader gone without `exit` died with the output not captured."""
     return waiting("AGENT_DIR", launch_wait) + 'exec "$@"'
+
+
+def lead(handle, process):
+    """`process` is the leader of the run `handle`: `reap_leaders` (the core) or `reap` (a poll of the run) collects it once it exits."""
+    with LEADERS_LOCK:
+        LEADERS[handle] = process
+
+
+def reap(handle):
+    """Collect the leader of the run `handle` when it exited (no zombie is left) and drop it; it is not waited for."""
+    with LEADERS_LOCK:
+        process = LEADERS.get(handle)
+        if process is not None and process.poll() is not None:
+            del LEADERS[handle]
+
+
+def reap_leaders() -> list[str]:
+    """Poll each leader of `LEADERS`, whichever engine object started it: the handles of those that exited, which are collected and dropped.
+    No other child is touched (a `git` or a command of a step keeps its own exit code): never `waitpid(-1)`."""
+    with LEADERS_LOCK:
+        found = [handle for handle, process in LEADERS.items() if process.poll() is not None]
+        for handle in found:
+            del LEADERS[handle]
+    return found
 
 
 def write_json(path, value):

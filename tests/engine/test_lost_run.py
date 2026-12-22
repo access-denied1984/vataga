@@ -35,7 +35,7 @@ def home_of(state, handle, exit=None, watcher=False, record="agent.json", folder
 ])
 def test_the_result_of_an_adapter_agent(tmp_path, exit, outcome, verdict):
     agent = AdapterAgent.__new__(AdapterAgent)
-    agent.state, agent.children, agent.clock = tmp_path, {}, time.time
+    agent.state, agent.clock = tmp_path, time.time
     home = home_of(tmp_path, "h", exit)
     if outcome:
         (home / "outcome.json").write_text(json.dumps(RESULT))

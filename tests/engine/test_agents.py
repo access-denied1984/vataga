@@ -552,7 +552,7 @@ def test_signal_never_hits_reused_pid(runner, monkeypatch):
     monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("a signal by pid number"))
     monkeypatch.setattr(os, "killpg", lambda *a: pytest.fail("a signal to a group"))
     token = info_of(agent, "r")["run_token"]
-    process = agent.children[handle]
+    process = processes.LEADERS[handle]
     # The scan can find children before the wrapper, or miss it during exec.
     def find_wrapper():
         found = processes.owned(token)

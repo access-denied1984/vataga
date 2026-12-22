@@ -131,7 +131,7 @@ def kill(pids):
 
 def reap(runner, handle, pid):
     wait_for(lambda: processes.process_start(pid) is None, "the leader to end")
-    runner.children[handle].wait()
+    processes.LEADERS[handle].wait()
 
 
 def lose(world, handle):
@@ -283,7 +283,7 @@ def context(world):
 
 def check_world(scene, command):
     runner = CommandCheck(state=scene.tmp / "checks")
-    scene.update = world = UpdateWorld(scene.tmp, command=runner,
+    scene.update = world = UpdateWorld(scene.tmp, command=runner, pulled=("alpha",) if scene.feature == "core.feature" else (),
                                        repository_extra=f"checks_from = \"command\"\ncheck = {json.dumps(command)}\n")
     for _ in range(300):
         world.advance(6)
@@ -291,7 +291,7 @@ def check_world(scene, command):
         for role, _, handle in list(world.agent.starts):
             if world.agent.poll(handle) == RUNNING:
                 world.agent.finish(handle)
-        if starts(world, "checks") and not world.daemon.busy:
+        if starts(world, "checks") and (world.pulled or not world.in_flight(REFERENCE)):     # the core steps a waiting task each poll, never idle
             scene.handle = starts(world, "checks")[-1]
             return world
         time.sleep(0.01)
