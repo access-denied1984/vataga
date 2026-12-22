@@ -118,6 +118,15 @@ class RoutedAgent:
             raise AgentError("hidden not supported")
         return agent.result(handle, hidden=hidden)
 
+    def lost(self, handle):
+        agent = self.of(handle)
+        lost = getattr(agent, "lost", None)
+        return None if lost is None else lost(handle)
+
+    def leftover(self, handle):
+        leftover = getattr(self.of(handle), "leftover", None)
+        return None if leftover is None else leftover(handle)
+
     def scrub(self, handle, hidden=None):
         """The adapter's scrub of the agent folder (see `AdapterAgent.scrub`); an adapter without one has nothing to scrub."""
         agent = self.of(handle)
