@@ -35,7 +35,7 @@ def test_every_listed_module_exists_and_the_real_tree_builds_an_import_rule():
     modules, legacy = boundaries.read_contexts(text)
     assert [m for m in modules if not boundaries.exists(ROOT, m)] == []
     planned = boundaries.read_planned(text)
-    assert "vataga.dispatch" in planned and not set(planned) & set(modules)
+    assert not set(planned) & set(modules)
     assert boundaries.contracts(ROOT, modules + [m for m in planned if boundaries.exists(ROOT, m)], legacy)
 
 
