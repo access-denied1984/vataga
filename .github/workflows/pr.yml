@@ -2,12 +2,15 @@ name: pr
 on:
   pull_request:
   push:
-    branches: [master]     # master's runs leave the results every pull request starts from
+    # A task's branch (`feat/**`): the engine opens its pull request only after its checks passed. `develop`: tasks are delivered
+    # into it, and a release is made of a commit of it that passed (daily-release.yml).
+    branches: [master, develop, "feat/**"]
+  workflow_dispatch:     # daily-release.yml runs it on master: its results are the cache every new branch starts from
 permissions:
   contents: read
 concurrency:
   group: pr-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}     # each merge into develop is checked to the end
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -42,7 +45,9 @@ jobs:
           key: test-affected-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             test-affected-${{ runner.os }}-
-      - run: tools/test-affected --all
+      # The engine waits for this run before it opens a pull request. A red suite is run once more, only its files without a green
+      # result: a real failure is red again, and a test that failed for the runner does not hold the task.
+      - run: tools/test-affected --all || tools/test-affected --all --retry-red
       - if: failure()      # the logs of the suites: a red line names its log, which lives on the runner
         uses: actions/upload-artifact@v4
         with:

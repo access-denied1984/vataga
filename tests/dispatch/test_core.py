@@ -31,7 +31,10 @@ def world(tmp_path):
 
 
 def quiet(world):
+    """Every step and every discovery pass in flight has ended: a turn whose pass is still running finds nothing to step."""
     for core in world.cores:
+        for future in list(core.passing.values()):
+            future.exception(timeout=10)
         for flight in list(core.flights.values()):
             flight.future.exception(timeout=10)
 
