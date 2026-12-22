@@ -2,7 +2,8 @@
 
 Fields: `{summary}` (the last worker result's `data.summary`), `{checks}` (the checks result of the head: the command, its
 exit and the last `pr_body_check_lines` lines of `data.tail`), `{review}` (the reviewer's verdict on the head and its
-findings that do not block), `{task_url}`, `{closing}` and `{title}`. A field with nothing to say reads `none`.
+findings that do not block), `{check_notes}` (the flaky tests and the base failures of the checks of the head, `docs/adr/0012`; empty when
+there are none), `{task_url}`, `{closing}` and `{title}`. A field with nothing to say reads `none`.
 """
 import hashlib
 import re
@@ -10,7 +11,7 @@ import re
 from .flow import tagged
 
 NONE = "none"
-FIELDS = ("summary", "checks", "review", "task_url", "closing", "title")
+FIELDS = ("summary", "checks", "check_notes", "review", "task_url", "closing", "title")
 PLACEHOLDER = re.compile(r"\{(" + "|".join(FIELDS) + r")\}")
 
 
@@ -37,6 +38,13 @@ def checks_of(flow, entries, head, lines):
     return f"{text}\n```\n" + "\n".join(tail) + "\n```" if any(line.strip() for line in tail) else text
 
 
+def notes_of(flow, entries, head):
+    """The flaky tests and the base failures the checks of `head` found, one line each; "" when there are none."""
+    tests = ((last(flow, entries, "pr_checks", head).get("data") or {}).get("tests") or {})
+    lines = [f"- base failure `{test}`: it fails without the change of the task" for test in tests.get("base") or []]
+    return "\n".join(lines + [f"- flaky `{test}`: it passed when run again" for test in tests.get("flaky") or []])
+
+
 def review_of(flow, entries, head):
     entry = last(flow, entries, "pr_review", head)
     if not entry:
@@ -61,7 +69,9 @@ def local_paths_out(text, folder, home):
 def render(template, entries, head, task, closing, lines, folder, home, flow):
     """The PR body for `task` at `head`: no placeholder is left in it, no local path in the journal's text."""
     clean = lambda text: local_paths_out(text, folder, home)
+    notes = notes_of(flow, entries, head)
     values = {"summary": clean(summary_of(flow, entries)), "checks": clean(checks_of(flow, entries, head, lines)),
+              "check_notes": f"\n{notes}\n" if notes else "",
               "review": clean(review_of(flow, entries, head)),
               "task_url": task.url, "closing": closing or "", "title": task.title}
     return PLACEHOLDER.sub(lambda found: values[found.group(1)], template).rstrip() + "\n"

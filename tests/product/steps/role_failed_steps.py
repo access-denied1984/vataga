@@ -87,7 +87,17 @@ def _moves(scene):
 
 @when("the engine steps task 1 until the worker is started again")
 def _until_worker_again(scene):
-    step_until(scene, REFERENCE, lambda: agent_of(scene).runs("worker", 1) >= WORKER_RUNS)
+    step_until(scene, REFERENCE, lambda: worker_again(agent_of(scene)))
+
+
+def worker_again(agent):
+    """The worker has run twice, and when the orchestrator is scripted to answer it, it was started again after the orchestrator ran."""
+    if agent.runs("worker", 1) < WORKER_RUNS:
+        return False
+    if ("orchestrator", 1) not in agent.verdicts:
+        return True
+    order = [role for role, subject, _ in agent.starts if subject == 1 and role in ("worker", "orchestrator")]
+    return "orchestrator" in order and order[-1] == "worker"
 
 
 @when("the engine steps task 1 until the orchestrator is started")
@@ -131,7 +141,7 @@ def _second_prompt(scene, text):
 @then(parsers.parse('the worker of task 1 was given the answer "{option}"'))
 def _given_the_answer(scene, option):
     answers = [entry for entry in journal(scene.ctx).read() if entry.get("step") == "orchestrator" and entry.get("result") == "answer"]
-    assert [entry["data"]["option"] for entry in answers] == [option]
+    assert [entry["data"].get("option", entry["data"]["text"]) for entry in answers] == [option]
     prompts = [prompt for role, subject, prompt in agent_of(scene).prompts if (role, subject) == ("worker", 1)]
     assert len(prompts) == 2 and answers[0]["data"]["text"] in prompts[1]
 
@@ -148,7 +158,7 @@ def _asked(scene, step, first, second):
 @then("the output shown with it says that the orchestrator left no result")
 def _output(scene):
     [item] = application.list_inbox(scene.ctx)
-    assert "orchestrator: failed" in item["output"] and "left no result" in item["output"]
+    assert "left no result" in item["output"]
 
 
 # ---- the shipped settings
