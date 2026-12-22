@@ -226,6 +226,7 @@ class Notify(Protocol):
 
 
 class Tracker(Protocol):
+    statuses: dict[str, str]                                          # {event: the tracker's status} the settings map
     def task(self, number: int) -> Task: ...
     def queue(self) -> list[QueueEntry]: ...                         # the tracker's queue in its own order, tasks and epics typed
     def set_status(self, number: int, event: str) -> bool: ...       # to the status the settings map `event` to; False when already there

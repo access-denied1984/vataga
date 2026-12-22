@@ -595,7 +595,7 @@ def run_close_finding(ctx, node):
 def run_set_status(ctx, node):
     """Sets the status the settings map the event `args.status` to. With `args.optional` an event the repository does not map is skipped (`ok`, `data.skipped`)."""
     event = ctx.args["status"]
-    if ctx.args.get("optional") and event not in getattr(ctx.tracker, "statuses", {}):
+    if ctx.args.get("optional") and event not in ctx.tracker.statuses:
         return Done("ok", {"skipped": event})
     ctx.works.set_status(ctx.engine, ctx.facts, event)
     return Done("ok")

@@ -65,6 +65,8 @@ class World:
 
 
 class Tracker(Numbered):
+    statuses = {}
+
     def __init__(self, world): self.w = world
 
     def task(self, number):
