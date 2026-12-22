@@ -2404,6 +2404,9 @@ def role_recover(ctx, step, started):
     if values and not scrub_folder(ctx, info["handle"], values):        # the raw files and result.json: the result is journalled after
         return Pending(f"agent {info['handle']} is being scrubbed")
     verdict, data, head = found["verdict"], found["data"], info.get("head")
+    if verdict != FAILED and verdict != "split" and verdict not in ctx.loaded.value(f"roles.{role}.verdicts", ["done"]):        # `split` is no verdict of the role: a worker may answer it
+        verdict, data = FAILED, {"reason": f"the verdict {verdict!r} is not one of the verdicts of {role}"}
+        found = {**found, "failure": {"kind": CLIENT}}
     if verdict == FAILED and (again := run_again(ctx, step, info, found, data)):
         return again
     moved = {}
