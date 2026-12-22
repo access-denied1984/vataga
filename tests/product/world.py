@@ -327,6 +327,9 @@ class Agent:
         self.w, self.done, self.verdicts = w, {}, verdicts or {}
         self.starts = []        # (role, subject, handle), one per start
         self.prompts = []       # (role, subject, prompt), one per start
+        self.models = []        # (role, subject, model), one per start
+        self.failures = {}      # {(role, subject, run): the failure of a run that ends `failed`}; a model's `by_model` below says it for that model only
+        self.by_model = {}      # {(role, subject, model): (verdict, data, failure)}: every run of the role on that model ends so
         self.prompts_by_handle = {}    # {handle: the prompt of that start}
         self.effects = {}       # {(role, subject, run): f(world)} applied as the run starts, run 0 the first
         self.acts = {}          # {(role, subject): [f(folder, run)]} done in the worktree by every run of the role, run 0 the first
@@ -347,7 +350,11 @@ class Agent:
         run = self.runs(role, subject)
         self.starts.append((role, subject, handle))
         self.prompts.append((role, subject, prompt))
+        self.models.append((role, subject, spec.model))
         verdict, data = self.answer_of(role, subject, run)
+        failure = self.failures.get((role, subject, run))
+        if (role, subject, spec.model) in self.by_model:
+            verdict, data, failure = self.by_model[(role, subject, spec.model)]
         if effect := self.effects.get((role, subject, run)):
             effect(self.w)
         if Path(folder).is_dir():       # a role's own files, as a real one leaves them: the engine's folder, outside what it is blamed for
@@ -355,7 +362,7 @@ class Agent:
             (Path(folder) / ".vataga" / "result.json").write_text("{}")
         for act in self.acts.get((role, subject), ()):
             act(folder, run)
-        self.done[handle] = {"verdict": verdict, "data": data, "session": "s"}
+        self.done[handle] = {"verdict": verdict, "data": data, "session": "s", **({"failure": failure} if failure else {})}
         self.prompt = self.prompts_by_handle[handle] = prompt
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN

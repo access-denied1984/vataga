@@ -20,6 +20,7 @@ from vataga.engine.daemon import failures
 from tests.engine import shell_agent
 from tests.product.patience import WAIT
 from tests.product.steps.update_steps import drive, worker_runs
+from tests.product.steps.workflow_steps import journal
 from tests.product.update_world import UpdateWorld
 
 REFERENCE = "alpha#1"
@@ -54,6 +55,11 @@ def nothing_left_running():
 
 def entries(world):
     return world.daemon.journal(world.engine("alpha"), world.ref("alpha", 1)).read()
+
+
+def inbox_of(scene):
+    """The context the inbox is read through: the update world's, else the one a step of the fake world made."""
+    return context(scene.update) if getattr(scene, "update", None) is not None else scene.ctx
 
 
 def starts(world, step):
@@ -249,12 +255,13 @@ def _failed_twice(scene):
 
 @then(parsers.parse('the inbox holds no question "{text}" of task 1'))
 def _no_question(scene, text):
-    assert [e for e in entries(scene.update) if e.get("asked") == text] == []
+    asked = journal(scene.ctx).read() if getattr(scene, "update", None) is None else entries(scene.update)
+    assert [e for e in asked if e.get("asked") == text] == []
 
 
 @then("the inbox holds no question of task 1")
 def _no_questions(scene):
-    assert [item for item in application.list_inbox(context(scene.update)) if item["ref"] == REFERENCE] == []
+    assert [item for item in application.list_inbox(inbox_of(scene)) if item["ref"] == (REFERENCE if getattr(scene, "update", None) is not None else f"{scene.ctx.repository}#1")] == []
 
 
 def context(world):

@@ -64,7 +64,7 @@ Feature: Why a run ended
 
   Rule: A run refused by its provider holds the provider and the step runs again on the next open model
 
-    @target @task-1193
+    @task-1193
     Scenario: A worker refused for a rate limit runs again on the next model and nobody is asked
       Given the models of the worker are "nous:solar" and then "laptop:qwen"
       And the worker of task 1 on "nous:solar" ends with the failure kind "limit"
@@ -73,26 +73,26 @@ Feature: Why a run ended
       And the journal of task 1 records the worker as aborted for "limit"
       And the inbox holds no question of task 1
 
-    @target @task-1193
+    @task-1193
     Scenario: A run refused for a rate limit spends no round of its role
       Given the worker of task 1 ended with the failure kind "limit" 2 times and then finishes
       When the engine steps task 1 until it waits
       Then the inbox holds no question "worker: round limit" of task 1
 
-    @target @task-1193
+    @task-1193
     Scenario: A step refused again and again is given to the owner
       Given the worker of task 1 ended with the failure kind "limit" 4 times in a row and ends so again
       When the daemon steps task 1
       Then the inbox holds the question "worker: gave up" of task 1
 
-    @target @task-1193
+    @task-1193
     Scenario: A step that waits for a held model makes no entry
       Given the provider "nous" is held for "limit" and every model of the worker is of "nous"
       When the daemon steps task 1 10 times
       Then the journal of task 1 holds no new aborted entry of the worker
       And the inbox holds no question of task 1
 
-    @target @task-1193
+    @task-1193
     Scenario: A run that left no result is still failed and follows the edge failed
       Given the settings hold an edge from the worker back to the worker when the result of the worker is failed
       And the worker of task 1 ends with the failure kind "no result" in its first run and finishes in its second
@@ -100,7 +100,7 @@ Feature: Why a run ended
       Then the worker of task 1 was run 2 times
       And the journal of task 1 holds a failed result of the worker with the failure kind "no result"
 
-    @target @task-1193
+    @task-1193
     Scenario: A request too large for the model runs again on the next model of the step
       Given the models of the worker are "nous:solar" and then "laptop:qwen"
       And the worker of task 1 on "nous:solar" ends with the failure kind "too large"
@@ -108,27 +108,27 @@ Feature: Why a run ended
       Then the worker of task 1 is started on "laptop:qwen"
       And "nous:solar" is open for the worker of task 2
 
-    @target @task-1193
+    @task-1193
     Scenario: A request too large for every model of the step is failed
       Given the models of the worker are "nous:solar" and then "laptop:qwen"
       And the worker of task 1 ends with the failure kind "too large" on each of them
       When the engine steps task 1 until it waits
       Then the journal of task 1 holds a failed result of the worker with the failure kind "too large"
 
-    @target @task-1193
+    @task-1193
     Scenario: A valid result of a role clears the row of holds of its model
       Given the provider "nous" was held for "limit" 3 times in a row and has reopened
       When the worker of task 1 on "nous:solar" finishes with a valid result
       Then the streak of the hold of "nous" is 0
 
-    @target @task-1193
+    @task-1193
     Scenario: A workflow routes a failure kind by its own edge
       Given the settings hold an edge from the worker to the end "stop" when the failure of the worker is "client"
       And the worker of task 1 ends with the failure kind "client"
       When the engine steps task 1 until it waits
       Then task 1 ended at "stop"
 
-    @target @task-1193
+    @task-1193
     Scenario: A result the engine finds invalid is of the kind client
       Given the worker of task 1 leaves a result whose verdict is not one of its verdicts
       When the engine steps task 1 until it waits
