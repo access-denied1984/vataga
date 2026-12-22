@@ -26,6 +26,7 @@ from .processes import HIDDEN_FILE, TOKEN_ENV, VALUES_MAX
 
 LOG = processes.LOG
 REMOVED_PATH = "started by a removed agent path"
+CLIENT_FAILURE = protocol.failure_of(protocol.Failure("client"))
 
 
 def pythonpath() -> str:
@@ -224,7 +225,10 @@ class AdapterAgent:
         if not hidden:
             return done
         data = redact_all(done["data"], hidden)
-        return {**done, "data": data, "session": redact_all(done["session"], hidden) if isinstance(done.get("session"), str) else done.get("session")}
+        masked = {**done, "data": data, "session": redact_all(done["session"], hidden) if isinstance(done.get("session"), str) else done.get("session")}
+        if isinstance(done.get("failure"), dict):
+            masked["failure"] = redact_all(done["failure"], hidden)
+        return masked
 
     def pending_scrubs(self):
         """The handles whose folder holds a `hidden.json` and no `scrubbed`."""
@@ -296,17 +300,26 @@ class AdapterAgent:
         if self.poll(handle) != FINISHED:
             raise RuntimeError(f"agent {handle} is still running")
         if not json.loads((home / "agent.json").read_text()).get("adapter"):
-            return self.store(home, {"verdict": FAILED, "data": {"reason": REMOVED_PATH}, "session": None, "usage": None})
+            return self.store(home, {"verdict": FAILED, "data": {"reason": REMOVED_PATH}, "session": None, "usage": None,
+                                     "failure": CLIENT_FAILURE})
         outcome = protocol.read_outcome(home)
         code = processes.exit_code(home)
         if has_outcome(outcome):
-            done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": outcome.get("session"), "usage": outcome.get("usage")}
+            failure = protocol.failure_of(outcome.get("failure"))
+            if failure is None and outcome["verdict"] == FAILED:      # a failed outcome with no failure reads as client
+                failure = CLIENT_FAILURE
+            session = outcome.get("session") or protocol.read_session(home)
+            done = {"verdict": outcome["verdict"], "data": outcome["data"], "session": session, "usage": outcome.get("usage"),
+                    "failure": failure}
         elif why := self.lost(handle):
-            done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)}, "session": None, "usage": None}
+            done = {"verdict": LOST, "data": {"reason": why, "exit": None if code is None else int(code)},
+                    "session": protocol.read_session(home), "usage": None,
+                    "failure": {**CLIENT_FAILURE, "kind": "lost", "detail": why}}
         else:
             tail = (home / "err.txt").read_text(errors="replace")[-200:].strip() if (home / "err.txt").exists() else ""
             reason = f"adapter exited {code}" if code != "0" else "adapter ended without an outcome"
-            done = {"verdict": FAILED, "data": {"reason": reason + (f": {tail}" if tail else "")}, "session": None, "usage": None}
+            done = {"verdict": FAILED, "data": {"reason": reason + (f": {tail}" if tail else "")},
+                    "session": protocol.read_session(home), "usage": None, "failure": CLIENT_FAILURE}
         return self.store(home, self.hide(done, hidden))
 
     @staticmethod

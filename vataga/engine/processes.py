@@ -26,7 +26,8 @@ LAUNCH_WAIT, LAUNCH_GRACE, STOP_GRACE = 30, 5, 10      # shipped `daemon.launch_
 VALUES_MAX = 60000                  # bytes of the stdin payload an adapter's pipe takes before it is read (a pipe holds 64 KiB)
 KILLED = ("137", "143")            # the exit codes of a wrapper whose command was killed by SIGKILL or SIGTERM
 STOPPED_BY, WATCHER = "stopped_by", "watcher"      # the file of a run's folder that names who stopped it
-SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ before a process is called unreadable
+SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ, with no progress between them, before a process is called unreadable
+SCAN_MAX = 2                        # seconds a scan waits for one process that makes progress and stays unreadable
 NOT_STARTED = 125                   # the exit code of a wrapper that saw no `go` file: the command never ran
 
 
@@ -148,12 +149,37 @@ def scrub_file(path, values):
 
 def process_start(pid):
     """The start time of a process in clock ticks, or None when it is gone or a zombie."""
+    fields = _stat_fields(pid)
+    return None if fields is None or fields[0] == "Z" else int(fields[19])
+
+
+def _stat_fields(pid):
+    """The fields of /proc/<pid>/stat from the state on (field 3), or None when it cannot be read."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
     except OSError:
         return None
-    fields = stat[stat.rindex(")") + 2:].split()    # after the command name, which may hold spaces
-    return None if fields[0] == "Z" else int(fields[19])
+    return stat[stat.rindex(")") + 2:].split()    # after the command name, which may hold spaces
+
+
+def no_memory(pid):
+    """Whether a process has released its address space (`vsize`, field 23, is 0): it is exiting, not yet a zombie, and its environ
+    is unreadable for as long as the teardown takes."""
+    fields = _stat_fields(pid)
+    return fields is not None and int(fields[20]) == 0
+
+
+def progress_of(pid):
+    """What changes while a process gets on: its state, its CPU ticks (`utime` + `stime`, fields 14 and 15) and its run time in ns
+    (`schedstat`, 0 on a kernel that has none). None when its `stat` cannot be read."""
+    fields = _stat_fields(pid)
+    if fields is None:
+        return None
+    try:
+        ran = int(Path(f"/proc/{pid}/schedstat").read_text().split()[0])
+    except OSError:
+        ran = 0
+    return fields[0], int(fields[11]) + int(fields[12]), ran
 
 
 def boot_ticks(epoch):
@@ -265,9 +291,11 @@ class Owned:
 
 def owned(token, since=None, name=TOKEN_ENV):
     """The processes of the user whose environ holds `token`, as pidfds (the pidfd refers to that very process, whatever happens to
-    its number). A pid that cannot be opened is gone; one whose environ cannot be read (after a few tries) makes the scan uncertain, unless it
-    started before `since` (the leader's start time): no descendant is older than its ancestor, so `ssh-agent` or `systemd --user`
-    (whose environ no process may read) are not in doubt."""
+    its number). A pid that cannot be opened is gone; one whose environ cannot be read is tried again while it makes progress (in
+    the middle of an exec or an exit, however slow the host), and makes the scan uncertain after `SCAN_TRIES` tries with none or
+    `SCAN_MAX` seconds, unless it has no address space (`vsize` 0: it is exiting and counts as gone) or it started before `since`
+    (the leader's start time): no descendant is older than its ancestor, so `ssh-agent` or `systemd --user` (whose environ no
+    process may read) are not in doubt."""
     found, uid = Owned(), os.getuid()
     for entry in os.listdir("/proc"):
         if not entry.isdigit() or int(entry) == os.getpid():
@@ -279,20 +307,22 @@ def owned(token, since=None, name=TOKEN_ENV):
             fd = os.pidfd_open(pid)
         except OSError:
             continue
-        keep = False
+        keep, seen, still, end = False, None, 0, time.monotonic() + SCAN_MAX
         try:
-            for attempt in range(SCAN_TRIES):
+            while True:
                 try:
                     keep = has_token(environ_of(pid), token, name)
                     break
                 except OSError:
                     started = process_start(pid)
-                    if started is None or (since is not None and started < since):      # gone, a zombie, or older than the launch
-                        break
-                    if attempt == SCAN_TRIES - 1:
+                    if started is None or (since is not None and started < since) or no_memory(pid):
+                        break       # gone, a zombie, older than the launch, or exiting with no address space
+                    before, seen = seen, progress_of(pid)
+                    still = still + 1 if seen == before else 1      # the tries in a row that saw the same
+                    if still >= SCAN_TRIES or time.monotonic() >= end:
                         found.certain = False
-                    else:
-                        time.sleep(SCAN_PAUSE)      # a process in the middle of exec has no readable environ for a moment
+                        break
+                    time.sleep(SCAN_PAUSE)
         finally:
             if keep:
                 found.fds.append(fd)

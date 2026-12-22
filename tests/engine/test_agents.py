@@ -73,7 +73,7 @@ def test_claude_gets_the_shipped_adapter_for_a_worker_and_its_session_is_read(en
     tmp_path, folder = env
     result, argv = run_agent(tmp_path, folder, '[agent]\nadapter = "claude"\n', "worker", "claude:sonnet")
     assert result == {"verdict": "done", "data": {"n": 1}, "session": CLAUDE_SESSION,
-                      "usage": {"input": 11, "output": 7, "cache_read": 3, "cache_write": 2, "reasoning": 0}}
+                      "usage": {"input": 11, "output": 7, "cache_read": 3, "cache_write": 2, "reasoning": 0}, "failure": None}
     assert argv[:9] == ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--effort"]
     assert argv[9:13] == ["high", "--permission-mode", "bypassPermissions", "--permission-prompt-tool"]
     assert "--name" in argv and argv[argv.index("--name") + 1] == "worker"
@@ -683,6 +683,36 @@ def test_stop_unknown_ownership(runner, monkeypatch):
     assert agent.stop(handle) == "signalled"
 
 
+def test_an_exiting_process_is_not_in_doubt(monkeypatch):
+    since = processes.process_start(os.getpid())
+    child = subprocess.Popen(["sleep", "60"])                  # started after `since`
+    try:
+        real = processes.environ_of
+
+        def unreadable(pid):
+            if pid == child.pid:
+                raise PermissionError(pid)
+            return real(pid)
+        monkeypatch.setattr(processes, "environ_of", unreadable)
+        monkeypatch.setattr(processes, "SCAN_TRIES", 2)
+        monkeypatch.setattr(processes, "SCAN_PAUSE", 0)
+        real_listdir = os.listdir
+        monkeypatch.setattr(os, "listdir", lambda path=".": [str(child.pid)] if path == "/proc" else real_listdir(path))   # scan the child only
+        stat = Path(f"/proc/{child.pid}/stat").read_text()
+        head, rest = stat[:stat.rindex(")") + 2], stat[stat.rindex(")") + 2:].split()
+        for vsize, certain in (("0", True), ("1048576", False)):
+            rest[0], rest[20] = "R", vsize                      # state R, field 23 (vsize)
+            fake = head + " ".join(rest)
+            real_read = Path.read_text
+            monkeypatch.setattr(Path, "read_text", lambda self, *a, fake=fake, real_read=real_read:
+                                fake if str(self) == f"/proc/{child.pid}/stat" else real_read(self, *a))
+            assert processes.owned("no-such-token", since).certain is certain
+            monkeypatch.setattr(Path, "read_text", real_read)
+    finally:
+        child.kill()
+        child.wait()
+
+
 def test_stop_after_pgid_reused(runner):
     agent = runner("agent")
     handle = start(agent, "p", "true", runner.folder)
@@ -906,5 +936,5 @@ def test_old_home_without_mark_is_failed_with_reason(env, model):
     (home / "exit").write_text("0")
     agent = agents.connect(load(tmp_path, '[providers.hermes]\nagent = "hermes"\n'))
     assert agent.poll("old") == "finished"
-    assert agent.result("old") == {"verdict": "failed", "data": {"reason": "started by a removed agent path"}, "session": None, "usage": None}
+    assert agent.result("old") == {"verdict": "failed", "data": {"reason": "started by a removed agent path"}, "session": None, "usage": None, "failure": {"kind": "client", "scope": None, "retry_after": None, "stage": None, "detail": ""}}
     assert agent.result("old")["verdict"] == "failed"

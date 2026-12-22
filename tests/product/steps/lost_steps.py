@@ -29,24 +29,26 @@ COMMAND_NODE = ('[workflows.task.nodes."close replaced PR"]\nnext = "run it"\n'
 
 
 @pytest.fixture(autouse=True)
-def nothing_left_running(request):
-    # this module is a plugin of the whole suite, whose other tests have no `scene`
-    scene = request.getfixturevalue("scene") if "scene" in request.fixturenames else None
-    yield
-    world = getattr(scene, "update", None)
-    if world is None:
-        return
-    for root in (world.tmp / "agents", world.tmp / "checks"):
-        for name in ("agent.json", "run.json"):
-            for record in root.glob(f"*/{name}"):
-                info = json.loads(record.read_text())
-                found = processes.owned(info["run_token"], None, info.get("token_env", processes.TOKEN_ENV))
-                for fd in found.fds:
-                    try:
-                        signal.pidfd_send_signal(fd, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                found.close()
+def nothing_left_running():
+    """The scenes of the test (`scene` adds itself; other tests have none): the processes of their runs end with it.
+
+    A step takes `scene` as it runs, so this fixture cannot look for it. It is set up before `scene` and `monkeypatch`, so it kills
+    after the world stopped, when nothing starts a run, and with the real `environ_of`.
+    """
+    scenes = []
+    yield scenes
+    for world in [scene.update for scene in scenes if getattr(scene, "update", None) is not None]:
+        for home in (*world.tmp.glob("agents/*"), *world.tmp.glob("checks/*")):
+            info = processes.launch_info(home)
+            if "run_token" not in info:
+                continue
+            found = processes.owned(info["run_token"], None, info.get("token_env", processes.TOKEN_ENV))
+            for fd in found.fds:
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            found.close()
 
 
 def entries(world):
@@ -136,6 +138,9 @@ def orphan_child(scene, env=None):
 
 @when("the process of the worker is killed and leaves no exit code")
 def _killed(scene):
+    if getattr(scene, "run", None) is not None:      # a worker run of the adapter steps (a Hermes turn that named its session)
+        scene.run.kill()
+        return
     scene.handle = scene.update.worker("alpha", 1)
     lose(scene.update, scene.handle)
 

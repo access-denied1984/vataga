@@ -1,5 +1,5 @@
 Hermes gateway recordings of the Hermes adapter (task #1038, step 1)
-client: Hermes Agent v1.0.4 (2026.9.24), stock (`tests/agents/data/hermes_version.txt`)
+client: Hermes Agent v1.0.6 (2026.9.24), stock (`tests/agents/data/hermes_version.txt`); only the hermes_failed_*.jsonl recordings were made with it, the older ones with v1.0.4
 command: python -m tests.agents.record_hermes   (needs `hermes` on PATH and `websockets`)
 setup: HOME, HERMES_HOME and the XDG folders temporary; `hermes profile create work`; the plugin `plugins/vataga` linked into the
        profile and enabled; the model is tests/agents/fake_chat.py. `system_prompt` is removed from the recorded frames.
@@ -28,3 +28,9 @@ setup: HOME, HERMES_HOME and the XDG folders temporary; `hermes profile create w
     requires `source == "acp"`); recorded in hermes_editor_mcp.jsonl.
 9. `hermes -p work chat --resume <id> -q again` opens a session the gateway created: it answered "Resumed session <id>" and the
    model saw the earlier user messages.
+
+Failed turns (task #1191): hermes_failed_429.jsonl, hermes_failed_503.jsonl and hermes_failed_413.jsonl are turns of the stock client
+against a fake provider that answers that status. The error_surface codes are `rate_limit`, `overloaded` and
+`context_overflow`. A 429 of the Nous Portal's free models is not recorded (it needs the Portal): a stock Hermes stamps the free plan
+on that 429 and `error_surface._with_limit_details` renames its code to `free_plan_limit`, which the adapter's table reads as
+{limit, provider} (test_a_nous_free_plan_429_is_a_free_plan_limit).
