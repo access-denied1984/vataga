@@ -1407,6 +1407,10 @@ class Daemon:
         keep = {h for reference, known in self.known.items()
                 if self.fleet.here(reference) and (e := self.engine(known.repository)) is not None
                 for h in self.handles_in(e, reference, known.ref)}
+        pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}
+        for name, journal_name in Journal.all(self.state):      # a pulled repository's runs wait for the core to record them
+            if name in pulled:
+                keep |= set(handles_of(Journal(name, journal_name, self.state).read()))
         for engine in engines.values():
             pending = getattr(engine.agent, "pending_scrubs", None)
             for handle in pending() if pending else ():
