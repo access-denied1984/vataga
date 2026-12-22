@@ -15,9 +15,9 @@ A *return edge* leads to a node on the path; when the node it counts (`limit_of`
 (a role node's `rounds` by default), the chain takes that node's `on_limit` instead. A return edge with `counts = false`
 skips this limit check.
 """
-import json
 from dataclasses import replace
 
+from ..questions import application as questions
 from . import cel, journal_facts  # noqa: F401  (registers the journal facts)
 from .agent import FAILED
 from .decisions import Ask, End, Step, Wait
@@ -167,6 +167,11 @@ class _Chain:
         spec = self.scheme.nodes.get(id)
         return spec is not None and answers_questions(spec)
 
+    def _answers(self, node):
+        """The verdicts of the role `node` runs that answer a question (`roles.<r>.answers`)."""
+        live = self.r.live
+        return getattr(live, "answers", lambda role: ("answer",))(role_of(self.scheme.nodes[node], live))
+
     def _asked(self, node):
         """The token arrives at the ask `node`: the answering role runs for it while the ask's edge to that role holds and the role has
         visits left, else the owner is asked; once the role has run for it and left it open, the owner is."""
@@ -184,12 +189,8 @@ class _Chain:
 
     def _owners_question(self, asker, entry):
         """The question of `asker` that the answering role (its `entry`) did not answer: the owner's, with the same options."""
-        data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
-        reason = f"{entry['step']}: {entry['result']}" if entry.get("step") and entry.get("result") else ""
-        if data:
-            reason += f" {json.dumps(data, ensure_ascii=False)}"
         self.question = True
-        return Ask(asker, dict.fromkeys(self.scheme.nodes[asker].options, ""), reason=reason)
+        return Ask(asker, dict.fromkeys(self.scheme.nodes[asker].options, ""), reason=questions.owner_note(entry))
 
     def choose(self, node):
         """The first edge from `node` whose condition holds, else its default edge, else None. The edge of an ask to the answering role
@@ -232,7 +233,7 @@ class _Chain:
         asker = entry.get("answers")
         if asker in self.scheme.nodes and target == node:
             return Step(node, answers=asker, uncounted=not edge.counts)        # the answering role retries the same question; a spent limit routes elsewhere and the owner gets the question below
-        if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") == "answer")):
+        if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") in self._answers(node))):
             return self._owners_question(asker, entry)      # an ask's answer is recorded as the ask's own result: none was
         if target == OWNER:
             return self._owner(node)

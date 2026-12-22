@@ -520,6 +520,8 @@ SPEC = Table({
         "writes_code": Leaf("bool"),
         "verdicts": Leaf("list"),
         "asks": Leaf("list", empty=True, description="The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."),
+        "answers": Leaf("list", empty=True, description="The verdicts of the role that answer the open question it was given: the check `answer` holds their data to the options offered."),
+        "escalates": Leaf("list", empty=True, description="The verdicts of the role that pass the open question it was given to the owner: the check `answer` needs a reason in their data."),
         "passes": Leaf("list"),
         "rejects": Leaf("list", empty=True, description="The verdicts that send the reviewed work back (a review step's verdict that counts a producer run as rejected); a subset of `verdicts`."),
         "rounds": Leaf("int", minimum=1),
@@ -1852,6 +1854,9 @@ class SettingsLive:
 
     def asks(self, role):
         return tuple(self.loaded.value(f"roles.{role}.asks", []))
+
+    def answers(self, role):
+        return tuple(self.loaded.value(f"roles.{role}.answers", []))
 
     def check_words(self, role):
         """The results the check of `role` gives beside its verdicts."""

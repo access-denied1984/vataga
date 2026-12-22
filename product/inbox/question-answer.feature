@@ -45,7 +45,7 @@ Feature: A question and its answer are checked
 
   Rule: The answering role is given the open question with its options
 
-    @target @task-1117
+    @task-1117
     Scenario: The prompt of the orchestrator holds the question and the ids of its options
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
@@ -53,7 +53,7 @@ Feature: A question and its answer are checked
       Then the prompt of the orchestrator holds the question "who?"
       And it holds the option ids "by-hand" and "other-way"
 
-    @target @task-1117
+    @task-1117
     Scenario: The orchestrator of a finding is started with no question
       Given a finding of task 1 waits for the orchestrator
       When the engine steps the finding until it waits
@@ -62,7 +62,7 @@ Feature: A question and its answer are checked
 
   Rule: An answer that is not one of the options goes back to the answering role
 
-    @target @task-1117
+    @task-1117
     Scenario: An answer with an option nobody offered is run again and the worker does not get it
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
@@ -72,7 +72,7 @@ Feature: A question and its answer are checked
       And the worker of task 1 was given only the answer "other-way"
       And the second prompt of the orchestrator says that "zzz" is none of the options
 
-    @target @task-1117
+    @task-1117
     Scenario: An answer in words without an option is passed on
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
@@ -81,7 +81,7 @@ Feature: A question and its answer are checked
       Then the orchestrator of task 1 was run 1 time
       And the worker of task 1 was given the answer "do it by hand, then add a test"
 
-    @target @task-1117
+    @task-1117
     Scenario: An answer to the round limit is checked against the options of the scheme
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 leaves no result in every run
@@ -90,7 +90,7 @@ Feature: A question and its answer are checked
       Then the orchestrator of task 1 was run 2 times
       And the journal of task 1 holds the answer "one more round" to "worker: round limit"
 
-    @target @task-1117
+    @task-1117
     Scenario: The owner gets the question of the worker when the orchestrator never answers it
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
@@ -103,7 +103,7 @@ Feature: A question and its answer are checked
 
   Rule: An escalation without a reason goes back to the answering role
 
-    @target @task-1117
+    @task-1117
     Scenario: An escalation with no reason is run again
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first

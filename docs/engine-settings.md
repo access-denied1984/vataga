@@ -726,9 +726,16 @@ to itself), and on a route from a role node whose condition can hold for a resul
 - To a role's question, the role's `answer` goes back to the step that asked, which reads the answer's `data` ("Recorded since you
   last ran").
 - To an ask, the role's `answer` must name one of the ask's options in `data.option`: it is recorded as the ask's result, with the
-  role's name as its `source`, and the run goes on by that option's edge. An answer naming no option of the ask goes to the owner.
-- `escalate` (its analysis in `data.reason`), a failed run, or a role that cannot start (no open model, a missing skill) puts the
-  same question with the same options in the owner's inbox, shown with the reason. While the role has not answered, the first
+  role's name as its `source`, and the run goes on by that option's edge.
+- The answering role is given the open question with the ids of its options, and its result is checked by `check = "answer"` (shipped on
+  `orchestrator`; a repository whose `questions.answered_by` names another role sets it there, with `answers` and `escalates`). The verdicts
+  of `roles.<r>.answers` answer: an option that is named must be one offered, and the answer carries a `data.text` (an answer to an ask
+  names one of its options). The verdicts of `roles.<r>.escalates` pass the question to the owner and carry a `data.reason`. A result that
+  breaks this ends the step `invalid answer`, with what is wrong in `data.problems`, and the role is run again on the same question, up to
+  its `rounds`. A run that answers no question (the orchestrator of a finding) is not checked.
+- `escalate` (its analysis in `data.reason`), a failed run, an `invalid answer` the role keeps repeating, or a role that cannot start (no open
+  model, a missing skill) puts the same question with the same options in the owner's inbox, shown with the reason, the problems or the
+  error of the last result of the role. While the role has not answered, the first
   answer counts: the owner's discards the role's run, the role's makes the owner's stale (`already answered`).
 
 After `roles.orchestrator.rounds` answers the owner is asked. Its results are journalled with `source` set to the role's name; the
