@@ -3383,3 +3383,21 @@ def test_what_cannot_be_told_is_charged_to_the_step_whose_recover_raised(machine
     machine.behaviour = recovering
     machine.daemon().tick()
     assert [e["error"] for e in machine.journal(1).read() if "error" in e] == ["worker"]
+
+
+class StopFlow:
+    tags = staticmethod(TASK_TAGS)
+
+    @staticmethod
+    def on_end():
+        return "cleanup"
+
+
+def test_a_round_ended_by_the_owners_stop_is_no_work_though_the_task_is_open():
+    stopped = [{"step": "worker", "result": "ok"}, {"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"},
+               {"ended": "stopped by the owner"}, {"step": "cleanup", "result": "ok"}]
+    stored = store.load(None)
+    open_task, ref = SimpleNamespace(closed=False), SimpleNamespace(text=lambda: "o/r#1")
+    assert daemon.work_ended(ref, stopped, StopFlow, open_task, stored)
+    # a restart and a round begun after the stop is work again
+    assert not daemon.work_ended(ref, stopped + [{"restart": True, "source": "owner"}, {"step": "worker", "result": "ok"}], StopFlow, open_task, stored)

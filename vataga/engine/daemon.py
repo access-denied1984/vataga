@@ -80,7 +80,7 @@ from ..dispatch.adapters import front
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
-from .rounds import begun, last_ended
+from .rounds import begun, last_ended, stopped_round
 from .writes import held, ledger, verify
 from . import fleet as fleet_
 from . import entries as entries_module
@@ -2411,7 +2411,7 @@ def stored_title(ref, stored):
 
 
 def work_ended(ref, entries, flow, known, stored):
-    """Whether the journal of `ref` holds no work: its last round ended and was cleaned up; or it was cleaned up and the stored facts say the task is
+    """Whether the journal of `ref` holds no work: its last round ended and was cleaned up (or ended by the owner's stop); or it was cleaned up and the stored facts say the task is
     closed, or (no facts) its queue tree node says closed, or no queue lists it at all. Nothing is read."""
     on_end = flow.on_end()
     kind = journal_class(entries, on_end, flow.tags)
@@ -2420,7 +2420,7 @@ def work_ended(ref, entries, flow, known, stored):
     cleaned = max(i for i, e in enumerate(entries) if e.get("step") == on_end and e.get("result") in ("ok", run.KEPT))
     if begun(entries[cleaned + 1:], on_end):      # a round began after the cleanup: the work is open again
         return False
-    if kind == "ended":
+    if kind == "ended" or stopped_round(entries, on_end):      # the owner's stop ends the work whatever the tracker says; a restart opens it again
         return True
     if known is not None:
         return bool(known.closed)
