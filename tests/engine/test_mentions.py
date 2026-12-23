@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from vataga.engine import inbox, refs, run, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import End, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Mention
@@ -110,7 +111,7 @@ def test_seen_ends_the_reference(tmp_path):
     world, agent, engine, ref = world_of(tmp_path)
     engine.tracker.found[ID] = mention()
     run.step(engine, ref)
-    assert inbox.answer(engine, ref, "seen").decision == End("done")
+    assert answer_of(engine, ref, "seen").decision == End("done")
     assert inbox.listing(engine.state, lambda repository: engine) == []
     assert world.removed == []          # a mention has no worktree to remove
 

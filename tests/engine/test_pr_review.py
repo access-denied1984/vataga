@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from vataga.engine import ports, refs, run, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import End, Step
 from vataga.engine.works_on import SOURCES, WORKS_ON
 
@@ -255,7 +256,7 @@ def steps_of(engine):
 
 
 def answer(engine, option, text=None):
-    inbox.answer(engine, ref_of(engine), option, text)
+    answer_of(engine, ref_of(engine), option, text)
 
 
 def test_a_colleagues_pr_is_checked_out_detached_drafted_and_asked(tmp_path):
