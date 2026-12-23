@@ -1,4 +1,4 @@
-"""The `{rules}` part of a role's prompt (ADR 0007, decision 4): the worker, the fixer and the reviewer of a task, and
+"""The `{rules}` part of a role's prompt: the worker, the fixer and the reviewer of a task, and
 the answering role that answers a question of one. A parent the tracker cannot read makes the step Pending: the role is not started."""
 import pytest
 

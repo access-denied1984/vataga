@@ -1,4 +1,4 @@
-"""The rules a task may not change (ADR 0007): which paths are the rules, how a `.feature` file is read into examples, and the problems
+"""The rules a task may not change: which paths are the rules, how a `.feature` file is read into examples, and the problems
 a head makes by changing them. Pure: the git reads and the tracker reads are `run.run_rules`'s.
 
 A task's head may only turn an example on: take the target tag out of the tags of an example that carries a tag of the task (or of the task

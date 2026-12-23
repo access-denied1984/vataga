@@ -1,4 +1,4 @@
-"""`run.resumes`: whether the run about to start goes on in the session of the interrupted one (ADR 0009, decision 8)."""
+"""`run.resumes`: whether the run about to start goes on in the session of the interrupted one."""
 from types import SimpleNamespace
 
 from vataga.engine import run

@@ -1,7 +1,6 @@
 Feature: The core serves the repositories that are pulled
   The core is a process of its own beside the daemon. A repository whose settings say `core = "pull"` is stepped and
-  read by the core alone; the daemon stays its front door until no repository is left to it
-  (docs/adr/0015-work-is-pulled-under-a-lease.md).
+  read by the core alone; the daemon stays its front door until no repository is left to it.
 
   Rule: A repository is served by the core when its settings say so
 

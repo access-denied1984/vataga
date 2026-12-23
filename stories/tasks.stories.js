@@ -76,7 +76,7 @@ export const StoppedTaskRestart = story(["task/stopped.json", "task/restart_ok.j
   await waitFor(() => expect(restarts[1]).toEqual({ ref: "demo/app#21" }));
 }, { page: () => screen("tasks", "task", "demo/app#21"), first: [handlerOf(fixtureOf("task/restart_ok.json"), (body) => restarts.push(body))] });
 
-// The problems that stop tasks stand above the segment, one row for each cause (docs/adr/0024). The route is not built yet: the
+// The problems that stop tasks stand above the segment, one row for each cause. The route is not built yet: the
 // task moves this answer into a fixture, lists the state in `states.json` and removes the tags.
 const stopped = { route: "GET /api/problems", status: 200, body: [
   { key: "service:github", kind: "service", name: "GitHub", reason: "HTTP 503", since: "2026-12-07T14:05:00Z", waiting: ["demo/app#11", "demo/app#12"], repair: null },

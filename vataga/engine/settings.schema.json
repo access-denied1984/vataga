@@ -2898,7 +2898,7 @@
         "kept_message": {
           "type": "string",
           "minLength": 1,
-          "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."
+          "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."
         },
         "folder": {
           "type": "string",
@@ -3221,7 +3221,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+              "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."
             },
             "history_answer_max": {
               "type": "integer",
@@ -3969,7 +3969,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+                "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."
               },
               "history_answer_max": {
                 "type": "integer",
@@ -4305,7 +4305,7 @@
           "kept_message": {
             "type": "string",
             "minLength": 1,
-            "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."
+            "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."
           },
           "folder": {
             "type": "string",

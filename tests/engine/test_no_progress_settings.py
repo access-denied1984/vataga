@@ -1,4 +1,4 @@
-"""`questions.continue_ids` and `questions.no_progress_roles` (ADR 0011, contract "Settings")."""
+"""`questions.continue_ids` and `questions.no_progress_roles`."""
 import pytest
 
 from vataga import shipped

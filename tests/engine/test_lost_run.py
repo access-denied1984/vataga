@@ -1,4 +1,4 @@
-"""A lost run (ADR 0004, decision 4): what `result()` says of it, how the recovers stop what is left, and how the daemon counts it."""
+"""A lost run: what `result()` says of it, how the recovers stop what is left, and how the daemon counts it."""
 import json
 import time
 from types import SimpleNamespace

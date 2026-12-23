@@ -1,4 +1,4 @@
-"""The core's passes of a repository one of whose sources is busy (ADR 0016 decisions 3 and 7), through `run_passes` of a `Core` that is never
+"""The core's passes of a repository one of whose sources is busy, through `run_passes` of a `Core` that is never
 started: its pool runs a pass in the caller's thread."""
 from types import SimpleNamespace
 

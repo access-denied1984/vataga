@@ -1,4 +1,4 @@
-"""The notice of a hold (ADR 0009, decision 5): `open_ask_of` finds one token's notice in journal 0, and `model_wait` notes nothing of a task
+"""The notice of a hold: `open_ask_of` finds one token's notice in journal 0, and `model_wait` notes nothing of a task
 when every closed model of its role is closed by a hold."""
 from types import SimpleNamespace
 

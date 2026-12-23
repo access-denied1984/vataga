@@ -1,4 +1,4 @@
-"""`Budget`, `account_of` and `until_of` (ADR 0016 decisions 3 and 7)."""
+"""`Budget`, `account_of` and `until_of`."""
 import pytest
 
 from vataga.intake.domain.budget import Budget, RateLimited, account_of, source_of, until_of

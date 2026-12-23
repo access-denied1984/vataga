@@ -1,4 +1,4 @@
-"""The engine a step is given: its tracker, its host and its git behind the cache (`docs/adr/0016-a-source-reads-within-its-budget.md` decision 6)."""
+"""The engine a step is given: its tracker, its host and its git behind the cache."""
 import dataclasses
 import time
 from dataclasses import dataclass
@@ -33,7 +33,7 @@ class Intake:
     # ---- the accounts
 
     def account(self, engine, kind: str) -> Account:
-        """The account the requests of the `kind` port of `engine`'s repository are spent from (ADR 0016 decision 3): all the repositories one
+        """The account the requests of the `kind` port of `engine`'s repository are spent from: all the repositories one
         account serves share its budget, which is `sources.<adapter>.budget`."""
         source, loaded = self.sources(engine)[kind], engine.loaded
         name = self.account_name(engine, kind, source)
@@ -85,11 +85,11 @@ class Intake:
         return found
 
     def source_pass(self, engine, discover):
-        """A pass of the tracker and the code host of `engine`'s repository (ADR 0016 decision 4): its lists are read whole, each filling the single
+        """A pass of the tracker and the code host of `engine`'s repository: its lists are read whole, each filling the single
         reads it answers; `discover(engine)` then reads what the workflows start from through the cache, each thing once; then every stale entry a
         task waits for is read once. `(what discover found, [(reference, "changed" | "read")])`. A source that is busy or full ends its part of the
         pass: its lists are not read. Only a discovery that needs it ends there, `found` None (what was not read is no answer) with `retry_at` of
-        the repository the time the pass may come again; one that did without it is a pass like any other (ADR 0016 decision 7)."""
+        the repository the time the pass may come again; one that did without it is a pass like any other."""
         readied: list = []
         through, started = self.through(engine, readied), self.clock()
         self.retry_at.pop(engine.repository, None)
