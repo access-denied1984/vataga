@@ -1,9 +1,22 @@
 """A finding nothing looks into (ADR 0008, decision 6): what `enter_all` gives back, what journal 0 records, the text of the notice."""
-from vataga.engine import findings, inbox
+from vataga import shipped
+from vataga.engine import findings, inbox, run, settings
 from vataga.engine.findings import NOT_LOOKED_INTO, NotEntered
 from vataga.engine.journal import NOTICES, Journal
-from tests.engine.test_findings import RECORD, SCHEME, world_of
+from tests.engine import test_run as base
 from tests.engine.test_run import REPOSITORY
+
+RECORD = dict(location="vataga/engine/run.py:120", seen="the retry loop never stops", why="the counter is reset on every pass")
+
+
+def world_of(tmp_path, workflows='"task", "finding"', extra=""):
+    """An engine over the fake world; the repository runs `workflows` (the shipped workflow `finding` among them, or not)."""
+    folder = tmp_path / "machine"
+    folder.mkdir()
+    (folder / "engine.toml").write_text(f'[repository_defaults]\nenabled_workflows = [{workflows}]\n[skills]\nadapter = "none"\n{extra}')
+    loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
+    world = base.World(tmp_path)
+    return run.Engine(loaded, REPOSITORY, base.Tracker(world), base.Host(world), base.Git(world), base.Agent(world, {}), state=tmp_path / "state", choose=base.PICK)
 
 
 def one(location="a.py:1", seen="one", why="first", because="no workflow", role="worker", reference=f"{REPOSITORY}#1"):
@@ -58,7 +71,7 @@ def test_after_the_owner_has_seen_it_the_next_finding_opens_a_new_notice(tmp_pat
 
 
 def test_the_journal_setting_records_without_a_notice(tmp_path):
-    engine = world_of(tmp_path, extra='[repository_defaults.findings]\nnot_looked_into = "journal"\n' + SCHEME)
+    engine = world_of(tmp_path, extra='[repository_defaults.findings]\nnot_looked_into = "journal"\n')
     findings.record_not_entered(engine, [NotEntered("a.py:1", "one", "first", "x")], "worker", "r#1")
     assert [("asked" in e, "not_looked_into" in e) for e in entries(engine)] == [(False, True)]
 
@@ -98,7 +111,7 @@ def test_the_cut_without_settings_is_the_shipped_one(tmp_path):
 
 
 def test_the_listing_cuts_the_notice_by_the_settings_it_is_given_when_no_engine_serves_the_repository(tmp_path):
-    engine = world_of(tmp_path, extra="[repository_defaults.findings]\nnotice_lines = 1\n" + SCHEME)
+    engine = world_of(tmp_path, extra="[repository_defaults.findings]\nnotice_lines = 1\n")
     findings.record_not_entered(engine, [NotEntered("a.py:1", "one", "first", "x"), NotEntered("b.py:2", "two", "second", "x")], "worker", "demo#1")
     [row] = inbox.listing(engine.state, lambda repository: None, loaded=engine.loaded)
     assert row.output.splitlines()[-1] == "… and 1 more"

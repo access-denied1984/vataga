@@ -7,7 +7,7 @@ from pytest_bdd import given, parsers, then, when
 
 from tests.product.steps.finding_steps import say
 from tests.product.steps.rules_steps import plan_of, world_of
-from tests.product.steps.workflow_steps import settings_of, step_until_it_waits
+from tests.product.steps.workflow_steps import settings_of
 from tests.product.world import REPOSITORY
 from vataga.engine import api_json, application, daemon, findings, inbox, notify
 from vataga.engine.journal import NOTICES, Journal
@@ -59,11 +59,6 @@ def _idle_open(scene):
 def _guard_open(scene):
     Journal(REPOSITORY, 1, world_of(scene).folder / "state").append({"asked": "worker: forbidden word", "token": "guard", "options": {}, "head": "h1",
                                                                     "reason": "a word the rules forbid", "source": "guard"})
-
-
-@when("the engine steps task 2 until it waits")
-def _step_task_2(scene):
-    step_until_it_waits(scene, f"{REPOSITORY}#2")
 
 
 @when("the daemon checks that nothing has started")
