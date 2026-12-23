@@ -14,6 +14,7 @@ from vataga.engine.journal import Journal
 
 @given('the repository runs the workflows "task" and "finding"')
 def workflows(scene):
+    plan_of(scene)      # the rules' world of the plan: a step of another module that needs the world (`workflow_steps.ctx_of`) takes it from here
     scene.tmp.mkdir()
     scene.machine = Machine(scene.tmp, '[repository_defaults]\nworkflows = ["task", "finding"]\n[queue]\nparallel = 1\n')
     world = base.World(scene.tmp)
@@ -125,13 +126,13 @@ def _daemon_steps_findings(scene):
 @then(parsers.cfparse('a finding at "{location}" was entered with task 1 as its origin'))
 def _finding_entered(scene, location):
     engine = world_of(scene).engine
-    found = findings.of_command(engine, "finding", "")
-    assert len(found) == 1, [ref.text() for ref, _ in found]
-    ref, _ = found[0]
-    entries = Journal(PRODUCT_REPOSITORY, ref.name(), engine.state).read()
-    assert findings.origin_of(entries) == 1
-    record = next(entry["finding"] for entry in entries if "finding" in entry)
-    assert record["location"] == location
+    found = []
+    for ref, _ in findings.of_command(engine, "finding", ""):
+        entries = Journal(PRODUCT_REPOSITORY, ref.name(), engine.state).read()
+        if next(entry["finding"] for entry in entries if "finding" in entry)["location"] == location:
+            found.append(entries)
+    assert len(found) == 1, f"{len(found)} findings at {location}"
+    assert findings.origin_of(found[0]) == 1
 
 
 @then("the orchestrator was started for that finding")

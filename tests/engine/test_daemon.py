@@ -160,6 +160,7 @@ class FakeGit:
     def folder(self, number, n=1): return f"/work/sp-{number}"
     def base_ahead(self, branch, base=None, *_): return self.ahead
     def commit(self, branch): return None
+    def text_at(self, rev, path): return None
     def conflict(self, branch): return False
     def commits_ahead(self, branch, base=None, base_from="remote"): return None
 
