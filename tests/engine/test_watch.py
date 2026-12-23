@@ -316,3 +316,18 @@ def test_first_start_that_dies_midway_leaves_no_checkpoint(tmp_path, monkeypatch
         watch.Watcher(tmp_path)
     monkeypatch.undo()
     assert watch.Watcher(tmp_path).publish(events.Log(tmp_path, 100)) == []
+
+
+def test_an_idle_pass_opens_no_journal_that_did_not_grow(tmp_path, monkeypatch):
+    for task in range(1, 41):
+        journal(tmp_path, task=task).append({"step": "worker"})
+    watcher = watch.Watcher(tmp_path)
+    watcher.publish(events.Log(tmp_path, 100))
+    opened = []
+    real = open
+    monkeypatch.setattr("builtins.open", lambda file, *a, **kw: (opened.append(str(file)) if str(file).endswith(".jsonl") else None, real(file, *a, **kw))[1])
+    assert watcher.changes() == []
+    assert opened == []                                 # a journal whose size is the cursor's has nothing new: it is not opened
+    journal(tmp_path, task=7).append({"step": "check"})
+    assert [(ref, i) for ref, i, _ in watcher.changes()] == [("acme/app#7", 1)]
+    assert len(opened) == 1                             # only the one that grew

@@ -1085,6 +1085,7 @@ def command_check(ctx):
 
 
 NEWER_RUNS = "a newer release started runs here"
+NEWER_RUNS_TOKEN = "newer runs"
 _NEWER_LOCK = threading.Lock()      # the steps of two tasks may add to one notice
 
 
@@ -1114,12 +1115,14 @@ def newer_run(ctx, handle):
     from . import inbox         # the inbox imports this module
     with _NEWER_LOCK:
         journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
-        ask = inbox.open_ask_of(journal.read())
-        named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
-        if handle in named:
+        ask = inbox.open_ask_of(journal.read(), NEWER_RUNS_TOKEN, NEWER_RUNS)
+        named = ask["handles"] if ask else []
+        if handle in named and ask.get("token"):
             return
-        named = [*(one for one in named if newer_format(ctx.engine, one)), handle]
-        journal.append({"asked": NEWER_RUNS, "options": {}, "head": None, "handles": named, "source": "daemon",
+        if ask and not ask.get("token"):        # asked by an earlier release: closed, so that this one is the one notice
+            journal.append(inbox.closing_step(ask, "daemon", "taken over"))
+        named = [*(one for one in named if one != handle and newer_format(ctx.engine, one)), handle]
+        journal.append({"asked": NEWER_RUNS, "token": NEWER_RUNS_TOKEN, "options": {}, "head": None, "handles": named, "source": "daemon",
                         "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
 
 
