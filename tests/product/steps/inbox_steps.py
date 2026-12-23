@@ -60,7 +60,8 @@ def _choose(scene, label):
 
 @then(parsers.parse('the journal of task 1 ends with the answer option "{option}"'))
 def _journalled(scene, option):
-    assert journal(scene.ctx, 1).read()[-1]["data"]["option"] == option
+    owner = [e for e in journal(scene.ctx, 1).read() if e.get("source") == "owner"]       # a step after the answer may end the journal
+    assert owner[-1]["data"]["option"] == option
 
 
 @then("the inbox no longer holds the question")

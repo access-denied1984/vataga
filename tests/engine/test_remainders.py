@@ -4,6 +4,7 @@ The workflows are the shipped ones (defaults.toml) over the fakes of test_run.py
 """
 from vataga import shipped
 from vataga.engine import inbox, remainders, run, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, End, Step
 from vataga.engine.journal import Journal
 from tests.engine import test_run as base
@@ -105,7 +106,7 @@ def test_the_workflow_runs_splitter_then_asks_with_the_cards_then_makes_them_wit
     engine, agent, ref = world_of(tmp_path, [("remainder", CARDS)])
     assert settle(engine, ref) == Ask("owner yes on cards", {"yes": "", "no": ""}) and engine.tracker.issues == {}
     assert "Export the list as CSV" in agent.started[0]["prompt"]
-    inbox.answer(engine, ref, "yes")
+    answer_of(engine, ref, "yes")
     assert settle(engine, ref) == End("done") and list(engine.tracker.issues) == [100]
 
 
@@ -135,5 +136,5 @@ def test_refuse_and_the_owners_no_end_refused_with_the_reason_in_the_journal(tmp
     other.mkdir()
     engine, agent, ref = world_of(other, [("remainder", CARDS)])
     assert settle(engine, ref) == Ask("owner yes on cards", {"yes": "", "no": ""})
-    inbox.answer(engine, ref, "no")
+    answer_of(engine, ref, "no")
     assert settle(engine, ref) == End("refused") and engine.tracker.issues == {}

@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from vataga.engine import agents, inbox, run
+from tests.engine.answering import answer as answer_of
 from vataga.engine.agent import FINISHED
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.scheme import parse
@@ -216,5 +217,5 @@ def test_a_held_write_records_the_question_of_another_branch_once(tmp_path):
 def test_stop_at_a_branch_approval_ends_the_round_at_the_stop_end(tmp_path):
     _, _, engine = held(tmp_path, {"kind": "ask", "options": ["yes"], "passes": ["yes"], "auto_yes": "merge_method"})
     run.step(engine, TASK)
-    assert inbox.answer(engine, TASK, "stop").decision == End("stop")       # as a scheme's `stop` option, not the owner's Stop action
+    assert answer_of(engine, TASK, "stop").decision == End("stop")       # as a scheme's `stop` option, not the owner's Stop action
     assert not [e for e in task_journal(tmp_path).read() if e.get("action") == "stop"]

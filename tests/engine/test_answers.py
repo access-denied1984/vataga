@@ -336,3 +336,16 @@ def test_a_single_machine_still_refuses_the_question_of_another(tmp_path):
     single = SimpleNamespace(engine=lambda repository: engine)
     with pytest.raises(inbox.AnswerError, match="the question is on alpha"):
         daemon.Daemon.answer_tap(single, qid, "e:yes", 42)
+
+
+def test_cli_answer_resolves_the_option_without_a_host_read(tmp_path, monkeypatch, capsys):
+    """The option is resolved from the journal alone: the only host read of an answer is the one `answer_qid` makes to check the question."""
+    world, engine = at_merge_question(tmp_path)
+    monkeypatch.setattr(cli, "engine_of", lambda args: (engine, fakes.TASK))
+    reads, read = [], run.read
+    monkeypatch.setattr(run, "read", lambda *args, **kwargs: reads.append(1) or read(*args, **kwargs))
+    monkeypatch.setattr(run, "step", lambda *args, **kwargs: None)
+    monkeypatch.setattr(run, "render", lambda found: "stepped")
+    assert cli.run(["engine", "answer", REF, "yes"]) == 0
+    assert len(reads) == 1
+    assert [e["result"] for e in journal(tmp_path).read() if e.get("source") == "owner"] == ["yes"]
