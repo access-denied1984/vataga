@@ -438,7 +438,8 @@ def test_tick_reconciles_after_the_agents_are_watched():
              "watch_idle", "watch_holds", "update_code", "notify_owner")
     found = SimpleNamespace(**{name: (lambda *args, name=name: order.append(name)) for name in names},
                             clock=lambda: 0.0, read_adapter_events=lambda: [], last_poll=None, next_poll=1.0, next_safety=1.0,
-                            next_recheck=1.0, fleet=SimpleNamespace(tick=lambda d: None), dispatch=lambda: 0, state=None)
+                            next_recheck=1.0, fleet=SimpleNamespace(tick=lambda d: None), dispatch=lambda: 0, state=None,
+                            chats_queued=False)
     daemon.Daemon.tick(found)
     assert order.index("reconcile_stands") == order.index("watch_agents") + 1
 
