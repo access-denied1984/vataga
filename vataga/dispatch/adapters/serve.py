@@ -292,8 +292,8 @@ class Core:
             for repository in loaded.names("repositories"):
                 try:
                     self.load(repository, self.machine_file)
-                except (settings.SettingsError, OSError):
-                    if repository not in self.unloaded:      # one that is stopped already holds no change of the others
+                except settings.SettingsError as error:     # broken workflows stop their repository, which `engine` tells
+                    if repository not in self.unloaded and not settings.of_workflows(error, repository):
                         raise
         except (settings.SettingsError, OSError) as error:
             self.log(f"core: the settings changed but are not valid, the old ones stay: {error}")

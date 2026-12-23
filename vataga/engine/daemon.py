@@ -415,18 +415,22 @@ class Checkout:
         package = self.folder.resolve().relative_to(Path(top).resolve())
         if not self.git("ls-tree", "--name-only", "--full-tree", commit, "--", (package / "engine" / "settings.py").as_posix()):
             return
-        with tempfile.TemporaryDirectory() as folder:
-            archive = Path(folder) / "code.tar"
-            self.git("-C", top, "archive", "-o", str(archive), commit)
-            code = Path(folder) / "code"
-            with tarfile.open(archive) as packed:
-                packed.extractall(code, filter="data")
-            try:
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                archive = Path(folder) / "code.tar"
+                self.git("-C", top, "archive", "-o", str(archive), commit)
+                code = Path(folder) / "code"
+                with tarfile.open(archive) as packed:       # our own export; Python before 3.11.4 has no extraction filters
+                    packed.extractall(code, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
                 found = subprocess.run([sys.executable, "-B", "-c", LOAD_CHECK, str(self.machine_file)], cwd=code / package.parent,
                                        env={**os.environ, "PYTHONPATH": str(code / package.parent)}, capture_output=True, text=True,
                                        timeout=self.timeout)
-            except subprocess.TimeoutExpired:
-                raise FetchFailed(f"the check of the settings took longer than {self.timeout} s") from None
+        except subprocess.TimeoutExpired:
+            raise FetchFailed(f"the check of the settings took longer than {self.timeout} s") from None
+        except OSError as error:            # such as a full disk: tried again
+            raise FetchFailed(f"the settings of {commit[:12]} could not be checked: {error}") from None
+        except tarfile.TarError as error:
+            raise CannotUpdate(f"the export of {commit[:12]} cannot be read: {error}") from None
         if found.returncode:
             lines = found.stderr.strip().splitlines()
             raise CannotUpdate(f"the code at {commit[:12]} cannot load the settings of the machine: {lines[-1] if lines else found.returncode}")
@@ -584,6 +588,7 @@ class Daemon:
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
         self.commands_ended = {}     # reference -> the handles of its unfinished commands that ended, each told once
         self.cache, self.discovered = {}, count()
+        self.ran = {}                # reference -> the engine its last step was started with: it records the step if the repository stops meanwhile
         self.unloaded = {}           # the repositories whose settings did not load at the last try
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
@@ -674,8 +679,8 @@ class Daemon:
             for repository in loaded.names("repositories"):
                 try:
                     self.report_renames(self.load(repository, self.machine_file).renamed)
-                except (settings.SettingsError, OSError):
-                    if repository not in self.unloaded:      # one that is stopped already holds no change of the others
+                except settings.SettingsError as error:     # broken workflows stop their repository, which `engine` tells
+                    if repository not in self.unloaded and not settings.of_workflows(error, repository):
                         raise
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
@@ -734,9 +739,17 @@ class Daemon:
         """What an answer is recorded through: the repository's engine; for a served one whose settings do not load, enough to close its notice."""
         if (engine := self.engines().get(repository)) is not None:
             return engine
-        if repository in self.unloaded and repository in self.served():
-            return SimpleNamespace(repository=repository, state=self.state, loaded=self.loaded)
-        return None
+        return self.stopped(repository) if repository in self.served() else None
+
+    def stopped(self, repository):
+        """For a repository whose settings do not load: what its journal 0 is written through (there is no host). None for any other."""
+        if repository not in self.unloaded:
+            return None
+        return SimpleNamespace(repository=repository, state=self.state, loaded=self.loaded, host=None)
+
+    def engine_of_step(self, reference):
+        """The engine a step of `reference` is recorded through."""
+        return self.engine(self.known[reference].repository) or self.ran[reference]
 
     def pulled_rows(self):
         """`{reference: dispatch.application.rows.Row}` of the tasks of the served repositories the core pulls, from the core's store: the API's
@@ -864,8 +877,11 @@ class Daemon:
             self.moved_to = None            # the restart is off: an update already due is dropped and dispatching goes on
             return
         repository, ref, remote = found
-        engine = self.engine(repository)
+        engine = self.engine(repository) or self.stopped(repository)        # the code is followed also when its repository does not load
         if engine is None:
+            return
+        if not ref and engine.host is None:
+            self.moved_to = None            # the default branch cannot be asked for: dispatching goes on
             return
         try:
             ref = ref or engine.host.default_branch()
@@ -1002,7 +1018,9 @@ class Daemon:
         repository, ref, remote = self.code_base() or (None, None, None)
         if repository is None or self.moved_to is None or self.unreached or not self.steps_ended():
             return
-        engine = self.engine(repository)
+        engine = self.engine(repository) or self.stopped(repository)
+        if engine is None or (not ref and engine.host is None):
+            return
         gate = chat.hold_sends(self.state)          # a send the API or the hub's relay is starting
         if gate is None and not self.overdue():
             return                                  # past `daemon.update_wait` the send is cut off by the exit, as a step is
@@ -1892,7 +1910,7 @@ class Daemon:
                 del self.woken[reference]
                 continue
             self.log(f"{reference}: step ({self.woken.pop(reference)})")
-            engine = self.cache[known.repository]
+            engine = self.ran[reference] = self.cache[known.repository]
             future = self.pool.submit(self.step, engine if allowed else replace(engine, hold=True), known.ref)
             future.add_done_callback(lambda _: self.kick.set())
             self.busy[reference] = future
@@ -2232,7 +2250,7 @@ class Daemon:
 
     def settle(self, reference, outcome):
         known = self.known[reference]
-        engine = self.engine(known.repository)
+        engine = self.engine_of_step(reference)
         decision = outcome.decision
         self.log(f"{reference}: {run.render(outcome)}")
         self.member_settled(reference, outcome, run.workflow_of(engine, known.ref).tags)
@@ -2268,7 +2286,7 @@ class Daemon:
 
     def failed(self, reference, error):
         known = self.known[reference]
-        engine = self.engine(known.repository)
+        engine = self.engine_of_step(reference)
         journal = self.journal(engine, known.ref)
         raised = getattr(error, "failed_step", None)      # the step `run.run_step` was in, which may have journalled no start yet
         begun = [raised] if raised else list(run.unfinished(journal.read()))
@@ -2306,7 +2324,7 @@ class Daemon:
         """A step failed: tried again after `daemon.poll_interval`, until it has failed `daemon.failures` times in a row. A step whose run ended
         for a cause outside the model is run again at once, until `daemon.lost_limit` runs of it in a row did."""
         known = self.known[reference]
-        engine = self.engine(known.repository)
+        engine = self.engine_of_step(reference)
         journal = self.journal(engine, known.ref)
         try:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes

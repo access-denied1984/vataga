@@ -18,8 +18,8 @@ names the key (and the repository) and nothing is written.
 
 ## Settings that do not load
 
-A workflow of one repository that does not load stops that repository only: the daemon and the core step the others, and
-the inbox holds one notice `settings do not load` for it, with the problem. The notice closes when the settings load.
+A workflow of one repository that does not load, at the start or after a change at work, stops that repository only: the daemon
+and the core step the others, and the inbox holds one notice `settings do not load` for it, with the problem. The notice closes when the settings load.
 What is wrong outside one repository's workflows stops the load as a whole.
 
 ## Keys
@@ -53,7 +53,7 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
 - The check is `scheme_check.check` (the same one the scheme's own tests use): an edge to a node that does not exist is an error in every layer,
   the shipped one included. The first error stops the load; the others are in `Settings.problems`, the warnings in `Settings.warnings`.
 - A workflow has `steps` or `nodes`, not both: setting both is an error naming both keys (until the old format is gone).
-- A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error.
+- A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error. A file edit that breaks only one repository's workflows is taken, and stops that repository (see "Settings that do not load"). A PUT that would break them is refused.
 - `options` of an `ask` node are at most three, each of one to three words.
 - A `command` node runs `run`, a program and its arguments, in the task's worktree; no shell parses them. The words `{folder}`, `{branch}`,
   `{head}`, `{ref}`, `{file:PATH}` (the file's content) and `{env:NAME}` are replaced; another `{word}`, or a `NAME` that `env` does not list,

@@ -2070,6 +2070,11 @@ def _workflows_of(error):
     return found[1] if found else None
 
 
+def of_workflows(error, repository):
+    """Whether `error`, raised by the load of `repository`, is about its workflows: such a repository stops alone."""
+    return (error.path or "").startswith("workflows.") or _workflows_of(error) == repository
+
+
 def load(repository=None, machine_file=None, machine_text=None, *, shipped=None, others_stop=False):
     """The merged settings for `repository` (None: no repository layer). With `machine_text` the machine layer is that text, not the file's.
 
