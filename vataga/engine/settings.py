@@ -161,6 +161,7 @@ CHECKS_TABLE = Table({
     "outcome_from": Leaf("str", description="A regular expression with the groups outcome and id, matched per line of the output of a rerun: the outcome one test reports (`PASSED`, `FAILED`, `ERROR`)."),
     "rerun_max": Leaf("int", minimum=0, description="Most failed tests that are run again; more (or 0) and a failed check is `failed` as before."),
     "rerun_timeout": Leaf("int", minimum=1, description="Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."),
+    "test_place_from": Leaf("str", description="A regex with the groups `file` and `name` over a test id: the place of the test; `::` in `name` is read as `.`."),
 })
 
 # `repository_defaults.languages` and `repositories.<r>.languages`: the language each kind of writing is in (docs/engine-settings.md,
@@ -1543,6 +1544,7 @@ class Settings:
         self.check_approval_answer()
         self.check_run_failures()
         self.check_base_order()
+        self.check_test_place_from()
         self.check_works_on()
         self.check_stack_in_epic()
         self.check_findings()
@@ -1813,6 +1815,17 @@ class Settings:
             self.problems += errors[1:]
             errors[0].others = errors[1:]
             raise errors[0]
+
+    def check_test_place_from(self):
+        """Every `checks.test_place_from` is a regular expression with the groups `file` and `name`."""
+        for path in [p for p in self.values if p.endswith("checks.test_place_from")]:
+            try:
+                groups = re.compile(self.values[path][0]).groupindex
+            except re.error as error:
+                self.fail(path, f"is not a regular expression: {error}")
+                continue
+            if not {"file", "name"} <= set(groups):
+                self.fail(path, "needs the groups `file` and `name`")
 
     def check_base_order(self):
         """Every key of a `base_order` is one of `targets.SORT_KEYS`; every `base_date_pattern` is a regular expression."""

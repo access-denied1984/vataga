@@ -5455,6 +5455,7 @@ failed_count_from = ["(\\d+) failed", "(\\d+) errors?"]      # one group each; e
 outcome_from = '^(PASSED|FAILED|ERROR) (\S+?)(?: - .*)?$'   # groups outcome and id, per line of a rerun's output; a skipped test has no id
 rerun_max = 20                       # most failed tests run again; more (or 0): the check is `failed` as before
 rerun_timeout = 900                  # seconds a rerun, or the setup of the base before it, may take
+test_place_from = '^(?P<file>[^:\s]+)::(?P<name>[^\[\s]+)'    # groups file and name over a test id: the place of the test (`::` in the name is a `.`)
 
 [repository_defaults.rules]
 paths = []                         # the folders (ending in `/`), files and globs of the rules a task may not change; [] = no rules: no check, no `{rules}` part
