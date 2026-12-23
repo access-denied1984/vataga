@@ -183,6 +183,14 @@ def test_an_unknown_event_is_one_poll_of_that_repository_and_wakes_no_reference(
     assert hooked.polled_repositories == [REPOSITORY]
 
 
+def test_a_burst_of_unknown_events_is_one_poll(hooked):
+    _, payload = delivery("release")
+    for n in range(3):
+        assert hooked.receive("release", f"burst-{n}", payload)
+    hooked.read_hooks()
+    assert hooked.polled_repositories == [REPOSITORY]
+
+
 def test_an_ended_reference_is_not_woken(hooked):
     hooked.known[TASK2].ended = True
     assert woken_by(hooked, "issues") == set()
