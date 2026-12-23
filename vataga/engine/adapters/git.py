@@ -246,14 +246,14 @@ class GitAdapter:
 
     def sync_branch(self, folder, branch, fetch):
         """The worktree `folder` (on `branch`) brought to the remote branch's head by a fast-forward, the files with the branch. `fetch` reads the remote first, else the
-        tracking ref is used as it is. `missing`: no such remote branch; `diverged`: the worktree has changes, or neither head holds the other (nothing is touched);
+        tracking ref is used as it is. `missing`: no such remote branch; `diverged`: a tracked file of the worktree has changes (a file nobody committed has none), or neither head holds the other (nothing is touched);
         `current`: the worktree has the remote head already (or more); else `synced`."""
         ref = f"refs/remotes/{self.remote}/{branch}"
         if fetch:
             self.fetch(f"+refs/heads/{branch}:{ref}")
         if not self._exists(ref):
             return "missing"
-        if run_git(folder, "status", "--porcelain").strip():
+        if run_git(folder, "status", "--porcelain", "--untracked-files=no").strip():      # a file nobody committed is no change: only an untracked file in the way stops git itself
             return "diverged"
         remote = run_git(folder, "rev-parse", ref).strip()
         head = run_git(folder, "rev-parse", "HEAD").strip()
@@ -261,7 +261,10 @@ class GitAdapter:
             return "current"
         if not self._ancestor(head, remote):
             return "diverged"
-        run_git(folder, "merge", "--ff-only", ref)
+        try:
+            run_git(folder, "merge", "--ff-only", ref)
+        except subprocess.CalledProcessError:       # an untracked file the remote head has too: git refuses and touches nothing
+            return "diverged"
         return "synced"
 
     def worktree(self, branch, folder, start, fetch=True):
@@ -414,6 +417,16 @@ class GitAdapter:
                 return "conflict"
             raise
         return "merged"
+
+    def clean_merge(self, commit, first, second):
+        """Whether `commit` is the merge git makes of `first` and `second` without a conflict: exactly these parents in this order, and the tree of
+        `git merge-tree --write-tree first second`. A hook that changed the merge, or a hand that finished a conflict, makes it not clean."""
+        parents = subprocess.run(["git", "-C", str(self.repo), "rev-list", "--parents", "-n", "1", commit], capture_output=True, text=True)
+        if parents.returncode != 0 or parents.stdout.split()[1:] != [first, second]:
+            return False
+        made = subprocess.run(["git", "-C", str(self.repo), "merge-tree", "--write-tree", first, second], capture_output=True, text=True)
+        tree = subprocess.run(["git", "-C", str(self.repo), "rev-parse", f"{commit}^{{tree}}"], capture_output=True, text=True)
+        return made.returncode == 0 and tree.returncode == 0 and made.stdout.splitlines()[0] == tree.stdout.strip()
 
     def _public(self):
         """The arguments that leave out what the remote base shows publicly already: the base itself, every branch a glob base

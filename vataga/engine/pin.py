@@ -7,8 +7,10 @@ from . import scheme_check
 from .fact_registry import fact
 from .rounds import last_ended
 from .scheme import Scheme, body, digest, from_body
+from .vocabulary import PIN_REFUSED
 
-REGISTRY = 3        # bumped when a fact, an action or a node kind is added: a pin of a higher number is not run by this engine
+REGISTRY = 4        # bumped when a fact, an action or a node kind is added: a pin of a higher number is not run by this engine
+REFUSED = PIN_REFUSED
 EDGE_ONLY = ("result", "data")      # names an edge guard reads that are no fact
 
 
@@ -35,6 +37,12 @@ def pinned_scheme(name: str, pin: dict) -> Scheme:
 def differs(pin: dict | None, scheme: Scheme) -> bool:
     """Whether the settings now hold another structure than the pin; no pin: nothing to differ from."""
     return pin is not None and pin["body"] != body(scheme)
+
+
+def stale(pin: dict | None, scheme: Scheme) -> bool:
+    """Whether the owner's `repin` has something to do: the settings hold another structure than the pin, or this engine cannot serve the
+    pin (a newer registry holds the same structure and still needs a new record)."""
+    return pin is not None and (differs(pin, scheme) or refusal(pin) is not None)
 
 
 def refusal(pin: dict) -> str | None:

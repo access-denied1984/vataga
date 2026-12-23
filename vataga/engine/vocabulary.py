@@ -10,6 +10,7 @@ TOUCHED = "touched"      # the live fact (a call with a glob) that reads the pat
 OWNER_ACTIONS = ("retry", "stop")
 RETRY, STOP = OWNER_ACTIONS
 APPROVAL = ": approval"     # `<node>: approval`: the question a gated write asks when the round's graph holds no owner's yes for it
+PIN_REFUSED = "pin refused"      # the question the engine asks when it cannot serve the pin: the owner repins, or the settings change
 RESTART = "restart"      # the owner starts a task that ended by their stop again, from the first node: an entry `{"restart": true}`, no answer
 REPIN = "repin"      # the owner moves a task to the settings' scheme: an action of its own, no answer and no retry (it is not in OWNER_ACTIONS)
 OWNER = "owner"      # `questions.answered_by`: no role answers before the owner

@@ -160,6 +160,7 @@ class Facts:
     needs_work: tuple = ()      # sorted (thread id, comment id, updated) of the comments needing work
     reviewed: bool = False      # a review of this head is there already: mine by hand, or the owner's no for it
     commit: str | None = None   # the local HEAD of the reference's worktree (None without one)
+    fork: str | None = None     # `git merge-base <base> <head>`: where the head left the base; read when a `per` of the workflow names `change` (None: not read, or unknown)
     title: str = ""              # what the reference is called (the task's title)
     url: str = ""                # where to see it
     mention: "Mention | None" = None    # the comment a mention reference is about (None once it is deleted)
@@ -183,6 +184,10 @@ class Facts:
     origin_epic: str | None = None  # the epic of the origin task when the reference recorded it; None: not recorded
     branch: str | None = None       # a task's branch: the journal's name, else a fresh restart's new name, else the title's (`works_on.round_of`); None for a reference that is no task
     folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
+    steps_left: int = 0         # steps of the task's plan not done (0 without a plan; ADR 0013)
+    step_tries: int = 0         # worker runs given the current step in this round since its last passed step tests
+    steps_bound: bool = False   # the round's uncounted visits of the worker are below the plan's steps times `steps.tries`
+    steps_tries: int = 0        # the setting `steps.tries` (read for a workflow that names a fact of steps)
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
     def __post_init__(self):
@@ -326,7 +331,7 @@ class Git(Protocol):
     def worktree_of(self, branch: str) -> str | None: ...             # the folder of the branch's worktree; None without one
     def worktree(self, branch: str, folder: str, start: str, fetch: bool = True) -> str: ...   # the folder of the branch's worktree, made at `folder` from `start` when missing
     def checkout_detached(self, start: str, folder: str, fetch: bool = True) -> tuple[str, str]: ...   # `(folder, commit)`: a detached worktree at the head of the ref `start`
-    def sync_branch(self, folder: str, branch: str, fetch: bool) -> str: ...      # the clean worktree `folder` fast-forwarded to the remote `branch`: synced | current | diverged | missing
+    def sync_branch(self, folder: str, branch: str, fetch: bool) -> str: ...      # the worktree `folder` (no tracked file changed) fast-forwarded to the remote `branch`: synced | current | diverged | missing
     def ensure_branch(self, name: str, start: str, publish: bool) -> bool: ...   # the epic branch at `start` when missing (`publish`: on the remote, which is then the source of truth); True when made. The caller holds the integration lock
     def commit(self, branch: str) -> str | None: ...                  # the local HEAD of the branch's worktree; None without a worktree
     def status_outside(self, folder: str, keep: str) -> list[str]: ...   # the paths `git status --porcelain --untracked-files=all` lists outside the directory `keep`
@@ -339,6 +344,7 @@ class Git(Protocol):
     def base_ahead(self, branch: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> int: ...   # how many commits the base has that `branch` has not
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch
     def merge_base(self, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # merged | conflict (the conflict is left in the folder for an agent)
+    def clean_merge(self, commit: str, first: str, second: str) -> bool: ...   # `commit` has exactly these parents in this order, and the tree of `git merge-tree --write-tree first second`
     def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushUnknown
     def remove(self, branch: str | None, folder: str) -> None: ...    # removes the worktree of `branch` (else at `folder`) and the local branch; a detached worktree has `branch` None
     def conflict(self, branch: str) -> bool: ...                      # a merge is open in the branch's worktree (`MERGE_HEAD`), resolved or not

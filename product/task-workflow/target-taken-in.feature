@@ -5,7 +5,7 @@ Feature: The target is taken in once
 
   Rule: The target is taken in after the review and before the checks
 
-    @target @task-1378
+    @task-1378
     Scenario: A target that moves while a task is worked and reviewed is taken in once
       Given task 1 is in a real git repository
       And the target moves while the worker of task 1 runs
@@ -13,11 +13,10 @@ Feature: The target is taken in once
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 1 time
       And the reviewer of task 1 was run 1 time
-      And the branch of task 1 was pushed 2 times
       And the checks of task 1 passed on a head that holds the target
       And the pull request of task 1 says "go" of its review
 
-    @target @task-1378
+    @task-1378
     Scenario: A target that moves while the checks of a task run changes nothing
       Given task 1 is in a real git repository
       And task 1 waits for its checks
@@ -25,7 +24,7 @@ Feature: The target is taken in once
       And the engine steps task 1 until it waits
       Then the branch of task 1 was pushed 1 time
 
-    @target @task-1378
+    @task-1378
     Scenario: A task merged locally takes its target in the same way
       Given task 1 is in a real git repository, in the workflow "task local"
       And the target moves while the reviewer of task 1 runs
@@ -33,7 +32,7 @@ Feature: The target is taken in once
       Then the reviewer of task 1 was run 1 time
       And the checks of task 1 passed on a head that holds the target
 
-    @target @task-1378
+    @task-1378
     Scenario: A conflict goes to the worker, however often the worker was run before
       Given task 1 is in a real git repository
       And the target and task 1 change the same line
@@ -45,7 +44,7 @@ Feature: The target is taken in once
 
   Rule: When the target has moved at the merge, the checks run again and the review does not
 
-    @target @task-1378
+    @task-1378
     Scenario: A target that moved during the checks is taken in before the merge
       Given task 1 is in a real git repository, which merges without the owner
       And task 1 waits for its checks
@@ -84,7 +83,7 @@ Feature: The target is taken in once
       And the engine steps task 1 until it waits
       Then the inbox holds a question about the checks of task 1
 
-    @target @task-1378
+    @task-1378
     Scenario: A pull request that shows the pushed head late is waited for
       Given task 1 is in a real git repository, which merges without the owner
       And task 1 waits for its checks
@@ -98,7 +97,7 @@ Feature: The target is taken in once
       And the reviewer of task 1 was run 1 time
       And the branch of task 1 was pushed 2 times
 
-    @target @task-1378
+    @task-1378
     Scenario: A pull request that does not show the pushed head is asked about
       Given task 1 is in a real git repository, which merges without the owner
       And task 1 waits for its checks

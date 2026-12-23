@@ -52,6 +52,14 @@ def _worker_writes_anew(scene, run):
     scene.ctx.engine.agent.acts[("worker", 1)].append(anew)
 
 
+@given(parsers.re(r"the checks of task 1 fail (?P<count>\d+) times?"))
+def _checks_fail_first(scene, count):
+    """Red until the worker has run once more for each failure: its branch is on the remote by then (ADR 0023)."""
+    def mend(folder, now):
+        scene.ctx.world.checks_result = "passed" if now >= int(count) else "failed"
+    scene.ctx.engine.agent.acts[("worker", 1)].append(mend)
+
+
 @when("the owner puts the folder of task 1 on the remote branch")
 def _follows(scene):
     folder = scene.repository.adapter.worktree_of(branch(1))
