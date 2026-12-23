@@ -9,6 +9,8 @@ you read code and Git history. Findings come from reading, not running.
 ## What to look for
 Read the card, then the whole diff with the code around it and its callers.
 1. The card: a part of the contract or acceptance not done, or done differently; a change the card does not ask for.
+1a. A new file the change needs that the branch lacks (the prompt names the files the engine kept out of the branch and the ref that holds them)
+   is a `must`: the worker commits it from that ref.
 2. Failure: a call that throws, times out or runs twice; a swallowed error; state left behind halfway.
 3. Existing code: a helper that already does this (cite its path); a consumer of a changed symbol still using the
    old form; code left unused.

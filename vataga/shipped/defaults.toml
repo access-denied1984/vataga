@@ -467,6 +467,15 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+# A `done` with files left in no commit (ADR 0019): the role is run again, told which files; the run spends no round. The engine bounds it: never twice before a `done` is taken.
+[workflows."task".edges."worker: not committed"]
+from = "worker"
+to = "worker"
+when = "result == 'not committed'"
+order = 1
+return = true
+counts = false
+
 # A question with no commit, no kind and no decision is no progress (ADR 0011): the worker is run again, and nobody is asked until its round limit.
 [workflows."task".edges."worker: no progress"]
 from = "worker"
@@ -1202,7 +1211,7 @@ via = "retarget"
 
 [workflows."task".interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
+when = "(result('worker') == '' || passed('worker')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
 to = "merge base"
 order = 4
 return = true
@@ -1311,6 +1320,15 @@ to = "worker"
 when = "result == 'failed'"
 order = 1
 return = true
+
+# A `done` with files left in no commit (ADR 0019): the role is run again, told which files; the run spends no round. The engine bounds it: never twice before a `done` is taken.
+[workflows."task local".edges."worker: not committed"]
+from = "worker"
+to = "worker"
+when = "result == 'not committed'"
+order = 1
+return = true
+counts = false
 
 # A question with no commit, no kind and no decision is no progress (ADR 0011): the worker is run again, and nobody is asked until its round limit.
 [workflows."task local".edges."worker: no progress"]
@@ -1989,7 +2007,7 @@ return = true
 
 [workflows."task local".interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
+when = "(result('worker') == '' || passed('worker')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
 to = "merge base"
 order = 4
 return = true
@@ -4480,6 +4498,15 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+# A `done` with files left in no commit (ADR 0019): the role is run again, told which files; the run spends no round. The engine bounds it: never twice before a `done` is taken.
+[workflows."pr comments".edges."fixer: not committed"]
+from = "fixer"
+to = "fixer"
+when = "result == 'not committed'"
+order = 1
+return = true
+counts = false
+
 [workflows."pr comments".edges."fixer: invalid question"]
 from = "fixer"
 to = "fixer"
@@ -4768,7 +4795,7 @@ to = "task closed"
 
 [workflows."pr comments".interrupts.redo]
 phase = "after"
-when = "base_ahead > 0 && visits('merge base') > 0"
+when = "(result('fixer') == '' || passed('fixer')) && base_ahead > 0 && visits('merge base') > 0"
 to = "merge base"
 order = 4
 return = true
@@ -5409,6 +5436,7 @@ branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (o
 branch_fallback = "feat/sp-{number}"   # the branch when the title gives no slug (a letter outside a-z, or no letter): {number} of the task
 branch_restart = "{name}-r{n}"       # the branch of a task started again on a fresh one: {name} (its first branch) and {n} (2, then one more)
 restart_note = "Task #{number} was started again on {branch}; this branch is kept as it was."   # the comment on the closed PR of the old branch
+kept_message = "wip: kept work of {step} ({handle})"           # the message of the commit that keeps what a run left in no commit (ADR 0019)
 folder = "sp-{number}"               # the task's worktree folder under the worktrees directory
 forgejo.parent_line = "Part of #{number}"   # Forgejo: the whole body line that names a task's epic; {number} is the epic's
 webhooks.github = false              # true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it at `daemon.webhook_poll_interval`

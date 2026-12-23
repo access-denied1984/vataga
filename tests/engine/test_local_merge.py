@@ -660,13 +660,13 @@ def checks_entry(tmp_path, kind):
     return [e for e in entries(tmp_path) if (e.get("started") if kind == "started" else e.get("step")) == "checks" and (kind == "started" or "result" in e)][-1]
 
 
-def test_an_untracked_file_the_worker_left_is_removed_before_the_command_and_journalled(tmp_path, monkeypatch, world):
+def test_an_untracked_file_the_worker_left_is_taken_out_by_the_engine_before_the_command(tmp_path, monkeypatch, world):
     repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository='check = "test ! -e left.txt"')
     engine.agent.leave = "left.txt"
     seen = drive_until(engine, ("checks", "passed"))
     assert ("checks", "changed") not in seen
-    assert checks_entry(tmp_path, "started")["cleaned"] == ["left.txt"]
-    assert checks_entry(tmp_path, "result")["data"]["cleaned"] == {"before": ["left.txt"]}
+    [kept] = [e for e in entries(tmp_path) if e.get("kept") == "worker"]       # the second run of the worker left it again: the engine keeps it out of the branch (ADR 0019)
+    assert kept["left"] == ["left.txt"] and not checks_entry(tmp_path, "started").get("cleaned")
 
 
 def test_a_file_the_command_writes_is_removed_after_it_and_journalled(tmp_path, monkeypatch, world):

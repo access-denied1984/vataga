@@ -187,7 +187,7 @@ def test_chat_turn_stoppable(tmp_path, hermes):
     assert chat.stop_turns(engine, TASK) == ["gone"]
     thread.join(10)
     assert box["found"]["state"] == "failed" and box["found"]["error"] == "stopped"
-    assert agent.stopped == [(agent.turns[0]["handle"], False)]
+    assert agent.stopped[-1] == (agent.turns[0]["handle"], False)      # a finished worker's leftovers are stopped too: that call is earlier
     assert chat.stop_turns(engine, TASK) == []          # a settled message is no turn
 
 
