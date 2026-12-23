@@ -4,6 +4,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 `0005-a-branch-is-named-once.md`, decision 1 of `0007-a-task-does-not-change-the-rules.md`, decisions 2 and 5 of
 `0012-a-test-that-fails-on-the-base-is-not-the-tasks.md`, the contract "Outcome" of `0015-work-is-pulled-under-a-lease.md`
 and decisions 4, 5 and 6 of `0016-a-source-reads-within-its-budget.md`.
+Decisions 8 and 9 (a result with no edge) are changed by `0021-the-scheme-says-what-a-failure-does.md`.
 
 ## Context
 

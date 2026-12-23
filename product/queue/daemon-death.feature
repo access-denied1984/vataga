@@ -29,12 +29,12 @@ Feature: A daemon that died
       Then the child process of the worker is stopped
       And then the worker of task 1 is started again
 
-    @task-1124
-    Scenario: What is left of a lost run that cannot be told apart asks the owner
+    @target @task-wait
+    Scenario: What is left of a lost run that cannot be told apart makes the task wait for repair
       Given task 1 is in work and its worker runs
       And the leader of the worker is gone but a child process of it runs whose owner cannot be told
       When the daemon steps task 1 three times
-      Then the inbox holds the question "worker: gave up" of task 1
+      Then task 1 waits for repair
       And the worker of task 1 was not started again
 
     @task-1124
@@ -54,11 +54,11 @@ Feature: A daemon that died
       Then the journal of task 1 records the command node as lost because its process was gone
       And the command of task 1 is started again
 
-    @task-1124
-    Scenario: A step lost again and again is given to the owner
+    @target @task-wait
+    Scenario: A step lost again and again makes the task wait for repair
       Given the worker of task 1 was lost 4 times in a row and its run is lost again
       When the daemon steps task 1
-      Then the inbox holds the question "worker: gave up" of task 1
+      Then task 1 waits for repair
 
     @task-1124
     Scenario: A lost run does not count toward the failures of its step

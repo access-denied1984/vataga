@@ -1,11 +1,11 @@
 Feature: The digest
-  What needs no answer now is told to the owner once a day
-  (docs/adr/0021-the-scheme-says-what-a-failure-does.md, decisions 6 to 9).
+  What needs no answer is told to the owner at the times the settings name
+  (docs/adr/0022-what-the-owner-is-told-and-what-waits-for-his-yes.md).
 
   Rule: What the settings put into the digest sends no message of its own
 
     @target @task-digest
-    Scenario: The filed tasks of a finding are told once a day
+    Scenario: The filed tasks of findings are one message
       Given the tasks of 5 findings were filed today
       When the time of the digest comes
       Then the owner's phone got 1 message, and it names the 5 findings
@@ -17,30 +17,54 @@ Feature: The digest
       Then the owner's phone got that question before the digest
 
     @target @task-digest
-    Scenario: A day with nothing to tell sends nothing
+    Scenario: The digest is sent at each time the settings name
+      Given the digest is sent at "09:00" and "18:00"
+      And the tasks of a finding were filed at 08:00 and those of another at 12:00
+      When the day ends
+      Then the owner's phone got 2 messages, and each names one finding
+
+    @target @task-digest
+    Scenario: An empty digest list sends each notice by itself
+      Given the settings put nothing into the digest
+      When the tasks of 2 findings are filed
+      Then the owner's phone got 2 messages before the time of the digest
+
+    @target @task-digest
+    Scenario: A digest with nothing to tell is not sent
       When the time of the digest comes
       Then the owner's phone got no message
 
-  Rule: One cause that holds several tasks is told at once
+  Rule: One cause that stops several tasks is told at once
 
     @target @task-digest
-    Scenario: Three tasks held for one cause give one notice
-      Given 3 tasks are held because the step "push" raised the same error
+    Scenario: Three tasks that wait for one cause give one notice
+      Given 3 tasks wait for repair because the step "push" raised the same error
       When the owner is notified
       Then the owner's phone got 1 message, and it names the 3 tasks and the error
 
   Rule: The engine enters a finding for its own failure
 
     @target @task-repairs
-    Scenario: Two tasks held by one error of the engine give one finding
+    Scenario: Two tasks stopped by one error of the engine give one finding
       Given failures of the engine are entered in the repository "acme/engine"
-      And 2 tasks are held because the step "push" raised the same error in the engine's code
+      And 2 tasks wait for repair because the step "push" raised the same error in the engine's code
       Then "acme/engine" has 1 finding, at the line of the engine that raised
+
+    @target @task-repairs
+    Scenario: Two failed git commands of different steps are two causes
+      Given failures of the engine are entered in the repository "acme/engine"
+      And task 1 waits for repair because git failed in "push", and task 2 because git failed in "merge base"
+      Then "acme/engine" has 2 findings
+
+    @target @task-repairs
+    Scenario: Without a repository for repairs nothing is entered
+      Given a task waits for repair because the step "push" raised in the engine's code
+      Then no repository has a new finding
 
     @target @task-repairs
     Scenario: A failure while a finding is looked into enters no finding
       Given failures of the engine are entered in the repository "acme/engine"
-      And a finding is held because its step raised in the engine's code
+      And a finding waits for repair because its step raised in the engine's code
       Then "acme/engine" has no new finding
 
     @target @task-repairs
@@ -53,14 +77,16 @@ Feature: The digest
 
     @target @task-approvals
     Scenario Outline: The setting says whether a write waits for the owner
-      Given the approval of "push target" is set to "<approval>"
-      When the workflow comes to the step "push target"
-      Then the inbox <holds> the approval of "push target"
+      Given the approval of "<write>" is set to "<approval>"
+      When the workflow comes to the step "<write>"
+      Then the inbox <holds> the approval of "<write>"
 
       Examples:
-        | approval | holds         |
-        | owner    | holds         |
-        | none     | does not hold |
+        | write            | approval | holds         |
+        | push target      | owner    | holds         |
+        | push target      | none     | does not hold |
+        | reply in threads | owner    | holds         |
+        | reply in threads | none     | does not hold |
 
     @target @task-approvals
     Scenario: An answer of a role is no approval
