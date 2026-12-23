@@ -30,7 +30,7 @@ Feature: A machine takes its tasks
       Then there is no such command
       And beta still holds the lease of the task
 
-  Rule: A free preferred machine takes the task first
+  Rule: The hub keeps a task for the machine of `prefer`
 
     @target @task-1297
     Scenario: The hub refuses another machine while the preferred one is free
