@@ -58,7 +58,7 @@ Feature: The target is taken in once
       And the branch of task 1 was pushed 2 times
       And the checks of task 1 passed on 2 heads
 
-    @target @task-1377
+    @task-1377
     Scenario: A target that refuses the merge has not moved
       Given task 1 is in a real git repository, which merges without the owner by its own push
       And the remote refuses every push to the target
