@@ -13,7 +13,7 @@ from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.decisions import Ask, Step
 from vataga.engine.replay import replay
 from vataga.engine import interpret
-from vataga.engine.ports import Epic, Facts
+from vataga.engine.ports import Epic, Facts, PushRefused
 from tests.engine.test_run import REPOSITORY, TASK, build, journal
 
 QUESTION = {"question": "Cache the result?", "options": [{"id": "cache", "label": "Cache it", "recommended": True}, {"id": "plain", "label": "Do not"}]}
@@ -512,6 +512,18 @@ def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
            {"step": "stands down", "result": "ok", "head": "t1", "source": "engine", "per": {"members": ""}}]
     found = interpret.decide(loaded.scheme("demo", "epic close"), facts, log, live)[0]
     assert type(found).__name__ == goes_to
+
+
+def test_a_push_refused_again_and_again_is_the_orchestrators_twice_and_then_the_owners(tmp_path):
+    """ADR 0021: `push: refused` goes to the answering role at most twice in a round; `retry` pushes again and never runs the worker."""
+    script = {"worker": [("done", {})], "orchestrator": [("answer", {"option": "retry", "text": "push it again"})] * 3}
+    world, agent, engine = orchestrated(tmp_path, script)
+
+    def refusing(folder, expected):
+        raise PushRefused("the remote refused the push: hook declined")
+    engine.git.push = refusing
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    assert [a["asked"] for a in asked(tmp_path)] == ["push: refused"] and roles(agent) == ["worker", "orchestrator", "orchestrator"]
 
 
 # ---- the refusal of an answer is shown for the question it answered only (#1438)
