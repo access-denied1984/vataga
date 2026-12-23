@@ -37,6 +37,7 @@ setting `sources.notice_after` of `0016-a-source-reads-within-its-budget.md`, de
 | Key | Type | Shipped | Meaning |
 |---|---|---|---|
 | `sources.<service>.show`, `providers.<p>.show` | table | `{ queue = 0, inbox = 600, telegram = 3600 }` | seconds from the start of the problem until it is shown in each place; a place left out is not used; `{}`: nowhere |
+| `sources.<service>.show_login`, `providers.<p>.show_login` | table | `{ queue = 0, inbox = 0, telegram = 0 }` | the same while the reason is a refused login: waiting does not cure it |
 | `sources.<service>.settle`, `providers.<p>.settle` | int | `600` | seconds a service has to answer before its next failure is a new problem |
 
 - `sources.default` holds the shipped values. The keys belong to the machine: repositories share a service. A `show` of the
@@ -69,7 +70,6 @@ setting `sources.notice_after` of `0016-a-source-reads-within-its-budget.md`, de
 
 ## Consequences
 
-- A login that is refused stops every task of its account and is told after an hour, where a provider's is told at once today. A
-  `show` of that provider can say sooner.
+- A login that is refused stops every task of its account and is told at once, as a provider's is today.
 - Two services that fail together are two rows and two messages.
 - #1296 builds the pass and its budget; its notice of a long busy is this problem instead.

@@ -225,10 +225,10 @@ Feature: Why a run ended
       And the inbox holds no problem of "nous"
 
     @target @task-1425
-    Scenario: A refused login of a provider is told when the settings say
-      Given the settings show a problem of "nous" in the inbox at once
+    Scenario: A refused login of a provider is told at once
       When the provider "nous" is held for "auth" and a task waits for it
       Then the inbox holds 1 problem of "nous"
+      And the owner's phone got 1 message
 
     @target @task-1425
     Scenario: A problem the owner has seen does not come back while it lasts

@@ -50,7 +50,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
    - when the engine runs another commit;
    - after an hour.
 
-   A run that was lost or refused five times is tried again only after six hours: it costs an agent each time. A repository
+   A run that was lost is started again at once, and waits so after five in a row. A repository
    that wants to be asked points the interrupt at an ask; that question holds the task until it is answered. The scheme can
    give it to the answering role. When that role cannot be started or fails too, the question is the owner's. `retry` puts the
    task back where it was, whoever says it.
@@ -109,7 +109,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 [workflows.task.interrupts."step fails"]         # in every shipped workflow that runs steps
 phase = "first"
 order = -1
-when = "(failures_in_row >= 3 && failed_on == engine_commit && failure_age < 3600) || (aborts_in_row >= 5 && failure_age < 21600)"
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
 to = "wait for repair"
 
 [workflows.task.nodes."wait for repair"]

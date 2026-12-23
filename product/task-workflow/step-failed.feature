@@ -78,11 +78,15 @@ Feature: A step that keeps failing
       Then the inbox holds the question "base conflict" of the epic
 
     @target @task-1423
-    Scenario: A lost run is not tried again by another commit of the engine
+    Scenario Outline: A run lost again and again waits as any failure does
       Given task 1 waits for repair after its worker was lost 5 times
-      When the engine starts on another commit
-      Then the worker of task 1 is not started
-      But it is started when 6 hours have passed
+      When <something happens>
+      Then the worker of task 1 is started 1 time
+
+      Examples:
+        | something happens                   |
+        | the engine starts on another commit |
+        | an hour passes                      |
 
     @target @task-1423
     Scenario: A workflow that says nothing of a failure is refused
