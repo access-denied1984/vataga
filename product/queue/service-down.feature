@@ -19,6 +19,12 @@ Feature: A service that does not answer
       When GitHub answers for a minute and then does not answer for an hour
       Then the owner's phone got no other message
 
+    @target @task-service
+    Scenario: A problem of a runner is shown on the hub
+      Given a hub and a runner "beta" whose provider refuses its login
+      When a task of "beta" waits for that provider
+      Then the page of the hub shows 1 row for that provider
+
   Rule: A failure of a service is no failure of a task
 
     @target @task-service

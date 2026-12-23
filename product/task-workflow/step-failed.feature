@@ -64,6 +64,13 @@ Feature: A step that keeps failing
       Then the inbox holds that ask of task 1 once
 
     @target @task-wait
+    Scenario: The orchestrator tries a failing step again
+      Given the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers
+      And the step "push" of task 1 raised 3 times and works again
+      When the orchestrator answers "retry"
+      Then the step "push" of task 1 passes
+
+    @target @task-wait
     Scenario: A conflict of an epic that comes again is asked again
       Given the epic branch and the target change the same line
       And the owner answers "retry" to the conflict and nobody mends it
@@ -224,4 +231,4 @@ Feature: A step that keeps failing
     Scenario: An edge that hands a question to the answering role without a limit is refused
       Given the settings hold an edge from an ask to the orchestrator that reads no visits
       When the settings are loaded
-      Then they are refused, and the problem names that edge
+      Then they are refused, and the problem names that edge and "visits"

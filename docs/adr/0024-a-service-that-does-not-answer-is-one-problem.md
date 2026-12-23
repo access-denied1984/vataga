@@ -1,7 +1,9 @@
 # 24. A service that does not answer is one problem
 
 Status: accepted when the owner merges the pull request that adds this file. It replaces the notices of decision 7 and the
-setting `sources.notice_after` of `0016-a-source-reads-within-its-budget.md`, and decision 5 and `run_failures.<kind>.notice` of
+setting `sources.notice_after` of `0016-a-source-reads-within-its-budget.md`, decision 3 of
+`0010-a-role-starts-only-after-its-rules-context.md` (the notice of a wait for the tracker), the notice `rate limit` of
+`0017-a-notice-of-a-repository-stands-on-its-own.md`, and decision 5 and `run_failures.<kind>.notice` of
 `0009-a-run-says-why-it-ended.md`. It takes these failures out of `0021-the-scheme-says-what-a-failure-does.md`.
 
 ## Context
@@ -47,12 +49,17 @@ setting `sources.notice_after` of `0016-a-source-reads-within-its-budget.md`, an
   `limit`, `unavailable` or `auth` by its provider. **What is not:** a 403 or 404 for one thing, a 405 of a merge, a rule of the branch.
   The adapters say which with the `reason` of their errors (`scope` is split, 405 is no longer `transient`); the git tools gain the
   same field. Anything they cannot tell is a failure of the task.
-- A step that meets such a failure returns a wait `service <name>` and writes no `error`. A pass of the core that meets it opens the
+- A step that meets such a failure returns a wait `source <name> busy until <time>` (ADR 0016), or `<name> does not answer` with no time known,
+  and writes no `error`. A pass of the core that meets it opens the
   problem for the tasks that wait for its keys. An action never turns it into a result.
 - A git call that fails before it sends says that nothing was written. A write whose outcome is unknown is proved before it is
   written again, as today; while its service is down it has no notice of its own (`writes.notice_after` counts from the answer).
 - A hold of a provider stays in `holds.json` with its kinds and times. `waiting` lists the tasks whose roles have no open model.
-  The owner releases a hold from the row of its problem.
+  The owner releases a hold from the row of its problem, which closes when the hold ends or a run of the provider succeeds.
+- A problem is shown only while a task waits for it, and `seen` puts its row in the inbox away until it is a new problem. A problem of
+  the kind `settings` or `machine` is shown also when no task waits.
+- On a fleet a runner reports its open problems with its poll. The hub shows them and applies `show`: a service account once for
+  all machines, the other kinds with the name of the machine.
 - The place `queue` is the Tasks page: the rows stand above its segment, so Now, Queue and Done all show them. One row for each
   problem says what is wrong, since when, how many tasks wait and which task repairs it; a tap lists the tasks and the reason.
   Each waiting task says in its own row what it waits for.
@@ -62,6 +69,7 @@ setting `sources.notice_after` of `0016-a-source-reads-within-its-budget.md`, an
 
 ## Consequences
 
-- A token that ran out stops every task of its account and is told after an hour, unless `show` says sooner.
+- A login that is refused stops every task of its account and is told after an hour, where a provider's is told at once today. A
+  `show` of that provider can say sooner.
 - Two services that fail together are two rows and two messages.
 - #1296 builds the pass and its budget; its notice of a long busy is this problem instead.

@@ -72,9 +72,9 @@ per = ["change", "resolution"]
   is the head of the remote branch, None with none; `per` holds `ok` of `push` valid while it is the head pushed. `rules` and the
   reviewer read without a fetch from the code host; `checks` are asked for a pushed head only.
 - `scheme_check` refuses a workflow that has a node tagged `publishes` and a path to it from a role that writes code which passes no
-  node tagged `pr_review`, where the workflow has one.
+  node tagged `pr_review`, where the workflow has one. An edge guarded by `stands(<that node>)` counts as passing it.
 - A resolution is what every run makes of an open merge of the base, from the abort at `merge base` until `conflict review` says
-  `go`: runs sent by `conflict`, by its `no_go`, by "one more round" and after `not committed`. The engine writes
+  `go` or, where the scheme does not review it, until the task goes on past `resolution gate`: runs sent by `conflict`, by its `no_go`, by "one more round" and after `not committed`. The engine writes
   `data.resolution = {"of": <head before the merge>, "base_commit": <commit taken in>, "fork": <as in clean_of>, "commit": <head now>}`;
   `of` stays the first one after a `no_go`. What a role writes does not count.
 - `PER["change"]` steps back over a resolution as over a clean merge. `PER["resolution"]` is `<of>..<commit>` of the resolutions in the
@@ -89,6 +89,7 @@ per = ["change", "resolution"]
 
 - One push and one run of the CI fewer for each task, and no run for code a review refuses.
 - Where the review of a resolution is switched off, nobody reads what the worker did in that run; only the checks do.
+- After the owner's `no` the text of the open pull request shows the new run before its review; its commits are not there yet.
 - The order of the tasks is #1336, this order of the push, the review of a resolution.
 - Until its review a task's work is lost with the machine. Another machine can go on only from what was pushed.
 - The worker's edits after a `no_go` of the resolution are read by the reviewer of the resolution, not by a full review.

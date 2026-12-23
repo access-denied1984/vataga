@@ -213,47 +213,29 @@ Feature: Why a run ended
       When the daemon steps
       Then the inbox holds no notice "held: nous"
 
-    @task-1194
-    Scenario: A role with every model held gives one notice per hold that closes by itself
-      Given the models of the orchestrator are "nous:solar" and "nous:hermes"
-      And the model "nous:solar" is held for "limit" until "07:40"
-      And the model "nous:hermes" is held for "unavailable" until "07:20"
-      And 3 findings wait for the orchestrator
-      When the daemon steps
-      Then the inbox holds the notice "held: nous:solar: limit until 07:40"
-      And the inbox holds the notice "held: nous:hermes: unavailable until 07:20"
+    @target @task-service
+    Scenario: A role with every model held gives one problem per provider that closes by itself
+      Given the models of the orchestrator are "nous:solar" and "laptop:qwen"
+      And both providers are held and 3 findings wait for the orchestrator
+      When 10 minutes pass
+      Then the inbox holds 1 problem of "nous" and 1 problem of "laptop"
       And the inbox holds no question of the findings
-      And the inbox holds no notice of the findings
-      When the hold of "nous:hermes" reopens
-      And the daemon steps
-      Then the inbox holds no notice "held: nous:hermes"
-      And the inbox holds no notice "held: nous:solar"
+      When the hold of "laptop" reopens
+      Then the inbox holds no problem of "laptop"
+      And the inbox holds no problem of "nous"
 
-    @task-1194
-    Scenario: A hold's notice leaves the GitHub rate-limit notice as it was
-      Given journal 0 of the repository holds the GitHub rate-limit notice
-      And the provider "nous" is held for "limit" and every model of the orchestrator is of "nous"
-      And a finding waits for the orchestrator
-      When the daemon steps
-      And the hold of "nous" reopens
-      And the daemon steps
-      Then the inbox holds the GitHub rate-limit notice
-      When GitHub's reset time has passed
-      And the daemon steps
-      Then the inbox holds no notice
+    @target @task-service
+    Scenario: A refused login of a provider is told when the settings say
+      Given the settings show a problem of "nous" in the inbox at once
+      When the provider "nous" is held for "auth" and a task waits for it
+      Then the inbox holds 1 problem of "nous"
 
-    @task-1194
-    Scenario: A refused login is told at once
-      When the provider "nous" is held for "auth"
-      And the daemon steps
-      Then the inbox holds the notice "held: nous: auth"
-
-    @task-1194
-    Scenario: A notice the owner has seen is not opened again for the same hold
-      Given the provider "nous" is held for "auth" and the inbox holds the notice "held: nous: auth"
+    @target @task-service
+    Scenario: A problem the owner has seen does not come back while it lasts
+      Given the inbox holds 1 problem of "nous"
       When the owner answers "seen" to it
       And the daemon steps 3 times
-      Then the inbox holds no notice "held: nous"
+      Then the inbox holds no problem of "nous"
 
   Rule: The work of an interrupted run goes on in its session
 

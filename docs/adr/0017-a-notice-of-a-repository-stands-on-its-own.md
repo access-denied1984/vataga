@@ -4,7 +4,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 `0004-work-survives-the-daemon.md` (the last notice no longer stands for all of them), withdraws the reader
 `inbox.open_daemon_notice` of `0008-findings-are-looked-into.md` (contract, "The notice") and adds the argument `kind` to
 `inbox.open_ask_of` of `0009-a-run-says-why-it-ended.md` (contract, "Daemon and inbox").
-More notices, with their tokens, are in ADRs 0021 and 0022.
+One notice more, `filed`, is in ADR 0022. The notice `rate limit` becomes a problem of its service (ADR 0024).
 
 ## Context
 

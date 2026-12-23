@@ -52,7 +52,8 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 
    A run that was lost or refused five times is tried again only after six hours: it costs an agent each time. A repository
    that wants to be asked points the interrupt at an ask; that question holds the task until it is answered. The scheme can
-   give it to the answering role. When that role cannot be started or fails too, the question is the owner's.
+   give it to the answering role. When that role cannot be started or fails too, the question is the owner's. `retry` puts the
+   task back where it was, whoever says it.
 4. **Every result has an edge.** The hidden edge goes. The scheme check refuses a node with a result no edge takes, and names
    both. A written edge to `@owner` stays valid: it is how a role's own question reaches him.
    - The shipped workflows get a named ask for each result that has none today. It is a decision: the answering role gets it
@@ -133,7 +134,8 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
   the key, and the entry is written there.
 - An ask this interrupt leads to needs no edge to the answering role, and `scheme_check` demands none. Where the scheme has one, the
   `asked` entry is written before the role is started, and a role that raised, was refused, was lost or whose facts cannot be
-  read is not started again for that ask: it is then the owner's.
+  read is not started again for that ask: it is then the owner's. Its `retry` counts as a visit of the ask, the owner's does not.
+  The shipped workflows have no such ask: a repository adds the node and its edges, and `docs/engine-settings.md` shows them.
 - A task that comes to `wait for repair` gets one entry `{"repair": "<step>", "cause": "<cause>", "key": "<key>", "engine": "<commit>"}`.
   Tasks with one key wait for one cause. For a step that raised the key is the type of the error and the function at its place
   (ADR 0022, decision 4), whatever the step; for any other failure it is the step and the cause. The task waits until its step
@@ -165,7 +167,10 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 - `worker: ask_owner`, `reviewer: escalate` and `fixer: ask_owner` get a written edge to `@owner` after the one to the
   answering role.
 - A role's run whose answer or commit messages hold a forbidden word ends as `forbidden word`, beside `invalid question`. Its edge
-  leads back to the same role, is bounded by `visits` and spends no round; the answer is not recorded, only its places.
+  leads back to the same role with `counts = false`, so it spends no round, while the new fact `words_in_row(node)` is below 2: the
+  results `forbidden word` of the node since its last other result. The answer is not recorded, only its places.
+  - A run sent by `conflict` follows no edge; its word is found at the push. A planned step that is run again only for its words
+    needs no new commit.
   - `<step>: forbidden word` stays an ask, now of the scheme, for what the check of the write finds. An action checks all its
     texts before its first write, so nothing is written twice. The update of a pull request's body leaves the old body and
     leads to that ask.

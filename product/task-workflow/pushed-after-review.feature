@@ -63,6 +63,13 @@ Feature: A branch is pushed after its review
       And the checks of task 1 passed on a head that holds the target
 
     @target @task-resolution
+    Scenario: A later fix is reviewed also where a resolution is not
+      Given the settings of the repository switch the review of a resolution off
+      And the worker of task 1 resolved a conflict and the checks failed after the push
+      When the worker of task 1 commits a fix
+      Then the reviewer of task 1 reads that fix before the next push
+
+    @target @task-resolution
     Scenario: The owner's yes does not cover a resolution made after it
       Given the owner said yes to the merge of task 1
       And the worker of task 1 resolved a conflict since

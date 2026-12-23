@@ -2,7 +2,7 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It builds on
 `0021-the-scheme-says-what-a-failure-does.md`, extends `0008-findings-are-looked-into.md` (the engine enters findings of its
-own failures; the notice of the filed tasks) and `0017-a-notice-of-a-repository-stands-on-its-own.md` (three notices more).
+own failures; the notice of the filed tasks) and `0017-a-notice-of-a-repository-stands-on-its-own.md` (the notice `filed`).
 
 ## Context
 
