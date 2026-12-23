@@ -537,7 +537,9 @@ class GitHubCodeHost:
             general = [comment_of(row["id"], (row.get("user") or {}).get("login"), (row.get("user") or {}).get("type"),
                                   row.get("body"), row.get("updated_at")) for row in rows]
         except (GitHubError, KeyError, TypeError, ValueError) as error:
-            raise IncompleteRead(f"threads of PR #{pr} are incomplete: {error}") from error
+            cut = IncompleteRead(f"threads of PR #{pr} are incomplete: {error}")
+            cut.rate_limited_until = getattr(error, "rate_limited_until", None)
+            raise cut from error
         if general:
             found.append(Thread("conversation", None, None, False, by_age(general)))
         return found

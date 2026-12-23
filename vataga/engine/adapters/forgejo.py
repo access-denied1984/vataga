@@ -607,7 +607,9 @@ class ForgejoCodeHost:
         except (GitHubError, KeyError, TypeError, ValueError) as error:
             if isinstance(error, IncompleteRead):
                 raise
-            raise IncompleteRead(f"threads of PR #{pr} are incomplete: {error}") from error
+            cut = IncompleteRead(f"threads of PR #{pr} are incomplete: {error}")
+            cut.rate_limited_until = getattr(error, "rate_limited_until", None)
+            raise cut from error
         if general:
             found.append(Thread("conversation", None, None, False, by_age(general)))
         return found

@@ -15,7 +15,6 @@ from vataga.intake.domain.cache import Key
 from vataga.intake.adapters.store import FactStore
 
 GIT = "git"
-PROCESS = "process:"        # `repositories.<r>.tracker = "process:<plugin>"`: the plugin's name is its source
 GITHUB_HOST = "api.github.com"
 
 
@@ -29,11 +28,7 @@ class Intake:
 
     def sources(self, engine) -> dict[str, str]:
         """The source (adapter name) of each port of the engine's repository."""
-        names = {"tracker": trackers.tracker_name(engine.loaded, engine.repository), "host": trackers.host_name(engine.loaded, engine.repository)}
-        found = {kind: name[len(PROCESS):] if name.startswith(PROCESS) else name for kind, name in names.items()}
-        if found["tracker"] == trackers.PROCESS:        # `tracker = "process:<plugin>"` names the plugin after the colon
-            found["tracker"] = (engine.loaded.repository_value(engine.repository, "tracker") or "").partition(":")[2] or trackers.PROCESS
-        return {**found, "git": GIT}
+        return {**{kind: trackers.source_name(engine.loaded, engine.repository, kind) for kind in ("tracker", "host")}, "git": GIT}
 
     # ---- the accounts
 
@@ -93,12 +88,12 @@ class Intake:
         """A pass of the tracker and the code host of `engine`'s repository (ADR 0016 decision 4): its lists are read whole, each filling the single
         reads it answers; `discover(engine)` then reads what the workflows start from through the cache, each thing once; then every stale entry a
         task waits for is read once. `(what discover found, [(reference, "changed" | "read")])`. A source that is busy or full ends its part of the
-        pass: its lists are not read, and a discovery that needs it ends there, `found` None (what was not read is no answer) with `retry_at` of
-        the repository the time the pass may come again (ADR 0016 decision 7)."""
+        pass: its lists are not read. Only a discovery that needs it ends there, `found` None (what was not read is no answer) with `retry_at` of
+        the repository the time the pass may come again; one that did without it is a pass like any other (ADR 0016 decision 7)."""
         readied: list = []
         through, started = self.through(engine, readied), self.clock()
         self.retry_at.pop(engine.repository, None)
-        limited: dict[str, float] = {}
+        limited: dict[str, float] = {}      # port -> until when its source takes no request
         for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]:
             entry = self.store.entry(Key(kind, method, tuple(args)))
             if kind in limited or (entry is not None and max(entry.read_at, entry.listed_at or 0.0) >= started):        # what a list read of this pass answered is read once
@@ -106,17 +101,20 @@ class Intake:
             try:
                 through[kind].read_list(method, args)
             except RateLimited as busy:
-                limited[kind] = self.retry_at[engine.repository] = max(busy.until, self.retry_at.get(engine.repository, 0.0))
+                limited[kind] = busy.until
         try:
             found = discover(dataclasses.replace(engine, tracker=through["tracker"], host=through["host"], intake=None))
         except RateLimited as busy:
-            self.retry_at[engine.repository] = max(busy.until, self.retry_at.get(engine.repository, 0.0))
+            self.retry_at[engine.repository] = max(busy.until, *limited.values(), 0.0)
             found = None
         return found, merge(readied + self.read_wanted(engine))
 
     def lists_marked(self, engine) -> bool:
-        """Whether an event marked a list of the repository's pass stale (a new task, a new pull request)."""
-        return marked(self.store, [Key(kind, method, tuple(args)) for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]])
+        """Whether an event marked a list of the repository's pass stale (a new task, a new pull request). A list of a source that is busy or full
+        waits for its source: it brings no pass."""
+        found = [Key(kind, method, tuple(args)) for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]]
+        free = {kind for kind in {key.port for key in found} if not self.account(engine, kind).room("read")}
+        return marked(self.store, [key for key in found if key.port in free])
 
     def plugin_lists(self, engine) -> list[tuple[str, str, tuple]]:
         found = []

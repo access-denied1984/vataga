@@ -338,7 +338,7 @@ class Core:
         loaded = self.loaded_of(repository)
         provider = webhooks.provider_of(loaded, repository)
         on = provider is not None and loaded.repository_value(repository, f"webhooks.{provider}")
-        return loaded.source_value(trackers.tracker_name(loaded, repository), "webhook_poll_interval" if on else "poll_interval")
+        return loaded.source_value(trackers.source_name(loaded, repository, "tracker"), "webhook_poll_interval" if on else "poll_interval")
 
     def run_passes(self, now):
         """A discovery pass of each pulled repository on its interval, on the pool: `find` through the ports directly. A finished pass makes
@@ -381,7 +381,7 @@ class Core:
 
     def brought_forward(self, repository, engine, now):
         """An event marked a list of the repository stale: its pass comes at once, unless the last one failed (it waits its interval)
-        or a busy source ended it (it waits for the source)."""
+        or a busy source ended it (it waits for the source). The marked list of a busy source brings none either."""
         if repository in self.failed_pass or now < self.busy_until.get(repository, 0.0):
             return False
         return getattr(engine, "intake", None) is not None and self.intake.lists_marked(engine)
@@ -646,7 +646,7 @@ class Core:
             loaded = self.loaded_of(repository)
             found = [str(reference) for reference in params.get("refs") or () if str(reference).rpartition("#")[0] == repository]
             scopes = [f"issue:{reference.rpartition('#')[2]}" for reference in found] + (["repo"] if params.get("repository") == repository else [])
-            sources = [trackers.tracker_name(loaded, repository), trackers.host_name(loaded, repository)]
+            sources = [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")]
             readers = record_hook(self.intake.store, sources, scopes)
             known = {reference for reference, *_ in self.store.refs(repository)}
             woken = [reference for reference in dict.fromkeys([*found, *readers]) if reference in known]

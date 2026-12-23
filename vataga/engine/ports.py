@@ -26,7 +26,9 @@ class StaleHead(Exception):
 
 
 class IncompleteRead(Exception):
-    """A paged read could not be finished: what was read is not the whole, so no decision is made on it."""
+    """A paged read could not be finished: what was read is not the whole, so no decision is made on it. `rate_limited_until`: the time the
+    source named when a refusal for the rate cut the read (epoch seconds), else None."""
+    rate_limited_until = None
 
 
 class NotFetched(Exception):

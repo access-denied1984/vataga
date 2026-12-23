@@ -205,7 +205,9 @@ class Transport:
                 chunk, headers = self.send("GET", url, query=query)
             except TrackerError as error:
                 if incomplete and page:
-                    raise incomplete(f"GET {path}: page {page + 1} cannot be read ({error}); the list is incomplete") from error
+                    cut = incomplete(f"GET {path}: page {page + 1} cannot be read ({error}); the list is incomplete")
+                    cut.rate_limited_until = getattr(error, "rate_limited_until", None)
+                    raise cut from error
                 raise
             if not isinstance(chunk, list):
                 raise self.failure(f"GET {path}: a list was expected")
