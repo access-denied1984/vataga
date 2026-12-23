@@ -5495,6 +5495,12 @@ role = "orchestrator"              # informational: the role the first node of `
 allowed = ["standalone", "standalone after epic", "attach to epic", "comment on task", "ask owner"]   # the outcomes a confirmed finding may end in; the role names one, any other is refused
 needs_owner = ["attach to epic"]   # the allowed outcomes that wait for the owner's yes (a wrong attach holds the epic)
 
+[repository_defaults.findings.places]      # {glob: regex}: the place of a finding in a file the glob matches (not `.py`, `.md`): the nearest line at or above it that the regex matches, named by its first group that matched
+"*.js" = '''^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)|^\s*(?:it|test|describe)\(\s*['"`](.+?)['"`]'''
+"*.jsx" = '''^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)|^\s*(?:it|test|describe)\(\s*['"`](.+?)['"`]'''
+"*.ts" = '''^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)|^\s*(?:it|test|describe)\(\s*['"`](.+?)['"`]'''
+"*.tsx" = '''^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)|^\s*(?:it|test|describe)\(\s*['"`](.+?)['"`]'''
+
 [repository_defaults.live_check]
 instructions = ""                  # the file with the live check's instructions (settings repository or machine folder); "" = none
 roles = []                         # the roles that get them as `{live_check}` of their prompt, and `env` in their environment
