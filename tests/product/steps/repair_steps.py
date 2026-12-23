@@ -150,6 +150,41 @@ def _gave_up(scene):
     assert [e["asked"] for e in journal(scene.update).read() if "asked" in e] == ["push: gave up"]
 
 
+# ---- a run that is lost
+
+def worker_starts(world):
+    return [handle for role, number, handle in world.agent.starts if role == "worker" and number == 1]
+
+
+@given(parsers.parse("task 1 waits for repair after its worker was lost {count:d} times"))
+def _waits_after_losses(scene, monkeypatch, count):
+    world = world_of(scene)
+    lost = set()
+    monkeypatch.setattr(world.agent, "lost", lambda handle: "process gone" if handle in lost else None)
+    for _ in range(200):
+        world.advance(world.poll_interval + 1)
+        world.tick()
+        world.wait_until(lambda: all(future.done() for future in list(world.daemon.busy.values())), what="the steps to end")
+        for handle in worker_starts(world):
+            if world.agent.poll(handle) == RUNNING and len(lost) < count:
+                lost.add(handle)
+                world.agent.finish(handle)
+        if len(lost) == count and any(e.get("aborted") == "worker" and e.get("handle") == worker_starts(world)[-1]
+                                      for e in journal(world).read()):
+            break
+        time.sleep(0.01)
+    until_it_waits(world)
+    assert sum(1 for e in journal(world).read() if e.get("aborted") == "worker" and e.get("lost")) == count, journal(world).read()
+    assert len(worker_starts(world)) == count, journal(world).read()
+    waits_for_repair(world)
+    scene.started_before = count
+
+
+@then(parsers.re(r"the worker of task 1 is started (?P<count>\d+) times?"))
+def _worker_started(scene, count):
+    assert len(worker_starts(scene.update)) - scene.started_before == int(count), journal(scene.update).read()
+
+
 # ---- tried again
 
 @given(parsers.parse('task 1 waits for repair after its step "{step}" raised 3 times'))

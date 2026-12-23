@@ -70,14 +70,14 @@ Feature: A step that keeps failing
       When the orchestrator answers "retry"
       Then the step "push" of task 1 passes
 
-    @target @task-1423
+    @task-1423
     Scenario: A conflict of an epic that comes again is asked again
       Given the epic branch and the target change the same line
       And the owner answers "retry" to the conflict and nobody mends it
       When the daemon steps the epic until it waits
       Then the inbox holds the question "base conflict" of the epic
 
-    @target @task-1423
+    @task-1423
     Scenario Outline: A run lost again and again waits as any failure does
       Given task 1 waits for repair after its worker was lost 5 times
       When <something happens>
