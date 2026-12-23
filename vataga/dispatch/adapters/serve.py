@@ -536,8 +536,8 @@ class Core:
         name, token = node
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {})})
         entries = journal.read()
-        lost = daemon.just_lost(entries, name)
-        count = daemon.lost_in_a_row(entries, name) if lost else daemon.failures(entries, name)
+        lost = daemon.just_again(entries, name)
+        count = daemon.again_in_a_row(entries, name) if lost else daemon.failures(entries, name)
         limit = self.value("daemon.lost_limit" if lost else "daemon.failures")
         if count >= limit and not daemon.gave_up(entries):
             head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
