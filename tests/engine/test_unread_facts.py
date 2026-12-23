@@ -8,8 +8,9 @@ from vataga.dispatch.adapters import serve
 from vataga.dispatch.application import failures
 from vataga.engine import refs, run
 from vataga.engine.journal import Journal, ReadOnly
+from vataga.engine.daemon import Daemon
 from vataga.engine.writes import gate
-from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (a fixture)
+from tests.engine.test_daemon import REPOSITORY
 from tests.product.world import build
 
 
@@ -91,37 +92,48 @@ def test_the_failed_read_the_core_gives_to_a_task_not_begun_leaves_the_workflow_
     assert dropped == [key]
 
 
-def polled_with_task_2_unreadable(machine, monkeypatch, woken=None):
-    """A daemon that knows tasks 1 (begun) and 2 (not begun), after a poll in which task 2 cannot be read."""
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    d = machine.daemon()
-    d.tick()
-    answered = machine.tracker.task
+def polling(error, woken=None):
+    """A daemon of stubbed collaborators that polls tasks 1 and 2: the read of task 1 raises `error`."""
+    d = object.__new__(Daemon)
+    d.known = {f"{REPOSITORY}#{number}": SimpleNamespace(repository=REPOSITORY, ref=number, ended=False, read_at=0.0, confirmed_at=0.0, facts=None,
+                                                         held=False, quiet=False, rested=False, retry=False, retry_at=None) for number in (1, 2)}
+    d.looks, d.busy, d.flying, d.woken = None, set(), set(), {f"{REPOSITORY}#1": woken} if woken else {}
+    d.clock, d.value, d.log = lambda: 1000.0, lambda name: 60, lambda text: None
+    d.journal = lambda engine, ref: SimpleNamespace(read=lambda: [])
+    d.waits_in_tree = lambda repository, engine, known: False
+    d.retried = []
+    d.retry_later = d.retried.append
 
-    def task(number):
-        if number == 2:
-            raise LookupError("404")
-        return answered(number)
-    monkeypatch.setattr(machine.tracker, "task", task)
-    d.woken.clear()
-    if woken:
-        d.woken[f"{REPOSITORY}#2"] = woken
-    machine.time += 10 ** 6
-    d.read_known(REPOSITORY, d.engine(REPOSITORY), {}, set())
+    def changed(engine, known):
+        if known.ref == 1:
+            raise error
+        return True
+    d.changed = changed
     return d
 
 
-def test_the_daemons_poll_records_a_failed_read_and_goes_on(machine, monkeypatch):
-    d = polled_with_task_2_unreadable(machine, monkeypatch)
-    entries = machine.journal(2).read()
-    assert refs.recorded(entries) == "task" and failures.unread(entries), entries
-    assert d.known[f"{REPOSITORY}#2"].retry and f"{REPOSITORY}#2" not in d.woken
+def test_the_poll_retries_a_task_that_cannot_be_read_and_goes_on_to_the_next():
+    d = polling(LookupError("404"), woken="changed on the host")
+    d.read_known(REPOSITORY, None, {}, set())
+    first = d.known[f"{REPOSITORY}#1"]
+    assert d.retried == [first] and first.read_at == 1000.0
+    assert d.woken == {f"{REPOSITORY}#2": "changed on the host"}
 
 
-def test_a_failed_read_of_the_poll_keeps_the_owners_answer_woken(machine, monkeypatch):
-    d = polled_with_task_2_unreadable(machine, monkeypatch, woken="inbox answer")
-    assert d.woken[f"{REPOSITORY}#2"] == "inbox answer"
+def test_a_failed_read_of_the_poll_keeps_the_owners_answer_woken():
+    d = polling(LookupError("404"))
+    known = d.known[f"{REPOSITORY}#1"]
+    d.woken[f"{REPOSITORY}#1"] = "inbox answer"
+    d.read_failed(f"{REPOSITORY}#1", known, LookupError("404"))
+    assert d.woken == {f"{REPOSITORY}#1": "inbox answer"} and d.retried == [known]
+
+
+@pytest.mark.parametrize("error", [gate.WriteHeld("held", ()), gate.WriteRefused("refused")])
+def test_the_poll_does_not_take_a_write_gate_exception_for_a_failed_read(error):
+    d = polling(error)
+    with pytest.raises(type(error)):
+        d.read_known(REPOSITORY, None, {}, set())
+    assert not d.retried
 
 
 @pytest.mark.parametrize("error", [gate.WriteHeld("held", ()), gate.WriteRefused("refused")])

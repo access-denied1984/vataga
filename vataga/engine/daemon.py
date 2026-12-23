@@ -87,7 +87,7 @@ from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
 from .rounds import begun, last_ended, stopped_round
-from .writes import held, ledger, verify
+from .writes import gate, held, ledger, verify
 from . import fleet as fleet_
 from . import entries as entries_module
 from . import holds as holds_
@@ -1400,14 +1400,12 @@ class Daemon:
             known.rested = waits
             try:
                 moved = not resting and self.changed(engine, known)
+            except (gate.WriteHeld, gate.WriteRefused):
+                raise
             except Exception as error:
                 if not run.counts_unread(error):
                     raise
-                self.log(f"engine: {reference}: the facts cannot be read: {error!r}")
-                known.read_at = self.clock()
-                if self.woken.get(reference) != "inbox answer":      # the owner's answer is stepped at once
-                    self.woken.pop(reference, None)     # not read again at once
-                self.retry_later(known)
+                self.read_failed(reference, known, error)
                 continue
             if moved:
                 self.wake(reference, "changed on the host")
@@ -1416,6 +1414,14 @@ class Daemon:
             elif known.retry and not gave_up(self.journal(engine, known.ref).read()):
                 self.wake(reference, "tried again")
             known.retry = False
+
+    def read_failed(self, reference, known, error):
+        """The poll could not read the facts of the task: its step is tried again later, so they are not read again at once."""
+        self.log(f"engine: {reference}: the facts cannot be read: {error!r}")
+        known.read_at = self.clock()
+        if self.woken.get(reference) != "inbox answer":      # the owner's answer is stepped at once
+            self.woken.pop(reference, None)
+        self.retry_later(known)
 
     def try_again(self, now):
         """Wake the tasks whose failed step is due (`retry_at`), whenever their repository is polled: with its webhook on that is rare. Not

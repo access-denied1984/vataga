@@ -58,6 +58,12 @@ def test_a_failed_read_is_given_to_the_task_that_waits_for_it(scene):
     assert [(reference, key, str(error)) for reference, key, error in scene.intake.unread] == [(f"{REPOSITORY}#1", Key("host", "pr", (1,)), "down")]
 
 
+def test_a_failed_read_is_given_to_no_task_of_another_repository(scene):
+    scene.store.add_wanted(Key("host", "pr", (1,)), "o/other#1", 1000.0)
+    scene.intake.read_wanted(scene.engine)
+    assert [reference for reference, _key, _error in scene.intake.unread] == [f"{REPOSITORY}#1"]
+
+
 def test_a_transient_failure_of_the_source_is_given_to_no_task(scene, monkeypatch):
     class Unanswered(RuntimeError):
         reason, write = "transient", False

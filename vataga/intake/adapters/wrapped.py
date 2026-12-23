@@ -149,7 +149,7 @@ class Intake:
                     self.failed[key] = now
                     self.log(f"intake: {key.text()}: the read failed: {error}")
                     if run.counts_unread(error):       # the core tells the tasks that wait for it
-                        self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference]
+                        self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
                     continue
                 self.failed.pop(key, None)
         return readied
