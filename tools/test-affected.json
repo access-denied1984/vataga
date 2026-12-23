@@ -335,6 +335,7 @@
     {"glob": "stories/*", "suites": ["stories"]},
     {"glob": "stories/check.sh", "suites": ["core"], "files": ["tests/test_story_check.py"]},
     {"glob": ".github/workflows/*", "suites": ["core"], "files": ["tests/test_workflows.py", "tests/test_ci_python.py"], "despite_ignore": true},
+    {"glob": ".github/annotate-failures.sh", "suites": ["core"], "files": ["tests/test_workflows.py"], "despite_ignore": true},
     {"glob": "stories/fixtures/*", "suites": ["engine"], "files": ["tests/engine/test_story_fixtures.py"]},
     {"glob": "stories/states.json", "suites": ["engine"], "files": ["tests/engine/test_story_fixtures.py"]},
     {"glob": "product/*", "suites": ["product"]},

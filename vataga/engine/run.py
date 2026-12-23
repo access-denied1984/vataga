@@ -1160,6 +1160,18 @@ def lost_run(ctx, step, handle, why, stop):
     return Pending(f"run {handle} was lost: what is left of it is being stopped", wait={"leftover": handle})
 
 
+def host_failures(ctx, head):
+    """The `data` of checks the code host calls failed: what failed there, which the worker's history tells it. A host that has no
+    `failed_checks` (not a method of the port: only GitHub's has it) or cannot be read now still gives a reason: the result stands."""
+    read = getattr(ctx.host, "failed_checks", None)
+    if read is None:
+        return {"reason": f"the checks of {head} failed on the code host"}
+    try:
+        return {"failed": read(head)}
+    except Exception as error:
+        return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
+
+
 def host_checks(ctx, step):
     """`checks_from`: the code host's result (`codehost`); the repository's `check` command run in the task's worktree
     (`command`); both: the host first, a failed or pending host result ends the step, else the command decides."""
@@ -1171,7 +1183,7 @@ def host_checks(ctx, step):
         if result == "pending":
             return Pending("checks are pending")
         if source == "codehost" or result == "failed":
-            return Done(result, head=head)
+            return Done(result, host_failures(ctx, head) if result == "failed" else None, head=head)
     command = ctx.loaded.value(f"repositories.{ctx.engine.repository}.check")
     if not command and source == "command":
         return Done("none", head=head)                  # nothing ran: there is no command to run
