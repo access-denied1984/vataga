@@ -503,7 +503,9 @@ class GitAdapter:
         try:
             run_git(self.repo, "update-ref", f"refs/heads/{target}", new, old)
         except subprocess.CalledProcessError:
-            return "moved"
+            if self.branch_head(target, "local") != old:
+                return "moved"
+            raise                                   # the target is still `old`: git could not write the ref, which is its error to show
         return self._follow(old, new, checkout)
 
     def _follow(self, old, new, checkout):
@@ -584,6 +586,11 @@ class GitAdapter:
             text = rejection(name, error)
             if "protected branch" in text or "GH006" in text or "hook declined" in text:
                 raise PushRefused(f"{name}: the remote refuses direct pushes: {text[-200:]}") from error
+            found = subprocess.run(["git", "-C", str(self.repo), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
+            if found.returncode == 0:
+                seen = found.stdout.split()[0] if found.stdout.split() else None
+                if seen == (expected or None):     # the ref is what the push expected: the remote refused for a reason of its own
+                    raise PushRefused(f"{name}: the remote refused the push: {text[-200:]}") from error
             raise RemoteMoved(f"{name}: the push was refused: {text[-200:]}") from error
         return True
 
