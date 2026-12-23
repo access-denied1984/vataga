@@ -57,6 +57,7 @@ class World:
     bodies: dict = field(default_factory=dict)      # {branch: the body its PR was opened with}
     fork_bases: list = field(default_factory=list)  # the base ref of each `fork_point`
     detached: dict = field(default_factory=dict)    # {folder: the ref its detached worktree was made at}
+    threads: dict = field(default_factory=dict)     # {PR number: the Thread values of its review threads}
 
 
 class Tracker(Numbered):
@@ -164,7 +165,7 @@ class Host:
     def me(self): return "me"
     def checks(self, head): return self.w.checks_result
     def me(self): return "me"
-    def threads(self, pr): return []
+    def threads(self, pr): return self.w.threads.get(pr, [])
     def open_prs(self): return []
     def reviews_by(self, number, author): return []
 
@@ -337,7 +338,7 @@ def number_of(folder):
 
 class Agent:
     """A role answers from `verdicts`: `{(role, subject): (verdict, data)}` for every run, or a list of them, one per run, the last one repeating.
-    The subject is the task number, or "finding" for a role that runs in a finding's folder. `effects` `{(role, subject, run): f(world)}` is what
+    The subject is the task number, "finding" for a role that runs in a finding's folder, or `pr-<number>` for a role of `pr comments`. `effects` `{(role, subject, run): f(world)}` is what
     a run changes in the world as it starts (run 0 is the first); `prompts` keeps what each run was told."""
 
     def __init__(self, w, verdicts=None):
@@ -361,6 +362,8 @@ class Agent:
         subject = number_of(folder)
         if subject is None and name.startswith("finding-"):
             subject = "finding"
+        if subject is None and re.fullmatch(r"pr-\d+", name):
+            subject = name      # a role of `pr comments`: the subject is the reference's name
         run = self.runs(role, subject)
         self.starts.append((role, subject, handle))
         self.prompts.append((role, subject, prompt))

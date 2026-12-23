@@ -4,7 +4,7 @@ Feature: A finding is entered once per place
 
   Rule: A finding that restates a failed test of its task's checks is not entered
 
-    @target @task-1280
+    @task-1280
     Scenario Outline: A finding of the worker is checked against the failed tests of its task
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
@@ -22,7 +22,7 @@ Feature: A finding is entered once per place
         | failed                     | tests/a.py:25            | test_t2 builds its folder twice     | the fixture is enough | a finding at "tests/a.py:25" was entered with task 1 as its origin |
         | failed                     | vataga/x.py:3            | test_t10 names no reason            | a timing guess        | a finding at "vataga/x.py:3" was entered with task 1 as its origin |
 
-    @target @task-1280
+    @task-1280
     Scenario: The journal of the task says which test the finding restates
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
@@ -33,7 +33,7 @@ Feature: A finding is entered once per place
       Then the journal of task 1 notes "a finding of worker was not entered: it restates the failed test tests/a.py::test_t1 of the checks of this task"
       And no orchestrator was started
 
-    @target @task-1280
+    @task-1280
     Scenario: A failed test of an earlier round of the task counts too
       Given the repository runs the workflows "task" and "finding"
       And the test "tests/a.py::test_t1" failed in the checks of task 1 in its first round
@@ -42,7 +42,7 @@ Feature: A finding is entered once per place
       When the engine steps task 1 until it waits
       Then no finding was entered
 
-    @target @task-1280
+    @task-1280
     Scenario: A failed test of another task does not keep a finding out
       Given the repository runs the workflows "task" and "finding"
       And the test "tests/a.py::test_t1" failed in the checks of task 2
@@ -50,7 +50,7 @@ Feature: A finding is entered once per place
       When the engine steps task 1 until it waits
       Then a finding at "tests/b.py:4" was entered with task 1 as its origin
 
-    @target @task-1280
+    @task-1280
     Scenario: A finding of the fixer is checked against the failed tests of its pull request
       Given the repository runs the workflows "task", "pr comments" and "finding"
       And the test "tests/a.py::test_t1" failed in the checks of the pull request 7 in "pr comments"
@@ -58,7 +58,7 @@ Feature: A finding is entered once per place
       When the engine steps the pull request 7 until it waits
       Then no finding was entered
 
-    @target @task-1280
+    @task-1280
     Scenario: A role of a finding is checked against no task's tests
       Given the repository runs the workflows "task" and "finding"
       And the test "tests/a.py::test_t1" failed in the checks of task 1
@@ -67,14 +67,14 @@ Feature: A finding is entered once per place
       When the daemon steps the findings of the repository until they wait
       Then a finding at "tests/b.py:4" was entered
 
-    @target @task-1280
+    @task-1280
     Scenario: A finding the owner adds is entered whatever failed in the checks
       Given the repository runs the workflows "task" and "finding"
       And the test "tests/a.py::test_t1" failed in the checks of task 1
       When the owner adds the finding "tests/a.py:12" with "test_t1 fails under load" and "a time limit"
       Then a finding at "tests/a.py:12" was entered
 
-    @target @task-1280
+    @task-1280
     Scenario Outline: The instructions of a role say a failed test of the checks is not noticed
       When the shipped instructions of the role "<role>" are read
       Then they say that a test that failed in the checks of the task is not noticed
