@@ -9,9 +9,14 @@ from datetime import datetime, timezone
 
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import daemon, pin, run
+from vataga.engine import application, daemon, epics, pin, run
 from vataga.engine.agent import RUNNING
+from vataga.engine.journal import Journal
+from tests.product.real_git import SHARED, commit, git
+from tests.product.steps import target_taken_in_steps as real_git_steps
+from tests.product.steps.workflow_steps import journal as journal_of_task, step_until_it_waits
 from tests.product.update_world import UpdateWorld
+from tests.product.world import REPOSITORY as EPIC_REPOSITORY
 
 NUMBERS = {"alpha": 1, "beta": 2}
 REPOSITORY = {number: name for name, number in NUMBERS.items()}
@@ -220,3 +225,75 @@ def _an_hour(scene):
 @then('the step "push" of task 1 passes')
 def _push_passes(scene):
     assert passed(scene.update, "push"), journal(scene.update).read()
+
+
+# ---- a conflict, over a real git
+
+EPIC = f"{EPIC_REPOSITORY}#epic-9"
+
+
+def epic_journal(scene):
+    return Journal(EPIC_REPOSITORY, "epic-9", scene.ctx.folder / "state")
+
+
+def epic_questions(scene):
+    return [item for item in application.list_inbox(scene.ctx) if item["ref"] == EPIC]
+
+
+@given("the epic branch and the target change the same line")
+def _epic_conflicts(scene):
+    real_git_steps.real(scene, 'epic_branch = true\nenabled_workflows = ["task", "epic"]\n')
+    step_until_it_waits(scene, EPIC)        # the epic branch is made; the epic waits for its members
+    engine, repository = scene.ctx.engine, scene.repository
+    branch = epics.pair(engine, "9")[1]
+    git(repository.other, "fetch", "-q", "origin")
+    git(repository.other, "checkout", "-q", "-B", "delivered", f"origin/{branch}")
+    commit(repository.other, SHARED, "of the epic\n")
+    git(repository.other, "push", "-q", "origin", f"HEAD:{branch}")
+    git(repository.other, "checkout", "-q", "main")
+    repository.move_target(SHARED)
+    git(repository.work, "fetch", "-q", "origin")      # the engine asks its own checkout what a head holds
+    for number in (1, 2):       # what `epics.members_in` reads
+        journal_of_task(scene.ctx, number).append({"step": "merge", "result": "ok", "head": f"head-{number}", "source": "engine",
+                                                    "data": {"target": branch, "merged": repository.head(branch)}})
+
+
+@given('the owner answers "retry" to the conflict and nobody mends it')
+def _retry_unmended(scene):
+    step_until_it_waits(scene, EPIC)
+    [item] = epic_questions(scene)
+    assert item["step"] == "base conflict", item
+    application.answer_option(scene.ctx, item["qid"], "retry", None)
+
+
+@when("the daemon steps the epic until it waits")
+def _steps_the_epic(scene):
+    step_until_it_waits(scene, EPIC)
+
+
+@then('the inbox holds the question "base conflict" of the epic')
+def _asked_again(scene):
+    entries = epic_journal(scene).read()
+    assert [item["step"] for item in epic_questions(scene)] == ["base conflict"], entries
+    assert [e["asked"] for e in entries if "asked" in e] == ["base conflict"] * 2, entries
+    assert not [e for e in entries if "repair" in e], entries
+
+
+@given(parsers.parse("the worker of task 1 does not finish the merge in its first {count:d} runs for it"))
+def _does_not_finish(scene, count):
+    left_open = []
+
+    def act(folder, run_):
+        if git(folder, "diff", "--name-only", "--diff-filter=U") and len(left_open) < count:
+            left_open.append(run_)
+        else:
+            real_git_steps.work(scene, folder, run_, 1)
+    scene.ctx.engine.agent.acts[("worker", 1)] = [act]
+
+
+@then(parsers.parse("the worker of task 1 was run {count:d} times for the conflict"))
+def _conflict_runs(scene, count):
+    entries = journal_of_task(scene.ctx).read()
+    assert len([e for e in entries if e.get("started") == "worker" and e.get("handle") and e.get("via") == "conflict"]) == count, entries
+    assert not [e for e in entries if "repair" in e], entries
+    assert not git(scene.repository.adapter.worktree_of(real_git_steps.branch(1)), "diff", "--name-only", "--diff-filter=U")

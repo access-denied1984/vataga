@@ -84,6 +84,9 @@ def _refuses(scene):
 
 @given("the target and task 1 change the same line")
 def _conflicts(scene):
+    if not hasattr(scene, "repository"):      # an example with no background: the target moves while the first run of the worker writes the line
+        real(scene)
+        scene.ctx.engine.agent.effects[("worker", 1, 0)] = lambda world: move(scene)
     scene.conflicts = True
 
 

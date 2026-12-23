@@ -378,6 +378,9 @@ def _steps_until_waiting(scene):
         from tests.product.steps.kept_lost_steps import steps
         return steps(scene)
     if scene.feature == "step-failed.feature":
+        if scene.ctx is not None:       # the conflict over a real git: no daemon world
+            from tests.product.steps.workflow_steps import step_until_it_waits
+            return step_until_it_waits(scene)
         from tests.product.steps.repair_steps import until_it_waits
         return until_it_waits(scene.update)
     world = scene.update
