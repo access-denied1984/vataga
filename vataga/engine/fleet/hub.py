@@ -474,7 +474,7 @@ class Hub:
     def _layer(self, repository):
         """The settings with the layer of `repository`, loaded once for each version of the daemon's."""
         return self.loaded.derived(f"fleet.writer.{repository}", lambda: settings.load(
-            repository, machine_file=self.loaded.files[settings.MACHINE], shipped=self.loaded.shipped))
+            repository, machine_file=self.loaded.files[settings.MACHINE], shipped=self.loaded.shipped, others_stop=True))
 
     def place(self, daemon, reference, begun, local_slots):
         with claims.admission(self.state):      # the lease read and the grant are one step

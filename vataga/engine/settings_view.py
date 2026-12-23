@@ -331,7 +331,14 @@ def _merges(base, names, machine_path, text):
         has = lambda name: False
     else:
         has = lambda name: (base.repo / settings.REPOSITORY_FOLDER / f"{name}.toml").is_file()
-    return {name: settings.load(name, machine_path, text, shipped=shipped.DIR) if has(name) else base for name in names}
+    def merge(name):
+        try:
+            return settings.load(name, machine_path, text, shipped=shipped.DIR, others_stop=True)
+        except settings.SettingsError as error:
+            if not settings.of_workflows(error, name):
+                raise
+            return base         # a repository whose workflows do not load is shown as the merge without it
+    return {name: merge(name) if has(name) else base for name in names}
 
 
 def index(machine_path):
@@ -354,7 +361,7 @@ def view(machine_path, repository, listener, now_=None, section=None, state=None
             raise UnknownSection(f"unknown section {name!r}")
     now_ = now_ or providers.now()
     text, version = machine_file.read(settings.engine_file(machine_path))
-    base = settings.load(None, machine_path, text, shipped=shipped.DIR)
+    base = settings.load(None, machine_path, text, shipped=shipped.DIR, others_stop=True)
     names = base.names("repositories")
     if repository is not None and repository not in names:
         raise UnknownRepository(f"unknown repository {repository!r}")

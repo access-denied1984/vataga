@@ -116,7 +116,7 @@ class Core:
     the tests' to set."""
 
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time, log=print,
-                 load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, **kw), machine=None, checkout=None):
+                 load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), machine=None, checkout=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
         self.clock, self.log, self.load = clock, log, load
         self.loaded = load(None, self.machine_file)
@@ -128,6 +128,8 @@ class Core:
         self.intake = None          # the cache of what the sources showed (`vataga.intake`): a step reads it, a pass fills it
         self.reading = {}           # the read of what a step waits for, by repository, in flight
         self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
+        self.unloaded = {}       # the repositories whose settings did not load at the last try
+        self.connected = {}      # repository -> its last engine: the runs of a repository that stops meanwhile are watched through it
         self.failed_pass = set()        # the repositories whose last pass failed: an event does not bring the next one forward
         self.busy_until = {}            # by repository, when the source that ended its last pass may be asked: no pass starts before
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
@@ -210,15 +212,29 @@ class Core:
 
     def engine(self, repository):
         if repository not in self.cache:
+            said = None
             try:
-                self.cache[repository] = found = self.connect(self.load(repository, self.machine_file), repository)
+                try:
+                    loaded = self.load(repository, self.machine_file)
+                except settings.SettingsError as error:
+                    said, self.unloaded[repository] = self.unloaded.get(repository), str(error)
+                    daemon.tell_unloaded(repository, self.state, error, "core")
+                    raise
+                self.unloaded.pop(repository, None)
+                daemon.close_unloaded(repository, self.state, "core")
+                self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 if hasattr(found, "intake"):        # a step reads the cache, a pass fills it
                     found.intake = self.intake
                 found.commit = self.started_at or ""
             except Exception as error:      # a repository that cannot be reached must not stop the others
-                self.log(f"core: {repository}: {error}")
+                if not isinstance(error, settings.SettingsError) or str(error) != said:     # settings that do not load are logged once
+                    self.log(f"core: {repository}: {error}")
                 return None
         return self.cache[repository]
+
+    def engine_of_runs(self, repository):
+        """The engine the runs of the repository are watched through, never stepped: its last one when its settings no longer load."""
+        return self.engine(repository) or self.connected.get(repository)
 
     def value(self, key):
         return self.loaded.value(key)
@@ -282,7 +298,11 @@ class Core:
         try:
             loaded = self.load(None, self.machine_file)
             for repository in loaded.names("repositories"):
-                self.load(repository, self.machine_file)
+                try:
+                    self.load(repository, self.machine_file)
+                except settings.SettingsError as error:     # broken workflows stop their repository, which `engine` tells
+                    if not settings.of_workflows(error, repository):
+                        raise
         except (settings.SettingsError, OSError) as error:
             self.log(f"core: the settings changed but are not valid, the old ones stay: {error}")
             return
@@ -327,7 +347,7 @@ class Core:
     def unmark(self, reference):
         try:
             repository = reference.rpartition("#")[0]
-            engine = self.engine(repository)
+            engine = self.engine_of_runs(repository)
             if engine is None:
                 return
             ref = refs.parse(engine.loaded, reference)
@@ -431,7 +451,9 @@ class Core:
     # ---- the slots
 
     def takes_slot(self, repository, ref):
-        return self.loaded_of(repository).workflow_value(repository, ref.workflow, "takes_slot", True)
+        engine = self.engine_of_runs(repository)
+        loaded = engine.loaded if engine is not None else self.loaded
+        return loaded.workflow_value(repository, ref.workflow, "takes_slot", True)
 
     def held_slots(self, repository=None):
         """The slots taken: one per step in flight that is not hung, and one per running agent of a held task."""
@@ -496,7 +518,8 @@ class Core:
         """Take the ready tasks into the free slots, under a lease each, and step them on the pool."""
         if self.exit_code is not None or self.moved_to is not None or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return
-        free = {repository: max(0, self.free_for(repository)) for repository in self.pulled if self.may_start(repository)}
+        free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
+                if self.engine(repository) is not None and self.may_start(repository)}
         for lease in take_ready(self.store, self.executor, free, now, rank=self.unheld_rank):
             self.start_step(lease, now)
 
@@ -722,8 +745,10 @@ class Core:
         task is ready for the step that goes on (`stopping`). A task whose step is in flight is left to it."""
         for reference in sorted(self.rounds - self.flights.keys()):
             ref, engine = self.parsed(reference), self.engine(reference.rpartition("#")[0])
-            if ref is None or engine is None or ref.repository not in self.pulled:
+            if ref is None or ref.repository not in self.pulled:
                 self.rounds.discard(reference)
+                continue
+            if engine is None:      # its settings do not load: the round goes on when they do
                 continue
             try:
                 entries = Journal(ref.repository, ref.name(), self.state).read()
@@ -994,7 +1019,7 @@ class Core:
         """`(reference, handle, folder)` of every run of a held task, the folder as the engine of the repository keeps it now."""
         found = []
         for reference, kinds in list(self.watching.items()):
-            engine = self.engine(reference.rpartition("#")[0])
+            engine = self.engine_of_runs(reference.rpartition("#")[0])
             for handle, kind in kinds.items():
                 home = runs.run_home(engine, kind, handle) if engine is not None else None
                 if home is not None:
@@ -1004,7 +1029,7 @@ class Core:
     def look_at_runs(self, reference, now, before):
         """Count the running agents of a held task; when fewer than `before` the end of a run is an event."""
         repository = reference.rpartition("#")[0]
-        engine = self.engine(repository)
+        engine = self.engine_of_runs(repository)
         if engine is None or repository not in self.pulled:
             return
         try:
