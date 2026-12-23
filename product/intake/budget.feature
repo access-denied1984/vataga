@@ -97,7 +97,7 @@ Feature: A source reads within its budget
       And task 1 is not taken as unblocked
       And the source tracko of rzd is busy
 
-    @target @task-service
+    @target @task-1425
     Scenario Outline: A long busy is told to the owner once
       Given the settings show a problem of tracko in the inbox after 600 seconds
       When the source tracko of rzd is busy for <seconds> seconds

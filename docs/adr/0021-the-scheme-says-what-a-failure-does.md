@@ -91,6 +91,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 | `failure_cause` | string | `error`, `refused`, or the failure kind; `""` with no failure |
 | `failure_age` | int | seconds since that failure |
 | `failed_on` | string | the engine's commit it happened on; `""` in an entry made before this ADR |
+| `words_in_row(node)` | int | results `forbidden word` of the node since its last other result |
 | `engine_commit` | string | the commit the serving process runs |
 
 - A failure of a service (GitHub, git's remote, the tracker, a provider) counts in neither: ADR 0024.
