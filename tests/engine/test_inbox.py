@@ -767,9 +767,17 @@ def test_a_refused_option_lists_the_role_options_too(tmp_path):
     assert "worker-runs" in refused.value.options and "retry" in refused.value.options
 
 
-def test_answer_accepts_an_option_the_role_offered(tmp_path):
+def test_answer_accepts_an_option_the_role_offered(tmp_path, monkeypatch, capsys):
+    from vataga import cli
+    from vataga.engine import daemon, refs
     world, agent, engine = at_worker_question(tmp_path)
-    inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "worker-runs", "go")
+    monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(engine.loaded, args.reference)))
+    monkeypatch.setattr(daemon, "running", lambda state: True)
+    before = journal(tmp_path).read()
+    assert cli.main(["engine", "answer", REF, "nope"]) == 2
+    assert "worker-runs" in capsys.readouterr().err
+    assert journal(tmp_path).read() == before
+    assert cli.main(["engine", "answer", REF, "worker-runs", "go"]) == 0
     last = journal(tmp_path).read()[-1]
     assert last["action"] == "retry" and last["source"] == "owner"
     assert last["data"] == {"option": "worker-runs", "label": "The worker runs the check itself", "text": "go"}
