@@ -29,6 +29,18 @@ def test_setting_documented(tmp_path):
     assert "orphan_grace" in (ROOT / "vataga" / "shipped" / "defaults.toml").read_text()
 
 
+def test_setting_documented_ignores_the_machine_file_of_the_host(tmp_path, monkeypatch):
+    """The host's ~/.config/vataga/engine.toml, whatever it holds (here an obsolete key), never reaches the shipped-default check."""
+    home = tmp_path / "home"
+    (home / ".config" / "vataga").mkdir(parents=True)
+    (home / ".config" / "vataga" / settings.ENGINE_FILE).write_text('[worker]\nsplit = "x"\n')
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv(settings.ENV_CONFIG, raising=False)
+    with pytest.raises(settings.SettingsError):        # the hazard: an unisolated load reads the host file
+        settings.load(None, None, shipped=shipped.DIR)
+    test_setting_documented(tmp_path)
+
+
 def test_nothing_of_the_old_ways_is_left():
     assert not hasattr(orphans, "beat") and not hasattr(orphans, "expired")
     assert not hasattr(daemon.Daemon, "stop_orphans")
@@ -233,3 +245,22 @@ def test_a_run_the_core_marked_is_no_candidate_of_the_watcher(tmp_path):
                                                       "started": processes.process_start(os.getpid())}))
     (tmp_path / "cores" / orphans.CORE).touch()
     assert [found["home"].name for found in orphans.candidates([tmp_path])] == ["daemons"]
+
+
+def test_the_watcher_reads_the_settings_again_only_when_the_machine_file_changed(tmp_path, monkeypatch):
+    machine_file = tmp_path / "machine.toml"
+    machine_file.write_text("")
+    loads, waits = [], []
+    real = settings.load
+    monkeypatch.setattr(settings, "load", lambda *a, **kw: (loads.append(1), real(*a, **kw))[1])
+    monkeypatch.setattr(orphans, "look", lambda *a, **kw: None)
+
+    class Stop(threading.Event):
+        def wait(self, interval):
+            waits.append(1)
+            if len(waits) == 3:
+                machine_file.write_text("[daemon]\norphan_grace = 5\n")
+                os.utime(machine_file, ns=(time.time_ns() + 10 ** 9,) * 2)
+            return len(waits) >= 5
+    orphans.watch(machine_file, tmp_path / "state", interval=0, roots=[], stop=Stop())
+    assert len(waits) == 5 and len(loads) == 2      # the first look, and the one after the file changed
