@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.dispatch.test_core_passes import core_of
+from tests.dispatch.unstarted_core import core_of
 from vataga.engine import bridge, trackers
 from vataga.intake.domain.cache import Key
 
