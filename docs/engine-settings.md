@@ -874,7 +874,7 @@ published review or reply) are never sent to a role.
 `[roles.qa]` is shipped (`writes_code = false`, verdicts `pass` and `fail`, `passes = ["pass"]`, `rounds = 3`; its prompt is
 `roles/qa.md`). A task that carries the label `qa.label` is walked once the review and the checks passed: in `task` after `open PR` (also
 when the pull request exists already), in `task local` after `checks`; the node `qa gate` sends any other task straight to
-`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change, `per = ["change"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
+`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change and its resolutions, `per = ["change", "resolution"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
 stand nodes (below), and the results of `qa` route after `stands down`.
 
 - `fail` goes back to the `worker` (the findings are in the journal's entry of the step).

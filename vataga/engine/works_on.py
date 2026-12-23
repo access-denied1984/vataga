@@ -151,7 +151,7 @@ def task_facts(engine, ref, entries):
     found = with_changed_paths(engine, flow, found, delivered_to or found.base, base_from)
     if any(flow.reads(name) for name in STEP_FACTS):
         found = with_steps(engine, flow, found, entries)
-    if "change" in flow.per_facts():
+    if {"change", "resolution"} & set(flow.per_facts()):
         found = replace(found, fork=fork_of(engine, found.base, base_from, found.head))
     if found.pr is not None and flow.reads("needs_work"):
         found = replace(found, needs_work=needs_work(engine, found.pr))     # the merge waits for what it names; a task not waiting reads no threads

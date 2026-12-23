@@ -626,7 +626,64 @@ next = "worker"
 kind = "action"
 do = "merge base"
 passes = ["ok"]
+next = "resolution gate"
+
+# After a conflict only its resolution is reviewed: the review of the task's own change stays. A repository that does not want it sets the `when`
+# of `resolution gate: review` to "false".
+[workflows."task".nodes."resolution gate"]
+kind = "xor"
 next = "push"
+
+[workflows."task".edges."resolution gate: review"]
+from = "resolution gate"
+to = "conflict review"
+when = "resolution != '' && !stands('conflict review')"
+
+[workflows."task".nodes."conflict review"]
+kind = "role"
+role = "reviewer"
+per = ["resolution"]
+on_limit = "base conflict: round limit"
+next = "push"
+
+[workflows."task".edges."conflict review: failed"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task".edges."conflict review: invalid question"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
+[workflows."task".edges."conflict review: changed"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'changed'"
+order = 1
+return = true
+
+[workflows."task".edges."conflict review: no_go"]
+from = "conflict review"
+to = "worker"
+when = "result == 'no_go'"
+order = 1
+
+[workflows."task".edges."conflict review: escalate orchestrator"]
+from = "conflict review"
+to = "orchestrator"
+when = "result == 'escalate' && role_answers('conflict review')"
+order = 0
+
+[workflows."task".edges."orchestrator: answer to conflict review"]
+from = "orchestrator"
+to = "conflict review"
+when = "result == 'answer' && came_from('orchestrator', 'conflict review') && result('conflict review') == 'escalate'"
+order = 1
 
 # The branch is pushed once its review and rules passed and the target is taken in; what somebody else pushed is taken in first. A pull
 # request that does not show the pushed head for 120 seconds is a question: no edge leaves `not shown`.
@@ -635,7 +692,7 @@ kind = "action"
 do = "push"
 passes = ["ok"]
 args = { take_in = true }
-per = ["change", "remote_head"]
+per = ["change", "resolution", "remote_head"]
 tags = ["publishes", "head_made"]
 next = "checks gate"
 
@@ -1019,7 +1076,7 @@ kind = "ask"
 options = ["yes", "no", "stop"]
 passes = ["yes"]
 auto_yes = "merge_without_owner"
-per = ["change"]
+per = ["change", "resolution"]
 next = "merge gate"
 
 # The owner's yes counts for the change, not the head: a gate before the ask lets a yes that stands (a clean merge of the target came on top of it) pass.
@@ -1547,7 +1604,52 @@ next = "worker"
 kind = "action"
 do = "merge base"
 passes = ["ok"]
+next = "resolution gate"
+
+# After a conflict only its resolution is reviewed: the review of the task's own change stays. A repository that does not want it sets the `when`
+# of `resolution gate: review` to "false".
+[workflows."task local".nodes."resolution gate"]
+kind = "xor"
 next = "checks"
+
+[workflows."task local".edges."resolution gate: review"]
+from = "resolution gate"
+to = "conflict review"
+when = "resolution != '' && !stands('conflict review')"
+
+[workflows."task local".nodes."conflict review"]
+kind = "role"
+role = "reviewer"
+per = ["resolution"]
+on_limit = "base conflict: round limit"
+next = "checks"
+
+[workflows."task local".edges."conflict review: failed"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'failed'"
+order = 1
+return = true
+
+[workflows."task local".edges."conflict review: invalid question"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'invalid question'"
+order = 1
+return = true
+
+[workflows."task local".edges."conflict review: changed"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'changed'"
+order = 1
+return = true
+
+[workflows."task local".edges."conflict review: no_go"]
+from = "conflict review"
+to = "worker"
+when = "result == 'no_go'"
+order = 1
 
 # A task with a plan: each run of the worker is one step, checked by the step's tests; a step run within its tries spends no round.
 [workflows."task local".nodes."step tests"]
@@ -1891,7 +1993,7 @@ kind = "ask"
 options = ["yes", "no", "stop"]
 passes = ["yes"]
 auto_yes = "merge_without_owner"
-per = ["change"]
+per = ["change", "resolution"]
 next = "merge gate"
 
 # The owner's yes counts for the change, not the head: a gate before the ask lets a yes that stands (a clean merge of the target came on top of it) pass.
@@ -2232,6 +2334,18 @@ from = "worker"
 to = "orchestrator"
 when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && result != 'step'"
 order = 0
+
+[workflows."task local".edges."conflict review: escalate orchestrator"]
+from = "conflict review"
+to = "orchestrator"
+when = "result == 'escalate' && role_answers('conflict review')"
+order = 0
+
+[workflows."task local".edges."orchestrator: answer to conflict review"]
+from = "orchestrator"
+to = "conflict review"
+when = "result == 'answer' && came_from('orchestrator', 'conflict review') && result('conflict review') == 'escalate'"
+order = 1
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
 from = "reviewer"

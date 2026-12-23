@@ -31,7 +31,7 @@ Feature: A branch is pushed after its review
 
   Rule: After a conflict only its resolution is reviewed
 
-    @target @task-1430
+    @task-1430
     Scenario: The reviewer is given the resolution and not the task
       Given task 1 is in a real git repository
       And the target and task 1 change the same line
@@ -39,7 +39,7 @@ Feature: A branch is pushed after its review
       When the engine steps task 1 until it waits
       Then the last review of task 1 was given only what the worker made of the conflict
 
-    @target @task-1430
+    @task-1430
     Scenario: A resolution that lost a change of the target goes back to the worker
       Given the worker of task 1 resolved a conflict and dropped the line of the target
       When the reviewer says "no_go" to the resolution
@@ -47,13 +47,13 @@ Feature: A branch is pushed after its review
       And the task itself is not reviewed again
       And nothing was pushed
 
-    @target @task-1430
+    @task-1430
     Scenario: The reviewer is told of a file one side deleted
       Given the target deleted a file that task 1 changed, and the worker kept it
       When the resolution is reviewed
       Then the reviewer is told that the target deleted that file
 
-    @target @task-1430
+    @task-1430
     Scenario: A repository can go to the checks without that review
       Given the settings of the repository switch the review of a resolution off
       And the worker of task 1 resolved a conflict
@@ -61,14 +61,14 @@ Feature: A branch is pushed after its review
       Then the reviewer of task 1 was run 1 time
       And the checks of task 1 passed on a head that holds the target
 
-    @target @task-1430
+    @task-1430
     Scenario: A later fix is reviewed also where a resolution is not
       Given the settings of the repository switch the review of a resolution off
       And the worker of task 1 resolved a conflict and the checks failed after the push
       When the worker of task 1 commits a fix
       Then the reviewer of task 1 reads that fix before the next push
 
-    @target @task-1430
+    @task-1430
     Scenario: The owner's yes does not cover a resolution made after it
       Given the owner said yes to the merge of task 1
       And the worker of task 1 resolved a conflict since

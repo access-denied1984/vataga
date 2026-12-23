@@ -125,3 +125,43 @@ def test_the_review_of_the_pull_request_text_is_found_by_the_change_not_the_head
     assert render(MERGE1, "other..x") == "none\n"
     assert render(OWN, None) == "go\n"                  # a workflow that does not read `change`: the head as before
     assert render(MERGE1, None) == "none\n"
+
+
+RESOLVED, FIXED = "resolved", "fixed"
+
+
+def resolution(commit, of, base_commit, fork, source="worker"):
+    """The result entry of a run that resolved a conflict with the base."""
+    return {"step": "worker", "result": "done", "source": source, "data": {"resolution": {"commit": commit, "of": of, "base_commit": base_commit, "fork": fork}}}
+
+
+FIRST_RESOLVED = resolution(RESOLVED, OWN, BASE1, FORK)
+
+
+def test_a_resolution_leaves_the_change_as_it_was_and_is_named():
+    now, entries = facts(RESOLVED, BASE1), [FIRST_RESOLVED]
+    assert per.PER["change"](now, entries) == f"{FORK}..{OWN}" and per.PER["resolution"](now, entries) == f"{OWN}..{RESOLVED}"
+
+
+def test_a_head_with_no_resolution_has_an_empty_one():
+    assert per.PER["resolution"](facts(OWN, FORK), [FIRST_RESOLVED]) == ""
+    assert per.PER["resolution"](facts(FIXED, BASE1), [FIRST_RESOLVED]) == ""        # a commit on top of it is a new change
+    assert per.PER["change"](facts(FIXED, BASE1), [FIRST_RESOLVED]) == f"{BASE1}..{FIXED}"
+
+
+def test_a_clean_merge_on_top_of_a_resolution_keeps_both():
+    entries = [FIRST_RESOLVED, clean(MERGE1, RESOLVED, BASE2, BASE1)]
+    assert per.PER["change"](facts(MERGE1, BASE2), entries) == f"{FORK}..{OWN}"
+    assert per.PER["resolution"](facts(MERGE1, BASE2), entries) == f"{OWN}..{RESOLVED}"
+
+
+def test_two_resolutions_are_named_the_oldest_first():
+    entries = [FIRST_RESOLVED, resolution(FIXED, RESOLVED, BASE2, BASE1)]
+    assert per.PER["resolution"](facts(FIXED, BASE2), entries) == f"{OWN}..{RESOLVED} {RESOLVED}..{FIXED}"
+    assert per.PER["change"](facts(FIXED, BASE2), entries) == f"{FORK}..{OWN}"
+
+
+def test_a_head_the_base_holds_keeps_the_resolution_recorded_last():
+    entries = [{"step": "push", "result": "ok", "per": {"resolution": f"{OWN}..{RESOLVED}"}}]
+    assert per.PER["resolution"](facts(RESOLVED, RESOLVED), entries) == f"{OWN}..{RESOLVED}"
+    assert per.PER["resolution"](facts(OWN, OWN), [{"step": "push", "result": "ok", "per": {"resolution": ""}}]) == ""

@@ -1,8 +1,8 @@
 """The journal facts a condition may read (spec §6): derived from the replay of the round alone, registered with `kind = "journal"`."""
 from . import rounds, vocabulary
-from .per import entry_value, new_work
+from .per import PER, entry_value, new_work
 from .agent import FAILED
-from .fact_registry import Fact, fact, register
+from .fact_registry import Fact, PerKind, fact, register
 from .replay import role_of
 
 CLEANED = ("ok", "kept")
@@ -112,6 +112,8 @@ def _journal(name, type, read, args=(), **fields):
 _journal("result", "string", _result, ("node",))
 _journal("stale", "bool", _stale, ("node",), with_facts=True)      # the node's latest visit counted for a `per` value that changed since
 _journal("stands", "bool", _stands, ("node",), with_facts=True)      # the node's latest visit passed and counts for the `per` values now, though the path was cut back past it
+_journal("resolution", "string", lambda r, facts: PER["resolution"](facts, [e for e in r.entries if isinstance(e, dict)]), with_facts=True,
+         per=PerKind(now=PER["resolution"], recorded=PER["resolution"].recorded_value))      # the resolutions of a conflict the head is made of
 _journal("unseen", "bool", _unseen, with_facts=True)      # a comment needing work that no run of a role in this round was shown
 _journal("passed", "bool", lambda r, node: r.passed(node), ("node",))      # `passed()` without an argument: the interpreter binds the edge's `from` node
 _journal("after_abort", "bool", _after_abort, ("node",))      # the node's visit on the path followed an `aborted` of it

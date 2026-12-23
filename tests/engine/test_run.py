@@ -1808,3 +1808,11 @@ def test_a_conflict_with_what_somebody_else_pushed_is_resolved_by_the_worker_who
     assert label(engine_step(engine)) == ("worker", "started")
     assert "merge of the commits somebody else pushed to the branch" in agent.started[-1]["prompt"]
     assert "somebody else" not in agent.started[0]["prompt"]
+
+
+def test_a_resolution_a_role_writes_into_its_data_is_dropped(tmp_path):
+    made = {"commit": "c1", "of": "c0", "base_commit": "b", "fork": "f"}
+    world, agent, engine = build(tmp_path, {**SCRIPT, "worker": [("done", {"resolution": made})]}, workflow=flow(*PUSHING))
+    drive(engine, 4)
+    [entry] = [e for e in journal(tmp_path).read() if e.get("step") == "worker" and "result" in e]
+    assert entry["result"] == "done" and "resolution" not in entry["data"]
