@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .vocabulary import APPROVAL, RETRY, STOP
+from .vocabulary import APPROVAL, PIN_REFUSED, RETRY, STOP
 
 STOPPED = "stopped by the owner"
 NOT_A_STEP = ("started", "asked", "ended", "aborted")      # entries that carry a `step` key but are not a result of a node
@@ -236,6 +236,8 @@ def valid_under(scheme, entries) -> str | None:
             started[entry["started"]] = index
         if isinstance(entry.get("asked"), str):
             name = entry["asked"]
+            if name == PIN_REFUSED:         # the engine's own question about the pin, not a node
+                continue
             if name not in scheme.nodes and name.rpartition(": ")[0] not in scheme.nodes:
                 return f"the question {name!r} names a node the scheme no longer has"
         elif isinstance(entry.get("step"), str) and not any(k in entry for k in NOT_A_STEP):
