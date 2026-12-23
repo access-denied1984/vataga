@@ -143,6 +143,7 @@ _journal("stands", "bool", _stands, ("node",), with_facts=True)      # the node'
 _journal("unseen", "bool", _unseen, with_facts=True)      # a comment needing work that no run of a role in this round was shown
 _journal("passed", "bool", lambda r, node: r.passed(node), ("node",))      # `passed()` without an argument: the interpreter binds the edge's `from` node
 _journal("after_abort", "bool", _after_abort, ("node",))      # the node's visit on the path followed an `aborted` of it
+_journal("aborted", "bool", lambda r, node: r.aborted_open(node), ("node",))      # the node was `aborted` and no result has followed
 _journal("tier_min", "string", _tier_min, ("node",))      # the floor of the node's role, "" without one
 _journal("model_tier", "string", _model_tier, ("node",))
 _journal("visits", "int", lambda r, node: r.visits(node), ("node",))

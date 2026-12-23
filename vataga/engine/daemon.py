@@ -227,6 +227,14 @@ def transient_reason(error):
     return None
 
 
+def transient_retry_at(entries, step, reason, now, poll, reset):
+    """When a step that met a transient GitHub error is tried again: a rate limit after GitHub's `reset`, anything else after a backoff that
+    doubles with each error in a row, from `poll` up to an hour."""
+    if reason == "rate_limited" and reset > now:
+        return reset
+    return now + min(poll * 2 ** (transient_in_a_row(entries, step) - 1), 3600)
+
+
 def again_in_a_row(entries, step):
     """How many runs of `step` in a row ended for a cause outside the model at the end of the journal (`failures.in_row`: a refusal of the
     provider and a run refused to resume its session are not counted)."""
@@ -2177,11 +2185,7 @@ class Daemon:
         """A transient GitHub error: no failure is counted. A rate limit is tried again after GitHub's reset, anything else after a backoff
         that doubles with each error in a row, from `daemon.poll_interval` up to an hour."""
         known, now = self.known[reference], self.clock()
-        poll = self.value("daemon.poll_interval")
-        if reason == "rate_limited" and self.stats.reset > now:
-            known.retry_at = self.stats.reset
-        else:
-            known.retry_at = now + min(poll * 2 ** (transient_in_a_row(journal.read(), step) - 1), 3600)
+        known.retry_at = transient_retry_at(journal.read(), step, reason, now, self.value("daemon.poll_interval"), self.stats.reset)
         known.retry = True
         self.log(f"{reference}: {step} met a {reason.replace('_', ' ')} GitHub error: tried again after {known.retry_at - now:.0f}s")
 

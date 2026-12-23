@@ -1,10 +1,13 @@
 """The core's own rules over the fake world of `tests/product/update_world.py`: a step that raises, a slot, the order."""
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.application.ready import record_event
+from vataga.engine import refs
+from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.run import Outcome
@@ -215,3 +218,25 @@ def test_a_journal_that_is_not_migrated_holds_its_task_and_the_rest_go_on(world)
     assert found.core.held_unmigrated("alpha#2"), "no one journal to blame: the whole repository waits"
     del found.core.unmigrated["alpha"]
     assert not found.core.held_unmigrated("alpha#1")
+
+
+def test_a_raised_step_names_the_engine_it_ran_on(world):
+    found = world(fake=raises)
+    settle_turns(found, 2)
+    errors = [e for e in Journal("alpha", 1, found.state).read() if e.get("error") == "worker"]
+    assert found.core.started_at and errors[0]["engine"] == found.core.started_at
+
+
+class Limited(Exception):
+    reason, write = "rate_limited", False
+
+
+def test_a_rate_limited_step_waits_for_the_reset_of_the_limit(world, monkeypatch):
+    found = world(fake=raises)
+    settle_turns(found, 1)
+    core, now = found.core, found.clock()
+    flight = SimpleNamespace(ref=refs.of_name(core.loaded, "alpha", "1"), lease=SimpleNamespace(reference="alpha#1"))
+    monkeypatch.setattr(github.STATS, "reset", now + 1234)
+    error = Limited("403")
+    error.failed_step = ("worker", "")
+    assert core.failed(flight, error, now).retry_at == now + 1234

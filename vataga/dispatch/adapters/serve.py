@@ -30,6 +30,7 @@ from vataga.dispatch.domain.ready import order
 from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
 from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
+from vataga.engine.adapters import github
 from vataga.engine.agent import FAILED
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
@@ -554,7 +555,7 @@ class Core:
 
     def failed(self, flight, error, now):
         """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a transient error of the code host is
-        waited out instead (the backoff of `Daemon.wait_out`)."""
+        waited out instead (as `Daemon.wait_out` does)."""
         journal = Journal(flight.ref.repository, flight.ref.name(), self.state)
         raised = getattr(error, "failed_step", None)
         begun = [raised] if raised else list(run.unfinished(journal.read()))
@@ -567,8 +568,8 @@ class Core:
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
                         **({"transient": True} if transient else {}), **({"engine": self.started_at} if self.started_at else {})})
         if transient:
-            wait = min(self.value("daemon.poll_interval") * 2 ** (daemon.transient_in_a_row(journal.read(), name) - 1), 3600)
-            return run.Outcome(Step(name), None, repr(error), retry_at=now + wait)
+            retry_at = daemon.transient_retry_at(journal.read(), name, transient, now, self.value("daemon.poll_interval"), github.STATS.reset)
+            return run.Outcome(Step(name), None, repr(error), retry_at=retry_at)
         lost = daemon.just_again(journal.read(), name)
         if self.give_up(flight, journal, name, repr(error)):
             return run.Outcome(Ask(name, {}), None, "gave up")

@@ -6,6 +6,7 @@ import pytest
 
 from vataga.engine import daemon, failures
 from vataga.engine.fact_registry import FACTS
+from vataga.engine.replay import Replay
 
 NOW = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -94,3 +95,20 @@ def test_the_daemon_counts_with_the_same_function():
     assert daemon.failures([aborted(), aborted(conflict=True), error(transient=True)], "push") == 1
     lost = [aborted(cause="lost"), aborted(), aborted(cause="limit"), aborted(cause="lost")]
     assert daemon.again_in_a_row(lost, "push") == 2
+
+
+@pytest.mark.parametrize("registry, expected", [(4, 2), (5, 0)])
+def test_a_round_under_an_older_pin_still_counts_a_conflict_towards_gave_up(registry, expected):
+    """ADR 0021: such a round keeps `gave up`, and its conditions ask a conflict again only after it."""
+    pin = {"scheme": {"registry": registry, "name": "epic", "digest": "d", "body": {}}}
+    entries = [pin, aborted("merge base", conflict=True), aborted("merge base", conflict=True)]
+    assert daemon.failures(entries, "merge base") == expected
+
+
+@pytest.mark.parametrize("after, expected", [([], True), ([result("base conflict", "retry")], False),
+                                             ([result("base conflict", "retry"), aborted("merge base", conflict=True)], True)])
+def test_a_node_is_aborted_until_a_result_follows(after, expected):
+    scheme = SimpleNamespace(nodes={"merge base": SimpleNamespace(kind="action", on_limit="", resets=()),
+                                    "base conflict": SimpleNamespace(kind="ask", on_limit="", resets=())}, interrupts=())
+    replayed = Replay(scheme, [aborted("merge base", conflict=True), *after], None)
+    assert FACTS["aborted"].read(replayed, "merge base") is expected

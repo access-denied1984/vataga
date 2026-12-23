@@ -319,6 +319,33 @@ def test_a_conflict_merging_the_target_into_the_epic_branch_is_a_question_retry_
     assert set(outcome.decision.options) == {"retry", "stop"}
 
 
+def _until_asked(h, limit=6):
+    for _ in range(limit):
+        _label, outcome = h.estep()
+        if isinstance(outcome.decision, Ask):
+            return outcome.decision.step
+    return None
+
+
+@pytest.mark.parametrize("kind", ["remote", "local"])
+def test_a_conflict_met_again_after_retry_is_asked_again(request, kind):
+    h = request.getfixturevalue(kind)
+    h.engine = replace(h.engine, commit="c1")
+    h.deliver(11, ("merge locally" if h.is_local else "merge", "ok"))
+    commit(h.repo, "t11.txt", "someone else\n")
+    if not h.is_local:
+        sh(h.repo, "push", "origin", "master")
+    assert _until_asked(h) == "base conflict"
+    for _ in range(2):
+        if not h.is_local:      # the sync of a remote epic refuses a worktree with the merge left open (`diverged`): the owner gave it up
+            sh(h.git.worktree_of(EPIC_BRANCH), "merge", "--abort")
+        h.epic_journal().append({"step": "base conflict", "result": "retry", "source": "owner"})
+        before = len(h.entries())
+        assert _until_asked(h) == "base conflict"
+        [abort] = [e for e in h.entries()[before:] if e.get("aborted") == "merge base"]      # the merge ran once more, then the ask
+        assert abort["conflict"] is True and abort["engine"] == "c1"
+
+
 def test_a_local_epic_stopped_after_two_members_keeps_its_branch_and_worktree_with_their_work(local):
     local.deliver(11, ("merge locally", "ok"))
     local.deliver(12, ("merge locally", "ok"))
