@@ -48,9 +48,13 @@ def test_an_approval_left_to_the_owner_holds_the_write(tmp_path, write, ask):
     assert run.held_write(ctx, "write") is not None and asked(ctx) == ["write: approval"]
 
 
-def test_an_auto_yes_naming_a_setting_of_the_owner_passes_nothing(tmp_path):
-    ctx = gate_ctx(tmp_path, "push")
-    assert not run.gives_yes(ctx.loaded, "demo", "approvals.push") and not run.gives_yes(ctx.loaded, "demo", "cards.confirm")
+@pytest.mark.parametrize("key, passed", [("approvals.push", False), ("cards.confirm", False), ("merge_method", True)],
+                         ids=["approval_left_to_the_owner", "cards_left_to_the_owner", "any_other_held_value"])
+def test_an_auto_yes_passes_on_a_held_setting_but_never_on_owner(tmp_path, key, passed):
+    loaded = load(tmp_path)
+    nodes = {"go ahead": {"kind": "ask", "options": ["yes", "no"], "auto_yes": key}}
+    flow = SchemeFlow(scheme.parse("task", {"start": "go ahead", "nodes": nodes}), settings.SettingsLive(loaded, "demo"), False)
+    assert run.ask_stands(loaded, "demo", flow, "go ahead") is passed
 
 
 @pytest.mark.parametrize("text, passed", [('approvals.push = "none"', False),

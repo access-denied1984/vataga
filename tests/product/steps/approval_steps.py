@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import run
-from tests.engine.test_run_actions import gate_ctx
+from tests.engine.test_run_actions import gate_ctx, said_yes
 
 
 @given(parsers.parse('the approval of "{write}" is set to "{approval}"'))
@@ -34,7 +34,7 @@ def _holds(scene, holds, write):
 def _role_yes(scene, write):
     scene.ctx = context(scene, write)
     run.held_write(scene.ctx, "write")
-    scene.ctx.journal.append({"step": "write: approval", "result": "yes", "source": "orchestrator"})
+    said_yes(scene.ctx, source="orchestrator")      # bound as the inbox binds it: only its source keeps the write held
     scene.held = run.held_write(scene.ctx, "write")
 
 

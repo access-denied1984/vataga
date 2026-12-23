@@ -824,7 +824,7 @@ def owner_yes(ctx, step):
 
 
 def gives_yes(loaded, repository, key):
-    """Whether the setting `key` gives the owner's yes: `true` or `none`; any other value (`owner`) leaves it to him."""
+    """Whether the standing-yes setting `key` gives the owner's yes: `true` or `none`; any other value (`owner`) leaves it to him."""
     held = loaded.repository_value(repository, key)
     return held is True or held == "none"
 
@@ -835,8 +835,9 @@ def standing_yes(ctx, act):
 
 
 def ask_stands(loaded, repository, flow, ask):
-    """Whether the settings give the yes of the ask node `ask`: its `auto_yes` holds, or every write it approves has its `approvals.<action>` at `none`."""
-    if (auto := flow.auto_yes(ask)) and gives_yes(loaded, repository, auto):
+    """Whether the settings give the yes of the ask node `ask`: its `auto_yes` holds (any set value but `owner`), or every write it approves has
+    its `approvals.<action>` at `none`."""
+    if (auto := flow.auto_yes(ask)) and (held := loaded.repository_value(repository, auto)) and held != "owner":
         return True
     if not isinstance(flow, SchemeFlow):
         return False

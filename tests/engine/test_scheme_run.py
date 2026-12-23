@@ -110,7 +110,8 @@ def test_a_review_is_posted_by_a_node_of_any_name():
     host = SimpleNamespace(pr=lambda number: SimpleNamespace(state="open", head="h1"),
                            post_review=lambda pr, head, draft, marker: posted.append(draft) or "r1")
     ctx = SimpleNamespace(flow=SchemeFlow(scheme.parse("w", table), None, False), host=host, ref=REF, entries=[],
-                          loaded=SimpleNamespace(names=lambda table: ("critic",)), facts=SimpleNamespace(pr=3, head="h1"),
+                          loaded=SimpleNamespace(names=lambda table: ("critic",), repository_value=lambda repository, key: "owner"),
+                          engine=SimpleNamespace(repository="demo"), facts=SimpleNamespace(pr=3, head="h1"),
                           round=[{"step": "checkout", "result": "ok", "head": "h1"}, {"step": "critic", "data": {"draft": {"body": "b"}}}])
     assert run.ACTIONS["post review"].run(ctx, "send").result == "ok" and posted == [{"body": "b"}]
 
