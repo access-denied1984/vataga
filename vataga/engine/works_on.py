@@ -130,8 +130,8 @@ def task_facts(engine, ref, entries):
     base_from = loaded.workflow_value(repository, ref.workflow, "base_from", "remote")
     route = epics.route(engine, ref, number, base_from == "local")
     branch, n = round_of(engine, flow, entries, number, lambda: task.title, base_from == "local")
-    # a task that has not begun has no branch to read (ADR 0016 decision 4): the facts keep the name the step `branch` will take.
-    # A restart that kept the branch is the exception: its branch is there, and `taking` reads whether its PR is open (ADR 0005 decision 6)
+    # a task that has not begun has no branch to read: the facts keep the name the step `branch` will take.
+    # A restart that kept the branch is the exception: its branch is there, and `taking` reads whether its PR is open
     there = branches.begun_since_restart(entries, flow.on_end()) or branches.branch_of(flow, entries)
     read_branch = branch if there else None
     found = read_facts(engine.tracker, engine.host, number, read_branch, loaded.value(f"repositories.{repository}.base"),

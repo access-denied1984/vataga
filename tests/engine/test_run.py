@@ -210,7 +210,7 @@ class Agent:
         verdict, data = self.script[role].pop(0)
         if role == "worker" and self.w.conflict and verdict == "done":      # the worker resolves the merge and commits it
             self.w.conflict = self.w.merge_conflict = False
-        if role == "worker" and verdict in ("done", "ask_owner"):       # a worker that asks has worked: no progress (ADR 0011) is a question of one that did not
+        if role == "worker" and verdict in ("done", "ask_owner"):       # a worker that asks has worked: no progress is a question of one that did not
             self.w.commits += 1
             self.w.local = f"c{self.w.commits}"
         if role in self.effects:
@@ -267,7 +267,7 @@ def journal(tmp_path):
 
 
 def owner_yes(tmp_path, head):
-    """The owner's yes to the merge of `head`: it counts for the change (`fork..head` in these fakes, ADR 0018) and is bound to it."""
+    """The owner's yes to the merge of `head`: it counts for the change (`fork..head` in these fakes) and is bound to it."""
     change = f"fork..{head}"
     journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": change, "per": {"change": change}})
 
@@ -585,7 +585,7 @@ def test_a_crash_before_the_agent_knew_its_handle_starts_one_agent_under_a_new_h
 def test_a_base_conflict_is_resolved_by_the_worker_in_the_worktree_and_then_merge_base_goes_on(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]})
     drive(engine, 9)
-    world.merge_conflict = True        # the target is taken in after the review (ADR 0018)
+    world.merge_conflict = True        # the target is taken in after the review
     seen = [label(o) for o in drive(engine, 9)]
     assert seen == [("merge base", None), ("worker", "started"), ("worker", "done"), ("push", "ok"),       # the merge the worker finished is no clean one: pushed, reviewed again
                     ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push base", "ok")]
@@ -1663,7 +1663,7 @@ def test_close_replaced_pr_closes_the_open_pr_of_every_replaced_branch():
     assert run.host_close_replaced_pr(ctx([named("a")], "a"), None).result == "none"
 
 
-# ---- `push` with `take_in` (ADR 0020)
+# ---- `push` with `take_in`
 
 def taking_in(tmp_path, script=SCRIPT, nodes=PUSHING):
     """The chain up to a push that takes in what the remote branch has."""
@@ -1751,13 +1751,50 @@ def test_a_push_that_takes_in_and_is_refused_is_refused_and_a_question(tmp_path)
     assert isinstance(engine_step(engine).decision, Ask)
 
 
-def test_a_refused_push_without_take_in_is_moved(tmp_path):
+def test_a_refused_push_without_take_in_is_refused_too(tmp_path):
     chain = flow(*PUSHING, per={"commit": ("push",)})
     chain = with_node(chain, replace(chain.scheme.nodes["push"], args={}))
     world, agent, engine = build(tmp_path, SCRIPT, workflow=chain)
     drive(engine, 4)
     engine.git.push = refusing
-    assert label(engine_step(engine)) == ("push", "moved")
+    assert label(engine_step(engine)) == ("push", "refused")
+    assert "hook declined" in journal(tmp_path).read()[-1]["data"]["reason"]
+
+
+def said(tmp_path, ask, result):
+    journal(tmp_path).append({"step": ask, "result": result, "head": None, "source": "owner"})
+
+
+@pytest.mark.parametrize("node, before", [("push", 5), ("push base", 14)])
+def test_a_refused_push_of_the_shipped_task_is_a_named_ask_and_never_the_worker(tmp_path, node, before):
+    world, agent, engine = build(tmp_path, SCRIPT)
+    drive(engine, before)
+    if node == "push base":                  # `merge base` makes a commit of its own: there is something to push
+        engine.git.merge_base = lambda *_: setattr(world, "local", "merged") or "merged"
+        engine.git.clean_merge = lambda *_: True
+        engine.git.branch_head = lambda branch, where: world.remote.get(branch, "base1")
+        assert label(engine_step(engine)) == ("merge base", "ok")
+    engine.git.push = refusing
+    assert label(engine_step(engine)) == (node, "refused")
+    asked = engine_step(engine)
+    assert asked.decision == Ask(f"{node}: refused", {"retry": "", "stop": ""})
+    started = len(agent.started)
+    said(tmp_path, f"{node}: refused", "retry")
+    assert label(engine_step(engine)) == (node, "refused") and len(agent.started) == started
+    engine_step(engine)
+    said(tmp_path, f"{node}: refused", "stop")
+    assert label(engine_step(engine))[0] == "stop" and len(agent.started) == started
+
+
+@pytest.mark.parametrize("workflow, node", [("task", "push"), ("task", "push base"), ("epic", "push"), ("pr comments", "push")])
+def test_every_shipped_push_leads_a_refusal_to_its_named_ask(workflow, node):
+    scheme = LOADED.scheme(REPOSITORY, workflow)
+    ask = f"{node}: refused"
+    assert [(e.to, e.when) for e in scheme.edges if e.from_ == node and "'refused'" in e.when] == [(ask, "result == 'refused'")]
+    assert scheme.nodes[ask].kind == "ask" and list(scheme.nodes[ask].options) == ["retry", "stop"]
+    routes = {e.to: e.when for e in scheme.edges if e.from_ == ask}
+    assert routes == {"orchestrator": f"role_answers('{ask}') && visits('{ask}') < 2", node: "result == 'retry'",
+                      "stop": "result == 'stop'", "@owner": ""}
 
 
 def test_a_conflict_with_what_somebody_else_pushed_is_resolved_by_the_worker_who_is_told_so(tmp_path):

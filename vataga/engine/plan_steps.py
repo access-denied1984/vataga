@@ -1,4 +1,4 @@
-"""A planned task as its journal tells it (`docs/adr/0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md`).
+"""A planned task as its journal tells it.
 
 `of` is the one place that says which steps are done and which is next: the facts, the step a run is given and the step `step tests` checks all
 read it. The counts of the current round (`tries`, `uncounted_visits`) and the `{step}` part of the worker's prompt are here too.

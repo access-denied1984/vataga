@@ -1,4 +1,4 @@
-"""A finding nothing looks into (ADR 0008, decision 6): what `enter_all` gives back, what journal 0 records, the text of the notice."""
+"""A finding nothing looks into: what `enter_all` gives back, what journal 0 records, the text of the notice."""
 from types import SimpleNamespace
 
 from vataga import shipped

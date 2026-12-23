@@ -1,4 +1,4 @@
-"""The `per` kinds `change` and `own_commit` and the journal fact `stands` (ADR 0018): a clean merge of the base made by the engine alters neither."""
+"""The `per` kinds `change` and `own_commit` and the journal fact `stands`: a clean merge of the base made by the engine alters neither."""
 from types import SimpleNamespace
 
 from vataga.engine import fact_registry, interpret, per

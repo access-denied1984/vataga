@@ -1,4 +1,4 @@
-"""The cache in the core's store (`docs/adr/0016-a-source-reads-within-its-budget.md`, Contract): SQLite in WAL mode, the file of
+"""The cache in the core's store (Contract): SQLite in WAL mode, the file of
 `vataga/dispatch/adapters/store.py` (`<state>/core/core.db`). Losing it costs one read of each entry."""
 import sqlite3
 import threading

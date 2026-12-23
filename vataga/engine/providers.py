@@ -524,7 +524,7 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
 
 def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None, demote=()):
     """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening. The models in `demote`
-    come last: one is picked only when no other model is open (ADR 0011, decision 3)."""
+    come last: one is picked only when no other model is open."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
@@ -562,7 +562,7 @@ def when(moment):
 def report(roles, loaded, out=print, readers=None, state=None, at=None):
     """Print each model of `roles` with its state and the choice; 0 when every role has a pick, else 1. The model rules of a role are
     evaluated once, over the readings recorded in `state` (none without one); they, and a line per note, are printed before the models.
-    The holds in force in `state` (ADR 0009) are listed first, each with its reopening, and close their models. `at` is the moment (default: now)."""
+    The holds in force in `state` are listed first, each with its reopening, and close their models. `at` is the moment (default: now)."""
     code, now_ = 0, at or now()
     stored = stored_readings(state, now_, loaded) if state else None
     held = None

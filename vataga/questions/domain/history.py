@@ -1,4 +1,4 @@
-"""What a role run is told of its round (`docs/adr/0003-a-question-reaches-whoever-can-answer-it.md`, decision 7): every answer of the
+"""What a role run is told of its round: every answer of the
 owner in the round, then what was recorded since the role last handed over its work."""
 import json
 from dataclasses import dataclass

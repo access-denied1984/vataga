@@ -1,4 +1,4 @@
-"""The end of a run is an event the core sees (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 7): the `exit` file of a run of a held
+"""The end of a run is an event the core sees: the `exit` file of a run of a held
 task, a leader that exited, and the run check of a leader that is gone with no `exit`. The clock is the world's: the tests move it."""
 import json
 import os

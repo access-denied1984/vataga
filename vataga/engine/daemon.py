@@ -100,7 +100,7 @@ GAVE_UP = "gave up"
 RATE_LIMITED = "GitHub rate limit"
 IDLE = "the queue stands still"
 RULES_WAIT = "rules-wait:"            # the notice of a long wait for the tracker: token `rules-wait:<journal>:<index of the wait>`
-HELD = "held"                       # the notice of a hold (ADR 0009, decision 5): `held: <key>: <kind> until <time>`, token `hold:<key>`
+HELD = "held"                       # the notice of a hold: `held: <key>: <kind> until <time>`, token `hold:<key>`
 RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartForceExitStatus=75` of the unit starts it again
 NOT_UPDATED = "daemon: cannot update"
 NOT_UPDATED_TOKEN = "update"
@@ -564,7 +564,9 @@ class Daemon:
         self.notifier = notifier        # the Notify adapter of `telegram.via` (built at start, again after a change of `telegram.*`)
         self.tapped = False             # the notifier's taps are started
         self.sent = notify.Sent(state)
+        self.digest_seen = None         # `(the last time of the digest, quiet hours)` the notifications were last looked at with
         self.inbox_changed = True       # a journal changed (or the daemon just started): the open questions are looked at again
+        self.refused_until = None       # `clock` before which no digest and no notice `filed` is sent: one was refused
         self.polled = False
         self.stored = store.load(state, log)    # `store.Stored`: what the last daemon read, shown until this one reads it again
         self.written = self.stored              # what facts.json holds
@@ -1634,7 +1636,7 @@ class Daemon:
         """What stops the repository from taking a task, as the machine is now (`machine_check.causes`); a check that fails itself stops nothing."""
         try:
             self.machine_causes[repository] = list(self.check_machine_with(engine.loaded, repository, engine.state if engine.state is not None else self.state,
-                                                                           self.now()))
+                                                                           self.now().astimezone(timezone.utc)))     # the readings have a zone
         except Exception as error:
             self.machine_causes[repository] = []
             self.log(f"engine: {repository}: the machine was not checked: {error}")
@@ -1864,7 +1866,7 @@ class Daemon:
             self.inbox_changed = True
 
     def watch_holds(self):
-        """Once per tick, per repository: the notices of the holds in journal 0 (ADR 0009, decision 5). A hold of a kind with `notice = "held"`
+        """Once per tick, per repository: the notices of the holds in journal 0. A hold of a kind with `notice = "held"`
         has one while a begun step of the repository waits for a pool of its provider; one of `notice = "always"` while it closes a model some
         role lists. A notice is opened once per hold (the `at` of the hold, kept as `since`): one the owner has seen is not opened again; it
         closes by itself when no longer wanted. Each has the token `hold:<key>`, beside the daemon's other notices."""
@@ -1881,8 +1883,7 @@ class Daemon:
                 self.log(f"engine: {repository}: the notices of the holds were not kept: {error}")
 
     def watch_rules_waits(self, now):
-        """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds
-        (ADR 0010, decision 3). Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
+        """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds. Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
         across restarts and after `seen`; it closes when its own journal says the wait is over. A journal the watch pass of this tick
         looked at is not looked at again: what a step wrote since is seen at the next tick."""
         self.looks, self.pass_looks = self.pass_looks, {}
@@ -2413,18 +2414,45 @@ class Daemon:
         return "still open" if found.get("settled") is False else "ok"
 
     def notify_owner(self):
-        """After a tick that saw a journal change or a poll: tell the owner of the questions due (`notify.due`), once each."""
-        if not self.fleet.notifies() or not self.inbox_changed or not notify.ready(self.loaded):
+        """After a tick that saw a journal change or a poll, or when a time of the digest or an end of the quiet hours has come: tell the
+        owner of the questions due (`notify.due`) and of the notices of the digest, once each. A refused digest or notice `filed` is
+        tried again no sooner than `daemon.poll_interval` later; questions do not wait for it."""
+        if not self.fleet.notifies() or not notify.ready(self.loaded):
+            return
+        now = self.now()
+        clock = (notify.last_digest(self.value("telegram.digest_at"), now), notify.quiet(self.loaded, now))
+        if clock != self.digest_seen:
+            self.digest_seen, self.inbox_changed = clock, True
+        if self.refused_until is not None and self.clock() >= self.refused_until:
+            self.refused_until, self.inbox_changed = None, True
+        if not self.inbox_changed:
             return
         self.connect_notifier()
         if not self.tapped:
             return              # not connected: inbox_changed stays, the next tick tries again
         self.inbox_changed = False
         try:
-            notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
-                       self.log, self.still_open)
+            completed = notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
+                       self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told,
+                       hold=self.refused_until is not None)
+            if completed is False:
+                self.refused_until = self.clock() + self.value("daemon.poll_interval")
         except (NotifyError, OSError) as error:
             self.log(f"engine: notifications: {error}")
+
+    def close_told(self, qid):
+        """Close the notice the owner was told of; a busy journal is tried again at the next pass."""
+        try:
+            machine, local = inbox.split_machine(qid)
+            if machine:
+                from .fleet import store
+                if not any(c.kind == "told" and c.args.get("qid") == local for c in store.pending(self.state, machine)):
+                    store.enqueue(self.state, machine, "told", {"qid": local})
+            else:
+                inbox.close_told(self.state, qid, self.value("inbox.answer_wait"))
+        except inbox.AnswerError as error:
+            self.log(f"engine: {qid}: the notice is not closed: {error}")
+            self.inbox_changed = True
 
     def reconcile_funnel(self):
         """Make the Tailscale Funnel what `funnel.enabled` says; a failing `tailscale` is logged, never stops the queue."""
@@ -2517,7 +2545,7 @@ def unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
 
 def core_unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
     """The user systemd unit of the core (`vataga engine core`), made as the daemon's: it restarts on failure and on the exit 75 of an update,
-    and leaves the runs of its tasks going when it stops (`docs/adr/0015-work-is-pulled-under-a-lease.md`)."""
+    and leaves the runs of its tasks going when it stops."""
     return service_text(machine_file, "core", "vataga engine core: steps the repositories that are pulled", loaded, python, path, clone)
 
 

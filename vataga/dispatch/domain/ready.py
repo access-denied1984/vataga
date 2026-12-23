@@ -1,4 +1,4 @@
-"""The ready tasks (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 4 to 6): what an event or a step's outcome makes of a task."""
+"""The ready tasks: what an event or a step's outcome makes of a task."""
 from typing import Callable, NamedTuple
 
 from vataga.dispatch.domain.lease import Ready

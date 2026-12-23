@@ -1,4 +1,4 @@
-"""What the API shows of the tasks of a pulled repository (`docs/adr/0015-work-is-pulled-under-a-lease.md`, Contract, "Why a task waits").
+"""What the API shows of the tasks of a pulled repository (Contract, "Why a task waits").
 
 `store` is the core's store (`vataga/dispatch/adapters/store.py`). The rows are read in one look: nothing is written, and no outside call is made.
 """
@@ -12,7 +12,7 @@ from vataga.dispatch.domain.lease import Lease
 @dataclass(frozen=True)
 class Row:
     reference: str
-    hold: str                       # "" when none; the texts of ADR 0015
+    hold: str                       # "" when none
     ready_since: float | None
     lease: Lease | None
     title: str = ""                 # the title the discovery pass found it with, "" when it was not read

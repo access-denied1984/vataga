@@ -1,5 +1,4 @@
-"""A pass reads its lists whole and fills what they answer, then what is wanted and stale, each once
-(`docs/adr/0016-a-source-reads-within-its-budget.md` decision 4)."""
+"""A pass reads its lists whole and fills what they answer, then what is wanted and stale, each once."""
 from typing import Callable
 
 from vataga.intake.domain.cache import Key, lifetime, stale

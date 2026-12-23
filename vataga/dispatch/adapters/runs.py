@@ -1,4 +1,4 @@
-"""The runs of a task the core holds (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 9): their folders, and the mark that says they are the core's.
+"""The runs of a task the core holds: their folders, and the mark that says they are the core's.
 
 The mark is the empty file `<run folder>/core`. The daemon's watcher of its own death (`orphans.candidates`) leaves a run that holds it alone, so
 the death of the daemon stops no run of the core; taking a repository back removes the marks, and the daemon's run handling applies again.

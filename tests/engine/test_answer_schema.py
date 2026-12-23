@@ -1,4 +1,4 @@
-"""The schema of a role's answer as the settings hold it (docs/adr/0026-a-role-answers-by-a-schema.md)."""
+"""The schema of a role's answer as the settings hold it."""
 import json
 import re
 from pathlib import Path

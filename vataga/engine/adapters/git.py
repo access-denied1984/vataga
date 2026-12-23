@@ -17,11 +17,11 @@ from ...adapters.github.git_tools import git as run_git
 from .. import targets
 from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
 
-FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted (ADR 0016 decision 4)
+FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted
 IDENTITY = ("-c", "user.name=vataga", "-c", "user.email=vataga@localhost")   # only when git has none
 # what `git push` writes to stderr when the server took nothing; a failure with none of these may have written
-REJECTIONS = ("! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(stale info)", "(fetch first)",
-              "protected branch", "GH006", "hook declined")
+REMOTE_RULES = ("protected branch", "GH006", "hook declined")     # the remote's own rule: refused, wherever its head is
+REJECTIONS = ("! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(stale info)", "(fetch first)", *REMOTE_RULES)
 
 
 def connect(settings, repository, host=None):
@@ -280,7 +280,7 @@ class GitAdapter:
         return "synced"
 
     def take_in(self, folder, branch, last):
-        """ADR 0020: the remote branch read now and taken into the worktree `folder`, before a push. `(answer, remote head)`; the head is None when the branch is gone.
+        """the remote branch read now and taken into the worktree `folder`, before a push. `(answer, remote head)`; the head is None when the branch is gone.
         `last` is the head the engine pushed last (None before its first push). `missing`: no remote branch (nothing is touched); `rewritten`: the worktree holds `last`
         and the remote does not; `dropped`: the remote holds it and the worktree does not (nothing is touched in both); `current`: the worktree has what the remote has;
         `forward`: the worktree moved forward to the remote head; `merged`: the remote head merged into the worktree; `conflict`: that merge is open in the folder."""
@@ -669,15 +669,15 @@ class GitAdapter:
         try:
             run_git(self.repo, "push", f"--force-with-lease=refs/heads/{name}:{expected or ''}", self.remote, f"{source}:refs/heads/{name}")
         except subprocess.CalledProcessError as error:
-            text = rejection(name, error)
-            if "protected branch" in text or "GH006" in text or "hook declined" in text:
-                raise PushRefused(f"{name}: the remote refuses direct pushes: {text[-200:]}") from error
-            raise self._rejected(self.repo, name, expected, text) from error
+            raise self._rejected(self.repo, name, expected, rejection(name, error)) from error
         return True
 
     def _rejected(self, cwd, name, expected, text):
-        """What a push of `name` over `expected` that the server rejected with `text` raises: PushRefused when the remote branch still holds `expected`
-        (the remote refused for a reason of its own), RemoteMoved when it holds another head. A failed read raises its error."""
+        """What a push of `name` over `expected` that the server rejected with `text` raises: PushRefused when `text` names a rule of the remote, or
+        the remote branch still holds `expected` (the remote refused for a reason of its own); RemoteMoved when it holds another head. A failed
+        read raises its error."""
+        if any(line in text for line in REMOTE_RULES):
+            return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
         found.check_returncode()
         if (found.stdout.split() or [None])[0] == (expected or None):

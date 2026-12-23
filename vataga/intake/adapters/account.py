@@ -1,5 +1,4 @@
-"""One account of a source as the core sees it: its budget, its busy time, and the meter its transport calls before each request
-(`docs/adr/0016-a-source-reads-within-its-budget.md` decisions 3 and 7)."""
+"""One account of a source as the core sees it: its budget, its busy time, and the meter its transport calls before each request."""
 import time
 from typing import Callable
 

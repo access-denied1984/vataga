@@ -356,7 +356,7 @@ def test_again_when_starts_when_and_waits_name_what_exists(home):
 def test_the_shipped_task_workflow_has_per_head_per_change_and_the_push_nodes(home):
     scheme = home.load().scheme(None, "task")
     assert {n for n, node in scheme.nodes.items() if "head" in getattr(node, "per")} == {"rules", "checks", "stands up", "stands up again", "qa", "qa again"}
-    assert {n for n, node in scheme.nodes.items() if "change" in getattr(node, "per")} == {"push", "reviewer", "owner yes on merge"}      # ADR 0018
+    assert {n for n, node in scheme.nodes.items() if "change" in getattr(node, "per")} == {"push", "reviewer", "owner yes on merge"}
     assert {n for n, node in scheme.nodes.items() if "own_commit" in getattr(node, "per")} == {"push"}
     assert scheme.nodes["push"].args == {"take_in": True} and scheme.nodes["push base"].do == "push"
     assert [e.to for e in scheme.edges_from("push") if e.when == "result == 'moved'"] == ["push"]
@@ -781,7 +781,7 @@ def test_layer_setting_only_models_keeps_lower_effort(home):
     assert loaded.value("roles.helper.effort") == "high"
 
 
-# ---- `checks.test_place_from` (docs/adr/0014)
+# ---- `checks.test_place_from`
 
 def test_the_shipped_test_place_from_reads_a_pytest_id(home):
     import re

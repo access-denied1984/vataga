@@ -1,6 +1,6 @@
 Feature: A source reads within its budget
   Every request to an account of a tracker or a code host is spent from that account's budget. A refusal for the rate
-  makes the source busy until the time it names; nobody sleeps (docs/adr/0016-a-source-reads-within-its-budget.md).
+  makes the source busy until the time it names; nobody sleeps.
 
   Rule: Every request of an account is spent from its budget
 

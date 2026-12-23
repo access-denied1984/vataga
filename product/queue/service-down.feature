@@ -1,6 +1,5 @@
 Feature: A service that does not answer
-  GitHub, the tracker or a provider that does not answer is one problem, however many tasks wait for it
-  (docs/adr/0024-a-service-that-does-not-answer-is-one-problem.md).
+  GitHub, the tracker or a provider that does not answer is one problem, however many tasks wait for it.
 
   Rule: One service has one problem
 

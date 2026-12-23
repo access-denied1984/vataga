@@ -80,7 +80,7 @@ def host_name(settings, repository):
 
 
 def source_name(settings, repository, port):
-    """The adapter that serves the `port` ("tracker" or "host") of `repository`, the source its reads are cached and budgeted under (ADR 0016): a
+    """The adapter that serves the `port` ("tracker" or "host") of `repository`, the source its reads are cached and budgeted under: a
     `process:<plugin>` is named by its plugin."""
     if port == "host":
         return host_name(settings, repository).removeprefix(f"{PROCESS}:")

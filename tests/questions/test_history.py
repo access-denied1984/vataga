@@ -1,4 +1,4 @@
-"""`questions.domain.history`: what a role run is told of its round (ADR 0003, decision 7)."""
+"""`questions.domain.history`: what a role run is told of its round."""
 from vataga.questions.domain.history import History, history
 
 PASSES = ["done"]

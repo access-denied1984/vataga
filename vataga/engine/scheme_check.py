@@ -46,12 +46,12 @@ def _names(text):
     return calls, names
 
 
-MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head (docs/adr/0012)
+MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head
 
 
-MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move (ADR 0018, decision 2)
+MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move
 MERGES = ("merge", "merge locally")
-TAKEN_IN = "result == 'moved'"        # the `when` of the edge of a `push` that takes in back to itself: each turn needs a new push of somebody else (ADR 0020)
+TAKEN_IN = "result == 'moved'"        # the `when` of the edge of a `push` that takes in back to itself: each turn needs a new push of somebody else
 
 
 def _moves(scheme, e):
@@ -62,12 +62,30 @@ def _moves(scheme, e):
             or (e.when == TAKEN_IN and action and (node.do or node.id) == "push" and bool(node.args.get("take_in"))))
 
 
+def _counted(text, ask):
+    """Whether the condition `text` holds only while `visits(ask)` is below a number: that comparison, alone or a side of `&&`."""
+    def below(e):
+        if isinstance(e, cel.And):
+            return below(e.left) or below(e.right)
+        return (isinstance(e, cel.Cmp) and e.op == "<" and isinstance(e.left, cel.Call) and e.left.name == "visits"
+                and [a.value for a in e.left.args if isinstance(a, cel.Lit)] == [ask] and isinstance(e.right, cel.Lit))
+    found = _parsed(text)
+    return found is not None and below(found)
+
+
+def _answered_a_counted_number_of_times(scheme, ask):
+    """the answering role gets the ask `ask`, by edges that each count its visits, so past them every turn needs an answer
+    of the owner: a cycle through it is no unbounded loop. An ask with no edge to that role is not taken for one."""
+    routes = [e for e in scheme.edges if e.from_ == ask and is_route(scheme, e)]
+    return scheme.nodes[ask].kind == "ask" and bool(routes) and all(_counted(e.when, ask) for e in routes)
+
+
 def _successors(scheme, loops=True):
-    """`{node: targets}`; without `loops` the edges that follow a move (`_moves`) are left out: each return needs a move of what the step read, so it is no
-    unbounded loop and a cycle through it needs no limited node."""
+    """`{node: targets}`; without `loops` the edges that bound themselves are left out, so a cycle through them needs no limited node: those that follow
+    a move (`_moves`: each return needs a move of what the step read) and those of an ask the answering role gets a counted number of times."""
     out = {id: [] for id in scheme.nodes}
     for e in scheme.edges:
-        if e.from_ in out and (loops or not _moves(scheme, e)):
+        if e.from_ in out and (loops or not (_moves(scheme, e) or _answered_a_counted_number_of_times(scheme, e.from_))):
             out[e.from_].append(e.to)
     return out
 
@@ -200,7 +218,7 @@ def check_graph(scheme, live):
 COMMAND_RESULTS = ("ok", "failed", "timeout")
 ENGINE_ROLE_RESULTS = (FAILED,)      # the results the engine gives a role run beside its verdicts
 NO_PROGRESS = questions.NO_PROGRESS     # the engine's result for a run of a role of `questions.no_progress_roles` that asked with no work and no decision
-NOT_COMMITTED = "not committed"      # the engine's result for a `done` of a role that writes code that left files in no commit (ADR 0019)
+NOT_COMMITTED = "not committed"      # the engine's result for a `done` of a role that writes code that left files in no commit
 CHANGED = "changed"                  # the engine's result for a run of a role that writes no code and left the worktree changed (a moved head, new paths)
 COMMAND_WORDS = ("folder", "branch", "head", "ref")      # the `{word}`s of a command's `run`, beside `{file:PATH}` and `{env:NAME}`
 
@@ -243,7 +261,7 @@ def engine_results(live, role):
 
 
 def _step_results(scheme, node):
-    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan (ADR 0013)."""
+    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan."""
     return (STEP,) if STEP in _named_results(scheme, node) else ()
 
 

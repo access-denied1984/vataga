@@ -1,4 +1,4 @@
-"""The rules of a lease (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 8)."""
+"""The rules of a lease."""
 from vataga.dispatch.domain.lease import Busy, Executor, Lease, Lost, Taken, renew, take
 
 ALPHA7, ALPHA8, BETA = Executor("alpha", 7), Executor("alpha", 8), Executor("beta", 1)

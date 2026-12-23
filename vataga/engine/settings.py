@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
-from . import machine_file
+from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
 from .checks import CHECKS, TABLE as RERUN_TABLE
@@ -142,7 +142,7 @@ QUESTIONS = Table({
     "answered_by": Leaf("str", description="`owner`: every question of a task (a role's `ask_owner` or `escalate`, a round limit) is the owner's. The name of a role of `roles.*`: that role answers first; only what it escalates, or a question of a kind in `always_owner`, reaches the owner."),
     "always_owner": Leaf("list", empty=True, description="The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."),
     "claims": Leaf("list", empty=True, description="The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."),
-    "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."),
+    "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."),
     "history_answer_max": Leaf("int", minimum=100, description="Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."),
     "no_progress_roles": Leaf("list", empty=True, description="The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."),
     "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
@@ -191,7 +191,7 @@ CARDS = Table({
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
-# `repository_defaults.steps` and `repositories.<r>.steps`: a task worked step by step (docs/adr/0013).
+# `repository_defaults.steps` and `repositories.<r>.steps`: a task worked step by step.
 PLAN_STEPS = Table({
     "tries": Leaf("int", minimum=1, description="Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."),
 })
@@ -284,9 +284,9 @@ def _names(description="", **more):
     return Leaf("list", empty=True, description=description, **more)
 
 
-FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")     # decision 2 of ADR 0009; `lost` is ADR 0004's
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")
 
-# `[run_failures.<kind>]`: what a run that ended for this cause does (docs/adr/0009-a-run-says-why-it-ended.md, decision 2).
+# `[run_failures.<kind>]`: what a run that ended for this cause does.
 RUN_FAILURE = Table({
     "closes": Leaf("str", enum=("provider", "model", "nothing"), description="What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."),
     "lasts": Leaf("str", enum=("time", "released", "step"), description="How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."),
@@ -509,6 +509,8 @@ SPEC = Table({
                     description="Who sends the owner's notifications: nobody, the own bot, the Hermes bot, or the adapter `process:<name>` (`[adapters.<name>]`)."),
         "notify": Leaf("list", empty=True),                                  # what is sent: `all`, a step name, `gave up`
         "quiet_hours": Leaf("list", empty=True),                             # windows "HH:MM-HH:MM" (local time) in which nothing is sent; held until they end
+        "digest": Leaf("list", empty=True),                                  # the notices that go into the digest, by the name of the notice
+        "digest_at": Leaf("list", empty=True),                               # the times the digest is sent, local: "HH:MM", or "Mon HH:MM" for one weekday
         "max_age": Leaf("int", minimum=1),                                   # seconds: Mini App initData older than this is refused
         "poll_timeout": Leaf("int", minimum=1, maximum=50),                  # seconds one long poll of the own bot's `getUpdates` waits for a tap
         "token_file": Leaf("str", machine=True),                             # the bot token (the Mini App's initData is checked against it)
@@ -677,7 +679,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
-        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -784,7 +786,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
-        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
@@ -1221,7 +1223,7 @@ class Settings:
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
 
     def source_value(self, adapter, key):
-        """`sources.<adapter>.<key>`, else `sources.default.<key>` (ADR 0016)."""
+        """`sources.<adapter>.<key>`, else `sources.default.<key>`."""
         return self.value(f"sources.{adapter}.{key}", self.value(f"sources.default.{key}"))
 
     def provider_value(self, provider, key):
@@ -1534,6 +1536,9 @@ class Settings:
             for window in self.value(key, []):
                 if not WINDOW.fullmatch(window) or any(int(h) > 23 or int(m) > 59 for h, m in re.findall(r"(\d\d):(\d\d)", window)):
                     self.fail(key, f"has {window!r}, which is not a window of hours and minutes like \"22:00-07:00\"")
+        for moment in self.value("telegram.digest_at", []):
+            if not notify.DIGEST_TIME.fullmatch(moment):
+                self.fail("telegram.digest_at", f"has {moment!r}, which is not a time like \"09:00\" or \"Mon 09:00\"")
 
     def check_web(self):
         for key in ("web.page", "web.api_url"):
@@ -1729,7 +1734,7 @@ class Settings:
 
     def check_pulled(self):
         """A pulled repository is handed over (`engine = "new"`), and no runner is on for it: until #1297 the fleet's leases and the core's
-        never hold one repository (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 1 and 10)."""
+        never hold one repository."""
         for repository in self.names("repositories"):
             path = f"repositories.{repository}.core"
             if self.values.get(path, (None,))[0] != PULLED:
@@ -1737,7 +1742,7 @@ class Settings:
             if not handed_over(self, repository):
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
             if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
-                self.fail(path, f'= "{PULLED}" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)', repository)
+                self.fail(path, f'= "{PULLED}" needs the leases of the hub', repository)
 
     def check_budgets(self):
         """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""

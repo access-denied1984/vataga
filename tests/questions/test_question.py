@@ -1,4 +1,4 @@
-"""The rule of a role's question (context `questions`, ADR 0003 decision 4)."""
+"""The rule of a role's question (context `questions`)."""
 import pytest
 
 from vataga.questions.application import is_claim
