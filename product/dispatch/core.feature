@@ -38,7 +38,7 @@ Feature: The core serves the repositories that are pulled
 
   Rule: The daemon is the front door of a pulled repository
 
-    @target @task-1295
+    @task-1295
     Scenario: A webhook of a pulled repository reaching the daemon is an event of the core
       Given the settings of alpha say core = "pull"
       When a delivery "issues" of alpha for task 1 reaches the API of the daemon
