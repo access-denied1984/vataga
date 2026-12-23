@@ -82,6 +82,16 @@ def test_a_node_without_recheck_stays_as_an_older_pin_holds_it():
     assert schemes.from_body("task", pin.pin_record(task())["body"]) == task()
 
 
+def turn(world):
+    """A turn of the world, then the end of all the core handed to its pool. Each turn sees the same work done, however loaded the machine is;
+    the clock goes 2 seconds, so that a fact read for a step is still fresh when the step comes."""
+    world.advance(2)
+    world.tick()
+    core = world.core
+    pooled = [*core.passing.values(), *core.reading.values(), *core.jobs.values(), *(flight.future for flight in core.flights.values())]
+    world.wait_until(lambda: all(future.done() for future in pooled), what="the core's pool")
+
+
 def test_the_core_asks_nothing_of_a_task_its_scheme_holds(tmp_path):
     world = UpdateWorld(tmp_path, pulled=("alpha",), code=False)
     try:
@@ -97,10 +107,8 @@ def test_the_core_asks_nothing_of_a_task_its_scheme_holds(tmp_path):
                 if state == RUNNING:
                     world.agent.finish(handle)
             return sum(entry.get("error") == "push" for entry in journal.read()) >= 3
-        for _ in range(100):
-            world.advance(11)
-            world.tick()
-            world.wait_until(lambda: all(f.future.done() for f in list(world.core.flights.values())), what="the steps to end")
+        for _ in range(300):
+            turn(world)
             if raised_three_times():
                 break
         assert raised_three_times()
@@ -108,10 +116,8 @@ def test_the_core_asks_nothing_of_a_task_its_scheme_holds(tmp_path):
 
         def told():
             return [e for e in Journal("alpha", 0, world.state).read() if str(e.get("token", "")).startswith("repair:")]
-        for _ in range(100):
-            world.advance(11)
-            world.tick()
-            world.wait_until(lambda: all(f.future.done() for f in list(world.core.flights.values())), what="the steps to end")
+        for _ in range(300):
+            turn(world)
             if told():
                 break
         [notice] = told()
