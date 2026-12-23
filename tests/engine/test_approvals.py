@@ -87,3 +87,11 @@ def test_an_earlier_yes_of_another_commit_does_not_hold_a_push_that_no_longer_wa
     flow.configure('[repositories.demo.approvals]\npush = "none"\n"reply in threads" = "none"\n')
     flow.drive()
     assert flow.remote == "c9" and "changed" not in [e.get("result") for e in flow.entries() if e.get("step") == "push"]
+
+
+def test_write_setting_passes_ask_when_its_auto_yes_is_false(tmp_path):
+    loaded = load(tmp_path, '[repositories.demo]\napprovals.push = "none"\nmerge_without_owner = false\n')
+    nodes = {"go ahead": {"kind": "ask", "options": ["yes", "no"], "auto_yes": "merge_without_owner"},
+             "write": {"kind": "action", "do": "push", "requires": "go ahead"}}
+    flow = SchemeFlow(scheme.parse("task", {"start": "write", "nodes": nodes}), settings.SettingsLive(loaded, "demo"), False)
+    assert run.ask_stands(loaded, "demo", flow, "go ahead")

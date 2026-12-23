@@ -836,8 +836,8 @@ def standing_yes(ctx, act):
 
 def ask_stands(loaded, repository, flow, ask):
     """Whether the settings give the yes of the ask node `ask`: its `auto_yes` holds, or every write it approves has its `approvals.<action>` at `none`."""
-    if auto := flow.auto_yes(ask):
-        return gives_yes(loaded, repository, auto)
+    if (auto := flow.auto_yes(ask)) and gives_yes(loaded, repository, auto):
+        return True
     if not isinstance(flow, SchemeFlow):
         return False
     writes = [ACTIONS.get(action_of(flow, node)[0]) for node in flow.scheme.nodes if flow.node_kind(node) == "action" and flow.approver_of(node) == ask]
