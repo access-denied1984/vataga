@@ -129,7 +129,7 @@ def test_shipped_workflow_task_follows_the_epic(home):
     loaded = home.load()
     assert loaded.is_scheme(None, "task")
     scheme = loaded.scheme(None, "task")
-    assert scheme.start == "take task" and scheme.nodes["setup"].do == "setup" and "worker" in [e.to for e in scheme.edges_from("setup")]
+    assert scheme.start == "taking" and scheme.nodes["setup"].do == "setup" and "worker" in [e.to for e in scheme.edges_from("setup")]
     assert loaded.value("workflows.task.starts_from") == "tracker queue"
     ask = scheme.nodes["reviewer: round limit"]
     assert ask.kind == "ask" and list(ask.options) == ["one more round", "accept", "stop"]

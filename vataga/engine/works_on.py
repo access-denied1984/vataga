@@ -130,8 +130,10 @@ def task_facts(engine, ref, entries):
     base_from = loaded.workflow_value(repository, ref.workflow, "base_from", "remote")
     route = epics.route(engine, ref, number, base_from == "local")
     branch, n = round_of(engine, flow, entries, number, lambda: task.title, base_from == "local")
-    # a task that has not begun has no branch to read: the facts keep the name the step `branch` will take
-    read_branch = branch if branches.begun_since_restart(entries, flow.on_end()) else None
+    # a task that has not begun has no branch to read: the facts keep the name the step `branch` will take.
+    # A restart that kept the branch is the exception: its branch is there, and `taking` reads whether its PR is open
+    there = branches.begun_since_restart(entries, flow.on_end()) or branches.branch_of(flow, entries)
+    read_branch = branch if there else None
     found = read_facts(engine.tracker, engine.host, number, read_branch, loaded.value(f"repositories.{repository}.base"),
                        engine.git, loaded.repository_value(repository, "stack_on_blockers"),
                        checks_from(loaded, repository, ref.workflow) != "command",
@@ -429,7 +431,7 @@ def pr_facts(engine, ref, entries):
     by_hand = engine.loaded.repository_value(engine.repository, "review_reviewed_by_owner_counts") and any(
         review["commit"] == pr.head for review in engine.host.reviews_by(number, engine.host.me()))
     refused = any(e.get("source") == "owner" and e.get("result") == "no" and e.get("head") == pr.head for e in entries)
-    return Facts(task=None, head=pr.head, base=pr.base, pr=number, checks="none", closed=pr.state != "open",
+    return Facts(task=None, head=pr.head, base=pr.base, pr=number, pr_open=pr.state == "open", checks="none", closed=pr.state != "open",
                  base_ahead=git.base_ahead(branch, pr.base, *source(engine, ref)) if pr.state == "open" else 0,
                  conflict=git.conflict(branch) if pr.state == "open" else False,
                  threads=threads, needs_work=comments_needing_work(engine, number, threads), reviewed=bool(by_hand or refused),
