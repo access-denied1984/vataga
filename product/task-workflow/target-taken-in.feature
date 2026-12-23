@@ -13,7 +13,6 @@ Feature: The target is taken in once
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 1 time
       And the reviewer of task 1 was run 1 time
-      And the branch of task 1 was pushed 2 times
       And the checks of task 1 passed on a head that holds the target
       And the pull request of task 1 says "go" of its review
 

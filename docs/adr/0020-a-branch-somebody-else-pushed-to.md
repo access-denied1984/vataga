@@ -3,6 +3,8 @@
 Status: accepted when the owner merges the pull request that adds this file. It replaces decision 6 of
 `0018-the-target-is-taken-in-once.md` and the argument `fast_forward` of its contract, and corrects a consequence of
 `0019-done-means-committed.md`: a push the server refuses for what a file holds is a question at once.
+Decision 4 (a result with no edge) is changed by `0021-the-scheme-says-what-a-failure-does.md`.
+Where `push` stands is changed by `0023-a-branch-is-pushed-after-its-review.md`.
 
 ## Context
 

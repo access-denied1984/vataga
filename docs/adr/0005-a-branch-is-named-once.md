@@ -4,6 +4,7 @@ Status: accepted when the owner merges the pull request that adds this file.
 Decision 3 (a split part may name open tasks it depends on) and its contract "Split part" are withdrawn by
 `0006-a-task-is-cut-by-whoever-files-it.md`. In decision 2 `merge base` merges the base once, after the review
 (`0018-the-target-is-taken-in-once.md`), so `close replaced PR` leads to `worker`.
+In decision 5 a round that ends undelivered keeps its local branch (`0023-a-branch-is-pushed-after-its-review.md`).
 
 ## Context
 
