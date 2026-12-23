@@ -5480,6 +5480,8 @@ sources = ["command"]              # where findings come from: sources of `SOURC
 label = "finding"                  # the label of the source `tracker label`: an open issue that carries it and holds a finding is entered
 file = ""                          # the Markdown list the source `file` reads: one finding per item, `file:line | what was seen | why it looks wrong`; "" = none
 role = "orchestrator"              # informational: the role the first node of `[workflows.finding]` names (a repository that wants another edits that node)
+not_looked_into = "notice"         # what happens to a finding nothing looks into (no workflow for findings, or the item is refused): "notice" = journal 0 and the notice `findings not looked into`, "journal" = journal 0 only
+notice_lines = 30                  # the findings that notice lists before `… and <n> more`
 
 [repository_defaults.findings.outcomes]
 allowed = ["standalone", "standalone after epic", "attach to epic", "comment on task", "ask owner"]   # the outcomes a confirmed finding may end in; the role names one, any other is refused

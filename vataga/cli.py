@@ -961,7 +961,7 @@ def run_engine_lists(args):
                             print(f"engine: {repository}: {error}", file=sys.stderr)
                             engines[repository] = None
                     return engines[repository]
-                lines += inbox.render(inbox.listing(state, engine_of_repository, facts.get)) or ["the inbox is empty"]
+                lines += inbox.render(inbox.listing(state, engine_of_repository, facts.get, found.loaded)) or ["the inbox is empty"]
             else:
                 status, body = api.weekly(found.loaded, state, facts, getattr(args, "week", None))
                 if status != 200:
