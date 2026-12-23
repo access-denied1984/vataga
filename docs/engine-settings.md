@@ -574,8 +574,9 @@ to = "stop"
 ```
 
 The question holds the task until it is answered, also after the hour and after the engine runs another commit. `retry` puts the
-task back where it was, so the failed step is tried at once; three more failures ask again. The ask must offer `retry` for a role to
-be able to answer it.
+task back where it was, so the failed step is tried at once. After the owner's `retry` the failures are counted anew, and three
+more ask again. The answering role's `retry` does not end the count, so one more failure asks again. The ask must offer `retry`
+for a role to be able to answer it.
 
 To give the question to the answering role first, the repository names that role (`questions.answered_by`) and adds the route:
 

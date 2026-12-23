@@ -1,17 +1,15 @@
 """The rules of an ask a failing step leads to: how long its question stands, who is asked, and what `retry` does to the round."""
 from dataclasses import replace
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from vataga.engine import daemon, inbox, interpret, replay, scheme_check
-from vataga.engine.agent import RUNNING
+from vataga import shipped
+from vataga.dispatch.domain import failures
+from vataga.engine import interpret, replay, scheme_check, settings
 from vataga.engine.decisions import Ask, Step
-from vataga.engine.journal import Journal
 from vataga.engine.settings import SettingsLive
 from tests.engine.test_repair_wait import NOW, facts, raised, task
-from tests.product.update_world import UpdateWorld
 from tests.product.world import LOADED
 
 ASK = "step failed"
@@ -128,35 +126,15 @@ def documented():
     return text.split("### A repository that wants to be asked")[1].split("```toml\n")[1].split("```")[0]
 
 
-def test_the_owners_retry_tries_the_step_and_a_step_that_still_fails_is_asked_again(tmp_path):
-    world = UpdateWorld(tmp_path, engine_extra=documented(), start=datetime.now(timezone.utc))      # failures are aged by the journal's `at`
-    world.engine("alpha").now = world.clock.now
-    try:
-        engine, ref, journal = world.engine("alpha"), world.ref("alpha", 1), Journal("alpha", "1", world.state)
+@pytest.mark.parametrize("source, more, count", [("owner", 3, 3), (ORCHESTRATOR, 1, 4)])
+def test_a_step_that_still_fails_after_retry_is_asked_again(source, more, count):
+    """The owner's `retry` ends the count of failures, the role's does not."""
+    entries = [*answered(source), *raised(more)]
+    assert failures.in_row(entries, "push", failures.FAILED_CAUSES) == count
+    found = decision(entries)
+    assert isinstance(found, Step) and found.answers == ASK
 
-        def boom(*args):
-            raise RuntimeError("boom")
-        engine.git.push = boom
 
-        def questions_asked():
-            return sum("asked" in entry for entry in journal.read())
-
-        def turns_until(reached):
-            for _ in range(100):
-                world.advance(world.poll_interval + 1)
-                world.tick()
-                world.wait_until(lambda: all(f.done() for f in list(world.daemon.busy.values())), what="the steps to end")
-                for handle, state in list(world.agent.state.items()):
-                    if state == RUNNING:
-                        world.agent.finish(handle)
-                if reached():
-                    return
-            raise AssertionError(journal.read()[-10:])
-        turns_until(lambda: questions_asked() == 1)
-        inbox.record(engine, ref, "retry")
-        daemon.wake(engine.state, ref.text(), engine.loaded)
-        turns_until(lambda: questions_asked() == 2)
-        assert sum(entry.get("error") == "push" for entry in journal.read()) == 6
-        assert [entry["asked"] for entry in inbox.open_asks(journal.read())] == [ASK]
-    finally:
-        world.stop()
+def test_the_documented_recipe_leads_the_interrupt_to_an_ask(tmp_path):
+    loaded = settings.load("demo", tmp_path / "machine.toml", documented(), shipped=shipped.DIR)
+    assert scheme_check.failure_asks(loaded.scheme("demo", "task")) == {ASK}
