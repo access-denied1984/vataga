@@ -776,3 +776,19 @@ def test_layer_setting_only_models_keeps_lower_effort(home):
     loaded = home.load()
     loaded.check_role_effort()
     assert loaded.value("roles.helper.effort") == "high"
+
+
+# ---- `checks.test_place_from` (docs/adr/0014)
+
+def test_the_shipped_test_place_from_reads_a_pytest_id(home):
+    import re
+    found = re.match(home.load().repository_value("vataga", "checks.test_place_from"), "tests/a.py::C::test_x[1]")
+    assert (found["file"], found["name"]) == ("tests/a.py", "C::test_x")
+
+
+@pytest.mark.parametrize("pattern", ["(unclosed", r"^(\S+)::(\S+)$", r"^(?P<file>\S+)::(\S+)$"])
+def test_a_test_place_from_that_does_not_compile_or_lacks_a_group_is_refused_by_its_key(home, pattern):
+    home.machine_layer(f"[repository_defaults.checks]\ntest_place_from = '{pattern}'\n")
+    with pytest.raises(settings.SettingsError) as error:
+        home.load()
+    assert "checks.test_place_from" in str(error.value)

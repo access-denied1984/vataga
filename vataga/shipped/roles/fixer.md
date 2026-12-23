@@ -47,4 +47,4 @@ When a comment asks to change what the PR is for, or you cannot tell what it ask
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as
 `"noticed": [{"location": "path:line", "seen": "what you saw", "why": "why it is a defect"}]`. Each item is entered once as a finding for the owner's
-workflow; leave `noticed` out when you saw nothing.
+workflow; leave `noticed` out when you saw nothing. A test that failed in the checks of this task is not `noticed`: the engine has its failure already.

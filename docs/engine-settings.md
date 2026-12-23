@@ -184,6 +184,9 @@ Before that, make sure the host has something to report: the repository needs a 
 branch (`feat/**` as shipped), since the workflow `task` reads the checks before it opens the pull request (this repository's
 is `.github/workflows/pr.yml`) and that is green on its default branch; a `check` command is no longer needed.
 
+When the checks fail, the worker is told the name and the link of each failed check run and the failure annotations it carries, not its
+log. So the workflow should name what failed in an annotation (`::error::...`), as `.github/annotate-failures.sh` does here.
+
 What the engine then waits for, for the head commit of the task's PR (GitHub: check runs plus the combined commit status):
 
 - `pending`: some check run is not completed or has no passing conclusion, or the status is `pending`. The step waits ("checks are
@@ -661,6 +664,17 @@ The epic of a finding is the epic of the task it was seen in (`origin`); a findi
 epic` or `standalone after epic` for it is an owner item. A closed finding that came as a tracker issue gets a comment with the reason and the tasks and is closed
 (`close finding`); for any other source the journal holds them. A refactoring epic (by its labels) takes no behaviour fix: the instruction of the orchestrator says so.
 
+A role's `noticed` item that restates a test that failed in the checks of the role's own reference is not entered
+(`docs/adr/0014-a-finding-is-entered-once-per-place.md`): the engine has that failure already, as the task's, or as the finding of a flaky test or a base
+failure (`checks`, below). The failed tests are those of every `checks` result of the reference's journal, every round (the task's, flaky and base ones), and the
+ids `checks.failures_from` finds in the whole output of each command run the step `checks` started. An item restates a test when its **place** is the test's place, or
+when its `seen` or `why` names the test's id or its name (the last part of the place's name) as a whole word. The place of `file:line` is read from the file as the
+role saw it (the commit the run ended on, else the commit of the reference's worktree, else the target): in a Python file the innermost `def`, `async def` or `class`
+that holds the line, named by its qualified name (`file::Outer.inner`); in any other file the line itself. The place of a test id is `checks.test_place_from` over it.
+The journal of the reference notes `a finding of <role> was not entered: it restates the failed test <id> of the checks of this task`. A reference with no `checks` step
+(a finding, `pr review`, `mention`), checks that come from the code host, the command `vataga engine finding add` and the findings the engine enters for a test
+(ADR 0012) are checked against no task's tests. The roles `worker`, `reviewer`, `fixer` and `qa` are told that a test that failed in the checks is not `noticed`.
+
 ## `checks` and `rerun`: a test that fails on the base is not the task's
 
 With `repositories.<r>.rerun` set, a failed check command (`checks_from` `command` or `both`) is looked at test by test
@@ -672,6 +686,8 @@ test command: a check with more steps fails in ways no test id names.
 - `checks.failures_from` (regex, one group): the id of a failed test, matched per line of the whole output of the check. `checks.failed_count_from`
   (list of regexes, one group each): every match is summed to the count of failed tests. When no id is found, fewer ids than the count, or more
   than `checks.rerun_max`, the check is `failed` as before.
+- `checks.test_place_from` (regex, groups `file` and `name`; shipped for pytest, `tests/a.py::C::test_x[1]` is the place `tests/a.py::C.test_x`): the place of a
+  test id, as the place of a finding is compared with it (see `findings`). `::` in `name` is read as `.`; a value that does not compile or lacks a group stops the load.
 - `checks.outcome_from` (regex, groups outcome and id): the outcome one test reports in a rerun's output; a skipped test is reported with no id, so it stays the task's.
 - `checks.rerun_max` (shipped 20; 0 turns it off) and `checks.rerun_timeout` (seconds, shipped 900, for each rerun and the setup of the base).
 

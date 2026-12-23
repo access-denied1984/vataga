@@ -15,12 +15,14 @@ runs; the covering journal gets one `covered` line (once per finding and day).
 """
 import hashlib
 import re
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from dataclasses import asdict, dataclass
 
+from ..findings import application as intake
 from ..ports.tracker import TrackerError
-from . import refs, rounds
+from . import checks, refs, rounds
 from .journal import Journal
 
 UNVERIFIED = "unverified"
@@ -286,19 +288,51 @@ def of_label(engine, workflow, since):
     return of_command(engine, workflow, since)
 
 
-def enter_all(engine, items, task=None):
-    """`(new, problems)` of the findings a role's result carries: each item that is a mapping with a `location` is entered as the command enters it
+def failed_tests(entries, output, failures_from, steps):
+    """The ids of the tests that failed in the checks of a reference (docs/adr/0014, decision 1), every round of its journal: the `tests` of each result of
+    a step of `steps` (the nodes that run the action `checks`: the task's, flaky and base ones), and the ids `failures_from` finds in the whole output of
+    each command run those steps started (`output(handle)`: the text, or None). Each id once, in the order found."""
+    found = []
+    for entry in entries:
+        if entry.get("step") in steps and isinstance(entry.get("data"), dict) and isinstance(entry["data"].get("tests"), dict):
+            found += [test for kind in ("task", "flaky", "base") for test in entry["data"]["tests"].get(kind, [])]
+        elif entry.get("started") in steps and entry.get("handle"):
+            found += checks.failed_ids(output(entry["handle"]) or "", failures_from)
+    return list(dict.fromkeys(found))
+
+
+def restated_by(engine, finding, seen_at, failed):
+    """The failed test (one of `failed`) that `finding` restates, or None: its place is read from its file as the role saw it, at `seen_at`."""
+    path, line = finding.location.rsplit(":", 1)
+    text = None
+    if seen_at is not None:
+        try:
+            text = engine.git.text_at(seen_at, path)
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            text = None
+    return intake.restates(path, text, int(re.match(r"[0-9]+", line).group()), finding.seen, finding.why, list(failed), [],
+                           engine.loaded.repository_value(engine.repository, "checks.test_place_from"))
+
+
+def enter_all(engine, items, task=None, seen_at=None, failed=()):
+    """`(new, problems, restated)` of the findings a role's result carries: each item that is a mapping with a `location` is entered as the command enters it
     (once: a retry finds its journal there); other items (a reviewer's plain lines, a QA finding with a title and a body) are not findings of this kind.
-    `new` are the refs made now; `problems` say what was refused (a field missing, no workflow for findings)."""
-    new, problems = [], []
+    `new` are the refs made now; `problems` say what was refused (a field missing, no workflow for findings); `restated` is `[(location, test id)]` of the
+    items that restate a test of `failed`, the tests that failed in the checks of the role's reference: they are not entered."""
+    new, problems, restated = [], [], []
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict) or "location" not in item:
             continue
         try:
-            ref, entered = enter(engine, make(item["location"], item.get("seen", ""), item.get("why", "")), task=task)
+            found = make(item["location"], item.get("seen", ""), item.get("why", ""))
+            test = restated_by(engine, found, seen_at, failed) if failed else None
+            if test is not None:
+                restated.append((found.location, test))
+                continue
+            ref, entered = enter(engine, found, task=task)
         except ValueError as error:
             problems.append(str(error))
             continue
         if entered:
             new.append(ref)
-    return new, problems
+    return new, problems, restated

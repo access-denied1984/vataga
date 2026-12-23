@@ -40,6 +40,7 @@ import fcntl
 import hashlib
 import json
 import re
+import subprocess
 import threading
 import types
 import uuid
@@ -1164,6 +1165,18 @@ def lost_run(ctx, step, handle, why, stop):
     return Pending(f"run {handle} was lost: what is left of it is being stopped", wait={"leftover": handle})
 
 
+def host_failures(ctx, head):
+    """The `data` of checks the code host calls failed: what failed there, which the worker's history tells it. A host that has no
+    `failed_checks` (not a method of the port: only GitHub's has it) or cannot be read now still gives a reason: the result stands."""
+    read = getattr(ctx.host, "failed_checks", None)
+    if read is None:
+        return {"reason": f"the checks of {head} failed on the code host"}
+    try:
+        return {"failed": read(head)}
+    except Exception as error:
+        return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
+
+
 def host_checks(ctx, step):
     """`checks_from`: the code host's result (`codehost`); the repository's `check` command run in the task's worktree
     (`command`); both: the host first, a failed or pending host result ends the step, else the command decides."""
@@ -1175,7 +1188,7 @@ def host_checks(ctx, step):
         if result == "pending":
             return Pending("checks are pending")
         if source == "codehost" or result == "failed":
-            return Done(result, head=head)
+            return Done(result, host_failures(ctx, head) if result == "failed" else None, head=head)
     command = ctx.loaded.value(f"repositories.{ctx.engine.repository}.check")
     if not command and source == "command":
         return Done("none", head=head)                  # nothing ran: there is no command to run
@@ -2164,12 +2177,35 @@ def snapshot_of(ctx, role):
     return found
 
 
-def enter_noticed(engine, data, task=None):
-    """`(new, problems)` of the items `data["noticed"]` of any role's result holds (`{location, seen, why}`): each is entered once as a finding;
-    a retry finds its journal there."""
+def check_steps(flow):
+    """The nodes of `flow` that run the action `checks`: their results and runs are the checks of the reference (docs/adr/0014)."""
+    if not isinstance(flow, SchemeFlow):
+        return set()
+    return {node.id for node in flow.scheme.nodes.values() if node.kind == "action" and (node.do or node.id) == "checks"}
+
+
+def revision_seen(ctx, data):
+    """The revision a role saw its files at: the commit its run ended on (a role that writes code), else the commit of the reference's worktree,
+    else the target; None when none is known."""
+    if isinstance(data, dict) and data.get("commit"):
+        return data["commit"]
+    try:
+        if ctx.branch and (commit := ctx.git.commit(ctx.branch)):
+            return commit
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        pass
+    return targets.ref_of(repository_value(ctx, "remote"), ctx.facts.target, ctx.source()[0]) if ctx.facts.target else None
+
+
+def enter_noticed(ctx, data):
+    """`(new, problems, restated)` of the items `data["noticed"]` of any role's result holds (`{location, seen, why}`): each is entered once as a finding;
+    a retry finds its journal there. An item that restates a test that failed in the checks of the role's own reference is not entered (docs/adr/0014)."""
     if not isinstance(data, dict) or not data.get("noticed"):
-        return [], []
-    return findings_module.enter_all(engine, data["noticed"], task=task)
+        return [], [], []
+    steps = check_steps(ctx.flow)
+    failed = findings_module.failed_tests(ctx.entries, lambda handle: command_check(ctx).output(handle), repository_value(ctx, "checks.failures_from"), steps) if steps else []
+    return findings_module.enter_all(ctx.engine, data["noticed"], task=ctx.task.number if ctx.task is not None else ctx.facts.origin,
+                                     seen_at=revision_seen(ctx, data) if failed else None, failed=failed)
 
 
 def enter_remainder(ctx, role, data):
@@ -2436,9 +2472,11 @@ def role_recover(ctx, step, started):
     if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
     if verdict != FAILED:
-        _, problems = enter_noticed(ctx.engine, answer, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
+        _, problems, restated = enter_noticed(ctx, answer)
         for problem in problems:
             ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
+        for _, test in restated:
+            ctx.journal.append({"note": f"a finding of {role} was not entered: it restates the failed test {test} of the checks of this task", "source": "engine"})
         enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
 

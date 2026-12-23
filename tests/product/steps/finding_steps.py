@@ -103,6 +103,7 @@ def _worker_notifies(scene, location, seen, why):
         ("orchestrator", "finding"): ("escalate", {"question": "What next?", "options": [{"id": "a", "label": "A"}]}),
     }
     scene.ctx = world_of(scene)
+    scene.ctx.engine.agent.verdicts = plan.verdicts      # the world may be made already, by a step that seeded its journals
 
 
 @when("the daemon steps the findings of the repository until they wait")
@@ -110,7 +111,8 @@ def _daemon_steps_findings(scene):
     ctx = world_of(scene)
     engine = ctx.engine
     found = findings.of_command(engine, "finding", "")
-    assert found, "no finding was entered"
+    if not found:       # nothing was entered, so nothing waits (the example says what it expects of that)
+        return
     ref = found[0][0]
     for _ in range(60):
         ctx.daemon.poll()

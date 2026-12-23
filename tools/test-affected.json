@@ -189,7 +189,8 @@
         "files": [
           "tests/test_*.py",
           "tests/live/test_*.py",
-          "tests/questions/test_*.py"
+          "tests/questions/test_*.py",
+          "tests/findings/test_*.py"
         ],
         "cmd": [
           "python3",
@@ -334,11 +335,13 @@
     {"glob": "tests/test_deny_terms.py", "suites": ["deny-terms"]},
     {"glob": "tests/live/*", "suites": ["core"]},
     {"glob": "tests/questions/*", "suites": ["core"]},
+    {"glob": "tests/findings/*", "suites": ["core"]},
     {"glob": "tests/product/*", "suites": ["product"]},
     {"glob": "tests/product/world.py", "suites": ["engine"]},
     {"glob": "stories/*", "suites": ["stories"]},
     {"glob": "stories/check.sh", "suites": ["core"], "files": ["tests/test_story_check.py"]},
     {"glob": ".github/workflows/*", "suites": ["core"], "files": ["tests/test_workflows.py", "tests/test_ci_python.py"], "despite_ignore": true},
+    {"glob": ".github/annotate-failures.sh", "suites": ["core"], "files": ["tests/test_workflows.py"], "despite_ignore": true},
     {"glob": "stories/fixtures/*", "suites": ["engine"], "files": ["tests/engine/test_story_fixtures.py"]},
     {"glob": "stories/states.json", "suites": ["engine"], "files": ["tests/engine/test_story_fixtures.py"]},
     {"glob": "product/*", "suites": ["product"]},
