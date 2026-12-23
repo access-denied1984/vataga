@@ -17,7 +17,8 @@ from vataga.intake.domain.cache import Key, NeedsFacts
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
-NOT_READS = {"tracker": {"closing_reference"}, "host": {"supports"}, "git": set()}
+# `find_marked` is the dedupe check before a create: a cached answer would let a re-run create a duplicate, so it always reads the source.
+NOT_READS = {"tracker": {"closing_reference", "find_marked"}, "host": {"supports"}, "git": set()}
 FETCHING = ("branches", "sync_branch", "worktree", "prepare", "checkout_detached", "base_ahead", "merge_base", "contains", "checkout_commit")
 WRITE_SCOPES = {
     ("tracker", "set_status"): lambda a: [f"issue:{a['number']}"],

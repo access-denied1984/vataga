@@ -119,3 +119,20 @@ def test_a_write_that_raises_still_makes_what_it_touched_stale(store):
         with pytest.raises(TimeoutError):
             cached(store, Failing(), "tracker").set_status(1, "review")
     assert store.entry(TASK).stale
+
+
+def test_a_dedupe_check_by_marker_always_goes_to_the_source(store):
+    """`find_marked` guards the creation of a card: a cached `[]` would let a re-run create a duplicate."""
+
+    class Marked:
+        def __init__(self):
+            self.answers = [[], [7]]
+
+        def find_marked(self, marker):
+            return self.answers.pop(0)
+
+    source = Marked()
+    with context.using("app#1", (0, "", 0), "step"):
+        port = cached(store, source, "tracker")
+        assert port.find_marked("m") == []
+        assert port.find_marked("m") == [7]
