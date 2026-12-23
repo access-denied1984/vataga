@@ -793,3 +793,35 @@ def test_conflict_is_true_while_a_merge_is_open_resolved_or_not(world):
     assert git.conflict(BRANCH)
     run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-edit")
     assert not git.conflict(BRANCH)
+
+
+def test_discard_restores_the_source_of_a_rename_the_run_made(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    before = (Path(folder) / "a.txt").read_text()
+    run(folder, "mv", "a.txt", "moved.txt")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "a.txt").read_text() == before and not (Path(folder) / "moved.txt").exists()
+    assert git.status_outside(folder, ".vataga") == ["old.py"]
+
+
+def test_discard_leaves_a_rename_staged_before_the_run(world):
+    git, folder = kept_world(world)
+    run(folder, "mv", "a.txt", "moved.txt")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "new.py").write_text("n\n")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "moved.txt").exists() and not (Path(folder) / "a.txt").exists()
+
+
+def test_discard_restores_the_source_of_a_rename_git_sees_in_the_worktree(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    before = (Path(folder) / "a.txt").read_text()
+    (Path(folder) / "a.txt").rename(Path(folder) / "moved.txt")
+    run(folder, "add", "-N", "moved.txt")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "a.txt").read_text() == before and not (Path(folder) / "moved.txt").exists()
+    assert git.status_outside(folder, ".vataga") == ["old.py"]

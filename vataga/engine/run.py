@@ -2331,7 +2331,9 @@ def resumes(ctx, step):
     if adapter(began["model"]) != adapter(ctx.model):
         return None
     detail = last.get("reason") or kind
-    return last["session"], ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
+    prompt = ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
+    kept = [line for e in entries if e.get("handle") == last["handle"] and (line := kept_line(e))]     # the session does not know what the engine moved since
+    return last["session"], "\n".join([prompt, *(["Kept by the engine since:", *kept] if kept else [])])
 
 
 def step_refusal(refused, model):
@@ -2686,7 +2688,7 @@ def role_recover(ctx, step, started):
         why = lost(info["handle"]) if state == FINISHED and lost is not None else None
         if why and isinstance(found := lost_run(ctx, step, info["handle"], why, ctx.agent.stop), Pending):
             return found                    # what is left of it is stopped first
-        if why:
+        if why and info.get("folder"):      # the work it left is settled once nothing of it runs
             try:
                 values = live_check_env(ctx, role)
             except LiveCheckError:
