@@ -787,3 +787,11 @@ def test_a_stored_verdict_never_runs_the_check(tmp_path, monkeypatch):
     loaded, state, calls = managed(tmp_path, monkeypatch)
     assert providers.provider_status(loaded, "box", NOW, stored=lambda *a: None, state=state).open
     assert calls == []
+
+
+def test_a_demoted_model_is_picked_only_when_no_other_is_open(tmp_path):
+    loaded = load(tmp_path)
+    open_ = readers(claude=windows(10, 10), codex=windows(0, 0))
+    assert providers.choose("worker", loaded, NOW, open_, demote=("claude:sonnet",)).model == "codex:terra"
+    only = readers(claude=windows(10, 10), codex=windows(100, 100))
+    assert providers.choose("worker", loaded, NOW, only, demote=("claude:sonnet",)).model == "claude:sonnet"
