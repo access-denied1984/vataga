@@ -88,8 +88,9 @@ def affected(state, loaded, machine: str, hub_name: str) -> list[str]:
         layer = _layer(loaded, repository)
         if layer is None or isolation.required(layer, repository) and machine in placement.may(layer, hub_name, repository):
             found.add(repository)
-    for reference, lease in store.leases(state).items():
-        if lease.machine == machine:
+    from ...dispatch.adapters import hub as leasing       # which imports this package
+    for reference, holder in leasing.holders(state, loaded).items():
+        if holder == machine:
             candidates.add(reference.rpartition("#")[0])
     for key, row in claims.keyed(claims.load(state)):
         if key in (machine, machine + claims.REVOKED):

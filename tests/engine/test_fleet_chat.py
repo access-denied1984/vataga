@@ -7,9 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import held_leases
 from tests.engine.test_api_schema import problems
 from tests.engine.test_fleet_relay import heard, world  # noqa: F401  (`world`: a hub `alpha` and a runner `beta`)
-from tests.engine.test_fleet_runner import REPOSITORY, lease
+from tests.engine.test_fleet_runner import REPOSITORY, add_task
 from vataga.engine import api, chat, inbox, isolation, run
 from vataga.engine.fleet import channel, relay, replica, store
 from vataga.engine.journal import Journal
@@ -26,7 +27,7 @@ def moved(world):  # noqa: F811
     """Task 1 was worked on by `alpha` (the hub, session `s-alpha`), then moved to `beta` (session `s-beta`), whose journal
     the hub holds as a replica."""
     daemon = world.runner.daemon()
-    lease(world.runner, daemon)
+    add_task(world.runner, daemon)
     engine = daemon.engine(REPOSITORY)
     remote = Journal(REPOSITORY, "1", engine.state)
     for entry in role("s-beta"):
@@ -37,7 +38,7 @@ def moved(world):  # noqa: F811
     copy = Journal(REPOSITORY, "1", replica.root_of(world.hub.state, "beta"))
     copy.path.parent.mkdir(parents=True, exist_ok=True)
     copy.path.write_bytes(remote.path.read_bytes())
-    store.grant(world.hub.state, REF, "beta", (1, "alpha"))
+    held_leases.hold(world.hub.state, REF, "beta", (1, "alpha"))
     hub = world.server.daemon
     hub_engine = replace(engine, state=world.hub.state)
     world.server.daemon = SimpleNamespace(state=world.hub.state, loaded=hub.loaded, fleet=hub.fleet, ask_chat=lambda ref: None,

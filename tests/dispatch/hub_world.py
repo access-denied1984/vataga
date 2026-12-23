@@ -35,8 +35,8 @@ class HubWorld:
             file.write(f"prefer = {json.dumps(names)}\n")
         self.loaded = self.server.loaded = settings.load(None, self.machine, shipped=shipped.DIR)
 
-    def start_core(self):
-        core = serve.Core(self.machine, state=self.state, pool=Inline(), clock=lambda: self.now, log=lambda text: None,
+    def start_core(self, pool=None):
+        core = serve.Core(self.machine, state=self.state, pool=pool or Inline(), clock=lambda: self.now, log=lambda text: None,
                           connect=lambda loaded, repository: SimpleNamespace(loaded=loaded, repository=repository, state=self.state),
                           step=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False),
                           checkout=SimpleNamespace(head=lambda: None))

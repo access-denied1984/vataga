@@ -1638,6 +1638,7 @@ class Settings:
         self.check_answered_by()
         self.check_no_progress_roles()
         self.check_pulled()
+        self.check_runners_pull()
         self.check_budgets()
         self.check_rules()
         self.check_role_effort()
@@ -1770,6 +1771,17 @@ class Settings:
                 continue
             if not handed_over(self, repository):
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
+
+    def check_runners_pull(self):
+        """On a hub a runner is on only for a pulled repository: it takes its tasks under a lease, from the core's store."""
+        if not self.value("hub.port") or self.value("hub.url"):
+            return
+        hub_name = machine_name(self)
+        for repository in self.names("repositories"):
+            path = f"repositories.{repository}.on"
+            if any(name != hub_name for name in self.value(path) or ()) and not pulled(self, repository):
+                raise SettingsError(f'{self.where(path)}: {path}: a runner takes tasks only of a repository that says core = "{PULLED}"',
+                                    path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
     def check_budgets(self):
         """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""

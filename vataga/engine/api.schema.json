@@ -376,8 +376,6 @@
       "type": "object", "additionalProperties": false,
       "required": ["ref", "workflow", "id", "number", "title", "closed", "pr", "step", "history", "row", "pin", "actions", "machine", "runs", "sessions"],
       "properties": {
-        "ahead": {"anyOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["count", "as_of"],
-                                               "properties": {"count": {"type": "integer"}, "as_of": {"type": "string"}}}]},
         "ref": {"type": "string"}, "workflow": {"type": "string"}, "id": {"type": "string"}, "number": {"type": ["integer", "null"]},
         "title": {"type": "string"}, "closed": {"type": "boolean"}, "pr": {"type": ["string", "null"]},
         "step": {"type": ["string", "null"]},

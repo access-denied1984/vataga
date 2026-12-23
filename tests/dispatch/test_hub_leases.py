@@ -5,6 +5,7 @@ from tests.dispatch.hub_world import HubWorld
 from vataga.dispatch.adapters import front, hub as leasing
 from vataga.dispatch.domain.lease import kept_for
 from vataga.engine import ports
+from vataga.engine.fleet import loss, store as fleet_store
 from vataga.engine.writes import context, ledger as write_ledger, scopes
 from vataga.intake.adapters.cached import read_into
 from vataga.intake.domain.cache import Key
@@ -31,6 +32,15 @@ def test_a_grant_carries_the_hubs_generation_and_raises_the_writers_fence(world)
     assert body == {"leases": [{"reference": "app#1", "generation": [1, "alpha", 5], "until": world.now + world.ttl}]}
     old = push((1, "alpha", 4))
     assert isinstance(write_ledger.admit(world.state, old, "app#1"), write_ledger.Refused)
+
+
+def test_a_machine_being_lost_is_given_nothing(world):
+    world.ready(1)
+    fleet_store.folder(world.state).mkdir(parents=True, exist_ok=True)
+    fleet_store.write(fleet_store.folder(world.state), loss.NAME, {"i1": {"machine": "beta", "state": "open"}})
+    assert world.take() == (200, {"leases": []})
+    fleet_store.write(fleet_store.folder(world.state), loss.NAME, {"i1": {"machine": "beta", "state": "done"}})
+    assert len(world.take()[1]["leases"]) == 1
 
 
 def test_a_runner_takes_no_more_than_its_free_slots(world):

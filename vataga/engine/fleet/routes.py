@@ -157,10 +157,8 @@ def holds(server, machine, op, reference):
         return op.generation == context.NO_GENERATION
     if reference.rpartition("#")[0] != op.repository:
         return False
-    if settings.pulled(server.loaded, op.repository):
-        return leasing.held_at(server.state, server.loaded, machine, reference, op.generation)
-    lease = store.leases(server.state).get(reference)
-    return lease is not None and lease.machine == machine and op.generation == store.generation(lease)
+    # only a task of a pulled repository is leased to a runner
+    return settings.pulled(server.loaded, op.repository) and leasing.held_at(server.state, server.loaded, machine, reference, op.generation)
 
 
 def is_generation(given):
@@ -277,7 +275,7 @@ def listed(server, machine, held, hub_name):
     return {"name": machine.name, "hub": machine.hub, "online": channel.online(machine, server.loaded), "last_seen": machine.last_seen,
             "version": machine.version, "commit": machine.commit, "api_url": machine.api_url,
             "slots": {"free": machine.slots_free, "total": machine.slots_total},
-            "leases": sorted(reference for reference, lease in held.items() if lease.machine == machine.name),
+            "leases": sorted(reference for reference, holder in held.items() if holder == machine.name),
             "repositories": repositories, "providers": machine.capabilities.get("providers", {}),
             "local": machine.capabilities.get("local", {}),
             "readings": ledger.of_machine(server.state, machine.name, machine.name == hub_name)}
@@ -285,7 +283,7 @@ def listed(server, machine, held, hub_name):
 
 def get_machines(server, query, headers, body):
     """`GET /api/machines`: the hub's own row and every joined machine."""
-    held, hub_name = store.leases(server.state), settings.machine_name(server.loaded)
+    held, hub_name = leasing.holders(server.state, server.loaded), settings.machine_name(server.loaded)
     return 200, [listed(server, machine, held, hub_name) for machine in sorted(store.machines(server.state).values(), key=lambda one: (not one.hub, one.name))]
 
 
@@ -444,7 +442,7 @@ def switch(server, query, headers, body):
             return new
 
         api.commit(server, headers, version, {settings.toml_key(path): [name]}, [], build)
-        return 200, listed(server, row, store.leases(server.state), settings.machine_name(server.loaded))
+        return 200, listed(server, row, leasing.holders(server.state, server.loaded), settings.machine_name(server.loaded))
     return api.guarded(server, {}, work)
 
 

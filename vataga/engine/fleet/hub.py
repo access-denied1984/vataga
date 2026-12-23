@@ -1,9 +1,8 @@
-"""A machine that runners join: it places its own tasks through admission (C3) and keeps the leases of the fleet.
+"""A machine that runners join: it places the tasks of the repositories only it runs, on itself. A repository a runner is on for is pulled, and its
+tasks are leased from the core's store (`vataga.dispatch`).
 
-It places a task on itself or on a runner that is online, has the repository, a model for each role and a free slot: the lease
-is granted to the runner, then `send` queues one `start` for it; later wakes are `wake` commands (`tick`). A repository another machine writes to is asked of
-that machine by commands (`RelayWriter`). A writer the settings change is handed its predecessor's ledger first
-(`hand_over_writers`). It also tells the former hub of a promotion until it answers (`tell_former`).
+A repository another machine writes to is asked of that machine by commands (`RelayWriter`). A writer the settings change is handed its predecessor's
+ledger first (`hand_over_writers`). It also tells the former hub of a promotion until it answers (`tell_former`).
 """
 import http.client
 import json
@@ -11,18 +10,17 @@ import threading
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 from ...plan.domain import plan_of
-from .. import providers, refs, settings
+from .. import providers, settings
 from ..journal import Journal, state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
-from . import admission, asks, channel, claims, clock, conflicts, lease_lifecycle, loss, placement, reconcile, remote_writer, replica, store, writers
-from .ports import Elsewhere, Here, Hold
+from . import channel, claims, clock, placement, reconcile, remote_writer, replica, store, writers
+from .ports import Here, Hold
 
 FORMER_FILE = "former-hub.json"     # {term, url}: the hub this machine replaced, told the term until it answers
 
@@ -121,22 +119,14 @@ class Hub:
         self.name = machine_name(loaded)
         self.noticed_at = None
         self.notice = None          # the thread of the term notice to the former hub
+        self.baseline = None        # the generation of this process's writes of a task no fence was recorded for
 
     # the port
 
     def discovers(self, repository): return True
     def notifies(self): return True
 
-    def send(self, daemon, reference, placement):
-        """Queue the first `start` of the lease `place` granted to `placement.machine`; one only while it is unanswered."""
-        with claims.admission(self.state):
-            lease = store.leases(self.state).get(reference)
-            if lease is not None and lease.machine == placement.machine and lease.releasing is None:
-                channel.tell_start(self.state, lease, self.term())
-
     def stop(self):
-        if self.fence_writer in admission.on_grant:
-            admission.on_grant.remove(self.fence_writer)
         context.set_generation_source(None)
 
     def here(self, reference):
@@ -151,38 +141,16 @@ class Hub:
         self.loaded = daemon.loaded
         self.log = daemon.log
         context.set_generation_source(self.generation)
-        if self.fence_writer not in admission.on_grant:
-            admission.on_grant.append(self.fence_writer)
         routes.ensure_self(daemon.loaded, self.state)
-        term = self.term()
-        try:
-            lease_lifecycle.adopt_local(daemon, self.state, self.name, term)
-        except UNREADABLE as error:
-            daemon.log(f"fleet: the begun tasks are not adopted: {error}")
+        self.term()
 
     def tick(self, daemon):
         self.loaded = daemon.loaded
-        try:
-            lease_lifecycle.reconcile(daemon, self.state, self.name, self.term())
-        except UNREADABLE as error:
-            daemon.log(f"fleet: the leases are not reconciled: {error}")
-        try:
-            self.dispatch_remote(daemon)
-        except UNREADABLE as error:
-            daemon.log(f"fleet: the runners are not told: {error}")
         self.hand_over_writers(daemon)
         try:
             self.tell_former(daemon)
         except UNREADABLE as error:
             daemon.log(f"fleet: the former hub is not told: {error}")
-        try:
-            self.ask_lost(daemon)
-        except (*UNREADABLE, SettingsError) as error:
-            daemon.log(f"fleet: the lost machines are not asked about: {error}")
-        try:
-            self.ask_conflicts(daemon)
-        except (*UNREADABLE, SettingsError) as error:
-            daemon.log(f"fleet: the conflicts are not asked about: {error}")
         reconcile.step(self, self.name, daemon.log)
 
     # the hub this machine replaced
@@ -226,107 +194,6 @@ class Hub:
                     (locked / FORMER_FILE).unlink(missing_ok=True)
         except UNREADABLE as error:
             daemon.log(f"fleet: the former hub is not told: {error}")
-
-    # two machines with a begun run of one task
-
-    def ask_conflicts(self, daemon):
-        """One `conflict` ask for each reference and set of machines, with `keep:<m>` for each; a conflict whose ask was answered
-        `keep:<m>` is settled: the lease goes to m and every other machine releases (each step may be repeated)."""
-        changed = False
-        for reference, row in conflicts.all(self.state).items():
-            before = {one["id"] for one in asks.open(self.state)}
-            id = asks.ensure(self.state, "conflict", reference, row["machines"], None, row["first"],
-                             {f"keep:{name}": f"Keep the run on {name}, the others release it" for name in row["machines"]})
-            changed |= id not in before and any(one["id"] == id for one in asks.open(self.state))
-        for row in asks.answered(self.state, "conflict"):
-            keep = row["answer"]["option"].partition(":")[2]
-            found = conflicts.all(self.state).get(row["reference"])
-            if row["answer"]["option"].startswith("keep:") and found is not None and sorted(found["machines"]) == sorted(row["machines"]):
-                self.keep_one(daemon, row["reference"], keep, row["machines"])
-        if changed:
-            daemon.inbox_changed = True
-
-    def keep_one(self, daemon, reference, keep, machines):
-        with claims.admission(self.state):
-            for key in claims.holders(self.state, reference):
-                if key.removesuffix(claims.REVOKED) != keep:
-                    claims.release(self.state, reference, key)
-            for name in machines:
-                if name != keep:
-                    store.drop_lease(self.state, reference, holder=name)
-            claims.clear_released(self.state, reference, keep)
-            if isinstance(admission.grant_if_clear(self.state, reference, keep, self.term()), Hold):
-                return          # something else holds it: the conflict stays, and the next tick looks again
-            if self.name in machines and keep != self.name:
-                ref = refs.parse(self.loaded, reference)
-                engine = daemon.engine(ref.repository)
-                if engine is not None and self.stop_local(engine, ref):
-                    return      # the stop could not be taken: the next tick tries again
-            for name in machines:
-                if name != keep and name != self.name and not any(c.kind == "release" and c.args.get("reference") == reference
-                                                                  for c in store.pending(self.state, name)):
-                    store.enqueue(self.state, name, "release", {"reference": reference})
-            conflicts.clear(self.state, reference)
-
-    # a lost machine
-
-    def lost_leases(self):
-        """`(lease, machine)` of each lease of a joined runner that is offline (C9); it is held until it is back or the owner answers."""
-        machines = store.machines(self.state)
-        return [(lease, machines[lease.machine]) for lease in store.leases(self.state).values()
-                if lease.machine != self.name and lease.releasing is None and lease.machine in machines
-                and not channel.online(machines[lease.machine], self.loaded)]
-
-    def offline_holds(self):
-        """`{reference: why}` of the tasks leased to an offline machine: the hold their rows show."""
-        try:
-            return {lease.reference: f"{machine.name} offline since {machine.last_seen or machine.joined_at}"
-                    for lease, machine in self.lost_leases()}
-        except UNREADABLE:
-            return {}
-
-    def ask_lost(self, daemon):
-        """One `lost` ask for each lease and episode (the episode is when the machine was last seen, which a hub restart keeps);
-        an ask whose machine is back is closed with `back`, one whose lease is gone with `gone`."""
-        leases, machines = store.leases(self.state), store.machines(self.state)
-        changed = False
-        for row in asks.open(self.state):
-            lease, machine = leases.get(row["reference"]), machines.get(row["machines"][0])
-            if row["kind"] != "lost":
-                continue
-            if machine is not None and lease is not None and lease.id == row["lease"]["id"] and lease.machine == machine.name:
-                if channel.online(machine, self.loaded):
-                    changed |= asks.close(self.state, row["id"], "back")
-            else:
-                changed |= asks.close(self.state, row["id"], "gone")
-        for lease, machine in self.lost_leases():
-            before = {row["id"] for row in asks.open(self.state)}
-            id = asks.ensure(self.state, "lost", lease.reference, [machine.name], {"id": lease.id, "seq": lease.seq},
-                             machine.last_seen or machine.joined_at, {"wait": f"Wait for {lease.machine} to come back", "stop": "Stop the task"},
-                             (machine.ahead.get(lease.reference) or {}).get("count", 0))
-            changed |= id not in before and any(row["id"] == id for row in asks.open(self.state))
-        if changed:
-            daemon.inbox_changed = True
-
-    def dispatch_remote(self, daemon):
-        """A woken task leased to a runner is woken there (`wake`, one pending for each); a lease this hub started whose runner does
-        not list it (the poll's `leases`) is started again, at most once per `hub.lease_ttl`. An adopted lease was never started
-        by the hub, so it is never started."""
-        with claims.admission(self.state):
-            leases = store.leases(self.state)
-            machines = store.machines(self.state)
-            for reference in list(getattr(daemon, "woken", ())):
-                lease = leases.get(reference)
-                if lease is not None and lease.machine != self.name and lease.releasing is None:
-                    channel.tell_wake(self.state, lease.machine, reference, daemon.woken.pop(reference))
-            sent = channel.dispatched(self.state)
-            now, ttl = channel.moment(), timedelta(seconds=self.loaded.value("lease.ttl"))
-            for lease in leases.values():
-                runner = machines.get(lease.machine)
-                if (lease.id in sent and runner is not None and lease.machine != self.name and lease.releasing is None
-                        and lease.renewed != runner.last_seen and now - sent[lease.id] >= ttl):
-                    channel.tell_start(self.state, lease, self.term())
-            channel.forget_dispatched(self.state, {lease.id for lease in leases.values()})
 
     # a changed writer
 
@@ -438,15 +305,15 @@ class Hub:
     def _move(self, repository, to):
         """Give the new writer its ledger back and the generation of every lease, then name it in the table. A command to
         it is taken in the order queued, ahead of any `admit` the new table sends it."""
-        with claims.admission(self.state):      # no lease is granted between its fence and the new table
+        from ...dispatch.adapters import hub as leasing       # which imports this package
+        with claims.admission(self.state):
             if to == self.name:
                 ledger.take_over(self.state, repository)
             else:
                 store.enqueue(self.state, to, "handoff", {"repository": repository, "to": to})
-            for reference, lease in store.leases(self.state).items():
+            for reference, generation in leasing.generations_held(self.state, self.loaded).items():
                 if reference.rpartition("#")[0] != repository:
                     continue
-                generation = store.generation(lease)
                 if to == self.name:
                     ledger.fence(self.state, repository, reference, generation)
                 else:
@@ -460,40 +327,24 @@ class Hub:
             repository, machine_file=self.loaded.files[settings.MACHINE], shipped=self.loaded.shipped, others_stop=True))
 
     def place(self, daemon, reference, begun, local_slots):
-        with claims.admission(self.state):      # the lease read and the grant are one step
-            holder = self.holder(reference)
-            if holder is not None:
-                return Here() if holder == self.name else Hold(f"on {holder}")
-            try:
-                chosen = self.choose(daemon, reference, local_slots, begun)
-                if isinstance(chosen, Hold):
-                    return chosen
-                granted = admission.grant_if_clear(self.state, reference, chosen.machine if isinstance(chosen, Elsewhere) else self.name,
-                                                   self.term())
-            except (claims.ClaimStoreError, SettingsError) as error:
-                return Hold(str(error))
-            return granted if isinstance(granted, Hold) else chosen
-
-    def stop_local(self, engine, ref):
-        """The task is kept on another machine: what runs of it here is stopped (the daemon signals it and ends the stop). A reason when
-        the stop could not be taken (the step lock is busy): it is tried again, so the task never runs on both machines."""
-        from .. import inbox
+        holder = self.holder(reference)
+        if holder is not None:
+            return Here() if holder == self.name else Hold(f"on {holder}")
+        if begun:
+            return Here()       # begun here stays here, whatever was switched since
         try:
-            inbox.stop_task(engine, ref)
-        except inbox.AnswerError as error:
-            if str(error) == "busy":
-                return f"{ref.text()} is busy: the stop is tried again"
-            # otherwise nothing runs, or a stop is already recorded
-        return None
+            return self.choose(daemon, reference, local_slots)
+        except SettingsError as error:
+            return Hold(str(error))
 
     # what it decides with
 
     def holder(self, reference):
-        if settings.pulled(self.loaded, reference.rpartition("#")[0]):
-            from ...dispatch.adapters import hub as leasing       # which imports this package
-            return leasing.holder(self.state, self.loaded, reference)
-        lease = store.leases(self.state).get(reference)
-        return None if lease is None else lease.machine
+        """The machine that holds the lease of the task; only a task of a pulled repository is leased."""
+        if not settings.pulled(self.loaded, reference.rpartition("#")[0]):
+            return None
+        from ...dispatch.adapters import hub as leasing       # which imports this package
+        return leasing.holder(self.state, self.loaded, reference)
 
     def term(self):
         """The fleet's term; the first one is this machine's."""
@@ -504,24 +355,22 @@ class Hub:
         return found
 
     def generation(self, reference):
-        """F13: the generation of the lease of `reference` this hub holds: `(0, "", 0)` when it holds no lease for it."""
-        lease = store.leases(self.state).get(reference)
-        return store.generation(lease if lease is not None and lease.machine == self.name else None)
+        """F13: the generation of a write of this hub's daemon. A task of a pulled repository: that of this machine's lease, none without one,
+        so a write at another holder's fence is refused. Any other task: the fence recorded for it (a lease of an earlier release left one),
+        else one newer than every grant before this process wrote."""
+        repository = reference.rpartition("#")[0]
+        if settings.pulled(self.loaded, repository):
+            from ...dispatch.adapters import hub as leasing       # which imports this package
+            held = leasing.generations_held(self.state, self.loaded).get(reference)
+            return held if held is not None and self.holder(reference) == self.name else context.NO_GENERATION
+        found = ledger.fence_of(self.state, repository, reference)
+        if found is not None:
+            return found
+        if self.baseline is None:
+            self.baseline = (*self.term(), store.next_seq(self.state))
+        return self.baseline
 
-    def fence_writer(self, state, lease):
-        """T2: record the new generation of `lease` at the repository's writer, so the old generation is fenced there.
-        A fence that cannot be delivered (the writer unreachable) does not stop the grant: the new generation's first
-        write carries it (C11 rule 2), and the hub refuses the old generation's requests (C12)."""
-        if Path(state) != self.state:
-            return
-        repository = lease.reference.rpartition("#")[0]
-        try:
-            from .. import run
-            run.writer_for(self._layer(repository), repository, state).fence(repository, lease.reference, store.generation(lease))
-        except Exception as error:
-            self.log(f"fleet: the fence of {lease.reference} did not reach the writer: {error}")
-
-    def choose(self, daemon, reference, local_slots, begun=False):
+    def choose(self, daemon, reference, local_slots):
         ref = daemon.known[reference].ref
         engine = daemon.engine(ref.repository)
         roles = self.roles_models(engine, ref, daemon)
@@ -530,8 +379,7 @@ class Hub:
         here = placement.Candidate(self.name, True, frozenset(daemon.served()), slots,
                                    frozenset(model for models in roles.values() for model in models
                                              if model.partition(":")[0] in engine.loaded.names("providers")))
-        # A task begun here stays here (it is adopted, never started twice): only this machine is a candidate for it.
-        return placement.choose(engine.loaded, self.name, ref, roles, [here] if begun else [here, *self.runners()])
+        return placement.choose(engine.loaded, self.name, ref, roles, [here])
 
     def runners(self):
         """The joined runners as candidates: online (C9), the repositories, the models (`provider:model` of a provider that is
@@ -617,9 +465,9 @@ class Hub:
         journal (this machine's own or a replica's) whose last entry is the latest; `[]` when no journal is readable. Entry times
         are whole seconds, so on equal times the longer journal wins, and on equal length the machine name (this machine's own
         journal, named '', first): the choice is the same on every call."""
-        lease = store.leases(self.state).get(reference)
-        if lease is not None:
-            root = self.state if lease.machine == self.name else replica.root_of(self.state, lease.machine)
+        holder = self.holder(reference)
+        if holder is not None:
+            root = self.state if holder == self.name else replica.root_of(self.state, holder)
             return self.read_journal(ref, root)
         best, latest = None, []
         for machine, root in replica.roots(self.state):

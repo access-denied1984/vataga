@@ -89,7 +89,7 @@ from . import fleet as fleet_
 from . import entries as entries_module
 from . import holds as holds_
 from .fleet import known as fleet_known, roots as fleet_roots
-from .fleet.ports import Elsewhere, Hold
+from .fleet.ports import Hold
 from .fleet.solo import Solo
 from .fleet import relay
 from . import works_on
@@ -1901,13 +1901,9 @@ class Daemon:
                     self.fleet_waits[reference] = placement.reason
                 continue
             self.fleet_waits.pop(reference, None)
-            needs_slot = 0 if isinstance(placement, Elsewhere) or reference in newer else self.takes_slot(reference)
+            needs_slot = 0 if reference in newer else self.takes_slot(reference)
             if slots <= 0 and needs_slot:
                 continue                    # stays woken until a slot is free
-            if isinstance(placement, Elsewhere):
-                self.fleet.send(self, reference, placement)
-                del self.woken[reference]
-                continue
             self.log(f"{reference}: step ({self.woken.pop(reference)})")
             engine = self.ran[reference] = self.cache[known.repository]
             future = self.pool.submit(self.step, engine if allowed else replace(engine, hold=True), known.ref)
@@ -2487,14 +2483,6 @@ class Daemon:
         an engine option as it is (a bridge adapter), `text` the owner's words with it; `ok`, `already answered`, or `still open` (a
         recheck that proved nothing: the notice stays). The question of another machine is relayed to it:
         also `queued` (it has not answered yet) or its refusal."""
-        if answerer := inbox.answerer_of(qid):
-            try:
-                answerer(self, qid, option[2:] if option.startswith("e:") else option, text)
-            except inbox.AnswerError as error:
-                if str(error) == "already answered":
-                    return str(error)
-                raise
-            return "ok"
         if option.startswith("a:"):
             args = {"choice": option[2:], "text": None}
         elif option.startswith("c:"):
@@ -2813,11 +2801,12 @@ def task_rows(loaded, engines, state, facts, titles=None):
     """A row for each task of `facts` (`{reference: store.Entry}`, the daemon's) and of the journals that is not closed and whose work has not ended
     (`work_ended`), in the owner's order. Nothing is read from the tracker or the code host: a reference with no stored read takes its title from the
     stored lists (`stored_title`), else from `titles` (`{reference: title}`, what the core's discovery pass listed it with), and has no step; with no title there either it shows `not read yet`. A task is read from one journal of those
-    every machine holds (`fleet.roots.selected`). The machine of the row is the one the fleet lease holds the reference on
-    (`fleet.store.leases`, one snapshot), else the one of that journal; "" for this machine."""
+    every machine holds (`fleet.roots.selected`). The machine of the row is the one that holds the lease of the task
+    (`dispatch.adapters.hub.holders`, one snapshot), else the one of that journal; "" for this machine."""
     found, epics = {}, {}
     stored = store.load(state)
-    leases = fleet_.store.leases(state if state is not None else state_root())
+    from ..dispatch.adapters import hub as leasing       # which reads the engine
+    leases = leasing.holders(state, loaded)
     journals = {}       # reference -> its journals, one per machine that holds one
     for one in fleet_roots.physical(state):
         journals.setdefault(one.reference, []).append(one)
@@ -2868,7 +2857,7 @@ def task_rows(loaded, engines, state, facts, titles=None):
             found[ref.text()] = (bool(entries), Row(
                 ref.text(), title, step, state_name, at_text(entries),
                 inbox.last_output(engine, entries), pr, ref.workflow, ref.id, api_json.number_of(loaded, ref),
-                "now" if entries else "queued", machine=lease.machine if lease else machine))
+                "now" if entries else "queued", machine=lease or machine))
     order = take.expanded(loaded.value("queue.order"), epics, lambda repository: engines[repository].loaded if repository in engines else None)
     place = rank(order, list(found))
     return [found[r][1] for r in sorted(found, key=lambda r: (not found[r][0], place[r]))]

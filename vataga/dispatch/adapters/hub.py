@@ -17,7 +17,7 @@ from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.application.ready import report_done
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, kept_for
 from vataga.engine import providers, refs, settings
-from vataga.engine.fleet import channel, placement, replica, store as fleet_store, writers
+from vataga.engine.fleet import channel, loss, placement, replica, store as fleet_store, writers
 from vataga.engine.fleet.ports import Hold
 from vataga.engine.journal import NOTICES, Journal, state_root
 from vataga.engine.writes import ledger as write_ledger
@@ -135,7 +135,7 @@ def raise_fences(state, loaded, leases: list[Lease], log=print) -> None:
         repository = lease.reference.rpartition("#")[0]
         write_ledger.fence(state, repository, lease.reference, lease.generation)
         try:
-            writer = writers.writer_of(state, loaded, repository, hub_name)
+            writer = writers.writer_of(state, _layer(loaded, repository), repository, hub_name)
             if writer != hub_name:
                 fleet_store.enqueue(state, writer, "fence",
                                     {"repository": repository, "reference": lease.reference, "generation": list(lease.generation)})
@@ -156,7 +156,8 @@ def take(state, loaded, executor: Executor, slots: dict[str, int], repositories:
                    if lease.executor.machine == executor.machine and lease.executor.epoch < executor.epoch]
         renew_leases(store, executor, earlier, lambda reference: NO_GENERATION, now)
         back = [lease for reference, _ in earlier if (lease := store.lease(reference)) is not None and lease.executor == executor]
-        free = {repository: count for repository, count in slots.items()
+        lost = loss.blocked(state, executor.machine)         # a machine being lost is given nothing new
+        free = {} if lost else {repository: count for repository, count in slots.items()
                 if repository in repositories and repository in loaded.names("repositories") and settings.pulled(loaded, repository)}
         taken = take_ready(store, executor, free, now, may=lambda reference: may_take(state, loaded, store, executor.machine, reference))
         raise_fences(state, loaded, taken)
@@ -197,16 +198,29 @@ def held_at(state, loaded, machine: str, reference: str, generation: Generation)
         store.close()
 
 
-def holder(state, loaded, reference: str) -> str | None:
-    """The machine that holds the lease of a task of a pulled repository; None when none does."""
+def _leases(state, loaded) -> list[Lease]:
+    """Every lease of the core's store; none when the core has never run."""
     if not front.core_file(state).exists():
-        return None
+        return []
     store = _opened(state if state is not None else state_root(), loaded)
     try:
-        lease = store.lease(reference)
-        return None if lease is None else lease.executor.machine
+        return store.leases()
     finally:
         store.close()
+
+
+def holders(state, loaded) -> dict[str, str]:
+    """`{reference: the machine that holds its lease}`."""
+    return {lease.reference: lease.executor.machine for lease in _leases(state, loaded)}
+
+
+def generations_held(state, loaded) -> dict[str, Generation]:
+    return {lease.reference: lease.generation for lease in _leases(state, loaded)}
+
+
+def holder(state, loaded, reference: str) -> str | None:
+    """The machine that holds the lease of a task of a pulled repository; None when none does."""
+    return holders(state, loaded).get(reference)
 
 
 def _of_owner(line: str) -> bool:

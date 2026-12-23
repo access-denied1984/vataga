@@ -4,13 +4,12 @@ from dataclasses import replace
 
 import pytest
 
-from tests.engine.test_fleet_runner import BASE, REPOSITORY, World, command, hub, lease  # noqa: F401 (`hub` is a fixture)
+from tests.engine import held_leases
+from tests.engine.test_fleet_runner import BASE, REPOSITORY, World, hub  # noqa: F401 (`hub` is a fixture)
 from tests.engine.test_fleet_writers import APP, REF, free_port, load_runner, op
 from vataga.engine.fleet import clock, remote_writer, store
 from vataga.engine.fleet import runner as runner_
-from vataga.engine.fleet.ports import Here, Hold
-from vataga.engine.journal import Journal
-from vataga.engine.writes import ledger
+from vataga.engine.writes import context, ledger
 
 SHARED = BASE
 EXCLUSIVE = BASE.replace('["alpha", "beta"]', '["beta"]')
@@ -62,17 +61,7 @@ def test_a_cut_off_runner_takes_nothing_and_starts_no_step(make, fleet_text):
     daemon.tick()
     world.pool.release()
     assert world.machine.calls == []
-    reference = lease(world, daemon)
-    assert daemon.fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
-
-
-def test_nothing_starts_before_the_first_poll_is_answered(make):
-    world = make(SHARED)
-    daemon = world.daemon()
-    reference = lease(world, daemon, 2)
-    daemon.fleet.tick(daemon)
-    assert daemon.fleet.place(daemon, REFERENCE, False, 1) == Hold("no lease")
-    assert daemon.fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
+    assert daemon.fleet.cut_off(daemon.loaded)
 
 
 def test_a_reachable_hub_leaves_discovery_off(make):
@@ -81,20 +70,7 @@ def test_a_reachable_hub_leaves_discovery_off(make):
     daemon.fleet.start(daemon)
     wait_heard(daemon)
     assert not daemon.fleet.discovers(REPOSITORY)
-    assert daemon.fleet.place(daemon, REFERENCE, False, 1) == Hold("no lease")
-
-
-def test_reconnect_handles_a_release_before_dispatch(make):
-    world = make(EXCLUSIVE)
-    daemon = world.daemon()
-    reference = lease(world, daemon)
-    daemon.fleet.answers.put(("answer", ({"commands": [command("release", reference=reference)]},
-                                         clock.elapsed())))
-    for _ in range(3):
-        daemon.tick()
-        world.pool.release()
-        daemon.harvest()
-    assert reference not in daemon.fleet.leases
+    assert not daemon.fleet.cut_off(daemon.loaded)
 
 
 # writes
@@ -123,70 +99,22 @@ def test_another_machines_writes_wait_without_the_hub(tmp_path, monkeypatch):
     assert isinstance(found, ledger.Held) and found.reason.startswith("writer unreachable: ")
     assert ledger.open_ops(state, APP) == []
 
-
-# leases of the poll answer, over a task begun here
-
-LEASE = {"id": "lease-1", "seq": 4, "term": [3, "alpha"]}
-
-
-def answer(daemon, **given):
-    daemon.fleet.answers.put(("answer", (given, clock.elapsed())))
-    daemon.fleet.tick(daemon)
-
-
-def begun_without_a_lease(make):
-    """A runner with a begun task 1 it holds no lease of; its poll thread is stopped."""
-    world = make(EXCLUSIVE)
-    world.machine.tracker.add(1)
-    daemon = world.daemon()
-    daemon.fleet.daemon = daemon
-    Journal(REPOSITORY, 1, world.machine.state).append({"step": "worker", "source": "engine"})
-    return world, daemon
-
-
-def test_the_hubs_lease_of_a_task_begun_here_continues_it(make):
-    world, daemon = begun_without_a_lease(make)
-    daemon.fleet.sent = clock.elapsed()
-    assert daemon.fleet.place(daemon, REFERENCE, True, 1) == Hold("no lease")
-    answer(daemon, leases={REFERENCE: LEASE})
-    assert daemon.fleet.lease_of(REFERENCE) == LEASE
-    assert daemon.fleet.place(daemon, REFERENCE, True, 1) == Here()
-    assert daemon.fleet.snapshot["leases"] == [REFERENCE] and REFERENCE in daemon.woken
-
-
-STALE = {"id": "lease-0", "seq": 1, "term": [3, "alpha"]}
-
-
-@pytest.mark.parametrize("held, sent, expected", [
-    (STALE, LEASE, LEASE),
-    (LEASE, STALE, LEASE),                                                  # an answer older than what is held
-    ({**STALE, "seq": 9}, {**LEASE, "term": [4, "gamma"]}, {**LEASE, "term": [4, "gamma"]}),    # a later term counts anew
-])
-def test_the_hubs_newer_lease_replaces_the_held_one(make, held, sent, expected):
-    world, daemon = begun_without_a_lease(make)
-    daemon.add(runner_.parse(daemon, REFERENCE), "leased")
-    daemon.fleet.lease(REFERENCE, held)
-    daemon.woken.clear()
-    answer(daemon, leases={REFERENCE: sent})
-    assert daemon.fleet.lease_of(REFERENCE) == expected
-    assert (REFERENCE in daemon.woken) is (expected != held)     # a write refused under the old lease is tried again
-
-
-@pytest.mark.parametrize("saved, expected", [(STALE, ledger.Refused), (LEASE, ledger.Held)])
-def test_a_step_begun_under_a_replaced_lease_is_held_not_refused(tmp_path, monkeypatch, saved, expected):
+@pytest.mark.parametrize("seq, expected", [(1, ledger.Refused), (4, ledger.Held)])
+def test_a_step_begun_under_a_replaced_lease_is_held_not_refused(tmp_path, monkeypatch, seq, expected):
     state, writer = link(tmp_path, monkeypatch, "alpha")
-    store.write(store.folder(state), runner_.STATE_FILE, {"leases": {REF: saved}})
+    held_leases.hold(state, REF, "beta", (3, "alpha"), seq)
     monkeypatch.setattr(writer, "_post", lambda route, body: {"result": "refused", "reason": "superseded"})
     old = replace(op((1, "alpha", 1)), generation=(3, "alpha", 1))
     assert isinstance(writer.admit(old, REF), expected)
 
 
-def test_a_lease_of_a_task_not_begun_here_or_released_is_not_taken(make):
-    world, daemon = begun_without_a_lease(make)
-    world.machine.tracker.add(2)
-    Journal(REPOSITORY, 1, world.machine.state).append({"action": "released", "source": "engine"})
-    answer(daemon, leases={REFERENCE: LEASE, f"{REPOSITORY}#2": LEASE, "other/repo#1": LEASE, f"{REPOSITORY}#3": "bad"})
-    assert daemon.fleet.leases == {}
+def test_a_write_without_a_generation_carries_the_one_of_the_runners_lease(tmp_path, monkeypatch):
+    state, writer = link(tmp_path, monkeypatch, "alpha")
+    generation = held_leases.hold(state, REF, "beta", (3, "alpha"), 4)
+    sent = []
+    monkeypatch.setattr(writer, "_post", lambda route, body: sent.append(body) or {"result": "refused", "reason": "superseded"})
+    writer.admit(replace(op((1, "alpha", 1)), generation=context.NO_GENERATION), REF)
+    assert sent[0]["op"]["generation"] == generation
 
 
 @pytest.mark.parametrize("code, local", [(500, False), (401, False), (502, True), (503, True), (504, True), (530, True)])

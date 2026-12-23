@@ -153,7 +153,7 @@ def read_rows(server):
 
 def with_holds(daemon_, rows, pulled=None):
     """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`) and the core's hold of a task it serves (`rows.hold`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
-    waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)(),
+    waits = {**getattr(daemon_, "fleet_waits", {}),
              **{reference: row.hold for reference, row in (pulled or {}).items() if row.hold}}
     from .ports import blocked_reason
     from . import rounds, run
@@ -202,32 +202,21 @@ def get_task(server, query, headers, body):
             pr = pull.url if pull else None
     row = next((one for one in listed_rows(server) if one.reference == ref.text()), None)
     differs, actions = inbox.task_actions(engine, ref, entries)
-    machine = lease.machine if lease else source.machine if source else ""      # as the task's row names it
+    machine = lease or (source.machine if source else "")      # as the task's row names it
     sessions = [api_json.session(one.machine, *held) for one in found
                 for held in inbox.sessions(engine, daemon.fleet_roots.journal_of(one).listed())]
     return 200, {**api_json.detail(engine, ref, entries, step, pr, facts), "row": api_json.task(row) if row is not None else None,
                  "sessions": sessions,
-                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source),
-                 **({} if (ahead := ahead_of(server, lease)) is None else {"ahead": ahead})}
-
-
-def ahead_of(server, lease):
-    """The commits the lease holder's worktree has that the remote has not, as its last poll said (C15): `{count, as_of}`; None
-    when the task has no lease or its machine has reported none (the answer then has no `ahead`)."""
-    if lease is None:
-        return None
-    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
-    row = store.machines(state).get(lease.machine)
-    seen = row.ahead.get(lease.reference) if row is not None else None
-    return {"count": seen["count"], "as_of": seen["at"]} if seen else None
+                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source)}
 
 
 def journals_of(server, reference):
     """`(found, lease, source)`: the physical journals of `reference`, its lease and the journal it is read from (None: none)."""
     from . import daemon
+    from ..dispatch.adapters import hub as leasing      # which reads the engine
     state = server.daemon.state if server.daemon.state is not None else journal.state_root()
     found = [one for one in daemon.fleet_roots.physical(state) if one.reference == reference]
-    lease = store.leases(state).get(reference)
+    lease = leasing.holder(state, server.loaded, reference)
     return found, lease, daemon.fleet_roots.selected(state, reference, found, lease, settings.machine_name(server.loaded))
 
 
@@ -303,9 +292,6 @@ def post_answer(server, query, headers, body):
                 and (text is None or isinstance(text, str))):
             raise TypeError
         args = {"option": option, "text": text} if choice is None else {"choice": option, "text": text}
-        if answerer := inbox.answerer_of(qid):
-            answerer(server.daemon, qid, option, text)
-            return 200, {"ok": True}
         if relayed := relay.answer(server.daemon, qid, args):
             return relayed
         inbox.refuse_remote(qid)
