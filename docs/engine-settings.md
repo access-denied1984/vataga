@@ -743,6 +743,10 @@ designs (`.feature` files), their glossary, the ADRs. They change only through a
 - `question_kind` (shipped `"product"`): the kind a role marks a question about a wrong rule with. For a repository with
   `paths` set and `questions.answered_by` other than `owner`, the load stops when it is not in `questions.always_owner`
   (the question would not reach the owner).
+- `wait_notice_after` (shipped `600`, at least 60): the seconds a role or the action `rules` waits for the tracker before the
+  inbox shows one notice, `<reference> waits for the tracker`, with the only option `seen`. `seen` dismisses it: the task keeps
+  waiting and is tried again, and no other notice opens for that wait. A wait that ends closes its notice
+  (`docs/adr/0010-a-role-starts-only-after-its-rules-context.md`).
 
 The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
 their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its

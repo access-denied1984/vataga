@@ -5446,6 +5446,7 @@ paths = []                         # the folders (ending in `/`), files and glob
 task_tag = "@task-{number}"        # the tag that names a task's examples
 target_tag = "@target"             # the tag that keeps an example that is not built yet out of the run
 question_kind = "product"          # the kind a role marks a question about a wrong rule with; one of questions.always_owner
+wait_notice_after = 600            # seconds a wait for the tracker lasts before one inbox notice tells the owner; at least 60
 
 [repository_defaults.questions]
 answered_by = "owner"              # owner: every question of a task is the owner's | the name of a role (say `orchestrator`, see [roles.orchestrator]): that role answers first

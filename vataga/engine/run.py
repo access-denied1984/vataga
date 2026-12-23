@@ -3093,23 +3093,36 @@ def settle(ctx, step, found):
     return Outcome(Wait(step), None, found.note, retry=found.retry, retry_at=found.retry_at)
 
 
+def active_wait(entries, step, token):
+    """The index of the wait of `(step, token)` in force, None when there is none: the current round is read backwards to the first wait
+    or progress of that pair. A handleless start is no progress; the owner's stop ends every wait."""
+    for index in range(len(entries) - 1, last_ended(entries), -1):
+        item = entries[index]
+        if item.get("action") == "stop" or "stopping" in item:
+            return None
+        if entries_module.token_of(item) != token:
+            continue
+        if item.get("waiting") == step:
+            return index
+        if item.get("step") == step or item.get("aborted") == step or (item.get("started") == step and item.get("handle")):
+            return None
+    return None
+
+
+def tracker_waits(entries):
+    """`[(index, entry)]` of the waits for the tracker in force, of every step and branch: each begins a period of its own."""
+    pairs = {(entry["waiting"], entries_module.token_of(entry)) for entry in entries if "waiting" in entry}
+    found = sorted(index for step, token in pairs if (index := active_wait(entries, step, token)) is not None)
+    return [(index, entries[index]) for index in found if entries[index].get("waiting_for") == "tracker_read"]
+
+
 def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
     hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
     entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine", **marks_token(ctx)})
-    token = getattr(ctx, "token", "")
-    last = None
     entries = ctx.journal.read()
-    for item in reversed(entries[last_ended(entries) + 1:]):        # a wait of a closed round is not this round's
-        if item.get("action") == "stop":
-            break
-        if entries_module.token_of(item) != token:
-            continue
-        if item.get("waiting") == step:
-            last = item
-            break
-        if item.get("step") == step or item.get("aborted") == step or (item.get("started") == step and item.get("handle")):
-            break
+    found = active_wait(entries, step, getattr(ctx, "token", ""))
+    last = None if found is None else entries[found]
     if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
         ctx.journal.append(entry)
 
