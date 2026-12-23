@@ -720,6 +720,8 @@ class Daemon:
         return self.known[reference]
 
     def wake(self, reference, why):
+        if self.looks:
+            self.looks.pop(reference, None)     # a step of the watch pass changed it: the next step looks at the journal again
         if reference in self.known and not self.known[reference].ended:
             if self.woken.get(reference) in SWEEPS and why not in SWEEPS:
                 self.woken[reference] = why     # its own event: it no longer waits behind the sweep
@@ -1482,7 +1484,7 @@ class Daemon:
     def watch_agents(self):
         """A task with fewer running agents than before is woken: an agent's exit. So is one whose command (a check) ended: once per run,
         whether or not this daemon saw it running. A Stop of the owner is carried on first."""
-        self.looks = {}         # one stat of each journal for the three passes below
+        self.looks = {}         # one stat of each journal for the steps below
         try:
             self.finish_stops()
             self.release_rounds()

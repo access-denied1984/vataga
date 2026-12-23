@@ -3440,3 +3440,29 @@ def test_an_idle_watch_pass_looks_once_at_each_journal_and_asks_the_slots_once_p
     found.tick()
     assert len(stats) <= len(found.known) + 2         # one look at each journal (and a few of the daemon's own), not one for each of the three passes over the tasks
     assert len(slots) <= 4                          # not one count of the held slots for each woken task
+
+
+def test_a_read_of_a_task_asks_the_tracker_for_it_once(machine):
+    from tests.engine.test_lists_read_nothing import counted
+    calls = counted(machine)
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    calls.clear()
+    known = found.known[f"{REPOSITORY}#1"]
+    found.changed(found.engine(REPOSITORY), known)
+    assert calls.count("task") == 1                 # the facts' read gives the task; nothing asks it again
+
+
+def test_a_wake_in_a_watch_pass_makes_the_next_step_look_at_the_journal_again(machine):
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    reference = f"{REPOSITORY}#1"
+    engine, known = found.engine(REPOSITORY), found.known[reference]
+    found.looks = {}
+    before = list(found.looked_at(engine, reference, known.ref)[0])
+    machine.journal(1).append({"started": "worker", "handle": "h-late", "source": "engine"})
+    assert list(found.looked_at(engine, reference, known.ref)[0]) == before         # the pass looked at it already
+    found.wake(reference, "stopped by the owner")           # what a step of the pass that wrote to the journal does
+    assert "h-late" in found.looked_at(engine, reference, known.ref)[0]

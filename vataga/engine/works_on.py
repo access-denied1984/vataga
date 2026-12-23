@@ -134,7 +134,7 @@ def task_facts(engine, ref, entries):
                        checks_from(loaded, repository, ref.workflow) != "command",
                        loaded.repository_value(repository, "wait_for_blockers"),
                        target=known_target(loaded, repository, ref.workflow, entries, flow),
-                       base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route,
+                       base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route, subject=task,
                        stack_in_epic=loaded.repository_value(repository, "stack_in_epic"), branch_of=blocker_branch(engine, ref, flow),
                        begun_on=branches.base_of(flow, entries))
     found = replace(found, title=found.task.title, url=found.task.url, branch=branch, folder=engine.git.folder(number, n))
