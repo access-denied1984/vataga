@@ -39,8 +39,12 @@ Status: accepted when the owner merges the pull request that adds this file. It 
   provider stays in `holds.json` and is shown by the same setting; its kinds and times stay as ADR 0009 says.
 - A step that meets such a failure returns a wait `service <name>` and writes no `error`. A write whose outcome is unknown is
   proved before it is written again, as today.
-- The queue shows one row per problem: the service, the reason, since when, and how many tasks wait. The notice has the token
-  `service:<name>`. `telegram.quiet_hours` holds for the message.
+- The place `queue` is the Tasks page: the rows stand above its segment, so Now, Queue and Done all show them. One row for each
+  problem says what is wrong, since when, how many tasks wait and which task repairs it; a tap lists the tasks and the reason.
+  Each waiting task says in its own row what it waits for.
+- `GET /api/problems` answers `[{key, kind: "service" | "machine" | "engine", name, reason, since, waiting: [<ref>], repair: <ref> | null}]`, only
+  those `show.queue` shows now. The kinds `machine` (ADR 0025) and `engine` (ADR 0022) come from there. Story: `Tasks/Problems`.
+- The notice has the token `service:<name>`. `telegram.quiet_hours` holds for the message.
 
 ## Consequences
 
