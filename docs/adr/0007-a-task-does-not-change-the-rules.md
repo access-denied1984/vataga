@@ -1,7 +1,8 @@
 # 7. A task does not change the rules
 
 Status: accepted when the owner merges the pull request that adds this file. It adds decisions 8 and 9 to
-`0001-a-design-is-a-pull-request.md`.
+`0001-a-design-is-a-pull-request.md`. Decision 1 is changed by `0018-the-target-is-taken-in-once.md`: a clean merge of the
+target the engine made keeps the review, and `rules` leads to `merge base`.
 
 ## Context
 
@@ -57,9 +58,10 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 
 1. **The engine checks every head of a task before its checks, its pull request and any merge.** A new action `rules`
    runs right after the review, once per head, in `task` and `task local`: the reviewer's `next` and the edge
-   `reviewer: round limit: accept` lead to `rules`, and `rules` leads to `checks gate` (`task`) or `checks`
-   (`task local`). Every new head goes through the review, so nothing reaches `open PR`, `qa gate`, the owner's yes or
-   a merge past it, also by `checks: has PR`. It compares the head with the point where it left the branch its merge
+   `reviewer: round limit: accept` lead to `rules`, and `rules` leads to `merge base`, which takes the target in before
+   the checks (ADR 0018). Every new head goes through `rules`. Every new head but a clean merge of the target the engine
+   made of a reviewed head goes through the review first. So nothing reaches `open PR`, `qa gate`, the owner's yes or a
+   merge past `rules`, also by `checks: has PR`. It compares the head with the point where it left the branch its merge
    goes into (decision 7): `git diff <target>...<head>`.
    - `ok`: the head changes no rule, or only turns on examples it may turn on (decision 2).
    - `changed`: the task goes back to its worker with the problems, by the edge `rules: changed`, counted as a round of
@@ -181,7 +183,7 @@ do = "rules"
 args = { merge = "merge" }
 passes = ["ok"]
 per = ["head"]
-next = "checks gate"
+next = "merge base"                              # ADR 0018; was "checks gate"
 
 [workflows."task".edges."rules: changed"]
 from = "rules"
@@ -232,9 +234,10 @@ when = "result == 'stop'"
 order = 2
 ```
 
-- `task local`: the same node, edge and changes, with `next = "checks"` (its reviewer's `next` and its
-  `reviewer: round limit: accept` lead to `checks`; checked on `defaults.toml` at 133bd0ab: nothing else leads to
-  `checks gate` in `task` or to `checks` in `task local`) and `args = { merge = "merge locally" }`.
+- `task local`: the same node, edge and changes (its reviewer's `next` and its `reviewer: round limit: accept` led to
+  `checks` before), with `next = "merge base"` too (ADR 0018; was `"checks"`) and `args = { merge = "merge locally" }`.
+  `merge base` can be reached past `rules` only by `behind`, `changed` and `base moved`, which come after it; the new head
+  then makes `rules` stale (`per = ["head"]`), and it runs again.
 - `epic local`: the same nodes and edges, with the `merge gate`'s `next = "rules"`, `rules.next = "checkout gate"` and
   `args = { merge = "merge locally" }`. Checked on `defaults.toml` at master 133bd0ab: `merge` of
   `epic` is reached only from its `merge gate`, `merge locally` of `epic local` only from its `checkout gate`, which only
