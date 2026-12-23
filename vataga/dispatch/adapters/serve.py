@@ -27,7 +27,8 @@ from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
-from vataga.engine import chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, webhooks, works_on
+from vataga.engine import chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
+from vataga.intake.start import open_intake
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
 from vataga.engine.ports import Epic, QueueEntry
@@ -121,6 +122,8 @@ class Core:
                                                thread_name_prefix="core")
         self.workers = self.loaded.value("queue.parallel") + self.loaded.value("core.spare_threads")
         self.store, self.executor = None, None
+        self.intake = None          # the cache of what the sources showed (`vataga.intake`): a step reads it, a pass fills it
+        self.reading = {}           # the read of what a step waits for, by repository, in flight
         self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
@@ -147,6 +150,7 @@ class Core:
         epochs at once (holding the lock proves no earlier core runs)."""
         base = folder(self.state)
         self.store = Store(base / "core.db", ttl=self.loaded.value("lease.ttl"), keep=self.loaded.value("core.events_keep"))
+        self.intake = open_intake(base / "core.db", self.clock, self.log)
         now = self.clock()
         self.store.connection().execute("DELETE FROM hung")     # the threads of an earlier epoch died with its process
         self.executor = Executor(self.machine, self.store.take_epoch(self.machine, base / "epoch"))
@@ -191,6 +195,8 @@ class Core:
         self.turns.shutdown(wait=False)
         if self.store is not None:
             self.store.close()
+        if self.intake is not None:
+            self.intake.store.close()
 
     # ---- the engines
 
@@ -200,7 +206,9 @@ class Core:
     def engine(self, repository):
         if repository not in self.cache:
             try:
-                self.cache[repository] = self.connect(self.load(repository, self.machine_file), repository)
+                self.cache[repository] = found = self.connect(self.load(repository, self.machine_file), repository)
+                if hasattr(found, "intake"):        # a step reads the cache, a pass fills it (ADR 0016)
+                    found.intake = self.intake
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 self.log(f"core: {repository}: {error}")
                 return None
@@ -226,6 +234,7 @@ class Core:
         self.look_at_code(now)
         self.watch_runs(now)
         self.run_passes(now)
+        self.read_what_is_waited_for(now)
         self.run_jobs(now)
         self.sweep(now)
         self.renew(now)
@@ -324,7 +333,7 @@ class Core:
         loaded = self.loaded_of(repository)
         provider = webhooks.provider_of(loaded, repository)
         on = provider is not None and loaded.repository_value(repository, f"webhooks.{provider}")
-        return self.value("daemon.webhook_poll_interval" if on else "daemon.poll_interval")
+        return loaded.source_value(trackers.tracker_name(loaded, repository), "webhook_poll_interval" if on else "poll_interval")
 
     def run_passes(self, now):
         """A discovery pass of each pulled repository on its interval, on the pool: `find` through the ports directly. A finished pass makes
@@ -336,11 +345,12 @@ class Core:
             if repository not in self.pulled:
                 continue
             try:
-                items, titles = future.result()
+                items, titles, readied = future.result()
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
                 continue
             self.job_due.pop(("close newer", repository), None)        # after each pass
+            self.ready_after_read(repository, readied, now)
             changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
             for ref, version in items:
                 self.versions[ref.text()] = version
@@ -356,9 +366,41 @@ class Core:
             self.passing[repository] = self.pool.submit(self.discover, engine)
 
     def discover(self, engine):
-        """What the sources of the repository find: `([(Ref, version)], {reference: title})` (a thread of the pool)."""
-        found = daemon.find(engine, create=True, queue=read_queue(engine, self.clock()))
-        return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
+        """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
+        lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once
+        (ADR 0016 decision 4)."""
+        def find(through):
+            found = daemon.find(through, create=True, queue=read_queue(through, self.clock()))
+            return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
+        if self.intake is None or getattr(engine, "intake", None) is None:
+            return (*find(engine), [])
+        (items, titles), readied = self.intake.source_pass(engine, find)
+        return items, titles, [*readied, *self.intake.git_pass(engine)]
+
+    def ready_after_read(self, repository, readied, now):
+        """A task whose fact a read changed, or that waited for one, is ready: a `changed` or a `read` event."""
+        for reference, kind in readied:
+            if reference.partition("#")[0] == repository:
+                events.record_event(self.store, kind, repository, reference, {}, now)
+
+    def read_what_is_waited_for(self, now):
+        """The facts a step waits for are read at once, a pass of only those keys (ADR 0016 decision 6): on the pool, once per repository at a time."""
+        for repository, future in list(self.reading.items()):
+            if not future.done():
+                continue
+            del self.reading[repository]
+            try:
+                self.ready_after_read(repository, future.result(), now)
+            except Exception as error:
+                self.log(f"core: {repository}: the read failed: {error}")
+        if self.intake is None:
+            return
+        for repository in sorted(self.pulled):
+            engine = self.engine(repository)
+            if engine is None or repository in self.reading or repository in self.passing or getattr(engine, "intake", None) is None:
+                continue
+            if any(reference.partition("#")[0] == repository for key, reference in self.intake.store.wanted()):
+                self.reading[repository] = self.pool.submit(self.intake.read_waited, engine)
 
     # ---- the slots
 

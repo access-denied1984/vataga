@@ -272,7 +272,7 @@ class UpdateWorld:
     `run.step` where given. `tap`: the daemon and the core get each its own tapped ports, and `calls` notes what they ask of them.
     """
 
-    def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5, repository_extra="", engine_extra="",
+    def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=10, repository_extra="", engine_extra="",
                  command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
@@ -322,6 +322,7 @@ class UpdateWorld:
             + f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\n'
               f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {self.update_wait}\n'
               f'poll_interval = {self.poll_interval}\nsafety_interval = {self.safety_interval}\n'
+              f'[sources.default]\npoll_interval = {self.poll_interval}\n'
               + "[queue]\n" + "".join(f"{key} = {value}\n" for key, value in self.queue.items()) + self.engine_extra)
 
     def pull(self, *names):

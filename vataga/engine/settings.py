@@ -553,6 +553,11 @@ SPEC = Table({
         "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
+    "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key
+        "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
+        "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
+        "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
+    })),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
@@ -648,7 +653,7 @@ SPEC = Table({
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
-        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`.")
+        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "code_host": Leaf("str", description="Which code host serves the repository: `github`, `forgejo` (the Forgejo at `host_url`), or `process:<name>` (an adapter of `[adapters.<name>]`)."),
         "tracker": _text(),
@@ -710,7 +715,7 @@ SPEC = Table({
         "core": Leaf("str", machine=True, enum=(PULLED,), description="`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."),
         "engine": Leaf("str", machine=True, enum=(HANDED,),   # the handover: the engine serves this repository, the old code leaves it
                        description="`new`: the engine serves this repository and the old code starts no work for it."),
-        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`.")
+        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "public": Leaf("bool", description="true: everything the engine writes outside passes the forbidden-words check."),
         "tracker": _text(),
@@ -1192,6 +1197,10 @@ class Settings:
     def repository_value(self, repository, key):
         """`repositories.<name>.<key>`, else the shipped `repository_defaults.<key>`."""
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
+
+    def source_value(self, adapter, key):
+        """`sources.<adapter>.<key>`, else `sources.default.<key>` (ADR 0016)."""
+        return self.value(f"sources.{adapter}.{key}", self.value(f"sources.default.{key}"))
 
     def provider_value(self, provider, key):
         """`providers.<p>.<key>`, else the shipped `provider_defaults.<key>`, else None."""

@@ -106,6 +106,11 @@ order = []                       # the owner's order, e.g. ["acme/app#12", "acme
 take = "status"                  # which cards make the queue: status = every card in the queue status (`order` first, the others as the tracker lists them) | order = only the cards `order` names, whatever their status; `repositories.<r>.queue_take` wins
 workflow_order = ["pr comments", "task", "pr review"]   # the workflows in the order their woken references are stepped, across repositories; one not listed goes last
 
+[sources.default]                 # what a source (an adapter: github, forgejo, a plugin, git) reads, and when
+poll_interval = 60                # seconds between passes of a repository with no webhook; a pending check and a target's head are read again after it
+webhook_poll_interval = 900       # seconds between passes of a repository whose webhook is on
+max_age = 900                     # seconds after which a cached fact that no list read since answered is stale
+
 # The daemon (`vataga engine daemon`): what it reads and when. Seconds.
 [daemon]
 python = "python3"               # the unit's interpreter: a name = the first on PATH outside a virtual environment (it outlives the one that ran the install); a path is used as given

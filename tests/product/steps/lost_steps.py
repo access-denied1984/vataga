@@ -243,7 +243,7 @@ def _lost_four_times(scene):
         handle = world.worker("alpha", 1)
         lose(world, handle)
         if turn < 4:
-            drive(world, lambda: (world.advance(6), world.worker("alpha", 1) != handle and not world.daemon.busy)[1], "the next run")
+            drive(world, lambda: (world.advance(world.poll_interval + 1), world.worker("alpha", 1) != handle and not world.daemon.busy)[1], "the next run")
     assert len(losses(world, "worker")) == 4
     scene.ctx = context(world)          # the inbox steps read it
     scene.handle = world.worker("alpha", 1)
@@ -257,7 +257,7 @@ def _failed_twice(scene):
     for _ in range(2):
         handle = world.worker("alpha", 1)
         world.agent.finish(handle)
-        drive(world, lambda: (world.advance(6), world.worker("alpha", 1) != handle and not world.daemon.busy)[1], "the next run")
+        drive(world, lambda: (world.advance(world.poll_interval + 1), world.worker("alpha", 1) != handle and not world.daemon.busy)[1], "the next run")
     scene.failed_before = 2
     assert failures(entries(world), "worker") == 2
     scene.handle = world.worker("alpha", 1)
@@ -286,8 +286,9 @@ def check_world(scene, command):
     runner = CommandCheck(state=scene.tmp / "checks")
     scene.update = world = UpdateWorld(scene.tmp, command=runner, pulled=("alpha",) if scene.feature == "core.feature" else (),
                                        repository_extra=f"checks_from = \"command\"\ncheck = {json.dumps(command)}\n")
-    for _ in range(300):
-        world.advance(6)
+    for turn in range(300):
+        if turn % 5 == 0:       # the clock moves on only now and then: a read of the pass is fresh for a poll interval, and the step that waited for it must run within it
+            world.advance(world.poll_interval + 1)
         world.tick()
         for role, _, handle in list(world.agent.starts):
             if world.agent.poll(handle) == RUNNING:
