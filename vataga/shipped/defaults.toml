@@ -136,7 +136,7 @@ webhook_poll_interval = 1800     # a repository whose webhook is on (`webhooks.<
 queue_refresh = 1800             # the queue tree (and with it the epics' snapshots) is built again from the tracker this often; between, only what a row's counts show is read
 safety_interval = 3600           # the rare pass that wakes every task, whatever changed
 watch_interval = 2               # the agents' exits, the owner's answers and the settings files are looked at
-failures = 3                     # the same step failing this many times in a row: an inbox entry, no more tries
+failures = 3                     # the same step failing this many times in a row: an inbox entry, no more tries; read only for a round whose scheme says nothing of a failure (an older pin)
 lock_wait = 600                  # seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next poll
 stop_grace = 10                  # seconds a Stop waits after SIGTERM before it sends SIGKILL to what still runs
 orphan_grace = 600               # seconds the runs go on after nobody holds the daemon's lock (a restart within it recovers them); then the watcher stops them and the next daemon records them lost, `daemon gone`; 0 = at once
@@ -147,7 +147,7 @@ output_tail_lines = 20           # lines of a failed command's output kept in it
 restart_on_update = true         # the code's ref (of `code_repository`, a machine setting; unset = off) moved: no new steps; after the running ones the daemon updates its checkout and exits 75, systemd starts it again
 stop_wait = 60                   # seconds a stopping daemon waits for steps in flight
 start_record_wait = 120          # seconds a starting daemon records the results of finished runs before its first poll of the queues
-lost_limit = 5                   # runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`
+lost_limit = 5                   # runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; read only for a round whose scheme says nothing of a failure (an older pin)
 update_wait = 120                # seconds an update waits for the steps in flight, counted from the moment the code moved; then the daemon exits 75 anyway
 code_ref = ""                    # the branch or tag the daemon runs (machine layer); "" = the base of `code_repository`
 runtime_path = ""                # the clone the daemon runs from, made by `engine install` (machine layer); "" = the checkout the package is in
@@ -1095,6 +1095,20 @@ do = "retarget"
 passes = ["ok"]
 next = "stopped"
 
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."task".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "stopped"                             # any end of the workflow; never taken
+
+[workflows."task".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
+
 [workflows."task".nodes.done]
 kind = "end"
 reason = "done"
@@ -1496,7 +1510,7 @@ to = "blocked"
 order = 0
 
 # The repository's `setup` command, once there is a worktree and while its marker is not that of the command: before any role (also the
-# worker of a conflict), and again after a failure, until the daemon gives up.
+# worker of a conflict), and again after a failure, until the interrupt `step fails` holds the task.
 [workflows."task".interrupts.setup]
 phase = "before"
 when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
@@ -1964,6 +1978,20 @@ passes = ["ok"]
 tags = ["closes"]
 next = "done"
 
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."task local".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "stopped"                             # any end of the workflow; never taken
+
+[workflows."task local".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
+
 [workflows."task local".nodes.done]
 kind = "end"
 reason = "done"
@@ -2330,7 +2358,7 @@ to = "blocked"
 order = 0
 
 # The repository's `setup` command, once there is a worktree and while its marker is not that of the command: before any role (also the
-# worker of a conflict), and again after a failure, until the daemon gives up.
+# worker of a conflict), and again after a failure, until the interrupt `step fails` holds the task.
 [workflows."task local".interrupts.setup]
 phase = "before"
 when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
@@ -2535,6 +2563,20 @@ kind = "action"
 do = "retarget"
 passes = ["ok"]
 next = "stopped"
+
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."epic".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "stopped"                             # any end of the workflow; never taken
+
+[workflows."epic".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
 
 [workflows.epic.nodes.done]
 kind = "end"
@@ -3241,7 +3283,7 @@ return = true
 via = "retarget"
 
 # The repository's `setup` command, once the epic branch exists and while the marker of its worktree is not that of the command: before the
-# merge of the base and a question about its conflict, and again after a failure, until the daemon gives up.
+# merge of the base and a question about its conflict, and again after a failure, until the interrupt `step fails` holds the task.
 [workflows.epic.interrupts.setup]
 phase = "before"
 when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('push: refused') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
@@ -3436,6 +3478,20 @@ do = "close task"
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
+
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."epic local".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "stopped"                             # any end of the workflow; never taken
+
+[workflows."epic local".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
 
 [workflows."epic local".nodes.done]
 kind = "end"
@@ -4077,7 +4133,7 @@ when = "closed && !passed_any('final') && result('merge locally') != 'checkout n
 to = "task closed"
 
 # The repository's `setup` command, once the epic branch exists and while the marker of its worktree is not that of the command: before the
-# merge of the base and a question about its conflict, and again after a failure, until the daemon gives up.
+# merge of the base and a question about its conflict, and again after a failure, until the interrupt `step fails` holds the task.
 [workflows."epic local".interrupts.setup]
 phase = "before"
 when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
@@ -4381,6 +4437,20 @@ per = ["members"]
 kind = "ask"
 options = ["one more round", "close anyway", "stop"]
 per = ["members"]
+
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."epic close".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "done"                             # any end of the workflow; never taken
+
+[workflows."epic close".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
 
 [workflows."epic close".nodes.done]
 kind = "end"
@@ -4719,6 +4789,20 @@ passes = ["ok"]
 per = ["head"]
 next = "done"
 
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."pr review".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "stopped"                             # any end of the workflow; never taken
+
+[workflows."pr review".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
+
 [workflows."pr review".nodes.done]
 kind = "end"
 reason = "done"
@@ -4918,6 +5002,20 @@ do = "reply in threads"
 passes = ["ok"]
 per = ["threads"]
 next = "done"
+
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."pr comments".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "done"                             # any end of the workflow; never taken
+
+[workflows."pr comments".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
 
 [workflows."pr comments".nodes.done]
 kind = "end"
@@ -5241,6 +5339,20 @@ options = ["seen"]
 passes = ["seen"]
 next = "done"
 
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."mention".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "done"                             # any end of the workflow; never taken
+
+[workflows."mention".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
+
 [workflows.mention.nodes.done]
 kind = "end"
 reason = "done"
@@ -5394,6 +5506,20 @@ args = { from = "orchestrator" }
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
+
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."finding".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "stopped"                             # any end of the workflow; never taken
+
+[workflows."finding".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
 
 [workflows.finding.nodes.done]
 kind = "end"
@@ -5657,6 +5783,20 @@ do = "add tasks"
 args = { from = "splitter", field = "tasks", parent = "epic", blocked_by = "source" }
 passes = ["ok", "none"]
 next = "done"
+
+# A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
+# commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
+[workflows."remainder".nodes."wait for repair"]
+kind = "wait"
+until = "false"                              # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300
+next = "done"                             # any end of the workflow; never taken
+
+[workflows."remainder".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
 
 [workflows.remainder.nodes.done]
 kind = "end"

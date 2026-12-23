@@ -46,9 +46,10 @@ another commit at its start dispatches nothing until then. A ref the remote does
 updated (dirty, diverged, git failed), is the inbox entry `daemon: cannot update` of the journal `<repository>#0`: the daemon
 keeps its commit.
 
-A task whose step fails (is refused, or raises) `daemon.failures` times in a row gets one inbox entry (`<step>: gave up`,
-options retry and stop) and no more tries; before that, a failure is tried again after
-`daemon.poll_interval`, whatever the interval its repository is polled at.
+A step that fails (is refused, or raises) is tried again after `daemon.poll_interval`, whatever the interval its repository is polled
+at, until an interrupt of the workflow's scheme holds the task (the shipped `step fails` leads to the wait `wait for repair`). Only a
+round whose scheme says nothing of a failure (an older pin) gets one inbox entry after `daemon.failures` of them in a row
+(`<step>: gave up`, options retry and stop) and no more tries.
 A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5.
 A step that raised a transient GitHub error (a rate limit, a 5xx, a timeout) is no failure: it is tried again after the rate limit's
 reset, or after a backoff that doubles from `daemon.poll_interval` up to an hour; only a permanent error counts towards `daemon.failures`.
@@ -2315,8 +2316,9 @@ class Daemon:
         self.log(f"{reference}: {step} met a {reason.replace('_', ' ')} GitHub error: tried again after {known.retry_at - now:.0f}s")
 
     def fail(self, reference, step, reason):
-        """A step failed: tried again after `daemon.poll_interval`, until it has failed `daemon.failures` times in a row. A step whose run ended
-        for a cause outside the model is run again at once, until `daemon.lost_limit` runs of it in a row did."""
+        """A step failed: tried again after `daemon.poll_interval`; one whose run ended for a cause outside the model at once. The scheme of the
+        round says when the task is held instead. A round whose scheme says nothing of a failure (an older pin) asks the owner after
+        `daemon.failures` failures in a row, `daemon.lost_limit` for runs that ended outside the model."""
         known = self.known[reference]
         engine = self.engine_of_step(reference)
         journal = self.journal(engine, known.ref)
@@ -2325,7 +2327,8 @@ class Daemon:
                 entries = journal.read()
                 lost = just_again(entries, step)
                 found = again_in_a_row(entries, step) if lost else failures(entries, step, run.retries_of(engine, known.ref, entries))
-                if found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
+                asks = not run.waits_out_failures(engine, known.ref, entries)      # else the scheme holds the task, and nobody is asked
+                if asks and found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
                     head = head_in(entries)
                     journal.append({"asked": f"{step}: {GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
                     self.log(f"{reference}: {step} {'was refused or lost' if lost else 'failed'} {found} times in a row: in the inbox")

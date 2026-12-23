@@ -9,7 +9,7 @@ from .rounds import last_ended
 from .scheme import Scheme, body, digest, from_body
 from .vocabulary import PIN_REFUSED
 
-REGISTRY = 6        # bumped when a fact, an action or a node kind is added: a pin of a higher number is not run by this engine
+REGISTRY = 7        # bumped when a fact, an action or a node kind is added: a pin of a higher number is not run by this engine
 REFUSED = PIN_REFUSED
 EDGE_ONLY = ("result", "data")      # names an edge guard reads that are no fact
 

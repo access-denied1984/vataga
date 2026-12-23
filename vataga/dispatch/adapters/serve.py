@@ -611,11 +611,13 @@ class Core:
         return replace(outcome, more=True) if lost else outcome      # a lost run is run again at once
 
     def give_up(self, flight, journal, name, reason):
-        """At `daemon.failures` failures of the step in a row (`daemon.lost_limit` runs of it that ended outside the model) the owner is asked;
-        True when the question was written now. Nothing is written while a step or an answer holds the task."""
+        """For a round whose scheme says nothing of a failure: at `daemon.failures` failures of the step in a row (`daemon.lost_limit` runs of
+        it that ended outside the model) the owner is asked; True when the question was written now. Nothing is written while a step or an answer holds the task."""
         try:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
                 entries = journal.read()
+                if run.waits_out_failures(flight.engine, flight.ref, entries):
+                    return False        # the scheme holds the task, and nobody is asked
                 lost = daemon.just_again(entries, name)
                 count = daemon.again_in_a_row(entries, name) if lost else daemon.failures(entries, name, run.retries_of(flight.engine, flight.ref, entries))
                 if count < self.value("daemon.lost_limit" if lost else "daemon.failures") or daemon.gave_up(entries):

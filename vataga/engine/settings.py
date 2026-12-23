@@ -317,6 +317,7 @@ NODE = Table({
     "options": _names("The owner's answers of an ask: at most three, each of one to three words.", max_items=3, max_words=3),
     "timeout": Leaf("int", minimum=1),
     "max_visits": Leaf("int", minimum=1),
+    "recheck": Leaf("int", minimum=1, description="A `wait` node: seconds after which it is decided again."),
     "repeat": Leaf("str", enum=("safe",)),
     "approves": Leaf("str", enum=("head", "target")),
     "interruptible": Leaf("bool", description="A `wait` node an interrupt may leave."),

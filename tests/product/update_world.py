@@ -283,7 +283,7 @@ class UpdateWorld:
     """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=10, repository_extra="", engine_extra="",
-                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True):
+                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True, start=None):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
@@ -294,7 +294,7 @@ class UpdateWorld:
         self.remote = Remote(self.tmp) if code else None
         if code:
             self.remote.clone()
-        self.clock = Clock()
+        self.clock = Clock(start) if start else Clock()
         self.world = World(states={self.numbers[name]: "open" for name in repositories},
                            blockers={self.numbers[name]: [] for name in repositories},
                            members={}, labels={self.numbers[name]: "queue" for name in repositories})

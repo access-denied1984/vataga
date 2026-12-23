@@ -377,6 +377,9 @@ def _steps_until_waiting(scene):
     if scene.feature == "lost-run.feature":
         from tests.product.steps.kept_lost_steps import steps
         return steps(scene)
+    if scene.feature == "step-failed.feature":
+        from tests.product.steps.repair_steps import until_it_waits
+        return until_it_waits(scene.update)
     world = scene.update
     if not getattr(scene, "newer_release", False):      # the same words in the daemon-death examples: a run that was lost
         from tests.product.steps.lost_steps import steps_until_it_waits

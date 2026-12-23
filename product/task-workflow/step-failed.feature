@@ -4,7 +4,7 @@ Feature: A step that keeps failing
 
   Rule: A task whose step keeps failing waits and nobody is asked
 
-    @target @task-1423
+    @task-1423
     Scenario Outline: A step that fails three times in a row makes its task wait for repair
       Given the step "<step>" of task 1 <fails> in every run
       When the daemon steps task 1 until it waits
@@ -20,7 +20,7 @@ Feature: A step that keeps failing
         | stands down | raises                          |
         | cleanup     | raises                          |
 
-    @target @task-1423
+    @task-1423
     Scenario: A task that waits for repair takes no slot
       Given one task may run at a time
       And task 1 waits for repair
@@ -94,7 +94,7 @@ Feature: A step that keeps failing
       When the settings are loaded
       Then they are refused, and the problem names that workflow
 
-    @target @task-1423
+    @task-1423
     Scenario: A round that began under an older scheme still asks
       Given the round of task 1 began under a scheme without the interrupt "step fails"
       And the step "push" of task 1 raises in every run
@@ -117,7 +117,7 @@ Feature: A step that keeps failing
 
   Rule: A task that waits for repair is tried again by itself
 
-    @target @task-1423
+    @task-1423
     Scenario Outline: A repaired step is tried again and the task goes on
       Given task 1 waits for repair after its step "push" raised 3 times
       And the step "push" works again
@@ -130,7 +130,7 @@ Feature: A step that keeps failing
         | the engine starts on another commit |
         | an hour passes                      |
 
-    @target @task-1423
+    @task-1423
     Scenario: A step that fails again makes the task wait after one try
       Given task 1 waits for repair after its step "push" raised 3 times
       When the engine starts on another commit

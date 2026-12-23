@@ -26,10 +26,13 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
-from .scheme_check import RUNS, answers_questions, is_route
+from .scheme_check import RUNS, _names, answers_questions, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
+# what a condition may read and still be decided without reading the facts of the task: the failures of the journal, and the engine's commit
+FAILURE_COUNTS = frozenset({"failures_in_row", "aborts_in_row"})
+JOURNAL_ALONE = FAILURE_COUNTS | {"failure_cause", "failure_age", "failed_on", "words_in_row", "engine_commit"}
 
 
 class Env:
@@ -269,6 +272,39 @@ def _interrupt(scheme, facts, r, phase, waiting=False):
             if one.return_ and scheme.nodes[one.to].kind in RUNS:
                 return Step(one.to, via=one.via or one.id)
             return _Chain(scheme, facts, r).enter(one.to)
+    return None
+
+
+def _read_by(text):
+    calls, names = _names(text)
+    return calls | names
+
+
+def waits_out_failures(scheme):
+    """Whether an interrupt of the scheme reads how often a step failed: the scheme says what a failure does, so the engine asks nobody."""
+    return any(_read_by(one.when) & FAILURE_COUNTS for one in scheme.interrupts)
+
+
+def held_by_journal(scheme, facts, journal, live):
+    """The wait a `first` interrupt holds the task at, decided from the journal and the facts' `engine_commit` and `now` alone; None
+    when none holds, or when an interrupt before it needs the facts of the task. The owner's Stop and an ended round's own end come first."""
+    journal = [x for x in journal if isinstance(x, dict)]
+    if stopping_of(journal):
+        return None
+    journal = journal[restart_cut(journal):]
+    entries = journal[last_ended(journal) + 1:] if scheme.again_when else journal
+    r = replay(scheme, entries, live)
+    if r.ended:
+        return None
+    env = Env(facts, r)
+    for one in sorted(scheme.interrupts, key=lambda i: (i.order, i.id)):
+        if one.phase != "first":
+            continue
+        if not _read_by(one.when) <= JOURNAL_ALONE:
+            return None
+        if _true(one.when, env):
+            node = scheme.nodes[one.to]
+            return node if node.kind == "wait" and not _true(node.until or "false", env) else None
     return None
 
 

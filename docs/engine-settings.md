@@ -488,8 +488,8 @@ journalled before it starts, found again after a daemon restart and never starte
 command makes that entry stale, and `setup` runs again before the next role (also before the worker a base conflict
 routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0
 or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) record `failed` with the last
-`daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until it has failed `daemon.failures` times,
-then the inbox says `setup: gave up`. A `setup` that lost its process has not failed: see "A lost run". A Stop during
+`daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until the task waits for repair (see "A step
+that keeps failing"). A `setup` that lost its process has not failed: see "A lost run". A Stop during
 `setup` stops its process group before anything is cleaned up. The public listener shows `setup` and does not write it.
 
 ## A lost run
@@ -504,13 +504,41 @@ The step first stops what is left of the run: SIGTERM, then SIGKILL at its next 
 `aborted` with `lost` (`daemon gone`: the orphan watcher stopped the run; `process gone`: any other loss), and the daemon
 runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit` (shipped 5)
 runs of one step in a row that ended again for a cause outside the model (lost, `too large`, `no result` or `client`; none of them a
-failure) the inbox says `<step>: gave up`; a result of the step, or an answer of the owner, starts the count again. A result of
+failure) the task waits for repair (see "A step that keeps failing"); a result of the step, or an answer of the owner, starts the count again. A result of
 another step does not. A transient error of the code host, a run its provider refused (`limit`, `unavailable`, `auth`) and a
 merge conflict are counted by neither limit. The daemon and the core count the same way, with the function behind the facts
 `failures_in_row` and `aborts_in_row`.
 
 When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
-records `error`, which counts towards `daemon.failures`.
+records `error`, which counts as a failure of the step.
+
+## A step that keeps failing
+
+The scheme of the workflow says what a failure does. Each shipped workflow has the interrupt `step fails`, of the phase `first`
+with `order = -1`, so it comes before every other rule of every step:
+
+```toml
+[workflows.task.interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"
+
+[workflows.task.nodes."wait for repair"]
+kind = "wait"
+until = "false"        # left when the interrupt no longer holds: the task goes on where it was
+recheck = 300          # a wait: seconds after which it is decided again
+next = "stopped"       # any end of the workflow; never taken
+```
+
+Before the interrupt holds, a failed step is tried again after `daemon.poll_interval`. A task it holds waits, takes no slot and
+asks nobody. It is tried again, once each time, when the engine runs another commit and after an hour. A `first` interrupt that
+leads to a wait and reads only `failures_in_row`, `aborts_in_row`, `failure_cause`, `failure_age`, `failed_on`, `words_in_row`
+and `engine_commit` is decided from the journal, before the facts of the task are read and before a started step is recovered;
+a run that still goes on and the owner's Stop come first.
+
+A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
+repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
 
 ## `agents.<a>.program` and the adapter run settings
 
