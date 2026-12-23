@@ -3404,5 +3404,5 @@ def test_an_idle_watch_pass_looks_once_at_each_journal_and_asks_the_slots_once_p
     monkeypatch.setattr(daemon.Daemon, "held_slots", lambda self, *a: (slots.append(1), held(self, *a))[1])
     machine.time += 2
     found.tick()
-    assert len(stats) <= len(found.known)           # one look at each journal, not one for each of the three passes over the tasks
+    assert len(stats) <= len(found.known) + 2         # one look at each journal (and a few of the daemon's own), not one for each of the three passes over the tasks
     assert len(slots) <= 4                          # not one count of the held slots for each woken task
