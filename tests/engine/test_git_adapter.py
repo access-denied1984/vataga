@@ -207,6 +207,26 @@ def test_a_rejection_of_a_remote_that_did_not_move_is_refused_not_moved(world, m
 
 
 
+@pytest.mark.parametrize("line", ["protected branch", "GH006", "hook declined"])
+def test_a_rejection_that_names_a_rule_of_the_remote_is_refused_without_reading_the_remote(world, monkeypatch, line):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    calls = pushes(git, folder)
+    push_fails_with(monkeypatch, f"! [remote rejected] x -> x ({line})\n")
+    real_run = git_adapter.subprocess.run
+
+    def no_read_after(args, **kwargs):
+        assert "ls-remote" not in args or kwargs.get("check"), "the rule names itself: the remote is not read again"
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(git_adapter.subprocess, "run", no_read_after)
+    for call in calls:
+        with pytest.raises(ports.PushRefused) as caught:
+            call()
+        assert caught.value.write == "none"
+
+
 def test_rejected_push_with_unreadable_remote_does_not_report_moved(world, monkeypatch):
     repo, origin, git = world
     folder = prepare(git)

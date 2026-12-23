@@ -959,10 +959,10 @@ def git_push(ctx, step):
         return head_shown(ctx, commit)
     try:
         ctx.git.push(folder, expected)
-    except (RemoteMoved, PushRefused) as error:
-        # without `take_in` (`pr comments`) a refused push is `moved` too: the fixer takes it from there
-        refused = isinstance(error, PushRefused) and ctx.args.get("take_in")
-        return Done("refused" if refused else "moved", {"reason": str(error)}, head=ctx.facts.head)
+    except RemoteMoved as error:
+        return Done("moved", {"reason": str(error)}, head=ctx.facts.head)
+    except PushRefused as error:
+        return Done("refused", {"reason": str(error)}, head=ctx.facts.head)
     ctx.journal.append({"pushed": commit, "source": "engine", **marks_token(ctx)})
     return head_shown(ctx, commit)
 
