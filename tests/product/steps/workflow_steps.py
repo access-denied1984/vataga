@@ -78,10 +78,10 @@ def reviews(scene):
 
 def step_until_it_waits(scene, reference=REFERENCE):
     """Step the task (task 1) until a step adds nothing: it waits (for the owner's yes, or for a change)."""
-    for _ in range(40):
+    for _ in range(80):
         if not application.step_task(scene.ctx, reference)["entries"]:
             return
-    pytest.fail(f"{reference} did not settle in 40 steps")
+    pytest.fail(f"{reference} did not settle in 80 steps")
 
 
 def reviewers_started(scene):

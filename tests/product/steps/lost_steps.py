@@ -19,6 +19,7 @@ from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.daemon import failures
 from tests.engine import shell_agent
 from tests.product.patience import WAIT
+from tests.product.steps.start_steps import start_new_daemon
 from tests.product.steps.update_steps import drive, worker_runs
 from tests.product.steps.workflow_steps import journal
 from tests.product.update_world import UpdateWorld
@@ -27,7 +28,7 @@ REFERENCE = "alpha#1"
 NODE = "run it"
 COMMAND_NODE = ('[workflows.task.nodes."close replaced PR"]\nnext = "run it"\n'
                 '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "300"]\nrepeat = "safe"\n'
-                'passes = ["ok"]\nnext = "merge base"\n')
+                'passes = ["ok"]\nnext = "worker"\n')
 
 
 @pytest.fixture(autouse=True)
@@ -329,6 +330,8 @@ def _check_137(scene):
 @when("a new daemon starts")
 def _new_daemon(scene):
     world = scene.update
+    if getattr(scene, "start_world", False):         # the scenarios of the start of a daemon: the poll comes after
+        return start_new_daemon(scene)
     world.restart()
     steps_until_it_waits(world)
 

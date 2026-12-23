@@ -643,6 +643,7 @@ SPEC = Table({
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
         "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
+        "start_record_wait": Leaf("int", minimum=0, description="Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."),
         "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`; such a run is no failure."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
