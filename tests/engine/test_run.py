@@ -159,6 +159,7 @@ class Git:
     def base_ahead(self, branch, base=None, *_): return 0
     def fork_point(self, base, head): return "fork"
     def sync_branch(self, folder, branch, fetch): return "current"
+    def local_head(self, branch): return self.branch_head(branch, "local")
     def branch_head(self, branch, where):
         if where == "local" and self.w.branched and branch == self.w.branch:
             return self.w.local

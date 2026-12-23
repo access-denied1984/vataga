@@ -13,7 +13,7 @@ def facts_of(local, remote, pr=None, local_head=True):
     asked = []
     host = SimpleNamespace(pr_for_branch=lambda branch: pr, branch_head=lambda branch: remote, default_branch=lambda: "main",
                            checks=lambda head: asked.append(head) or "passed")
-    git = SimpleNamespace(branch_head=lambda branch, where: local, base_ahead=lambda *a: 0, conflict=lambda branch: False, commit=lambda branch: local)
+    git = SimpleNamespace(local_head=lambda branch: local, base_ahead=lambda *a: 0, conflict=lambda branch: False, commit=lambda branch: local)
     found = read_facts(SimpleNamespace(task=lambda number: TASK), host, 1, BRANCH, git=git, local_head=local_head)
     return found, asked
 

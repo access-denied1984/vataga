@@ -344,6 +344,7 @@ class Git(Protocol):
     def prepare(self, branch: str, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the worktree of `branch` (made at `folder`, started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
     def branches(self, pattern: str, where: str, fetch: bool) -> list[tuple[str, int]]: ...   # (name, commit unix time) of the branches matching `pattern` on the remote or the local ones
     def branch_head(self, branch: str, where: str) -> str | None: ...   # the commit of a local or remote-tracking branch, no worktree involved
+    def local_head(self, branch: str) -> str | None: ...              # the commit of the local branch of a task, its head (ADR 0023); None without the branch
     def worktree_of(self, branch: str) -> str | None: ...             # the folder of the branch's worktree; None without one
     def worktree(self, branch: str, folder: str, start: str, fetch: bool = True) -> str: ...   # the folder of the branch's worktree, made at `folder` from `start` when missing
     def checkout_detached(self, start: str, folder: str, fetch: bool = True) -> tuple[str, str]: ...   # `(folder, commit)`: a detached worktree at the head of the ref `start`
@@ -491,7 +492,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     remote = remote_head_of(host, pr, branch)
     head = pr.head if pr else remote
     if local_head and branch:
-        head = (git.branch_head(branch, "local") if git else None) or remote or head
+        head = (git.local_head(branch) if git else None) or remote or head
     default = target if target is not None else (base or host.default_branch())
     if epic is not None and epic.target:
         default = epic.target

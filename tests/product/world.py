@@ -324,6 +324,7 @@ class Git:
             return self.w.remote.get(branch)
         kept = branch in self.w.made or branch in self.w.local or branch in self.w.worktrees.values()       # there is a local branch
         return self.commit(branch) if kept else self.w.remote.get(branch)
+    def local_head(self, branch): return self.branch_head(branch, "local")
     def unpushed(self, branch): return bool(self.w.made.get(branch) or self.w.local.get(branch))
     def holds(self, commit): return True
     def fetch(self, *refs): pass

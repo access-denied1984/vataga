@@ -263,7 +263,7 @@ class Ctx:
             return self.git.branch_head(self.branch, "local")
         if not self.begun():
             return self.facts.head
-        if self.works is WORKS_ON["task"] and (found := self.git.branch_head(self.branch, "local")):
+        if self.works is WORKS_ON["task"] and (found := self.git.local_head(self.branch)):
             return found
         pr = self.host.pr_for_branch(self.branch)
         return pr.head if pr else self.host.branch_head(self.branch)

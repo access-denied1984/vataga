@@ -3,6 +3,8 @@ import sys
 import types
 from dataclasses import replace
 
+import pytest
+
 from vataga.engine.scheme import Edge, parse
 from vataga.engine.scheme_check import check, facts_used, needs_host
 
@@ -510,6 +512,20 @@ def test_an_edge_guarded_by_something_else_does_not_count_as_the_review():
     t = publishing()
     t["edges"]["gate: stands"]["when"] = "closed"
     assert published_unreviewed(t)
+
+
+@pytest.mark.parametrize("when", ["!stands('review')", "stands('review') || closed", "!(closed && stands('review'))"])
+def test_a_guard_that_can_hold_without_the_answer_does_not_count_as_the_review(when):
+    t = publishing()
+    t["edges"]["gate: stands"]["when"] = when
+    assert published_unreviewed(t)
+
+
+@pytest.mark.parametrize("when", ["stands('review') && closed", "closed && stands('review')", "stands('review') || stands('review') && closed"])
+def test_a_guard_that_holds_only_with_the_answer_counts_as_the_review(when):
+    t = publishing()
+    t["edges"]["gate: stands"]["when"] = when
+    assert not published_unreviewed(t)
 
 
 def test_an_on_limit_is_a_path_to_the_push():
