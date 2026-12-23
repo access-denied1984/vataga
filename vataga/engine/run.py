@@ -74,7 +74,7 @@ from .per import PER, entry_value, recorded_value
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
-from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
+from .ports import KeepFailed, LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
 from ..intake.domain.cache import NeedsFacts
@@ -1711,7 +1711,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}
-{inputs}{rules}{no_progress}
+{inputs}{rules}{no_progress}{not_committed}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -1782,7 +1782,18 @@ def history(journal, role):
     heading = ANSWERED_HEADING if k < len(mine) - 1 else "Recorded since you last ran:"
     lines = [f"- {e['step']}: {e.get('result') or e.get('answer')}" + (f" {json.dumps(e['data'], ensure_ascii=False)}" if e.get("data") else "")
              for e in seen if e.get("step") and e.get("result") not in REFUSED and (e.get("data") or e.get("source") == "owner")]
+    lines += [line for e in journal[mine[-2] + 1 if len(mine) > 1 else 0:] if (line := kept_line(e))]       # the files the engine kept since the run before the last one: the role is told of its own too
     return heading + "\n" + "\n".join(lines) + "\n" if lines else ""
+
+
+def kept_line(entry):
+    """The line of the history for a `kept` entry (ADR 0004, decision 6), None for one that kept nothing."""
+    parts = []
+    if entry.get("commit"):
+        parts.append(f"changes its run left were committed by the engine as {entry['commit']}")
+    if entry.get("left"):
+        parts.append(f"new files it left are not in the branch: {', '.join(entry['left'])}; git show {entry['ref']}:<path> reads one")
+    return f"- {entry['kept']}: " + "; ".join(parts) if "kept" in entry and parts else None
 
 
 def role_skills(loaded, role):
@@ -1986,6 +1997,24 @@ def no_progress_part(ctx, role):
             f"ask only for a decision you cannot make, with two options or more.\n")
 
 
+NOT_COMMITTED, LISTED = "not committed", 40       # the engine's result for a `done` that left files in no commit (ADR 0019); the files a prompt names
+
+
+def not_committed_part(ctx, role):
+    """The `{not_committed}` part of the prompt (ADR 0019, decision 2): empty, or the files the previous run of `role` left in no commit (`LISTED` at most,
+    then how many more) and what it said."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != NOT_COMMITTED:
+        return ""
+    data = last.get("data") if isinstance(last.get("data"), dict) else {}
+    paths = [str(path) for path in data.get("paths") or ()]
+    said = data.get("said") if isinstance(data.get("said"), dict) else {}
+    named = ", ".join(paths[:LISTED]) + (f" and {len(paths) - LISTED} more" if len(paths) > LISTED else "")
+    summary = f" It said: {said['summary']}" if said.get("summary") else ""
+    return (f"\nYour previous run said done, but these files are in no commit: {named}.{summary} The files are in the folder. "
+            f"Commit what is work (`git add`, `git commit`); remove or ignore the rest. Before you say done, `git status --short` lists nothing.\n")
+
+
 def role_prompt(ctx, role, folder, selection=None):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
@@ -1998,7 +2027,7 @@ def role_prompt(ctx, role, folder, selection=None):
                          finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role),
+                         qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role),
                          **words)
 
 
@@ -2487,7 +2516,14 @@ def role_recover(ctx, step, started):
         found = {**found, "failure": {"kind": CLIENT}}
     if verdict == FAILED and (again := run_again(ctx, step, info, found, data)):
         return again
-    moved = {}
+    moved, uncommitted = {}, False
+    if verdict != FAILED and handed_over(ctx, role, verdict):
+        if held := stop_leftover(ctx, step, info["handle"]):
+            return held
+        taken = take_work(ctx, step, role, info, data)
+        if taken is not None:
+            verdict, data = taken
+            uncommitted = verdict == NOT_COMMITTED
     if ctx.loaded.value(f"roles.{role}.writes_code"):       # nothing is pushed: the step `push` publishes what the role committed
         data = {**(data if isinstance(data, dict) else {}), **changed(ctx, info["folder"], info.get("remote"))}
     elif "local" in info:
@@ -2502,11 +2538,11 @@ def role_recover(ctx, step, started):
         data = {**(data if isinstance(data, dict) else {}), "failure": failure_kind(found.get("failure"))}
     elif info.get("model"):
         holds_module.cleared(engine_state(ctx), info["model"])        # a valid result ends the row of holds in a row on its model and provider
-    answer = data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
+    answer = data["said"] if uncommitted else data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
     if facts := no_progress_facts(ctx, role, verdict, found["data"], info, data):
         verdict, data = questions.NO_PROGRESS, {"facts": list(facts), "question": found["data"]}
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
-    if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
+    if check and not moved and not uncommitted and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
     if verdict != FAILED:
         _, problems, restated = enter_noticed(ctx, answer)
@@ -2516,6 +2552,77 @@ def role_recover(ctx, step, started):
             ctx.journal.append({"note": f"a finding of {role} was not entered: it restates the failed test {test} of the checks of this task", "source": "engine"})
         enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
+
+
+def handed_over(ctx, role, verdict):
+    """Whether a run of `role` with `verdict` hands its work over (ADR 0019, decision 1): a role that writes code, a verdict of its `passes`."""
+    return bool(ctx.loaded.value(f"roles.{role}.writes_code")) and ctx.branch is not None and verdict in ctx.loaded.value(f"roles.{role}.passes", [])
+
+
+def stop_leftover(ctx, step, handle):
+    """What the run `handle` left running is stopped before its files are looked at (ADR 0019, decision 1): SIGTERM, at the next pass SIGKILL. `Pending`
+    while it is being stopped; what cannot be stopped or told apart does not hold the task."""
+    stop = getattr(ctx.agent, "stop", None)
+    if stop is None:
+        return None
+    waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
+    if stop(handle, bool(waited)) != "signalled":
+        return None
+    if waited:
+        return Pending(f"run {handle} is done: what is left of it is being killed", wait={"leftover": handle, "forced": True}) if not any(e.get("forced") for e in waited) else None
+    return Pending(f"run {handle} is done: what is left of it is being stopped", wait={"leftover": handle})
+
+
+def came_again(ctx, step):
+    """Whether a run of `step` ended `not committed` since the last `done` of the role was taken."""
+    for entry in reversed(ctx.entries):
+        if entry.get("step") != step or "result" not in entry or entry.get("source") == "owner":
+            continue
+        if entry["result"] == NOT_COMMITTED:
+            return True
+        if entry["result"] in ctx.loaded.value(f"roles.{ctx.flow.role_of_node(step)}.passes", []):
+            return False
+    return False
+
+
+def take_work(ctx, step, role, info, said):
+    """The files a `done` left in no commit (ADR 0019, decisions 1-4). None when there are none. `(NOT_COMMITTED, data)` for the first time, when the scheme has an edge for it,
+    the run is no excursion (`via`: a conflict has no way back); else the engine keeps the work itself: `(FAILED, data)` when it cannot, None when it did."""
+    folder = info["folder"]
+    if not Path(folder).is_dir():
+        return None
+    paths = ctx.git.status_outside(folder, STATUS_EXCLUSION)
+    if not paths and not ctx.git.conflict(ctx.branch):
+        return None
+    reruns = getattr(ctx.flow, "reruns", None)
+    if reruns is not None and reruns(step, NOT_COMMITTED) and not info.get("via") and not came_again(ctx, step):
+        return NOT_COMMITTED, {"paths": paths, "said": said}
+    handle, repository = info["handle"], ctx.engine.repository
+    message = ctx.loaded.repository_value(repository, "kept_message").format(step=step, handle=handle)
+    try:
+        kept = ctx.git.keep_work(folder, ctx.branch, message, f"refs/vataga/left/{handle}")
+    except KeepFailed as error:
+        ctx.journal.append({"kept": step, "handle": handle, "failed": error.why, "source": "engine", **marks_token(ctx)})
+        return FAILED, {"reason": f"the engine could not commit what the run left: {error.why}"}
+    if kept is None:
+        reason = f"the worktree is not on the branch {ctx.branch}: what the run left is in no commit"
+        ctx.journal.append({"kept": step, "handle": handle, "failed": reason, "source": "engine", **marks_token(ctx)})
+        return FAILED, {"reason": reason}
+    ctx.journal.append({"kept": step, "handle": handle, **({"commit": kept.commit, "paths": kept.paths} if kept.commit else {}),
+                        **({"left": list(kept.left), "ref": kept.ref} if kept.left else {}), "source": "engine", **marks_token(ctx)})
+    for path in kept.left:      # only now, so that a daemon that dies in between loses nothing
+        remove_file(folder, path)
+    return None
+
+
+def remove_file(folder, path):
+    """The file `path` of `folder` removed, and the directories it leaves empty (up to `folder`)."""
+    root = Path(folder)
+    (root / path).unlink(missing_ok=True)
+    for parent in Path(path).parents:
+        if str(parent) == "." or any((root / parent).iterdir()):
+            break
+        (root / parent).rmdir()
 
 
 def no_progress_facts(ctx, role, verdict, asked, info, data):

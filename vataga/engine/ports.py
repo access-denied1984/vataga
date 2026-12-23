@@ -215,6 +215,23 @@ class MergePlan:
     outcome: str                # ready | already | behind | conflict | busy
 
 
+@dataclass(frozen=True)
+class Kept:
+    """What `Git.keep_work` made of the files a run left in no commit (ADR 0004 decision 6, ADR 0019)."""
+    commit: str | None                    # None when only new files were left
+    paths: int                            # how many files the commit changes
+    left: tuple[str, ...]                 # the new files that are in `ref`
+    ref: str | None
+
+
+class KeepFailed(Exception):
+    """`Git.keep_work` could not commit: nothing was committed and the files stay where they are; `why` is the reason."""
+
+    def __init__(self, why):
+        super().__init__(why)
+        self.why = why
+
+
 class NotifyError(Exception):
     """A notification was not sent; the message says why. Nothing is marked sent."""
 
@@ -313,13 +330,17 @@ class Git(Protocol):
     def ensure_branch(self, name: str, start: str, publish: bool) -> bool: ...   # the epic branch at `start` when missing (`publish`: on the remote, which is then the source of truth); True when made. The caller holds the integration lock
     def commit(self, branch: str) -> str | None: ...                  # the local HEAD of the branch's worktree; None without a worktree
     def status_outside(self, folder: str, keep: str) -> list[str]: ...   # the paths `git status --porcelain --untracked-files=all` lists outside the directory `keep`
+    def keep_work(self, folder: str, branch: str, message: str, ref: str) -> Kept | None: ...
+    # None when HEAD is not `branch`. Commits, with the engine's identity, the changes of tracked files and what is staged, and ends an open merge. Writes the other new files
+    # (ignored ones and `.vataga/` aside) as a commit into the local `ref` and leaves them in the folder. A new folder that is a repository of its own is not kept.
+    # Raises KeepFailed(why) with nothing committed: an unmerged file, a file git cannot read, an added line that starts with `<<<<<<<` or `>>>>>>>`, a hook
     def clean(self, folder: str, keep: list[str]) -> list[str]: ...   # removes the untracked, not ignored files of `folder` outside the paths `keep` (git clean -fd); the paths removed
     def base_ahead(self, branch: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> int: ...   # how many commits the base has that `branch` has not
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch
     def merge_base(self, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # merged | conflict (the conflict is left in the folder for an agent)
     def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushUnknown
     def remove(self, branch: str | None, folder: str) -> None: ...    # removes the worktree of `branch` (else at `folder`) and the local branch; a detached worktree has `branch` None
-    def conflict(self, branch: str) -> bool: ...
+    def conflict(self, branch: str) -> bool: ...                      # a merge is open in the branch's worktree (`MERGE_HEAD`), resolved or not
     def outgoing(self, folder: str, expected_remote_head: str | None) -> list[str]: ...   # the texts a push would publish (branch, commit messages)
     def main_checkout(self) -> str: ...                               # the repository's own checkout: where a local merge into the target is shown
     def integration_lock(self, wait: float): ...                      # a context manager: the lock of every write to a target (LockTimeout after `wait` seconds)
