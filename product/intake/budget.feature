@@ -97,15 +97,15 @@ Feature: A source reads within its budget
       And task 1 is not taken as unblocked
       And the source tracko of rzd is busy
 
-    @target @task-1296
+    @target @task-service
     Scenario Outline: A long busy is told to the owner once
-      Given sources.notice_after is 600
+      Given the settings show a problem of tracko in the inbox after 600 seconds
       When the source tracko of rzd is busy for <seconds> seconds
       Then the inbox <holds>
       When the source reads again
-      Then the inbox holds no notice "source tracko busy"
+      Then the inbox holds no problem of tracko
 
       Examples:
-        | seconds | holds                                                     |
-        | 120     | holds no notice "source tracko busy"                       |
-        | 900     | holds one notice "source tracko busy until <time>" of rzd   |
+        | seconds | holds                       |
+        | 120     | holds no problem of tracko  |
+        | 900     | holds one problem of tracko |
