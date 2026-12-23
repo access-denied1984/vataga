@@ -175,6 +175,14 @@ def test_new_round_new_marker_no_reuse_of_closed():
     assert "add-tasks 9 0 0 " in tracker.issues[100]["body"] and "add-tasks 9 2 0 " in tracker.issues[101]["body"]
 
 
+def test_a_retry_leaves_a_card_in_review_where_it_is():
+    tracker = Tracker()
+    tracker.statuses["review"] = "In review"
+    tracker.issues[55] = {"title": "t", "body": "<!-- vataga add-tasks 9 0 0 -->", "status": "In review", "state": "open"}
+    assert add(ctx_for(tracker, verdict(finding()))).result == "ok"
+    assert tracker.issues[55]["status"] == "In review" and "set_status" not in tracker.calls
+
+
 def test_subject_not_closed():
     tracker = Tracker()
     add(ctx_for(tracker, verdict(finding())))

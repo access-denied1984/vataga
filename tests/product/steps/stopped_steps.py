@@ -196,6 +196,7 @@ def open_and_stopped(scene):
         scene.ctx = serve(scene.tmp)
     work_until_pull_request(scene.ctx, 1)
     scene.old = names(scene.ctx)[-1]
+    assert scene.old == FIRST
     scene.folder = folder_of(scene.ctx, scene.old)
     stop_in_queue(scene.ctx)
     on_remote(scene)
