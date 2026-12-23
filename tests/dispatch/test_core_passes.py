@@ -1,110 +1,173 @@
-"""The core's passes of a repository one of whose sources is busy (ADR 0016 decisions 3 and 7), through `run_passes`."""
-from concurrent.futures import wait
+"""The core's passes of a repository one of whose sources is busy (ADR 0016 decisions 3 and 7), through `run_passes` of a `Core` that is never
+started: its pool runs a pass in the caller's thread."""
+from concurrent.futures import Future
+from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
 
-from tests.product.patience import WAIT
-from tests.product.update_world import UpdateWorld
+from vataga import shipped
+from vataga.dispatch.adapters import serve
+from vataga.dispatch.adapters.store import Store
+from vataga.engine import settings
 from vataga.intake.domain.cache import Key
+from vataga.intake.start import open_intake
 
 INTERVAL, BUSY = 900, 60
 
 
-def alpha(tmp_path, extra=""):
-    """A pulled alpha whose tracker and code host are two accounts; a pass lists the pull requests of the code host too."""
-    found = UpdateWorld(tmp_path, repositories=("alpha",), pulled=("alpha",), poll_interval=INTERVAL,
-                        repository_extra='code_host = "github"\n' + extra, tap=True, code=False)
-    found.engines["alpha"].host.lists = lambda: [("open_prs", ())]
-    return found
+class Inline:
+    """A pool whose work is done when `submit` returns."""
+
+    def submit(self, call, *args):
+        done = Future()
+        done.set_result(call(*args))
+        return done
+
+    def shutdown(self, wait):
+        pass
+
+
+class Source:
+    """A tracker or a code host with empty lists; `calls` takes the name of each list read."""
+
+    def __init__(self, calls):
+        self.calls = calls
+
+    def queue(self):
+        self.calls.append("queue")
+        return []
+
+    def open_prs(self):
+        self.calls.append("open_prs")
+        return []
+
+    def lists(self):
+        return []
+
+
+@dataclass
+class Engine:
+    loaded: object
+    repository: str
+    tracker: Source
+    host: Source
+    git: object = None
+    intake: object = None
+
+
+class Found(list):
+    tasks = {}
+
+
+def core_of(tmp_path, extra=""):
+    """A core of a pulled alpha, its clock the test's (`core.now`), its store and cache open, and no thread of its own."""
+    machine = tmp_path / "machine.toml"
+    machine.write_text("")
+    (tmp_path / "engine.toml").write_text(
+        '[repositories.alpha]\nengine = "new"\ncore = "pull"\ntracker = "fake:alpha"\ncode_host = "github"\nbase = "main"\n'
+        + extra + f"[sources.default]\npoll_interval = {INTERVAL}\n")
+    now = [1000.0]
+    core = serve.Core(machine, state=tmp_path / "state", pool=Inline(), clock=lambda: now[0], log=lambda text: None,
+                      checkout=SimpleNamespace(head=lambda: None))
+    core.now, core.calls = now, []
+    core.store = Store(tmp_path / "core.db", ttl=60, keep=10)
+    core.intake = open_intake(tmp_path / "core.db", core.clock, core.log)
+    loaded = settings.load("alpha", machine, shipped=shipped.DIR)
+    core.cache["alpha"] = Engine(loaded, "alpha", Source(core.calls), Source(core.calls), intake=core.intake)
+    return core
+
+
+def built(tmp_path, monkeypatch, extra=""):
+    """The discovery of these tests starts from the tracker queue alone; which tasks it would find is not their rule."""
+    def find(through, **kwargs):
+        through.tracker.queue()
+        return Found()
+    monkeypatch.setattr(serve.daemon, "find", find)
+    monkeypatch.setattr(serve, "read_queue", lambda through, now: None)
+    core = core_of(tmp_path, extra)
+    core.cache["alpha"].host.lists = lambda: [("open_prs", ())]
+    return core
 
 
 @pytest.fixture
-def world(tmp_path):
-    found = alpha(tmp_path)
+def core(tmp_path, monkeypatch):
+    found = built(tmp_path, monkeypatch)
     yield found
-    found.stop()
+    found.shutdown()
 
 
 @pytest.fixture
-def queue_only(tmp_path):
-    """As `world`, its workflows starting from the tracker queue alone: the discovery does not need the code host, though a pass lists it."""
-    found = alpha(tmp_path, 'enabled_workflows = ["task"]\n')
-    found.engines["alpha"].host.lists = lambda: [("open_prs", ())]
+def queue_only(tmp_path, monkeypatch):
+    """As `core`, its workflows starting from the tracker queue alone: the discovery does not need the code host, though a pass lists it."""
+    found = built(tmp_path, monkeypatch, 'enabled_workflows = ["task"]\n')
     yield found
-    found.stop()
+    found.shutdown()
 
 
-def passes(world):
+def passes(core):
     """A turn of the passes: the one that is due starts, ends and is harvested."""
-    world.core.run_passes(world.clock())
-    wait(list(world.core.passing.values()), timeout=WAIT)
-    world.core.run_passes(world.clock())
+    core.run_passes(core.clock())
+    core.run_passes(core.clock())
 
 
-def refuse_the_tracker(world):
-    core = world.core
-    core.intake.account(core.engine("alpha"), "tracker").refused(world.clock() + BUSY)
+def advance(core, seconds):
+    core.now[0] += seconds
 
 
-def host_reads(world):
-    return world.calls.count(("core", "alpha", "open_prs"))
+def refuse(core, kind):
+    core.intake.account(core.engine("alpha"), kind).refused(core.clock() + BUSY)
 
 
-def test_the_pass_after_one_a_busy_source_ended_comes_when_the_source_may_be_asked(world):
-    refuse_the_tracker(world)
-    until = world.clock() + BUSY
-    passes(world)
-    assert world.core.next_pass["alpha"] == until
+def reads(core, name):
+    return core.calls.count(name)
+
+def test_the_pass_after_one_a_busy_source_ended_comes_when_the_source_may_be_asked(core):
+    refuse(core, "tracker")
+    until = core.clock() + BUSY
+    passes(core)
+    assert core.next_pass["alpha"] == until
 
 
-def test_a_marked_list_brings_no_pass_before_a_busy_source_may_be_asked(world):
-    passes(world)
-    refuse_the_tracker(world)
-    world.core.intake.store.mark_stale([Key("tracker", "queue", ())])
-    world.advance(1)
-    passes(world)       # the mark brings it forward: the busy tracker ends it
-    read = host_reads(world)
+def test_a_marked_list_brings_no_pass_before_a_busy_source_may_be_asked(core):
+    passes(core)
+    advance(core, INTERVAL + 1)       # the cached lists are old: the discovery needs the source again
+    refuse(core, "tracker")
+    passes(core)       # the due pass: the busy tracker ends it
+    read = reads(core, "open_prs")
+    core.intake.store.mark_stale([Key("host", "open_prs", ())])       # a list of the free source: only the wait for the busy one holds the pass
     for _ in range(3):
-        world.advance(1)
-        passes(world)
-    assert host_reads(world) == read and not world.core.passing
-    world.advance(BUSY)
-    passes(world)
-    assert host_reads(world) == read + 1
-
-
-def refuse_the_host(world):
-    core = world.core
-    core.intake.account(core.engine("alpha"), "host").refused(world.clock() + BUSY)
-
-
-def queue_reads(world):
-    return world.calls.count(("core", "alpha", "queue"))
+        advance(core, 1)
+        passes(core)
+    assert reads(core, "open_prs") == read and not core.passing
+    advance(core, BUSY)
+    passes(core)
+    assert reads(core, "open_prs") == read + 1
 
 
 def test_a_busy_source_the_discovery_does_not_need_holds_no_pass(queue_only):
-    refuse_the_host(queue_only)
+    refuse(queue_only, "host")
     due = queue_only.clock() + INTERVAL
     passes(queue_only)
-    assert queue_only.core.next_pass["alpha"] == due
+    assert queue_only.next_pass["alpha"] == due
 
 
 def test_a_marked_list_of_the_other_source_brings_the_pass_while_one_is_busy(queue_only):
     passes(queue_only)
-    refuse_the_host(queue_only)
-    queue_only.core.intake.store.mark_stale([Key("tracker", "queue", ())])
-    read = queue_reads(queue_only)
-    queue_only.advance(1)
+    refuse(queue_only, "host")
+    queue_only.intake.store.mark_stale([Key("tracker", "queue", ())])
+    read = reads(queue_only, "queue")
+    advance(queue_only, 1)
     passes(queue_only)
-    assert queue_reads(queue_only) > read
+    assert reads(queue_only, "queue") > read
 
 
 def test_a_marked_list_of_the_busy_source_brings_no_pass(queue_only):
     passes(queue_only)
-    refuse_the_host(queue_only)
-    queue_only.core.intake.store.mark_stale([Key("host", "open_prs", ())])
-    read = queue_reads(queue_only)
+    refuse(queue_only, "host")
+    queue_only.intake.store.mark_stale([Key("host", "open_prs", ())])
+    read = reads(queue_only, "queue")
     for _ in range(3):
-        queue_only.advance(1)
+        advance(queue_only, 1)
         passes(queue_only)
-    assert queue_reads(queue_only) == read
+    assert reads(queue_only, "queue") == read
