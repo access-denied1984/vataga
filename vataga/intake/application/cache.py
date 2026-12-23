@@ -31,12 +31,17 @@ def mark_written(store, source: str, scopes: list[str]) -> None:
 
 
 def answers_for(store, key: Key, scopes: list[str]) -> bool:
-    """Whether `key`, the PR of a branch, holds the pull request a scope names: a write to the PR changes what its branch shows."""
-    if key.port != "host" or key.method != "pr_for_branch":
+    """Whether `key` holds a pull request the scopes name from the other side: a write to a PR changes what its branch shows
+    (`pr_for_branch`), and a write to a branch changes the pull request it heads (`pr`)."""
+    if key.port != "host" or key.method not in ("pr_for_branch", "pr"):
         return False
     entry = store.entry(key)
-    number = getattr(entry.value, "number", None) if entry is not None else None
-    return number is not None and f"pr:{number}" in scopes
+    value = entry.value if entry is not None else None
+    number = getattr(value, "number", None)
+    if key.method == "pr_for_branch":
+        return number is not None and f"pr:{number}" in scopes
+    branch = getattr(value, "branch", None)
+    return bool(branch) and f"branch:{branch}" in scopes
 
 
 def facts_of(store, reference: str) -> dict | None:

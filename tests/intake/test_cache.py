@@ -93,6 +93,17 @@ def test_a_write_makes_what_it_touched_stale(store):
     assert store.entry(PR).stale
 
 
+def test_a_write_to_a_branch_makes_the_cached_pr_of_that_branch_stale(store):
+    from vataga.engine.ports import Pr
+    mine = Key("host", "pr", (7,))
+    other = Key("host", "pr", (8,))
+    apply_read(store, "github", mine, Pr(7, "open", "aaa", "main", "feat/1"), None, 1.0, {})
+    apply_read(store, "github", other, Pr(8, "open", "bbb", "main", "feat/2"), None, 1.0, {})
+    mark_written(store, "github", ["branch:feat/1"])
+    assert store.entry(mine).stale
+    assert not store.entry(other).stale
+
+
 def test_the_facts_of_a_reference_are_what_it_read(store):
     apply_read(store, "github", TASK, "one", None, 1.0, {})
     store.add_reader(TASK, "app#1")
