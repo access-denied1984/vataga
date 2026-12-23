@@ -311,6 +311,8 @@ def post_answer(server, query, headers, body):
         inbox.refuse_remote(qid)
         repository = inbox.parse_qid(qid)[0]       # not `locate`: journal 0 (notices) is no reference
         engine = server.daemon.engines().get(repository)
+        if engine is None and inbox.parse_qid(qid)[1] == journal.NOTICES:       # the notice of a repository that does not load
+            engine = server.daemon.answering(repository)
         if engine is None:
             raise UnknownRepository(f"unknown repository {repository!r}")
     except UnknownRepository as error:
@@ -872,8 +874,13 @@ def hidden_of(server, submitted=()):
     machine = server.daemon.machine_file
     try:
         text = machine_file.read(settings.engine_file(machine))[0]
-        base = settings.load(None, machine, text, shipped=shipped.DIR)
-        merges = [base, *(settings.load(name, machine, text, shipped=shipped.DIR) for name in base.names("repositories"))]
+        base = settings.load(None, machine, text, shipped=shipped.DIR, others_stop=True)
+        merges = [base]
+        for name in base.names("repositories"):
+            try:
+                merges.append(settings.load(name, machine, text, shipped=shipped.DIR, others_stop=True))
+            except settings.SettingsError:      # a repository that does not load hides nothing of the others
+                continue
     except settings.SettingsError:      # a file that does not load: the daemon's own merge is what is left
         merges = [server.loaded]
     return settings_view.secrets(merges, submitted)
@@ -924,7 +931,7 @@ def check_repository(server, repository):
     if repository is not None:
         machine = server.daemon.machine_file
         text = machine_file.read(settings.engine_file(machine))[0]
-        if repository not in settings.load(None, machine, text, shipped=shipped.DIR).names("repositories"):
+        if repository not in settings.load(None, machine, text, shipped=shipped.DIR, others_stop=True).names("repositories"):
             raise settings_view.UnknownRepository(f"unknown repository {repository!r}")
 
 
@@ -933,7 +940,7 @@ def commit(server, headers, expected, set_, reset, build, after=None):
     transaction on engine.toml, then the daemon reads its settings again and the `settings` event is appended. The new sha256 of the file."""
     machine = server.daemon.machine_file
     path = settings.engine_file(machine)
-    context = settings_view.Context(headers.get(":listener", LOCAL), settings.load(None, machine, machine_file.read(path)[0], shipped=shipped.DIR))
+    context = settings_view.Context(headers.get(":listener", LOCAL), settings.load(None, machine, machine_file.read(path)[0], shipped=shipped.DIR, others_stop=True))
     settings_view.check_edit(context, set_, reset)
     new = machine_file.transaction(path, expected, build, after)
     server.daemon.reload(force=True)
@@ -1021,7 +1028,7 @@ def read_instruction(server, name, repository, strict=True):
     machine = server.daemon.machine_file
     text, engine = machine_file.read(settings.engine_file(machine))
     check_repository(server, repository)
-    instruction, layer, data = instruction_of(machine, settings.load(repository, machine, text, shipped=shipped.DIR), name)
+    instruction, layer, data = instruction_of(machine, settings.load(repository, machine, text, shipped=shipped.DIR, others_stop=True), name)
     if instruction is None and strict:
         raise settings_view.UnknownRepository(f"unknown role {name!r}")
     return {"role": name, "instruction": instruction, "layer": layer, "text": None if data is None else data.decode(errors="replace"),
@@ -1084,7 +1091,7 @@ def referenced(machine, text):
     collect(tomllib.loads(text))
     repo = settings.settings_repo(machine)
     if repo is not None:
-        for name in settings.load(None, machine, text, shipped=shipped.DIR).names("repositories"):
+        for name in settings.load(None, machine, text, shipped=shipped.DIR, others_stop=True).names("repositories"):
             file = repo / settings.REPOSITORY_FOLDER / f"{name}.toml"
             if file.is_file():
                 collect(tomllib.loads(file.read_text()))
@@ -1132,7 +1139,7 @@ def write_instruction(server, query, headers, body, remove):
         shown = settings.toml_key(key)
 
         def build(current):
-            loaded = settings.load(repository, machine, current, shipped=shipped.DIR)
+            loaded = settings.load(repository, machine, current, shipped=shipped.DIR, others_stop=True)
             if sha(instruction_of(machine, loaded, name)[2] or b"") != current_file:
                 raise machine_file.Stale(sha(current))
             created = None
