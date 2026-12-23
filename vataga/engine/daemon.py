@@ -183,16 +183,23 @@ def take_wakes(state):
 
 # ---- the rules the daemon applies
 
+def cause_of(entry):
+    """Why a run ended for a cause outside the model, from its `aborted` entry: a failure kind or "lost"; None for any other refusal.
+    An entry of a lost run made before `cause` existed names only `lost`."""
+    return entry.get("cause") or ("lost" if entry.get("lost") else None)
+
+
 def failures(entries, step):
     """How many times in a row `step` has failed at the end of the journal: refused (`aborted`), raised (`error`) or a
-    `failed` result. Any other result, or an answer of the owner, starts the count again. A lost run is not counted."""
+    `failed` result. Any other result, or an answer of the owner, starts the count again. A run that ended for a cause outside the model
+    (an `aborted` entry with a `cause`) is not counted."""
     found = 0
     for entry in reversed(entries):
         if entry.get("source") == "owner":
             break
         if entry.get("aborted") == step and entry.get("spends") is False:
             continue            # the closing of an old start that never ran: no failure round, the count goes on
-        if entry.get("aborted") == step and entry.get("lost"):
+        if entry.get("aborted") == step and cause_of(entry):
             continue
         if entry.get("error") == step and entry.get("transient"):
             continue            # a rate limit, a 5xx or a timeout of GitHub: waited out, never a failure that asks the owner
@@ -233,26 +240,26 @@ def transient_reason(error):
     return None
 
 
-def lost_in_a_row(entries, step):
-    """How many runs of `step` in a row were lost at the end of the journal. A refusal or a result of the step, or an answer of the
-    owner, starts the count again."""
+def again_in_a_row(entries, step):
+    """How many runs of `step` in a row ended for a cause outside the model (`aborted` with a `cause`) at the end of the journal. A refusal
+    or a result of the step, or an answer of the owner, starts the count again; a run refused to resume its session is not counted."""
     found = 0
     for entry in reversed(entries):
         if entry.get("source") == "owner":
             break
         if entry.get("aborted") == step:
-            if not entry.get("lost"):
+            if not cause_of(entry):
                 break
-            found += 1
+            found += 0 if entry.get("stage") else 1
         elif entry.get("step") == step and "result" in entry:
             break
     return found
 
 
-def just_lost(entries, step):
-    """Whether the last thing that happened to `step` is the loss of its run."""
+def just_again(entries, step):
+    """Whether the last thing that happened to `step` is a run that ended for a cause outside the model."""
     last = next((e for e in reversed(entries) if step in (e.get("aborted"), e.get("error"), e.get("step"))), {})
-    return bool(last.get("lost"))
+    return bool(last.get("aborted") == step and cause_of(last))
 
 
 def gave_up(entries):
@@ -1894,7 +1901,7 @@ class Daemon:
         known.tokens = outcome.tokens or known.tokens
         entries = self.journal(engine, known.ref).read()
         running = agents_running(engine, handles_of(entries))
-        lost = isinstance(decision, Step) and outcome.result is None and just_lost(entries, decision.name)
+        lost = isinstance(decision, Step) and outcome.result is None and just_again(entries, decision.name)
         if lost:                    # woken or asked about at once, whatever else of the task runs
             self.fail(reference, decision.name, outcome.note)
         # another branch to go on with: one stays launchable, or this one recorded a result; a wait or a refusal does not repeat itself
@@ -1954,20 +1961,20 @@ class Daemon:
         self.log(f"{reference}: {step} met a {reason.replace('_', ' ')} GitHub error: tried again after {known.retry_at - now:.0f}s")
 
     def fail(self, reference, step, reason):
-        """A step failed: tried again after `daemon.poll_interval`, until it has failed `daemon.failures` times in a row. A step whose run was
-        lost is run again at once, until `daemon.lost_limit` runs of it in a row were lost."""
+        """A step failed: tried again after `daemon.poll_interval`, until it has failed `daemon.failures` times in a row. A step whose run ended
+        for a cause outside the model is run again at once, until `daemon.lost_limit` runs of it in a row did."""
         known = self.known[reference]
         engine = self.engine(known.repository)
         journal = self.journal(engine, known.ref)
         try:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
                 entries = journal.read()
-                lost = just_lost(entries, step)
-                found = lost_in_a_row(entries, step) if lost else failures(entries, step)
+                lost = just_again(entries, step)
+                found = again_in_a_row(entries, step) if lost else failures(entries, step)
                 if found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
                     head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
                     journal.append({"asked": f"{step}: {GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
-                    self.log(f"{reference}: {step} {'was lost' if lost else 'failed'} {found} times in a row: in the inbox")
+                    self.log(f"{reference}: {step} {'was refused or lost' if lost else 'failed'} {found} times in a row: in the inbox")
                     return
                 if lost and not gave_up(entries):
                     self.wake(reference, "lost run")

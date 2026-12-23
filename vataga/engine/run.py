@@ -45,7 +45,7 @@ import types
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, replace, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -65,6 +65,7 @@ from . import flow as flow_module
 from . import outcomes, pin, vocabulary, surfaces, take
 from .vocabulary import APPROVAL
 from .pin import PinnedJournal
+from . import holds as holds_module
 from .scheme_flow import SchemeFlow
 from .writes import context, gate, ledger, legacy
 from .decisions import Ask, End, Step, Wait
@@ -136,6 +137,9 @@ class Aborted:
     spends: bool = True         # False: closing an old start that never ran; it spends no failure round of the daemon
     lost: str | None = None     # "process gone" | "daemon gone": a lost run, not a refusal
     handle: str | None = None
+    cause: str | None = None    # a run that ended for a cause outside the model (ADR 0009): a failure kind, or "lost"; the step runs again
+    held: str | None = None     # the key (`<provider>` or `<provider>:<model>`) the refused run closed
+    until: str | None = None    # when that hold ends (ISO time); None: until the owner lets it go, or only for the step
 
 
 @dataclass(frozen=True)
@@ -1152,7 +1156,7 @@ def lost_run(ctx, step, handle, why, stop):
     waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
     state = stop(handle, bool(waited))
     if state == "gone":
-        return Aborted(f"the run was lost: {why}", lost=why, handle=handle)
+        return Aborted(f"the run was lost: {why}", lost=why, handle=handle, cause="lost")
     if state == "unknown" or any(e.get("forced") for e in waited):
         raise processes.LeftoverUnknown(f"a process of the lost run {handle} is left: it cannot be told apart or stopped")
     if waited:
@@ -2072,11 +2076,37 @@ def role_ready(ctx, step):
     now = ctx.engine.now()
     state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
     ctx.lacks = either(tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None, capability_lacks(ctx, role))
+    refused = step_holds(ctx, step)
+    if refused:
+        ctx.lacks = either(ctx.lacks, lambda model: f"too large: {step_refusal(refused, model)}" if step_refusal(refused, model) else None)
+        every = providers.plan(role, ctx.loaded, now, state, None, task_facts(ctx, role)).models
+        if every and all(step_refusal(refused, model) for model in every):
+            return Done("failed", {"reason": f"the request is too large for every model of {role}", "failure": next(iter(refused.values()))})
     pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
     return skills_missing(ctx, step)
+
+
+def step_refusal(refused, model):
+    """The failure kind `refused` (from `step_holds`) holds on `model`, by its own key or its provider's as `holds.held` does; else None."""
+    return refused.get(model) or refused.get(model.partition(":")[0])
+
+
+def step_holds(ctx, step):
+    """`{key: failure kind}` (a model or a provider) of the models a run of `step` was refused on since its last result, for a kind that holds only the step
+    (`run_failures.<kind>.lasts = "step"`): its further starts do not use them."""
+    found, token = {}, getattr(ctx, "token", "")
+    for entry in reversed(getattr(ctx, "entries", ())):
+        if entries_module.token_of(entry) != token:
+            continue
+        if entry.get("step") == step and "result" in entry:
+            break
+        kind = entry.get("cause")
+        if entry.get("aborted") == step and entry.get("held") and kind in settings.FAILURE_KINDS and ctx.loaded.value(f"run_failures.{kind}.lasts") == "step":
+            found.setdefault(entry["held"], kind)
+    return found
 
 
 def model_wait(ctx, role, step, pick, hide=lambda value: value):
@@ -2183,7 +2213,7 @@ def role_run(ctx, step):
     except inputs.InputUnavailable as error:
         return Pending(str(error))
     except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
-        return Done("failed", {"reason": str(error)})
+        return Done("failed", {"reason": str(error), "failure": CLIENT})
     if stop := values_wait(ctx, env):
         return stop
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(step)      # what its result counts for,
@@ -2229,7 +2259,7 @@ def role_run(ctx, step):
             spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, prompt, entry["effort"], ctx.tools)
             ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
-            return Done("failed", {"reason": str(error)})
+            return Done("failed", {"reason": str(error), "failure": CLIENT})
         return Pending(f"agent {handle} on {ctx.model}", started=True)
     finally:
         if managed:
@@ -2298,6 +2328,36 @@ def answering_role(ctx):
     return name if name != vocabulary.OWNER else None
 
 
+CLIENT = "client"        # the failure kind of a run the engine itself ended `failed`
+
+
+def engine_state(ctx):
+    return Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
+
+
+def failure_kind(failure):
+    """The kind a run's failure names: one the settings know, else `client`."""
+    kind = failure.get("kind") if isinstance(failure, dict) else None
+    return kind if kind in settings.FAILURE_KINDS and kind != "lost" else CLIENT
+
+
+def run_again(ctx, step, info, found, data):
+    """A run that ended `failed` for a cause the settings say outside the model (`run_failures.<kind>.again`): it is no result. The hold its kind
+    asks for is written, and the step is recorded `aborted` with the cause, to run again (ADR 0009, decision 4). None for any other failed run."""
+    failure = found.get("failure") if isinstance(found.get("failure"), dict) else {}
+    kind = failure_kind(failure)
+    if not ctx.loaded.value(f"run_failures.{kind}.again"):
+        return None
+    model = info.get("model") or ""
+    began = info.get("at")
+    made = holds_module.hold(engine_state(ctx), ctx.loaded, model, {**failure, "kind": kind}, info["handle"], ctx.engine.now(),
+                      started=datetime.fromisoformat(began) if began else None)
+    key = made.key if made else holds_module.key_of(ctx.loaded, kind, failure.get("scope"), model)
+    reason = failure.get("detail") or (data.get("reason") if isinstance(data, dict) else None) or kind
+    return Aborted(str(reason), cause=kind, handle=info["handle"], held=key,
+                   until=made.until.isoformat() if made and made.until else None)
+
+
 def role_recover(ctx, step, started):
     begun = [e for e in started if e.get("handle")]
     if not begun:
@@ -2339,16 +2399,21 @@ def role_recover(ctx, step, started):
     if values is None or (home is not None and not processes.hidden_unchanged(home(info["handle"]), values)):
         if not scrub_folder(ctx, info["handle"], None):
             return Pending(f"agent {info['handle']} is being scrubbed")
-        return Done("failed", {"reason": WITHHELD_REASON}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))     # nothing of the output is read
+        return Done("failed", {"reason": WITHHELD_REASON, "failure": CLIENT}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))     # nothing of the output is read
     if values and not scrub_folder(ctx, info["handle"], values):        # the files of the run are redacted before the result is read
         return Pending(f"agent {info['handle']} is being scrubbed")
     try:
         found = ctx.agent.result(info["handle"], hidden=list(values.values())) if values else ctx.agent.result(info["handle"])
     except AgentError as error:
-        return Done("failed", {"reason": str(error)}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))
+        return Done("failed", {"reason": str(error), "failure": CLIENT}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))
     if values and not scrub_folder(ctx, info["handle"], values):        # the raw files and result.json: the result is journalled after
         return Pending(f"agent {info['handle']} is being scrubbed")
     verdict, data, head = found["verdict"], found["data"], info.get("head")
+    if verdict != FAILED and verdict != "split" and verdict not in ctx.loaded.value(f"roles.{role}.verdicts", ["done"]):        # `split` is no verdict of the role: a worker may answer it
+        verdict, data = FAILED, {"reason": f"the verdict {verdict!r} is not one of the verdicts of {role}"}
+        found = {**found, "failure": {"kind": CLIENT}}
+    if verdict == FAILED and (again := run_again(ctx, step, info, found, data)):
+        return again
     moved = {}
     if ctx.loaded.value(f"roles.{role}.writes_code"):       # nothing is pushed: the step `push` publishes what the role committed
         data = {**(data if isinstance(data, dict) else {}), **changed(ctx, info["folder"], info.get("remote"))}
@@ -2360,6 +2425,10 @@ def role_recover(ctx, step, started):
             data = {**data, "cleaned": cleaned}
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
+    if verdict == FAILED:
+        data = {**(data if isinstance(data, dict) else {}), "failure": failure_kind(found.get("failure"))}
+    elif info.get("model"):
+        holds_module.cleared(engine_state(ctx), info["model"])        # a valid result ends the row of holds in a row on its model and provider
     answer = data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
     if facts := no_progress_facts(ctx, role, verdict, found["data"], info, data):
         verdict, data = questions.NO_PROGRESS, {"facts": list(facts), "question": found["data"]}
@@ -2753,8 +2822,10 @@ def settle(ctx, step, found):
                 return Outcome(Wait(hide("configuration")), None, hide(str(error)))
         return record(ctx, step, found)
     if isinstance(found, Aborted):
-        loss = {"lost": found.lost, "handle": found.handle} if found.lost else {}
-        ctx.journal.append({"aborted": step, **loss, "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
+        loss = {"lost": found.lost} if found.lost else {}
+        ctx.journal.append({"aborted": step, **({"cause": found.cause} if found.cause else {}), **loss,
+                            **({"handle": found.handle} if found.handle else {}), **({"held": found.held, "until": found.until} if found.held else {}),
+                            "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
@@ -2826,6 +2897,8 @@ def run_step(ctx, step):
     if kind is None:
         raise ValueError(f"engine: no step kind for {step!r}")
     if kind.ready and (stop := kind.ready(ctx, step)):
+        if isinstance(stop, Done):          # the step ends without a start: every model refused the request
+            return settle(ctx, step, stop)
         journal_waiting(ctx, step, stop.note, stop.wait)
         if ctx.answers:         # the answering role cannot start: the owner is asked too, whoever answers first
             if ctx.flow.node_kind(ctx.answers) == "ask":
