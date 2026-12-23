@@ -355,6 +355,7 @@ class Git(Protocol):
     # None when HEAD is not `branch`. Commits, with the engine's identity, the changes of tracked files and what is staged, and ends an open merge. Writes the other new files
     # (ignored ones and `.vataga/` aside) as a commit into the local `ref` and leaves them in the folder. A new folder that is a repository of its own is not kept.
     # Raises KeepFailed(why) with nothing committed: an unmerged file, a file git cannot read, an added line that starts with `<<<<<<<` or `>>>>>>>`, a hook
+    def discard(self, folder: str, found: list[str] = ()) -> int: ...      # restores the tracked files and removes the untracked ones, `.vataga/` and ignored files aside (ADR 0004, decision 6); the `found` paths, dirty before the run, stay; how many paths
     def clean(self, folder: str, keep: list[str]) -> list[str]: ...   # removes the untracked, not ignored files of `folder` outside the paths `keep` (git clean -fd); the paths removed
     def base_ahead(self, branch: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> int: ...   # how many commits the base has that `branch` has not
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch

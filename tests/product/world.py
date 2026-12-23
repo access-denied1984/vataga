@@ -225,6 +225,8 @@ class Git:
         own = subprocess.run(["git", "-C", folder, "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
         return adapter.keep_work(folder, own, message, ref)
 
+    def discard(self, folder, found=()): return adapter.discard(folder, found)
+
     def integration_lock(self, wait):
         import contextlib
         return contextlib.nullcontext()
@@ -260,6 +262,9 @@ class Git:
 
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
+        if Path(folder, ".git").exists():      # git refuses a merge over changes of tracked files
+            changed = subprocess.run(["git", "-C", folder, "status", "--porcelain", "--untracked-files=no"], check=True, capture_output=True, text=True).stdout
+            assert not changed, f"merge base over a dirty worktree: {changed}"
         branch = self.w.worktrees.get(str(folder))
         if self.w.ahead.get((branch, base)):        # a base that has nothing new makes no commit
             made = f"merge-{len(self.w.merges) + 1}"

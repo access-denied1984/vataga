@@ -110,6 +110,9 @@ def _new_commit(scene):
 
 @when("the engine steps task 1 until it waits")
 def _step_until_waits(scene):
+    if scene.feature == "lost-run.feature":      # its runs go on until a step ends them
+        from tests.product.steps.kept_lost_steps import until_the_owner_is_asked
+        return until_the_owner_is_asked(scene)
     running(scene)
     step_until_it_waits(scene)
 
