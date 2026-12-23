@@ -1,5 +1,7 @@
 """The scheme check and the result `failed` of a role node: an edge may read it, the limits of the answering node count, and a role
 node without a failed edge is a warning (task 1135)."""
+import pytest
+
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_check import check
 
@@ -35,7 +37,7 @@ class Live:
 def table(failed=True, answering_failed=True):
     edges = {
         "worker: done": {"from": "worker", "to": "done", "when": "result == 'done'"},
-        "worker: ask": {"from": "worker", "to": "orchestrator", "when": "result == 'ask_owner' && role_answers('worker')"},
+        "worker: ask": {"from": "worker", "to": "orchestrator", "when": "result == 'ask_owner' && role_answers('worker') && visits('orchestrator') < 12"},
         "worker: rest": {"from": "worker", "to": "@owner"},
         "orchestrator: answer": {"from": "orchestrator", "to": "worker", "when": "result == 'answer'"},
         "orchestrator: rest": {"from": "orchestrator", "to": "@owner"},
@@ -54,7 +56,7 @@ def table(failed=True, answering_failed=True):
             "stopped": {"kind": "end"},
         },
         "edges": {**edges,
-                  "limit: answering": {"from": "worker limit", "to": "orchestrator", "when": "role_answers('worker limit')", "order": 0},
+                  "limit: answering": {"from": "worker limit", "to": "orchestrator", "when": "role_answers('worker limit') && visits('worker limit') < 2", "order": 0},
                   "limit: stop": {"from": "worker limit", "to": "stopped", "when": "result == 'stop'"},
                   "limit: more": {"from": "worker limit", "to": "worker"}},
     }
@@ -153,3 +155,12 @@ def test_malformed_result_lists_report_errors_without_crashing():
         t = table()
         t['edges'][f'{role}: failed']['when'] = "result in [['failed']]"
         assert any(p.path.endswith(f'{role}: failed') for p in errors(run(t, Live('orchestrator', {'worker': 3, 'orchestrator': 5}))))
+
+
+@pytest.mark.parametrize("edge, guard", [("worker: ask", "result == 'ask_owner' && role_answers('worker')"),
+                                         ("limit: answering", "role_answers('worker limit')")])
+def test_a_route_to_the_answering_role_that_reads_no_visits_is_refused(edge, guard):
+    scheme = table()
+    scheme["edges"][edge]["when"] = guard
+    found = [p for p in errors(run(scheme, Live(rounds={"worker": 3}))) if "visits" in p.message]
+    assert [p.path for p in found] == [f"workflows.task.edges.{edge}"]
