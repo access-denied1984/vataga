@@ -795,7 +795,7 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
   (`{step}`, `{handle}`; shipped `"wip: kept work of {step} ({handle})"`) and puts the other new files into the local ref `refs/vataga/left/<handle>`,
   which is never pushed, and out of the worktree; the review and the next run are told the commit, the files and the ref. A run for a conflict, and a
   workflow with no such edge, take the work at once. When the engine cannot commit (a hook refuses, a conflict marker is left, the worktree is on another
-  branch), the run is `failed` and the files stay. The interrupt `redo` merges a moved target only after a run that handed its work over.
+  branch), the run is `failed` and the files stay. In `pr comments` and the epics the interrupt `redo` merges a moved target only after a run that handed its work over; `task` and `task local` take the target in once, after the review (`docs/engine-trackers.md`, "The target is taken in once").
 - `authorities` (shipped `"owner yes on cards" = "approval"` and `"rules: changed" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
   name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
   `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask
@@ -837,13 +837,13 @@ published review or reply) are never sent to a role.
 `[roles.qa]` is shipped (`writes_code = false`, verdicts `pass` and `fail`, `passes = ["pass"]`, `rounds = 3`; its prompt is
 `roles/qa.md`). A task that carries the label `qa.label` is walked once the review and the checks passed: in `task` after `open PR` (also
 when the pull request exists already), in `task local` after `checks`; the node `qa gate` sends any other task straight to
-`owner yes on merge`. `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
+`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change, `per = ["change"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
 stand nodes (below), and the results of `qa` route after `stands down`.
 
 - `fail` goes back to the `worker` (the findings are in the journal's entry of the step).
 - `no scenario` asks (`qa: no scenario`): one more round, accept (the owner's yes follows) or stop.
 - `invalid verdict` runs the node `qa again` once; a second one asks (`qa: invalid verdict`).
-- The third visit of `qa` asks (`qa: round limit`): one more round, accept or stop. Accepting goes to `owner yes on merge` with the
+- The third visit of `qa` asks (`qa: round limit`): one more round, accept or stop. Accepting goes to `yes gate` and `owner yes on merge` with the
   failures kept in the journal.
 
 `qa.label` (shipped `"qa"`; `repository_defaults.qa`, or `repositories.<r>.qa` for one repository; not empty) is that

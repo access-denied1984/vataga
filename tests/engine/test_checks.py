@@ -34,7 +34,7 @@ def started(tmp_path, body, answer):
 
     class Tracker(base.Tracker):
         def task(self, number):
-            return Task(number, "t", "open", self.w.status, "https://t/7", body)
+            return Task(number, "calc: add power", "open", self.w.status, "https://t/7", body)      # the title the world names its branch by: the head is read from it
 
     engine = run.Engine(prompt.load(tmp_path, ROLE), base.REPOSITORY, Tracker(world), base.Host(world),
                         base.Git(world), agent, state=tmp_path / "state", choose=base.PICK)
