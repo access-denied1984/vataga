@@ -869,8 +869,12 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 
 The routes are edges that read the settings through the facts `role_answers(node)` and `came_from(node, previous)`; the node
 `orchestrator` is a role node. In a workflow that has such an edge, every decision ask needs one of its own
-(`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>')"`), and an ask of your own added to a shipped workflow
+(`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>') && visits('<ask>') < 2"`), and an ask of your own added to a shipped workflow
 needs it too; without it the load stops.
+
+Every route reads `visits`, which bounds how often the role is asked; past the bound the owner is asked. The load stops on a route
+that reads none. The shipped routes of an ask hold while `visits('<ask>') < 2`, those of a role's question while
+`visits('orchestrator') < 12`.
 
 A role's question is a verdict of `roles.<r>.asks` (shipped: `ask_owner` of `worker` and `fixer`, `escalate` of `reviewer`). The check
 `question` holds its `data` to one rule, with the limits of `inbox.*`: a text `question`, one to `options_max` options with different ids that
@@ -894,7 +898,8 @@ to itself), and on a route from a role node whose condition can hold for a resul
   error of the last result of the role. While the role has not answered, the first
   answer counts: the owner's discards the role's run, the role's makes the owner's stale (`already answered`).
 
-After `roles.orchestrator.rounds` answers the owner is asked. Its results are journalled with `source` set to the role's name; the
+`roles.orchestrator.rounds` bounds the runs on one question that gave no answer and no escalation; a valid answer always reaches the
+asker, however many the role has given. Its results are journalled with `source` set to the role's name; the
 report counts its `answer`s to role questions and asks as `orchestrator_answers`. Approvals (the yes on a merge, a push, a split, a
 published review or reply) are never sent to a role.
 

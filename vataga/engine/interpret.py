@@ -182,7 +182,7 @@ class _Chain:
         for edge in self.scheme.edges_from(node):
             if is_route(self.scheme, edge) and _true(edge.when, env):
                 limit = self.limit(edge.to)
-                if limit is None or self.r.visits(edge.to) < limit:
+                if limit is None or self._used(edge.to) < limit:
                     return Step(edge.to, answers=node, uncounted=not edge.counts)
         self.question = True
         return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
@@ -211,6 +211,23 @@ class _Chain:
             return spec.max_visits
         return self.r.live.rounds(role_of(spec, self.r.live)) if spec.kind == "role" else None
 
+    def _used(self, node):
+        """The visits of `node` that count against its limit. For an answering role they are the runs of the question it answers now that gave
+        no answer (a result outside its `answers`: failed, changed, invalid, a retry): the runs since its last answer or escalation, not the answers of the round (ADR 0003)."""
+        if not self._answering(node) or self.scheme.nodes[node].kind != "role":
+            return self.r.visits(node)
+        spent = 0
+        runs = self.r.history(node)      # not the path: a walk back cuts from it the runs and the asker's result
+        asker = runs[-1].get("answers") if runs else None
+        if asker in self.scheme.nodes:
+            runs = self.r.history_since(node, asker)      # a new question of the asker starts the count again
+        answers = self._answers(node)
+        for entry in reversed(runs):
+            if entry.get("result") in answers:
+                break
+            spent += not entry.get("uncounted")
+        return spent
+
     def route(self, edge):
         """Where `edge` leads: the `on_limit` of the node it counts when it is a return edge and that node has used its visits (no `on_limit`: the owner)."""
         if self.is_return(edge) and edge.counts:
@@ -219,7 +236,7 @@ class _Chain:
             if limit is None and not edge.limit_of and self.scheme.nodes[edge.from_].kind in ("action", "command") and self.scheme.nodes[edge.to].kind == "role":
                 counted = edge.to       # an edge of an old pin leaves an action (checks) that has no limit: the role it returns to bounds it by its `rounds`
                 limit = self.limit(counted)
-            if limit is not None and self.r.visits(counted) >= limit:
+            if limit is not None and self._used(counted) >= limit:
                 return self.scheme.nodes[counted].on_limit or OWNER
         return edge.to
 
