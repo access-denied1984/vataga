@@ -781,6 +781,14 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
   (`continue_ids`). That is a result of its own, `no progress`, tested before the shape of the question: the role is run again
   (the edge `worker: no progress`), nobody is asked, and the run counts toward its rounds; at the round limit the ask goes where
   every ask goes. The prompt of the next run says which facts held (ADR 0011).
+- A `done` of a role that writes code counts only when everything is in a commit (ADR 0019); there is no setting to turn it off. When the run leaves files
+  in no commit (changed, deleted, staged or new ones; ignored files and `.vataga/` do not count) or an open merge, its result is `not committed`
+  (the edge `worker: not committed`, `fixer: not committed` in `pr comments`): the role is run again once, told the files and what it said, and the run
+  spends no round and is no try of a planned step. After that the engine commits what is tracked or staged with `repository_defaults.kept_message`
+  (`{step}`, `{handle}`; shipped `"wip: kept work of {step} ({handle})"`) and puts the other new files into the local ref `refs/vataga/left/<handle>`,
+  which is never pushed, and out of the worktree; the review and the next run are told the commit, the files and the ref. A run for a conflict, and a
+  workflow with no such edge, take the work at once. When the engine cannot commit (a hook refuses, a conflict marker is left, the worktree is on another
+  branch), the run is `failed` and the files stay. The interrupt `redo` merges a moved target only after a run that handed its work over.
 - `authorities` (shipped `"owner yes on cards" = "approval"` and `"rules: changed" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
   name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
   `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask

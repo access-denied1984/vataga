@@ -473,7 +473,7 @@ next = "reviewer"
         outcome = run.step(engine, TASK)
         name = getattr(outcome.decision, "name", None)
         if name == "worker" and outcome.result == "started":
-            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original")
+            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original", committed=True)
         if (stands.folder(engine.loaded) / stands.FILE).exists():
             stands.reconcile(engine.loaded, lambda repository, ref: journal(engine), engine.command, time.time())
         if name == "reviewer" and outcome.result == "started":
