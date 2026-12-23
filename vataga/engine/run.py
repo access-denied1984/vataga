@@ -53,7 +53,7 @@ from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
 from ..questions import application as questions
-from . import adapter_agent, agent_hooks, answer_check, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -78,6 +78,8 @@ from . import branches, ports
 from .ports import KeepFailed, LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
+from ..intake.domain.budget import RateLimited, busy_text
+
 from . import works_on as works_on_module
 from ..intake.domain.cache import NeedsFacts
 
@@ -2203,7 +2205,8 @@ def role_prompt(ctx, role, folder, selection=None, given=None):
         part = "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
-                         finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
+                         finish=answer_schema.text(answer_schema.of(loaded, role, answer_check.asked(ctx)))
+                         + agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
                          qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role),
@@ -2606,7 +2609,7 @@ def role_run(ctx, step):
         try:
             again = resumes(ctx, step)
             spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, again[1] if again else prompt, entry["effort"], ctx.tools,
-                                  resume=again[0] if again else None)
+                                  resume=again[0] if again else None, question=answer_check.asked(ctx))
             ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
             return Done("failed", {"reason": str(error), "failure": CLIENT})
@@ -3399,6 +3402,9 @@ def run_step(ctx, step):
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
     try:
         return perform_step(ctx, step, kind)
+    except RateLimited as busy:     # a request was refused: the wait is journalled as any other, and the step is tried again when the source takes requests
+        journal_waiting(ctx, step, busy_text(busy.source, busy.until))
+        raise
     except Exception as error:      # a role has no start yet while it is prepared (ADR 0010): the error itself says what raised it
         error.failed_step = (step, getattr(ctx, "token", ""))
         raise
@@ -3623,6 +3629,8 @@ def step(engine, ref):
         return step_of(engine, ref)
     except NeedsFacts as needs:
         return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+    except RateLimited as busy:     # not a failure: the task is ready again when the source takes requests (ADR 0016 decision 7)
+        return Outcome(Wait(busy_text(busy.source, busy.until)), None, "", tokens=0, retry=False, retry_at=busy.until)
 
 
 def step_of(engine, ref):

@@ -171,7 +171,7 @@ def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
 
 
 def test_role_probe_reports_from_describe(tmp_path, monkeypatch, capsys):
-    client = claude_client.install(tmp_path, monkeypatch, {"verdict": "disproved", "data": {}})
+    client = claude_client.install(tmp_path, monkeypatch, {"verdict": "disproved", "data": {"reason": "r"}})
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
     install("claude", ["superpowers:systematic-debugging"])

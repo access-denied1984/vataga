@@ -560,10 +560,15 @@ SPEC = Table({
         "skills": Leaf("list", empty=True),             # the practices the role is told to load (names in the skill set)
         "check": Leaf("str", description="The result check of the role: a key of the registry `CHECKS` (checks.py); unset: none."),
         "tools": Leaf("list", machine=True, own=True, empty=True, description="The tools the role is given: keys of `tools.TOOLS`."),
-        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
+        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
     "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key
+        "budget": Table({
+            "requests": Leaf("int", minimum=1, description="Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."),
+            "window": Leaf("int", minimum=1, description="Seconds of the window `requests` counts in."),
+            "writes_reserve": Leaf("int", minimum=0, description="Requests of a window only writes may use: a read is sent only while more than this many are free. Must be below `requests`."),
+        }),
         "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
         "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
         "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
@@ -1599,6 +1604,7 @@ class Settings:
         self.check_answered_by()
         self.check_no_progress_roles()
         self.check_pulled()
+        self.check_budgets()
         self.check_rules()
         self.check_role_effort()
         self.check_live_check()
@@ -1732,6 +1738,16 @@ class Settings:
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
             if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
                 self.fail(path, f'= "{PULLED}" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)', repository)
+
+    def check_budgets(self):
+        """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""
+        for adapter in self.names("sources"):
+            requests, reserve = (self.source_value(adapter, f"budget.{key}") for key in ("requests", "writes_reserve"))
+            if requests is not None and reserve is not None and reserve >= requests:
+                path = next((p for p in (f"sources.{adapter}.budget.writes_reserve", "sources.default.budget.writes_reserve") if p in self.values),
+                            f"sources.{adapter}.budget.writes_reserve")
+                self.fail(path, f"is {reserve} but sources.{adapter}.budget.requests is {requests}: the reserve must be below the requests, "
+                                f"or no read of source {adapter} could be sent")
 
     def check_answered_by(self):
         """`questions.answered_by` is `owner` or the name of a role of `roles.*`; the error names the path, the key and the repository."""

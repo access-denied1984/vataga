@@ -1733,7 +1733,7 @@
           },
           "result_schema": {
             "type": "object",
-            "description": "The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
+            "description": "The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
           },
           "tail_lines": {
             "type": "integer",
@@ -1749,6 +1749,27 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requests": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."
+              },
+              "window": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds of the window `requests` counts in."
+              },
+              "writes_reserve": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Requests of a window only writes may use: a read is sent only while more than this many are free. Must be below `requests`."
+              }
+            }
+          },
           "poll_interval": {
             "type": "integer",
             "minimum": 10,

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from vataga.engine import api_json, daemon, epics, inbox, ports, refs, run, settings, works_on
+from vataga.engine import answer_schema, api_json, daemon, epics, inbox, ports, refs, run, settings, works_on
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 from vataga.engine.works_on import SOURCES, WORKS_ON, QueueRead, Source, WorksOn
@@ -132,6 +132,7 @@ def test_the_prompt_of_a_task_is_todays_text_without_format_notes(tmp_path):
         "Write code, code comments and repository documentation in English; commit messages in English; "
         "tracker text (tasks, their comments, tasks you create) in English; "
         "pull request titles, bodies and review replies in English; questions and answers to the owner in English.\n\n"
+        + answer_schema.text(answer_schema.of(engine.loaded, "worker")) +
         "When you have finished, end with your result as one JSON object "
         '{"verdict": "<one of: done, ask_owner>", "data": {...}} and nothing after it.')
 
