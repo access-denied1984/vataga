@@ -27,7 +27,9 @@ def list_inbox(ctx) -> list[dict]:
 def _asked_engine(ctx, qid):
     inbox.refuse_remote(qid)
     repository = inbox.parse_qid(qid)[0]       # not `api.locate`: journal 0 (notices) is no reference
-    engine = ctx.daemon.answering(repository) if inbox.parse_qid(qid)[1] == journal.NOTICES else ctx.daemon.engines().get(repository)
+    engine = ctx.daemon.engines().get(repository)
+    if engine is None and inbox.parse_qid(qid)[1] == journal.NOTICES:       # the notice of a repository that does not load
+        engine = ctx.daemon.answering(repository)
     if engine is None:
         raise api.UnknownRepository(f"unknown repository {repository!r}")
     return engine

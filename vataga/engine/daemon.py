@@ -736,9 +736,7 @@ class Daemon:
         return {repository: engine for repository, engine in found.items() if engine is not None}
 
     def answering(self, repository):
-        """What an answer is recorded through: the repository's engine; for a served one whose settings do not load, enough to close its notice."""
-        if (engine := self.engines().get(repository)) is not None:
-            return engine
+        """For a served repository with no engine because its settings do not load: enough to close its notice. None for any other."""
         return self.stopped(repository) if repository in self.served() else None
 
     def stopped(self, repository):

@@ -46,7 +46,7 @@ def settled(monkeypatch, outcome):
     given = object.__new__(daemon.Daemon)
     given.known, given.flying, given.log = {"r#1": daemon.Known(ref=SimpleNamespace(repository="r"))}, {}, lambda *_: None
     given.engine, given.journal = lambda _: None, lambda *_: SimpleNamespace(read=lambda: [])
-    given.member_settled = lambda *_: None
+    given.member_settled, given.ran = lambda *_: None, {"r#1": None}
     monkeypatch.setattr(daemon.run, "workflow_of", lambda *_: SimpleNamespace(tags=None))
     monkeypatch.setattr(daemon, "head_in", lambda _: None)
     monkeypatch.setattr(daemon, "agents_running", lambda *_: 0)
