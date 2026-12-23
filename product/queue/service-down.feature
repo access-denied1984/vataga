@@ -39,6 +39,8 @@ Feature: A service that does not answer
       Given GitHub refuses the push of task 1 for what a file holds
       When the engine steps task 1 until it waits
       Then the queue shows no row for GitHub
+      And the worker of task 1 is run again and told the answer of GitHub
+      And the inbox holds no question of task 1
 
   Rule: The settings say where a problem is shown
 

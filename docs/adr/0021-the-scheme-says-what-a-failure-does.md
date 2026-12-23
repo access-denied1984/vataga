@@ -146,6 +146,11 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 - `worker: ask_owner`, `reviewer: escalate` and `fixer: ask_owner` get a written edge to `@owner` after the one to the
   answering role.
 - `rewritten` and `dropped` of ADR 0020 and `refused` of ADR 0018 get named asks in the tasks that build them.
+- `push` gains the result `content refused`: the code host answers and does not take the branch for what its commits hold, such
+  as a secret. Its edge leads to the worker, who is told the host's answer, and the review follows. It spends a round of the
+  worker, so `worker: round limit` bounds it. A refusal the adapter does not recognise stays `refused`.
+  - A new commit on top does not help, since the host reads every commit. The worker writes the commits anew that were never
+    pushed; it is told which. `dropped` of ADR 0020 is about pushed commits only.
 
 ## Consequences
 
