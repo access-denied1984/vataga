@@ -1,5 +1,6 @@
 """The `{qa}` part of a role's prompt, the settings `walk.*` and the result `no scenario` (run.py, C4, C5)."""
 from vataga import shipped
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,10 +24,14 @@ def load(tmp_path, text=""):
     return settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
 
 
-def feature(folder, path, tag, name):
+def feature(folder, path, tag, name, committed=False):
+    """The feature file `path` in `folder`; `committed`: as a worker leaves its work, in a commit (a run of a role that writes code ends with nothing outside one)."""
     file = Path(folder) / path
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(FEATURE.format(tag=tag, name=name))
+    if committed:
+        subprocess.run(["git", "-C", str(folder), "add", path], check=True)
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "the worker's work"], check=True)
 
 
 def context(tmp_path, text="", subject=None, workflow="task", entries=(), tags=("pr_checks",), pr=12, head="abc123"):

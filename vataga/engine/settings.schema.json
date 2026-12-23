@@ -2860,6 +2860,11 @@
           "minLength": 1,
           "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
         },
+        "kept_message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."
+        },
         "folder": {
           "type": "string",
           "minLength": 1
@@ -4175,6 +4180,11 @@
             "type": "string",
             "minLength": 1,
             "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
+          },
+          "kept_message": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."
           },
           "folder": {
             "type": "string",
