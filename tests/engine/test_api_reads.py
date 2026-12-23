@@ -76,7 +76,7 @@ def test_unknown_repository_404(tmp_path):
 
 
 def test_routes_are_registered_and_json_serializable(tmp_path, monkeypatch):
-    monkeypatch.setattr(daemon, "task_rows", lambda loaded, engines, state, facts: [row(pr="none")])
+    monkeypatch.setattr(daemon, "task_rows", lambda loaded, engines, state, facts, titles=None: [row(pr="none")])
     loaded = SimpleNamespace(value={"queue.mode": "always", "queue.parallel": 2}.get)
     server = SimpleNamespace(daemon=SimpleNamespace(engines=lambda: {}, state=tmp_path, facts=dict), loaded=loaded)
     status, found = api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")

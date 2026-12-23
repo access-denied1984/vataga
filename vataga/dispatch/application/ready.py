@@ -23,17 +23,17 @@ def record_event(store, kind: str, repository: str, reference: str | None, body:
                 tx.put_ready(Ready(found, repository, kind, now, now))
 
 
-def found(store, repository: str, items: Iterable[tuple[str, str, bool]], now: float) -> list[str]:
+def found(store, repository: str, items: Iterable[tuple[str, str, bool]], now: float, titles: dict[str, str] | None = None) -> list[str]:
     """What a discovery pass of `repository` found, `(reference, workflow, changed)`: a reference not known yet, or whose version changed, is
-    ready by a `read` event (a reference whose round ended and is found changed begins a new one); the rest stays as it is. Returns the
-    references made ready."""
+    ready by a `read` event (a reference whose round ended and is found changed begins a new one); the rest stays as it is. `titles`: the title each
+    reference was listed with, kept in its event for the API's rows. Returns the references made ready."""
     readied = []
     with store.transaction() as tx:
         for reference, workflow, changed in items:
             known = tx.ref(reference)
             if known is not None and not changed:
                 continue
-            tx.add_event(now, "read", repository, reference, {"workflow": workflow}, store.keep)
+            tx.add_event(now, "read", repository, reference, {"workflow": workflow, **({"title": titles[reference]} if titles and titles.get(reference) else {})}, store.keep)
             tx.put_ref(reference, repository, workflow, False)
             tx.put_ready(Ready(reference, repository, "read", now, now))
             readied.append(reference)
@@ -76,3 +76,16 @@ def release(store, repository: str) -> None:
     with store.transaction() as tx:
         for table in ("leases", "ready", "refs", "hung"):
             tx.db.execute(f"DELETE FROM {table} WHERE reference LIKE ? ESCAPE '\\'", (repository.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "#%",))
+
+
+def sweep(store, repository: str, begun, now: float) -> list[str]:
+    """The safety sweep (decision 3): every task of `repository` whose round has not ended and for which `begun(reference)` holds is ready at
+    once, as by a `retry` event. Returns the references made ready."""
+    swept = []
+    with store.transaction() as tx:
+        for reference in tx.live_refs(repository):
+            if begun(reference):
+                tx.add_event(now, "retry", repository, reference, {"sweep": True}, store.keep)
+                tx.put_ready(Ready(reference, repository, "retry", now, now))
+                swept.append(reference)
+    return swept
