@@ -3436,6 +3436,7 @@ def test_a_round_ended_by_the_owners_stop_is_no_work_though_the_task_is_open():
     # a restart and a round begun after the stop is work again
     assert not daemon.work_ended(ref, stopped + [{"restart": True, "source": "owner"}, {"step": "worker", "result": "ok"}], StopFlow, open_task, stored)
 
+
 # ---- an idle watch pass costs a bounded amount of work per task (SP-1277)
 
 def test_an_idle_watch_pass_looks_once_at_each_journal_and_asks_the_slots_once_per_repository(machine, monkeypatch):
