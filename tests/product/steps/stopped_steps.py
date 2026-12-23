@@ -4,7 +4,9 @@ import time
 from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import api, application, run
+from vataga.engine.adapters.github import statuses_of
 from vataga.engine.fleet import channel, runner, store
+from vataga.engine.ports import Pr
 from vataga.engine.refs import Ref
 from tests.product.steps.workflow_steps import journal, serve
 from tests.product.steps.branch_steps import settings_with, work_until_pull_request
@@ -163,6 +165,63 @@ def same_branch(scene):
     assert names(scene.ctx) == [scene.old, scene.old]
 
 
+# ---- the status for review
+
+STATUSES = 'queue = "queue"\ntaken = "taken"\ndone = "done"\n'
+
+
+def serve_statuses(scene, extra=""):
+    scene.ctx = serve(scene.tmp, extra=f"[repositories.{REPOSITORY}.statuses]\n{STATUSES}{extra}")
+
+
+@given("the tracker of the repository has a status for review")
+def has_review(scene):
+    serve_statuses(scene, 'review = "in-review"\n')
+
+
+@given("the tracker of the repository has no status for review")
+def has_no_review(scene):
+    serve_statuses(scene)
+
+
+def stop_in_queue(ctx):
+    """The owner stops task 1 and puts it back in the queue's status, so that what it shows next is what the engine set."""
+    stop(ctx)
+    ctx.world.labels[1] = "queue"
+
+
+@given("task 1 has an open pull request and the owner stopped it")
+def open_and_stopped(scene):
+    if scene.ctx is None:
+        scene.ctx = serve(scene.tmp)
+    work_until_pull_request(scene.ctx, 1)
+    scene.old = names(scene.ctx)[-1]
+    scene.folder = folder_of(scene.ctx, scene.old)
+    stop_in_queue(scene.ctx)
+    on_remote(scene)
+
+
+@given("the pull request of task 1 was merged and the owner stopped it")
+def merged_and_stopped(scene):
+    work_until_pull_request(scene.ctx, 1)
+    branch = names(scene.ctx)[-1]
+    found = scene.ctx.world.prs[branch]
+    scene.ctx.world.prs[branch] = Pr(found.number, "merged", found.head, found.base, branch, found.url)
+    stop_in_queue(scene.ctx)
+
+
+@then(parsers.parse("the tracker shows task 1 with the status {status}"))
+def shows(scene, status):
+    expected = scene.ctx.engine.tracker.statuses["review"] if status == "for review" else status
+    assert scene.ctx.world.labels[1] == expected
+
+
+@then("the engine never asked the tracker for a status it has not got")
+def never_asked(scene):
+    mapped = statuses_of(scene.ctx.engine.loaded, REPOSITORY)
+    assert scene.ctx.world.asked and not [event for _, event in scene.ctx.world.asked if event not in mapped]
+
+
 @given("task 1 was restarted on a fresh branch and its old branch has an open pull request")
 def restarted_with_pr(scene):
     was_in_work(scene)
@@ -181,12 +240,6 @@ def stopped_after_naming(scene, suffix):
     assert names(scene.ctx)[-1] == FIRST + suffix
     assert [e for e in journal(scene.ctx, 1).read() if e.get("step")][-1]["step"] == "branch"
     stop(scene.ctx)
-
-
-@given("task 1 has an open pull request and the owner stopped it")
-def has_pr(scene):
-    was_in_work(scene)
-    on_remote(scene)
 
 
 @then("the old pull request is closed with a comment that names the fresh branch")

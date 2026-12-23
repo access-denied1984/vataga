@@ -121,7 +121,7 @@ def e(step, result, head=None, source="role", **extra):
 CHANGE = {"per": {"change": "..h1"}}        # the facts here read no fork: the change of the head h1 is `..h1`
 EARLY = [e("take task", "ok"), e("branch", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1", **CHANGE)]
 CHECKED = EARLY + [e("reviewer", "go", "h1", **CHANGE), e("rules", "ok", "h1"), e("merge base", "ok", "h1"), e("push base", "ok", "h1"),
-                   e("checks", "passed", "h1"), e("open PR", "ok", "h1")]
+                   e("checks", "passed", "h1"), e("open PR", "ok", "h1"), e("review status", "ok", "h1", "engine")]
 SPLIT = e("worker", "split", "h1", data={"tasks": ["a", "b"]})
 
 
