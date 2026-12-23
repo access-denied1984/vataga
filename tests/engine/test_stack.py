@@ -271,6 +271,8 @@ class AnyGit:
     def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
     def commit(self, branch): return "c"
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def branch_head(self, branch, where): return None
 
 
 @pytest.mark.parametrize("own_base,wait,expected_blocked", [

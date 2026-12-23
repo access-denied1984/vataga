@@ -105,6 +105,8 @@ _live("conflict", "bool", ports=("git.conflict",), cost=Cost(1, _POLL))         
 _live("wanted", "string", ports=("tracker.blockers", "host.pr_for_branch", "git.contains"), cost=Cost(2, _POLL))  # ports.py: _stack
 _live("commit", "string", nullable=True, ports=("git.commit",), cost=Cost(1, _POLL),                            # ports.py:331
       per=PerKind(now=per.PER["commit"], recorded=per.PER["commit"].recorded_value))
+_live("remote_head", "string", nullable=True, ports=("host.pr_for_branch", "host.branch_head"), cost=Cost(1, _POLL),   # ports.remote_head_of
+      per=PerKind(now=per.PER["remote_head"], recorded=per.PER["remote_head"].recorded_value))
 _live("reviewed", "bool", ports=("host.reviews_by",), cost=Cost(1, _POLL))                                      # works_on.py:334
 _live("unreviewed", "bool", lambda facts: not facts.reviewed)
 _live("branch", "string", nullable=True)                                                                        # works_on.round_of: the journal's name, else the title's; a fresh restart asks `git.exists` until `branch` journals it

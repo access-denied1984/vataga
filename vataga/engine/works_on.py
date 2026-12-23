@@ -141,7 +141,7 @@ def task_facts(engine, ref, entries):
                        target=known_target(loaded, repository, ref.workflow, entries, flow),
                        base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route, subject=task,
                        stack_in_epic=loaded.repository_value(repository, "stack_in_epic"), branch_of=blocker_branch(engine, ref, flow),
-                       begun_on=branches.base_of(flow, entries))
+                       begun_on=branches.base_of(flow, entries), local_head=True)
     found = replace(found, title=found.task.title, url=found.task.url, branch=branch, folder=engine.git.folder(number, n))
     if route is not None:
         found = replace(found, epic=route.epic, in_epic_branch=bool(route.branch) and found.wanted == route.branch, epic_branch_ready=route.ready(),
@@ -202,7 +202,7 @@ def task_describe(engine, facts):
 
 
 def task_fingerprint(facts):
-    return (facts.task.state, facts.task.status, facts.head, facts.pr, facts.checks, facts.base_ahead, facts.conflict,
+    return (facts.task.state, facts.task.status, facts.head, facts.remote_head, facts.pr, facts.checks, facts.base_ahead, facts.conflict,
             facts.base, facts.wanted, facts.blocked) + ((True,) if facts.checkout_busy else ()) \
         + ((facts.epic, facts.in_epic_branch, facts.earlier_members_pending) if facts.epic is not None else ())
 

@@ -646,14 +646,16 @@ next = "worker"
 kind = "action"
 do = "merge base"
 passes = ["ok"]
-next = "push base"
+next = "push"
 
-# The target taken in a second time after the engine's merge has to reach the code host before its checks run on it. A pull request that does not show
-# the pushed head for 120 seconds is a question: no edge leaves `not shown`.
-[workflows."task".nodes."push base"]
+# The branch is pushed once its review and rules passed and the target is taken in; what somebody else pushed is taken in first. A pull
+# request that does not show the pushed head for 120 seconds is a question: no edge leaves `not shown`.
+[workflows."task".nodes.push]
 kind = "action"
 do = "push"
 passes = ["ok"]
+args = { take_in = true }
+per = ["change", "remote_head"]
 tags = ["publishes", "head_made"]
 next = "checks gate"
 
@@ -662,7 +664,7 @@ next = "checks gate"
 kind = "action"
 do = "step tests"
 passes = ["passed"]
-next = "push"
+next = "review gate"
 
 [workflows."task".edges."worker: step"]
 from = "worker"
@@ -712,7 +714,7 @@ kind = "role"
 role = "worker"
 tags = ["pr_summary"]
 on_limit = "worker: round limit"
-next = "push"
+next = "review gate"
 
 [workflows."task".edges."worker: failed"]
 from = "worker"
@@ -745,14 +747,15 @@ when = "result == 'invalid question'"
 order = 1
 return = true
 
-[workflows."task".nodes.push]
-kind = "action"
-do = "push"
-passes = ["ok"]
-args = { take_in = true }
-per = ["change", "own_commit"]
-tags = ["publishes", "head_made"]
+# A review that still holds for the change is not asked for again (`stands`); anything a role committed since is reviewed.
+[workflows."task".nodes."review gate"]
+kind = "xor"
 next = "reviewer"
+
+[workflows."task".edges."review gate: stands"]
+from = "review gate"
+to = "rules"
+when = "stands('reviewer')"
 
 [workflows."task".nodes.reviewer]
 kind = "role"
@@ -1253,39 +1256,6 @@ order = 2
 from = "push: refused"
 to = "@owner"
 
-[workflows."task".nodes."push base: refused"]
-kind = "ask"
-options = ["retry", "stop"]
-recommended = "retry"
-
-[workflows."task".edges."push base: refused"]
-from = "push base"
-to = "push base: refused"
-when = "result == 'refused'"
-order = 1
-
-[workflows."task".edges."push base: refused: orchestrator"]
-from = "push base: refused"
-to = "orchestrator"
-when = "role_answers('push base: refused') && visits('push base: refused') < 2"
-order = 0
-
-[workflows."task".edges."push base: refused: retry"]
-from = "push base: refused"
-to = "push base"
-when = "result == 'retry'"
-order = 1
-
-[workflows."task".edges."push base: refused: stop"]
-from = "push base: refused"
-to = "stop"
-when = "result == 'stop'"
-order = 2
-
-[workflows."task".edges."push base: refused: owner"]
-from = "push base: refused"
-to = "@owner"
-
 [workflows."task".edges."push: moved"]
 from = "push"
 to = "push"
@@ -1296,12 +1266,6 @@ order = 1
 from = "push"
 to = "worker"
 when = "result == 'changed'"
-order = 1
-
-[workflows."task".edges."push base: moved"]
-from = "push base"
-to = "push"
-when = "result == 'moved' || result == 'changed'"
 order = 1
 
 [workflows."task".edges."owner yes on merge: no"]
@@ -1535,7 +1499,7 @@ order = 0
 # worker of a conflict), and again after a failure, until the daemon gives up.
 [workflows."task".interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('push base: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "setup"
 order = 0
 return = true
@@ -1543,7 +1507,7 @@ return = true
 # A pull request on another base than wanted (the blocker merged) is retargeted until the work is delivered.
 [workflows."task".interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('push base: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "retarget"
 order = 0
 return = true
@@ -1617,7 +1581,7 @@ next = "checks"
 kind = "action"
 do = "step tests"
 passes = ["passed"]
-next = "reviewer"
+next = "review gate"
 
 [workflows."task local".edges."worker: step"]
 from = "worker"
@@ -1667,7 +1631,7 @@ kind = "role"
 role = "worker"
 tags = ["pr_summary"]
 on_limit = "worker: round limit"
-next = "reviewer"
+next = "review gate"
 
 [workflows."task local".edges."worker: failed"]
 from = "worker"
@@ -1699,6 +1663,16 @@ to = "worker"
 when = "result == 'invalid question'"
 order = 1
 return = true
+
+# A review that still holds for the change is not asked for again (`stands`); anything a role committed since is reviewed.
+[workflows."task local".nodes."review gate"]
+kind = "xor"
+next = "reviewer"
+
+[workflows."task local".edges."review gate: stands"]
+from = "review gate"
+to = "rules"
+when = "stands('reviewer')"
 
 [workflows."task local".nodes.reviewer]
 kind = "role"

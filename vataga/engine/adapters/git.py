@@ -237,6 +237,10 @@ class GitAdapter:
         done = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "--verify", "-q", ref], capture_output=True, text=True)
         return done.stdout.strip() if done.returncode == 0 else None
 
+    def local_head(self, branch):
+        """The commit of the local branch `branch`; None without it."""
+        return self.branch_head(branch, "local")
+
     def worktree_of(self, branch):
         """The folder of the worktree `branch` is checked out in; None without one."""
         folder = self._worktrees().get(branch)
@@ -431,6 +435,13 @@ class GitAdapter:
         branch holds. None when no worktree has the branch. Nothing is fetched."""
         if not self.worktree_of(branch):
             return None
+        return self._lacking(branch, base, base_from)
+
+    def unpushed(self, branch):
+        """Whether the local `branch` has a commit the remote lacks (`commits_ahead`); False without the branch. No worktree is needed, nothing is fetched."""
+        return self._exists(f"refs/heads/{branch}") and self._lacking(branch) > 0
+
+    def _lacking(self, branch, base=None, base_from="remote"):
         remote = f"refs/remotes/{self.remote}/{branch}"
         if self._exists(remote):
             since = [f"^{remote}"]

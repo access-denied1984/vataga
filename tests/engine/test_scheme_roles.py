@@ -168,7 +168,7 @@ def test_the_owner_answer_for_another_head_is_refused_as_stale(tmp_path):
     world, agent, engine = probe(tmp_path)
     to_the_merge_ask(engine)
     qid = inbox.qid_of(REF.text(), journal(engine))
-    world.remote[world.branch] = "other"
+    world.local = "other"                       # the head of a task is its local commit
     with pytest.raises(inbox.AnswerError, match="stale: head"):
         inbox.answer_qid(engine, qid, "yes")
     assert not [e for e in journal(engine) if e.get("step") == MERGE_ASK]

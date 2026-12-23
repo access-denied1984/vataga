@@ -1024,3 +1024,23 @@ def test_take_in_goes_on_when_neither_side_holds_the_head_the_engine_pushed(worl
     run(folder, "reset", "--hard", "-q", "origin/master")
     commit(folder, "anew.txt")
     assert git.take_in(folder, BRANCH, head) == ("merged", theirs)
+
+
+def test_a_branch_is_unpushed_while_the_remote_lacks_a_commit_of_it(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    assert not git.unpushed(BRANCH)                  # nothing of its own yet
+    commit(folder, "mine.txt")
+    assert git.unpushed(BRANCH)
+    git.push(folder, None)
+    assert not git.unpushed(BRANCH)
+    commit(folder, "more.txt")
+    assert git.unpushed(BRANCH)
+
+
+def test_a_branch_without_a_worktree_is_still_seen_as_unpushed(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    git.remove(None, folder)
+    assert git.unpushed(BRANCH) and not git.unpushed("no-such-branch")
