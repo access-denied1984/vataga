@@ -33,7 +33,7 @@ class Entry:
 
 @dataclass(frozen=True)
 class Busy:
-    """An account that takes no request until `until`; `since` is when it became busy, `why` is `refused` (the source said so) or `full`."""
+    """An account that takes no request until `until`; `since` is when it became busy, `why` is `refused`: the source said so."""
     account: str
     until: float
     since: float
