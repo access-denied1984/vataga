@@ -736,3 +736,55 @@ def test_open_ask_of_finds_by_token_then_by_the_kind_of_an_ask_without_one():
     assert inbox.open_ask_of(closed, "newer runs", "a newer") is None
     assert inbox.open_ask_of(closed, "update", "daemon: cannot update") is old
     assert "token" not in inbox.closing_step(old, "daemon", "updated")
+
+
+def test_the_listing_shows_the_options_the_role_offered(tmp_path):
+    world, agent, engine = at_worker_question(tmp_path)
+    text = inbox.render([inbox.find(engine, TASK)])
+    assert "  options of the role: worker-runs (recommended), owner-runs, skip" in text
+    assert "  options of the engine: retry, stop" in text
+
+
+def test_the_listing_of_a_running_daemon_shows_the_options_the_role_offered(tmp_path, monkeypatch, capsys):
+    from vataga import cli
+    from vataga.engine import api, daemon
+    world, agent, engine = at_worker_question(tmp_path)
+    found = inbox.find(engine, TASK)
+    sent = json.loads(json.dumps([api_json.item(found, found.qid)]))       # what /api/inbox carries over the wire
+    monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: SimpleNamespace(loaded=engine.loaded, state=tmp_path))
+    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(api, "ask_local", lambda loaded, path, *a, **k: sent)
+    assert cli.run_engine_lists(SimpleNamespace(action="inbox", config=None)) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "  options of the role: worker-runs (recommended), owner-runs, skip" in out
+    assert "  options of the engine: retry, stop" in out
+
+
+def test_a_refused_option_lists_the_role_options_too(tmp_path):
+    world, agent, engine = at_worker_question(tmp_path)
+    with pytest.raises(inbox.BadOption) as refused:
+        inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "nope")
+    assert "worker-runs" in refused.value.options and "retry" in refused.value.options
+
+
+def test_answer_accepts_an_option_the_role_offered(tmp_path, monkeypatch, capsys):
+    from vataga import cli
+    from vataga.engine import daemon, refs
+    world, agent, engine = at_worker_question(tmp_path)
+    monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(engine.loaded, args.reference)))
+    monkeypatch.setattr(daemon, "running", lambda state: True)
+    before = journal(tmp_path).read()
+    assert cli.main(["engine", "answer", REF, "nope"]) == 2
+    assert "worker-runs" in capsys.readouterr().err
+    assert journal(tmp_path).read() == before
+    assert cli.main(["engine", "answer", REF, "worker-runs", "go"]) == 0
+    last = journal(tmp_path).read()[-1]
+    assert last["action"] == "retry" and last["source"] == "owner"
+    assert last["data"] == {"option": "worker-runs", "label": "The worker runs the check itself", "text": "go"}
+    assert next_decision(tmp_path, engine) == Step("worker")
+
+
+def test_answer_still_refuses_what_is_no_option(tmp_path):
+    world, agent, engine = at_worker_question(tmp_path)
+    with pytest.raises(inbox.BadOption):
+        inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "nope")
