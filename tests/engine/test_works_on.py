@@ -102,6 +102,15 @@ def test_a_task_works_on_the_branch_its_journal_names_whatever_its_title_says_no
     assert found.folder == engine.git.folder(NUMBER)
 
 
+@pytest.mark.parametrize("keep, expected", [(True, True), (False, False)])
+def test_a_restart_that_keeps_the_branch_reads_its_pull_request_before_the_round_begins(tmp_path, keep, expected):
+    world, agent, engine = base.build(tmp_path, SCRIPT)
+    world.pr_number, world.remote["feat/sp-7/old-title"] = 10, "h1"      # an open PR on the old branch
+    entries = [{"step": "branch", "result": "ok", "data": {"target": "main", "name": "feat/sp-7/old-title", "base": "main"}},
+               {"ended": "stop"}, {"restart": True, "source": "owner", **({"keep_branch": True} if keep else {})}]
+    assert WORKS_ON["task"].facts(engine, TASK, entries).pr_open is expected
+
+
 def test_the_branches_of_the_journals_are_the_names_they_hold_else_the_names_of_the_titles(tmp_path):
     world, agent, engine = base.build(tmp_path, SCRIPT)
     assert works_on.task_branches(engine) == set()
