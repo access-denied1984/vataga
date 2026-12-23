@@ -15,7 +15,7 @@ import pytest
 
 from vataga import cli
 from vataga.engine import api, settings
-from vataga.engine.fleet import routes, store
+from vataga.engine.fleet import channel, clock, routes, store
 
 
 @pytest.fixture
@@ -172,9 +172,11 @@ def test_machines_lists_hub_and_joined(server):
     assert "token_sha256" not in json.dumps(rows)
 
 
-def test_machine_online_by_its_latest_poll(server):
+def test_machine_online_by_its_latest_poll(server, monkeypatch):
     # online is the receipt of a poll in this process (channel.SEEN), not the stored last_seen: a test that only wrote last_seen
     # passed only while the process was younger than the window (channel.BOOT), and failed late in a long run
+    monkeypatch.setattr(channel, "SEEN", {})
+    monkeypatch.setattr(channel, "BOOT", clock.elapsed() - 10_000)    # a worker older than the window
     token = join(server)[1]["token"]
     store.grant(server.state, "owner/app#1", "beta", (1, "alpha"))
     assert hub(server, "POST", "/api/hub/poll", {"machine": "beta"}, headers={"authorization": f"Machine {token}"})[0] == 200
