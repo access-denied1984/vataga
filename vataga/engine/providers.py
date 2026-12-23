@@ -520,16 +520,18 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
     return found
 
 
-def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None):
-    """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening."""
+def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None, demote=()):
+    """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening. The models in `demote`
+    come last: one is picked only when no other model is open (ADR 0011, decision 3)."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
         edited = plan(role, loaded, now_, state, stored, task)
     verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of, task, held)
-    for verdict in verdicts:
-        if verdict.open:
-            return Pick(verdict.model, edited.matched, edited.commits)
+    opened = [verdict for verdict in verdicts if verdict.open]
+    if opened:
+        first = next((verdict for verdict in opened if verdict.model not in demote), opened[0])
+        return Pick(first.model, edited.matched, edited.commits)
     eligible = [v for v in verdicts if meets(loaded, role, v.model)]
     known = [v.reopens for v in eligible if v.reopens is not None]
     reasons = tuple(f"{v.model}: {v.reason}" for v in eligible or verdicts)
