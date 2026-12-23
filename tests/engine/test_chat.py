@@ -512,10 +512,10 @@ def test_a_chat_turn_of_a_newer_release_waits_with_a_notice(tmp_path, hermes):
     assert chat.flush(engine, TASK) == []
     assert [m["state"] for m in chat.fold(box.read()).values()] == ["sending", "queued"]
     notices = Journal(REPOSITORY, 0, engine.state)
-    ask = inbox.open_ask_of(notices.read())
+    ask = inbox.open_ask_of(notices.read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS)
     assert ask["asked"] == run.NEWER_RUNS and ask["handles"] == ["turn-1"]
     daemon.close_newer(engine)
-    assert inbox.open_ask_of(notices.read()) == ask
+    assert inbox.open_ask_of(notices.read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS) == ask
     engine_step(engine)
     assert len([e for e in hermes() if e[0] == "START"]) == started and [e for e in hermes() if e[0] == "TURN"] == []
 
@@ -532,4 +532,4 @@ def test_the_newer_notice_closes_once_no_chat_turn_waits_on_a_newer_run(tmp_path
     chat.flush(engine, TASK)
     box.append({"id": "m1", "state": "failed", "error": "gone"})
     daemon.close_newer(engine)
-    assert inbox.open_ask_of(Journal(REPOSITORY, 0, engine.state).read()) is None
+    assert inbox.open_ask_of(Journal(REPOSITORY, 0, engine.state).read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS) is None
