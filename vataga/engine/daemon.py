@@ -49,6 +49,7 @@ keeps its commit.
 A task whose step fails (is refused, or raises) `daemon.failures` times in a row gets one inbox entry (`<step>: gave up`,
 options retry and stop) and no more tries; before that, a failure is tried again after
 `daemon.poll_interval`, whatever the interval its repository is polled at.
+A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5 (ADR 0021).
 A step that raised a transient GitHub error (a rate limit, a 5xx, a timeout) is no failure: it is tried again after the rate limit's
 reset, or after a backoff that doubles from `daemon.poll_interval` up to an hour; only a permanent error counts towards `daemon.failures`.
 """
@@ -2152,7 +2153,7 @@ class Daemon:
             known.retry_at = outcome.retry_at if known.retry else None     # a wait that is due at a time (checks not shown yet)
         elif lost:
             pass
-        elif outcome.result is None or (outcome.result == FAILED and "retries" in run.workflow_of(engine, known.ref).tags(decision.name)):
+        elif outcome.result is None or (outcome.result == FAILED and run.retries_of(engine, known.ref)(decision.name)):
             self.fail(reference, decision.name, outcome.note or outcome.result or "refused")      # refused, or a step the registry has tried again: counted
         else:
             self.wake(reference, "next step")
