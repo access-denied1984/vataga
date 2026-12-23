@@ -386,6 +386,24 @@ def test_a_start_waits_for_a_recording_step_that_takes_long(machine, monkeypatch
     assert reads == []
 
 
+def test_a_start_waits_for_a_recording_step_through_more_polls_than_the_step_guard(machine, monkeypatch):
+    machine.tracker.add(1)
+    machine.daemon().tick()
+    machine.finish(1)
+    pool, polls = Held(), []
+    monkeypatch.setattr(daemon, "STEPS_AT_MOST", 5)
+
+    def slow(futures, timeout=None, return_when=None):
+        polls.append(1)
+        if len(polls) == daemon.STEPS_AT_MOST * 3:  # a wait is no step: the deadline alone bounds it
+            pool.release()
+        return real(futures, timeout=0, return_when=return_when)
+    real = daemon.wait
+    monkeypatch.setattr(daemon, "wait", slow)
+    machine.daemon(pool=pool).record_first()
+    assert [e["step"] for e in machine.journal(1).read() if e.get("result") == "done"] == ["worker"]
+
+
 def test_a_start_waits_for_no_run_that_goes_on(machine):
     machine.tracker.add(1)
     machine.daemon().tick()                         # its worker runs

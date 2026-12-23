@@ -1957,11 +1957,11 @@ class Daemon:
             added = set(self.known) - before
             deadline = self.clock() + self.value("daemon.start_record_wait")
             before_busy = set(self.busy)
-            for _ in range(STEPS_AT_MOST):
-                if self.clock() >= deadline:
-                    break
+            steps = 0                   # steps dispatched; a wait is no step: only the deadline bounds the waiting
+            while self.clock() < deadline and steps < STEPS_AT_MOST:
                 self.harvest()
                 if self.with_work():
+                    steps += 1
                     if not self.dispatch(hold=True) and not self.busy:
                         break           # nothing can go on: no slot is free for the rest
                 recording = [future for reference, future in self.busy.items() if reference not in before_busy]

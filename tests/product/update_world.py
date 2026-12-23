@@ -268,20 +268,23 @@ class UpdateWorld:
     """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs.
 
     `pulled`: the repositories whose settings say `core = "pull"`: a `Core` serves them (`start_core`), and `tick` turns it after the daemon.
+    `code`: False for a world with no code checkout (no remote, no clone, the restart off) where a scenario's rule does not touch the code.
     `numbers`: the number of each repository's one card (the default keeps alpha's 1 and beta's 2). `fake`: `fake(engine, ref)` stands for
     `run.step` where given. `tap`: the daemon and the core get each its own tapped ports, and `calls` notes what they ask of them.
     """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=10, repository_extra="", engine_extra="",
-                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000):
+                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
         self.safety_interval = safety_interval
         self.queue_reads, self.queue_slow = [], 0        # what the world was at each read of a queue; the seconds a read takes (the daemon's clock)
         self.state = self.tmp / "state"
-        self.remote = Remote(self.tmp)
-        self.remote.clone()
+        self.code = code
+        self.remote = Remote(self.tmp) if code else None
+        if code:
+            self.remote.clone()
         self.clock = Clock()
         self.world = World(states={self.numbers[name]: "open" for name in repositories},
                            blockers={self.numbers[name]: [] for name in repositories},
@@ -319,8 +322,8 @@ class UpdateWorld:
             '[skills]\nadapter = "none"\n'
             + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n'
                       + ('core = "pull"\n' if name in self.pulled else "") + self.repository_extra for name in names)
-            + f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\n'
-              f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {self.update_wait}\n'
+            + (f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\nruntime_path = "{self.remote.runtime}"\n' if self.code else "[daemon]\n")
+            + f'update_wait = {self.update_wait}\n'
               f'poll_interval = {self.poll_interval}\nsafety_interval = {self.safety_interval}\n'
               f'[sources.default]\npoll_interval = {self.poll_interval}\n'
               + "[queue]\n" + "".join(f"{key} = {value}\n" for key, value in self.queue.items()) + self.engine_extra)

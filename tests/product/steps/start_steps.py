@@ -32,7 +32,7 @@ def world_for(scene, numbers, fake=None):
     """The world of the scenario, with one repository for each task number (a task is its repository's one card)."""
     if getattr(scene, "update", None) is None:
         scene.update = UpdateWorld(scene.tmp, repositories=tuple(NAMES[n] for n in numbers), numbers={NAMES[n]: n for n in numbers},
-                                   queue={"parallel": 4}, fake=fake)
+                                   queue={"parallel": 4}, fake=fake, code=False)
     return scene.update
 
 
