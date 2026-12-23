@@ -254,6 +254,7 @@ def _waits(scene):
 
 @then("the worker of task 2 was run 1 time")
 def _worker_ran(scene):
+    # Only step-failed uses this branch; earlier examples retain their assertion.
     if scene.feature == "step-failed.feature":      # the same words over the threaded world of a real daemon
         assert [(role, task) for role, task, _ in scene.update.agent.starts if (role, task) == ("worker", 2)] == [("worker", 2)]
         return

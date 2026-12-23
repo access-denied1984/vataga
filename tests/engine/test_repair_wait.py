@@ -93,6 +93,7 @@ def turn(world):
 
 
 def test_the_core_asks_nothing_of_a_task_its_scheme_holds(tmp_path):
+    # Exercise the core seam with the journal and notice; test_what_holds_a_task tests the rule.
     world = UpdateWorld(tmp_path, pulled=("alpha",), code=False)
     try:
         engine = world.engine("alpha")

@@ -36,6 +36,7 @@ def journal(world, number=1):
 
 def until_it_waits(world, number=1, done=lambda: False):
     """Turns of the daemon, each past the poll interval, every run ended, until the journal stops growing (or `done()`)."""
+    # Daemon acceptance: bounded condition waits, not sleeps; test_what_holds_a_task tests the hold rule.
     quiet, size = 0, -1
     for _ in range(200):
         world.advance(world.poll_interval + 1)
@@ -162,6 +163,7 @@ def worker_starts(world):
 @given(parsers.parse("task 1 waits for repair after its worker was lost {count:d} times"))
 def _waits_after_losses(scene, monkeypatch, count):
     world = world_of(scene)
+    # Daemon acceptance uses bounded condition waits; test_what_holds_a_task tests the hold rule directly.
     lost = set()
     monkeypatch.setattr(world.agent, "lost", lambda handle: "process gone" if handle in lost else None)
     for _ in range(200):
@@ -239,6 +241,7 @@ def epic_questions(scene):
 
 @given("the epic branch and the target change the same line")
 def _epic_conflicts(scene):
+    # This real conflict is acceptance; test_scheme_qa_epic.py::test_conflict_interrupt_asks_again_after_each_retried_merge_aborts tests the rule.
     real_git_steps.real(scene, 'epic_branch = true\nenabled_workflows = ["task", "epic"]\n')
     step_until_it_waits(scene, EPIC)        # the epic branch is made; the epic waits for its members
     engine, repository = scene.ctx.engine, scene.repository
