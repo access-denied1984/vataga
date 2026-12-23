@@ -340,3 +340,52 @@ def test_a_commands_result_by_an_uncounted_edge_is_marked(tmp_path):
 
     wait_for(lambda: len(results()) >= 2)
     assert [e.get("uncounted", False) for e in results()[:2]] == [False, True]
+
+
+SIDE = ('[workflows.cmd.nodes.side]\nkind = "command"\nrun = ["true"]\nrepeat = "safe"\n'
+        '[workflows.cmd.interrupts.hook]\nphase = "before"\nreturn = true\nwhen = "visits(\'run it\') > 0 && visits(\'side\') == 0"\nto = "side"\n'
+        '[workflows.cmd.edges."side: next"]\nfrom = "side"\nto = "done"\n')
+
+
+def test_excursion_to_command_node_result_keeps_via(tmp_path):
+    from vataga.engine import replay as replay_module
+    world, engine = command(tmp_path, python("pass"), other=SIDE)
+    for _ in range(300):
+        run.step(engine, REF)
+        if any(e.get("step") == "side" and "result" in e for e in journal(engine)):
+            break
+        time.sleep(0.05)
+    entries = journal(engine)
+    [entry] = [e for e in entries if e.get("step") == "side" and "result" in e]
+    assert entry["via"] == "hook"
+    assert all(e.get("via") == "hook" for e in entries if e.get("started") == "side")
+    flow = run.workflow_of(engine, REF)
+    replay = replay_module.replay(flow.scheme, entries, flow.live)
+    assert replay.fired("hook") == 1
+    assert replay.visits("side") == 0
+
+
+def test_a_command_node_outside_an_excursion_records_no_via(tmp_path):
+    world, engine = command(tmp_path, python("pass"))
+    assert "via" not in finish(engine)
+    assert all("via" not in e for e in journal(engine) if e.get("started") == NODE)
+
+
+def test_the_checks_command_start_keeps_the_excursions_via(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    world, engine = command(tmp_path, python("pass"))
+    started = []
+    ctx = SimpleNamespace(
+        loaded=SimpleNamespace(value=lambda key: "command" if key.endswith("check") else None, workflow_value=lambda *a: "command",
+                               repository_value=lambda *a: "command"),
+        engine=engine, flow=run.workflow_of(engine, REF), facts=SimpleNamespace(head="h", commit="h"), branch="b", via="hook", token="",
+        answers="", uncounted=False, works=SimpleNamespace(exact_head=False), git=SimpleNamespace(clean=lambda folder, keep: []),
+        journal=SimpleNamespace(append=started.append))
+    monkeypatch.setattr(run, "workspace", lambda ctx: "/f")
+    monkeypatch.setattr(run, "unbound", lambda *a: None)
+    monkeypatch.setattr(run, "boundary_wait", lambda *a: None)
+    monkeypatch.setattr(run, "isolation_mark", lambda ctx: {})
+    monkeypatch.setattr(run, "isolated", lambda ctx: {})
+    monkeypatch.setattr(run, "command_check", lambda ctx: SimpleNamespace(start=lambda *a, **k: None))
+    run.host_checks(ctx, "checks")
+    assert [e["via"] for e in started] == ["hook"]

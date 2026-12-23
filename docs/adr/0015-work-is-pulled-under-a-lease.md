@@ -3,6 +3,7 @@
 Status: accepted when the owner merges the pull request that adds this file. It replaces the daemon's loop
 (`Daemon.tick`) for the repositories it serves, and in the end everywhere; `0016-a-source-reads-within-its-budget.md`
 is its other half (what the outside world is read through).
+Decision 6 (how the core counts failures) is changed by `0021-the-scheme-says-what-a-failure-does.md`.
 
 ## Context
 

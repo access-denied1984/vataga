@@ -1,6 +1,7 @@
 # 3. A question reaches whoever can answer it
 
 Status: accepted when the owner merges the pull request that adds this file.
+Decisions 1 and 5 are changed by `0021-the-scheme-says-what-a-failure-does.md`.
 
 ## Context
 

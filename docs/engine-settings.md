@@ -565,7 +565,7 @@ set on `splitter`; `question`, set on `worker`, `reviewer` and `fixer`, see "`qu
 and `invalid verdict` (the report fails the check); the role's `verdicts` list them. `roles.<r>.tail_lines` (`qa`: 40) is how many last lines of a
 check command's output the prompt shows. A name that is no key of `CHECKS` is refused.
 
-`roles.<r>.inputs` lists the input blocks the role is told at its start, after the description of the work, each as `## <name>` and its text: keys of the registry `INPUTS` (`vataga/engine/inputs.py`), in list order; an unknown name stops loading with the key path. Shipped: `[]`, except the `orchestrator` with `["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]`: `question` is the question the role is run to answer, the asker's text and options (`- <id>: <label>`; of an ask node its name, text and options), and adds nothing for a finding; `open_cards` is the open cards of the epic of the task it is about, `#<number> <title> (<status>)`, or `(the task is in no epic)`; the last three are about a finding and add nothing to the prompt of a task: `finding_overlap` says whether the finding's lines are among the lines the origin task's epic branch changes (`git diff -U0`, both numberings), `similar_tasks` lists up to five open tasks of the queue that name the finding's file or share three of its longer words, `epic_labels` names the labels of the origin task's epic. They are facts for the role, no condition reads them. The blocks are read once per role start; when a read fails the role is not started and the step is tried again.
+`roles.<r>.inputs` lists the input blocks the role is told at its start, after the description of the work, each as `## <name>` and its text: keys of the registry `INPUTS` (`vataga/engine/inputs.py`), in list order; an unknown name stops loading with the key path. Shipped: `[]`, except the `orchestrator` with `["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]`: `question` is the question the role is run to answer, the asker's text and options (`- <id>: <label>`; of an ask node its name, text and options), and adds nothing for a finding; `claim` says that the asker marked the question with a kind of `questions.claims` ("a claim, not a fact: check it by running the failing command again, and escalate it only with evidence") and adds nothing for any other question; `open_cards` is the open cards of the epic of the task it is about, `#<number> <title> (<status>)`, or `(the task is in no epic)`; the last three are about a finding and add nothing to the prompt of a task: `finding_overlap` says whether the finding's lines are among the lines the origin task's epic branch changes (`git diff -U0`, both numberings), `similar_tasks` lists up to five open tasks of the queue that name the finding's file or share three of its longer words, `epic_labels` names the labels of the origin task's epic. They are facts for the role, no condition reads them. The blocks are read once per role start; when a read fails the role is not started and the step is tried again.
 
 `[walk]` is the table of the check `walk` (shipped values below; every layer may set any key, and `repositories.<r>.walk.<key>` wins for one repository):
 
@@ -661,6 +661,15 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   finding may end in. The orchestrator names one; `[workflows.finding]` refuses any other (`outcome refused`: nothing is made, the owner is asked).
 - `outcomes.needs_owner` (shipped `["attach to epic"]`): the allowed outcomes that wait for the owner's yes (`owner yes on outcome`; `no` ends the
   finding). One that is not in `allowed` stops the load.
+- `not_looked_into` (shipped `"notice"`): what the engine does with a finding nothing looks into (ADR 0008, decision 6): the repository runs no
+  workflow for findings, or the item of a role's `noticed` is refused (no `location`, a location that is not `file:line`, an empty `seen` or `why`, or an
+  item that is no `{location, seen, why}`). The journal of the task notes it (`a finding of <role> was not entered: <why not>`) and journal 0 of the
+  repository records it. With `"notice"` the repository has one open notice, **`findings not looked into`**: its output says how many findings were not
+  looked into since it opened and lists each in one line, `- <location> | <seen> | <why> — <why not> (<role> of <reference>)`, the same finding (location,
+  seen and why) once. The owner answers `seen`, which closes it; the next finding opens a new one that counts from one. The owner's phone is told once per
+  notice, when it opens; a finding added to an open notice changes its output and sends nothing. A finding listed there is not entered later when the
+  workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
+- `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
@@ -728,6 +737,15 @@ when it fails on the head and on the base, and otherwise the task's. Only the ta
 pass and `{check_notes}` of `pr_body` names the others. On the target a flaky test or a base failure is entered once as a finding; a stacked
 task whose blocker's branch fails the test waits (`checks: base moved` ends the wait when the base or the head moves).
 
+## `steps.tries`: a task worked step by step
+
+A task whose body has a section `## Steps` is worked one step per run of the worker (`docs/adr/0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md`).
+After each run the step `step tests` runs the step's `Green:` ids with `repositories.<r>.rerun`, under `checks.outcome_from` and
+`checks.rerun_timeout`; without `rerun` the step is done by its commit.
+
+- `steps.tries` (repository, shipped 2): the runs a step is given before a failed check of its tests spends a round of the worker. A step run within
+  them spends none.
+
 ## `rules`: a task does not change the rules
 
 `repositories.<r>.rules` (also a table of `repository_defaults`) says which files are the repository's rules: the examples of its
@@ -743,6 +761,10 @@ designs (`.feature` files), their glossary, the ADRs. They change only through a
 - `question_kind` (shipped `"product"`): the kind a role marks a question about a wrong rule with. For a repository with
   `paths` set and `questions.answered_by` other than `owner`, the load stops when it is not in `questions.always_owner`
   (the question would not reach the owner).
+- `wait_notice_after` (shipped `600`, at least 60): the seconds a role or the action `rules` waits for the tracker before the
+  inbox shows one notice, `<reference> waits for the tracker`, with the only option `seen`. `seen` dismisses it: the task keeps
+  waiting and is tried again, and no other notice opens for that wait. A wait that ends closes its notice
+  (`docs/adr/0010-a-role-starts-only-after-its-rules-context.md`).
 
 The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
 their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its
@@ -771,9 +793,14 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
   The name of a role of `roles.*` (say `orchestrator`; any other name stops the load) sends role questions and decision asks to the
   role first (shipped `roles.orchestrator`, instruction `roles/orchestrator.md`; the node `orchestrator` runs the role the setting
   names, which needs the verdicts `answer` and `escalate`). Nothing changes until it is switched.
-- `always_owner` (shipped `["money", "keys", "infrastructure", "product"]`): the kinds a role marks on its question (`data.kind`)
+- `always_owner` (shipped `["money", "keys", "product"]`): the kinds a role marks on its question (`data.kind`)
   that go to the owner whatever `answered_by` says. For a decision ask the kind is that of the latest result on the path, the one that led to it (at a round limit,
   the one that used the last round).
+- `claims` (shipped `["infrastructure"]`): the kinds a role marks on its question (`data.kind`) that are a claim of fact, not a decision. Such a question goes
+  to the answering role (it is not the owner's), which is told the kind as the asker's claim (the input `claim`), checks it by running the failing command
+  again in the task's worktree, and escalates it only with `evidence`: `{"command", "exit", "tail"}`, which the owner is shown beside the question. An
+  escalation of a claim without `evidence` is refused (`invalid answer`) and the role is run again. No kind (`""`) is never a claim; a kind that is in
+  neither list is answered as any other question.
 - `continue_ids` (shipped `["continue", "resume", "proceed", "retry", "reassign"]`): the option ids that mean going on with the
   task. An id is one of them, or one of them followed by `-` and more (`continue-worker`).
 - `history_answer_max` (shipped `1000`, at least `100`): the characters of one answer of the owner a role's history shows. A longer answer is

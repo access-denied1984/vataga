@@ -1,6 +1,7 @@
 # 10. A role starts only after its rules context; a wait is a state
 
 Status: accepted when the owner merges the pull request that adds this file.
+The notice of decision 3 is replaced by `0024-a-service-that-does-not-answer-is-one-problem.md`: the tracker is one problem for all tasks.
 
 ## Context
 

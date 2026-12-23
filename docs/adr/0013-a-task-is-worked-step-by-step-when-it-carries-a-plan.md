@@ -6,6 +6,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 given, whole": a planned task is given to it one step at a time).
 A step's `done` with files in no commit is `not committed` before decision 2 looks at it, and the run after it is no try of the step
 (`0019-done-means-committed.md`).
+In decision 2 the last step leads to the review and not to `push` (`0023-a-branch-is-pushed-after-its-review.md`).
 
 ## Context
 
@@ -40,7 +41,7 @@ A step's `done` with files in no commit is `not committed` before decision 2 loo
    a step not done is given that step (decision 6). Its verdict `done` becomes the engine's result **`step`**: a commit
    since its start is required (`done` with the head where it started is `failed`, "the step made no commit"); a question
    is read as any worker's, ADR 0011 included, measured from the step run's own start `commit`. `worker: step` goes to the
-   action **`step tests`**. Its `passed` goes back to `worker` while a step is left, and to `push` after the last one; its
+   action **`step tests`**. Its `passed` goes back to `worker` while a step is left, and to the review after the last one (ADR 0023); its
    `failed` goes back to `worker` for the same step while the step has tries left (`steps.tries`, shipped 2). These two
    edges back to `worker` are **uncounted**: the visit they make is on the path, but does not count toward the node's
    limit. The loop has a hard bound: at most `N × steps.tries` uncounted visits of `worker` per round (N the plan's steps),
@@ -142,7 +143,7 @@ The section, as the filers write it:
   results `passed` for `plan.key`; `holds(commit)` is `Git.contains(commit, <local HEAD>)`.
 - `[workflows."task"]` and `[workflows."task local"]`:
   - node `step tests`: `kind = "action"`, `do = "step tests"`, `passes = ["passed"]`, `next` the worker node's own
-    `next` (`push` in `task`, `reviewer` in `task local`);
+    `next` (`review gate`, ADR 0023);
   - edge `worker: step`: `from = "worker"`, `to = "step tests"`, `when = "result == 'step'"`, `order = 0`;
   - edge `step tests: next step`: `to = "worker"`, `when = "result == 'passed' && steps_left > 0 && steps_bound"`,
     `counts = false`;

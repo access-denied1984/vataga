@@ -319,7 +319,7 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are for a finding (`[workflows.finding]`): look into it with an outcome, or drop it
 skills = []
-inputs = ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
+inputs = ["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
 asks = []
 answers = ["answer"]                # the verdicts that answer the open question (check `answer`)
 escalates = ["escalate"]            # the verdicts that pass the open question to the owner, with a reason
@@ -461,6 +461,56 @@ do = "push"
 passes = ["ok"]
 tags = ["publishes", "head_made"]
 next = "checks gate"
+
+# A task with a plan (ADR 0013): each run of the worker is one step, checked by the step's tests; a step run within its tries spends no round.
+[workflows."task".nodes."step tests"]
+kind = "action"
+do = "step tests"
+passes = ["passed"]
+next = "push"
+
+[workflows."task".edges."worker: step"]
+from = "worker"
+to = "step tests"
+when = "result == 'step'"
+order = 0
+
+[workflows."task".edges."step tests: next step"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0 && steps_bound"
+counts = false
+
+[workflows."task".edges."step tests: bound"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0"
+order = 1
+return = true
+limit_of = "worker"
+
+[workflows."task".edges."step tests: again"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed' && step_tries < steps_tries && steps_bound"
+counts = false
+
+[workflows."task".edges."step tests: failed"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed'"
+order = 1
+return = true
+limit_of = "worker"
+
+# No step to check, or the worktree moved under the tests: the worker's round goes on as any return to it.
+[workflows."task".edges."step tests: unchecked"]
+from = "step tests"
+to = "worker"
+when = "result == 'none' || result == 'changed'"
+order = 1
+return = true
+limit_of = "worker"
 
 [workflows."task".nodes.worker]
 kind = "role"
@@ -910,7 +960,7 @@ order = 1
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress'"
+when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && result != 'step'"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
@@ -1290,6 +1340,56 @@ kind = "action"
 do = "merge base"
 passes = ["ok"]
 next = "checks"
+
+# A task with a plan (ADR 0013): each run of the worker is one step, checked by the step's tests; a step run within its tries spends no round.
+[workflows."task local".nodes."step tests"]
+kind = "action"
+do = "step tests"
+passes = ["passed"]
+next = "reviewer"
+
+[workflows."task local".edges."worker: step"]
+from = "worker"
+to = "step tests"
+when = "result == 'step'"
+order = 0
+
+[workflows."task local".edges."step tests: next step"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0 && steps_bound"
+counts = false
+
+[workflows."task local".edges."step tests: bound"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0"
+order = 1
+return = true
+limit_of = "worker"
+
+[workflows."task local".edges."step tests: again"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed' && step_tries < steps_tries && steps_bound"
+counts = false
+
+[workflows."task local".edges."step tests: failed"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed'"
+order = 1
+return = true
+limit_of = "worker"
+
+# No step to check, or the worktree moved under the tests: the worker's round goes on as any return to it.
+[workflows."task local".edges."step tests: unchecked"]
+from = "step tests"
+to = "worker"
+when = "result == 'none' || result == 'changed'"
+order = 1
+return = true
+limit_of = "worker"
 
 [workflows."task local".nodes.worker]
 kind = "role"
@@ -1912,7 +2012,7 @@ return = true
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress'"
+when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && result != 'step'"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
@@ -5446,10 +5546,12 @@ paths = []                         # the folders (ending in `/`), files and glob
 task_tag = "@task-{number}"        # the tag that names a task's examples
 target_tag = "@target"             # the tag that keeps an example that is not built yet out of the run
 question_kind = "product"          # the kind a role marks a question about a wrong rule with; one of questions.always_owner
+wait_notice_after = 600            # seconds a wait for the tracker lasts before one inbox notice tells the owner; at least 60
 
 [repository_defaults.questions]
 answered_by = "owner"              # owner: every question of a task is the owner's | the name of a role (say `orchestrator`, see [roles.orchestrator]): that role answers first
-always_owner = ["money", "keys", "infrastructure", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
+always_owner = ["money", "keys", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
+claims = ["infrastructure"]        # the kinds that are a claim of fact: the answering role runs the failing command again and escalates only with evidence
 continue_ids = ["continue", "resume", "proceed", "retry", "reassign"]   # the option ids that mean going on with the task (a question with no commit and no kind offering fewer than two options, or one of these, is no progress)
 history_answer_max = 1000          # characters of one answer of the owner a role's history shows before it is cut (it names its journal entry)
 no_progress_roles = ["worker"]     # the roles whose question with no work and no decision is no progress, not a question
@@ -5466,6 +5568,10 @@ tracker = "en"             # the language of the text the engine writes on the t
 pull_requests = "en"       # the language of the pull requests the engine writes: title and body; "" = the clause is dropped
 owner = "en"               # the language of the messages the engine sends the owner; "" = the clause is dropped
 
+# A task whose body carries a plan is worked one step per run of the worker (docs/adr/0013).
+[repository_defaults.steps]
+tries = 2                            # runs of one step before a failed check of its tests spends a round
+
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
 size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
@@ -5478,6 +5584,8 @@ sources = ["command"]              # where findings come from: sources of `SOURC
 label = "finding"                  # the label of the source `tracker label`: an open issue that carries it and holds a finding is entered
 file = ""                          # the Markdown list the source `file` reads: one finding per item, `file:line | what was seen | why it looks wrong`; "" = none
 role = "orchestrator"              # informational: the role the first node of `[workflows.finding]` names (a repository that wants another edits that node)
+not_looked_into = "notice"         # what happens to a finding nothing looks into (no workflow for findings, or the item is refused): "notice" = journal 0 and the notice `findings not looked into`, "journal" = journal 0 only
+notice_lines = 30                  # the findings that notice lists before `… and <n> more`
 
 [repository_defaults.findings.outcomes]
 allowed = ["standalone", "standalone after epic", "attach to epic", "comment on task", "ask owner"]   # the outcomes a confirmed finding may end in; the role names one, any other is refused

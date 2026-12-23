@@ -13,6 +13,7 @@ import pytest
 
 from tests.engine.test_history import told
 from vataga.engine import api_json, inbox, run, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.ports import read_facts
 
@@ -84,7 +85,7 @@ def test_an_entry_shows_the_pr_link(tmp_path):
 def test_one_more_round_sends_the_workflow_back_to_the_worker_at_once(tmp_path):
     world, agent, engine = at_round_limit(tmp_path)
     assert isinstance(next_decision(tmp_path, engine), Ask)
-    outcome = inbox.answer(engine, TASK, "one more round")
+    outcome = answer_of(engine, TASK, "one more round")
     assert label(outcome) == ("worker", "started")                  # one `step` ran right away
     entry = [e for e in journal(tmp_path).read() if e.get("source") == "owner"][0]
     assert (entry["step"], entry["result"], entry["source"]) == ("reviewer: round limit", "one more round", "owner")     # the ask node is the step
@@ -96,7 +97,7 @@ def test_an_unknown_option_is_an_error_that_lists_the_options(tmp_path):
     world, agent, engine = at_round_limit(tmp_path)
     before = journal(tmp_path).read()
     with pytest.raises(inbox.AnswerError) as error:
-        inbox.answer(engine, TASK, "give up")
+        answer_of(engine, TASK, "give up")
     assert "one more round, accept, stop, retry" in str(error.value) and "give up" in str(error.value)
     assert journal(tmp_path).read() == before
 
@@ -104,13 +105,13 @@ def test_an_unknown_option_is_an_error_that_lists_the_options(tmp_path):
 def test_an_answer_with_nothing_asked_is_an_error(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     with pytest.raises(inbox.AnswerError) as error:
-        inbox.answer(engine, TASK, "yes")
+        answer_of(engine, TASK, "yes")
     assert "nothing" in str(error.value)
 
 
 def test_yes_on_the_merge_question_merges_on_the_same_head(tmp_path):
     world, agent, engine = at_merge_question(tmp_path)
-    outcome = inbox.answer(engine, TASK, "yes")
+    outcome = answer_of(engine, TASK, "yes")
     assert label(outcome) == ("merge", "ok") and world.merged
     owner = [e for e in journal(tmp_path).read() if e.get("source") == "owner"][0]
     assert owner["step"] == "owner yes on merge" and owner["result"] == "yes" and owner["head"] == world.remote[world.branch]
@@ -121,8 +122,8 @@ def test_a_worker_that_failed_in_every_round_asks_the_owner_and_an_answer_is_the
     item = inbox.find(engine, TASK)
     assert item.step == "worker: round limit" and item.options == ["one more round", "stop", "retry"] and "failed" in item.output
     with pytest.raises(inbox.BadOption):                # the scheme's worker has no result `done` for the owner to give
-        inbox.answer(engine, TASK, "done", "I fixed it by hand")
-    outcome = inbox.answer(engine, TASK, "retry", "I fixed it by hand")
+        answer_of(engine, TASK, "done", "I fixed it by hand")
+    outcome = answer_of(engine, TASK, "retry", "I fixed it by hand")
     entry = [e for e in journal(tmp_path).read() if e.get("source") == "owner"][0]
     assert (entry["step"], entry["result"], entry["data"]) == ("worker: round limit", "retry", {"text": "I fixed it by hand"})
     assert label(outcome) == ("worker", "started")
@@ -131,7 +132,7 @@ def test_a_worker_that_failed_in_every_round_asks_the_owner_and_an_answer_is_the
 def test_no_with_a_text_goes_back_to_the_worker_who_is_told_the_text(tmp_path):
     world, agent, engine = at_merge_question(tmp_path)
     agent.script["worker"] = [("done", {})]
-    outcome = inbox.answer(engine, TASK, "no", "rename the flag first")
+    outcome = answer_of(engine, TASK, "no", "rename the flag first")
     assert label(outcome) == ("worker", "started") and not world.merged
     assert "rename the flag first" in agent.started[-1]["prompt"]
     assert inbox.find(engine, TASK) is None
@@ -139,7 +140,7 @@ def test_no_with_a_text_goes_back_to_the_worker_who_is_told_the_text(tmp_path):
 
 def test_stop_on_the_merge_question_ends_the_task_and_cleans_up(tmp_path):
     world, agent, engine = at_merge_question(tmp_path)
-    outcome = inbox.answer(engine, TASK, "stop")
+    outcome = answer_of(engine, TASK, "stop")
     assert outcome.decision == End("owner yes on merge: stop") and not world.merged and world.cleanups == 1
 
 
@@ -154,7 +155,7 @@ def failed_worker(tmp_path):
 def test_retry_runs_the_asked_step_again(tmp_path):
     world, agent, engine = failed_worker(tmp_path)
     assert inbox.find(engine, TASK).step == "worker: round limit"
-    outcome = inbox.answer(engine, TASK, "retry")
+    outcome = answer_of(engine, TASK, "retry")
     assert label(outcome) == ("worker", "started") and len(agent.started) == 4
     assert inbox.find(engine, TASK) is None
 
@@ -162,13 +163,13 @@ def test_retry_runs_the_asked_step_again(tmp_path):
 def test_retry_on_a_round_limit_runs_the_routed_step_again_with_fresh_rounds(tmp_path):
     world, agent, engine = at_round_limit(tmp_path)
     agent.script["reviewer"].append(("go", {}))
-    assert label(inbox.answer(engine, TASK, "retry"))[0] == "reviewer"     # the scheme runs the node that hit the limit again
+    assert label(answer_of(engine, TASK, "retry"))[0] == "reviewer"     # the scheme runs the node that hit the limit again
     assert inbox.find(engine, TASK) is None
 
 
 def test_stop_ends_any_ask_and_cleans_up(tmp_path):
     world, agent, engine = failed_worker(tmp_path)
-    outcome = inbox.answer(engine, TASK, "stop")
+    outcome = answer_of(engine, TASK, "stop")
     assert isinstance(outcome.decision, End) and world.cleanups == 1
     assert next_decision(tmp_path, engine) == outcome.decision
 
@@ -180,7 +181,7 @@ def test_the_actions_every_entry_gets_are_a_setting(tmp_path):
     engine.loaded.values["inbox.actions"] = (["stop"], "machine")
     assert inbox.find(engine, TASK).options == ["one more round", "stop"]
     with pytest.raises(inbox.AnswerError):
-        inbox.answer(engine, TASK, "retry")
+        answer_of(engine, TASK, "retry")
 
 
 def test_a_closed_since_the_question_is_not_in_the_inbox(tmp_path):
@@ -735,3 +736,55 @@ def test_open_ask_of_finds_by_token_then_by_the_kind_of_an_ask_without_one():
     assert inbox.open_ask_of(closed, "newer runs", "a newer") is None
     assert inbox.open_ask_of(closed, "update", "daemon: cannot update") is old
     assert "token" not in inbox.closing_step(old, "daemon", "updated")
+
+
+def test_the_listing_shows_the_options_the_role_offered(tmp_path):
+    world, agent, engine = at_worker_question(tmp_path)
+    text = inbox.render([inbox.find(engine, TASK)])
+    assert "  options of the role: worker-runs (recommended), owner-runs, skip" in text
+    assert "  options of the engine: retry, stop" in text
+
+
+def test_the_listing_of_a_running_daemon_shows_the_options_the_role_offered(tmp_path, monkeypatch, capsys):
+    from vataga import cli
+    from vataga.engine import api, daemon
+    world, agent, engine = at_worker_question(tmp_path)
+    found = inbox.find(engine, TASK)
+    sent = json.loads(json.dumps([api_json.item(found, found.qid)]))       # what /api/inbox carries over the wire
+    monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: SimpleNamespace(loaded=engine.loaded, state=tmp_path))
+    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(api, "ask_local", lambda loaded, path, *a, **k: sent)
+    assert cli.run_engine_lists(SimpleNamespace(action="inbox", config=None)) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "  options of the role: worker-runs (recommended), owner-runs, skip" in out
+    assert "  options of the engine: retry, stop" in out
+
+
+def test_a_refused_option_lists_the_role_options_too(tmp_path):
+    world, agent, engine = at_worker_question(tmp_path)
+    with pytest.raises(inbox.BadOption) as refused:
+        inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "nope")
+    assert "worker-runs" in refused.value.options and "retry" in refused.value.options
+
+
+def test_answer_accepts_an_option_the_role_offered(tmp_path, monkeypatch, capsys):
+    from vataga import cli
+    from vataga.engine import daemon, refs
+    world, agent, engine = at_worker_question(tmp_path)
+    monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(engine.loaded, args.reference)))
+    monkeypatch.setattr(daemon, "running", lambda state: True)
+    before = journal(tmp_path).read()
+    assert cli.main(["engine", "answer", REF, "nope"]) == 2
+    assert "worker-runs" in capsys.readouterr().err
+    assert journal(tmp_path).read() == before
+    assert cli.main(["engine", "answer", REF, "worker-runs", "go"]) == 0
+    last = journal(tmp_path).read()[-1]
+    assert last["action"] == "retry" and last["source"] == "owner"
+    assert last["data"] == {"option": "worker-runs", "label": "The worker runs the check itself", "text": "go"}
+    assert next_decision(tmp_path, engine) == Step("worker")
+
+
+def test_answer_still_refuses_what_is_no_option(tmp_path):
+    world, agent, engine = at_worker_question(tmp_path)
+    with pytest.raises(inbox.BadOption):
+        inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "nope")

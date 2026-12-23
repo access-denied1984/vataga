@@ -3,6 +3,7 @@
 Status: accepted when the owner merges the pull request that adds this file. It amends decision 5 of
 `0006-a-task-is-cut-by-whoever-files-it.md` (the key of the shipped list).
 Its reader `inbox.open_daemon_notice` (contract, "The notice") is withdrawn by `0017-a-notice-of-a-repository-stands-on-its-own.md`.
+The question `owner notice: filed` becomes a notice in `0022-what-the-owner-is-told-and-what-waits-for-his-yes.md`.
 
 ## Context
 

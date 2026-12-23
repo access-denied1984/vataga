@@ -2,6 +2,7 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It withdraws decision 3 of
 `0005-a-branch-is-named-once.md`.
+Decision 6 (the implicit `else` edge) is changed by `0021-the-scheme-says-what-a-failure-does.md`.
 
 ## Context
 

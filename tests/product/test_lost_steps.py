@@ -19,7 +19,7 @@ def pytest_bdd_after_step(step):
         raise RuntimeError("forced after a step")
 '''
 SCENARIOS = ("test_a_command_node_that_ran_when_the_daemon_was_killed_is_recorded_as_lost",
-             "test_what_is_left_of_a_lost_run_that_cannot_be_told_apart_asks_the_owner")
+             "test_no_worker_is_started_beside_what_is_left_of_a_lost_run_that_cannot_be_told_apart")
 
 
 def left_of(record):
