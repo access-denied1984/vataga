@@ -135,11 +135,11 @@ to = "@owner"
 [workflows.task.edges."splitter: round limit: orchestrator"]
 from = "splitter: round limit"
 to = "orchestrator"
-when = "role_answers('splitter: round limit')"
+when = "role_answers('splitter: round limit') && visits('splitter: round limit') < 2"
 order = 0
 
 [workflows.task.edges."split task: round limit: orchestrator"]
 from = "split task: round limit"
 to = "orchestrator"
-when = "role_answers('split task: round limit')"
+when = "role_answers('split task: round limit') && visits('split task: round limit') < 2"
 order = 0
