@@ -2,8 +2,13 @@
 import pytest
 
 from tests.dispatch.hub_world import HubWorld
+from vataga.dispatch.adapters import front, hub as leasing
 from vataga.dispatch.domain.lease import kept_for
+from vataga.engine import ports
 from vataga.engine.writes import context, ledger as write_ledger, scopes
+from vataga.intake.adapters.cached import read_into
+from vataga.intake.domain.cache import Key
+from vataga.intake.start import open_intake
 
 
 def push(generation):
@@ -162,5 +167,66 @@ def test_a_runner_is_given_nothing_while_the_preferred_hub_has_a_free_slot(tmp_p
         assert hub.leases()["app#1"].executor.machine == "alpha"
         hub.ready(2)                                    # the hub's one slot is taken: it holds nothing back
         assert [row["reference"] for row in hub.take()[1]["leases"]] == ["app#2"]
+    finally:
+        hub.close()
+
+
+@pytest.mark.parametrize("extra, providers, why", [
+    ("", {}, "beta no model for role "),
+    ('[repositories.app.workflows.task]\nmachines = ["alpha"]\n', None, "alpha off"),        # beta is not permitted: only alpha is named
+    ('[roles.worker]\nmachines = ["alpha"]\n', None, "alpha off"),
+], ids=["no model", "workflow machines", "role machines"])
+def test_a_runner_that_cannot_run_the_task_is_given_nothing_and_named(tmp_path, extra, providers, why):
+    hub = HubWorld(tmp_path, on='["beta"]', extra=extra)
+    try:
+        hub.polled(**({} if providers is None else {"providers": providers}))
+        core = hub.start_core()
+        hub.now += hub.ttl + 1
+        hub.ready(1)
+        assert hub.take()[1]["leases"] == []
+        core.dispatch(hub.now)
+        hold = front.holds(hub.state, hub.loaded, ["app"], hub.now, "alpha")["app#1"].hold
+        assert hold.startswith("no machine on for app: ") and why in hold
+    finally:
+        hub.close()
+
+
+def test_the_reason_a_task_waits_goes_when_a_machine_can_run_it(tmp_path):
+    hub = HubWorld(tmp_path, on='["beta"]')
+    try:
+        hub.polled(providers={})
+        core = hub.start_core()
+        hub.now += hub.ttl + 1
+        hub.ready(1)
+        core.dispatch(hub.now)
+        hub.polled(slots_free=0)
+        core.dispatch(hub.now)
+        assert front.holds(hub.state, hub.loaded, ["app"], hub.now, "alpha")["app#1"].hold.endswith(": no free slot")
+    finally:
+        hub.close()
+
+
+def test_a_preferred_machine_with_no_model_does_not_hold_the_task(tmp_path):
+    hub = HubWorld(tmp_path, extra='prefer = ["beta"]\n')
+    try:
+        hub.polled(providers={})
+        core = hub.start_core()
+        hub.now += hub.ttl + 1
+        hub.ready(1)
+        core.dispatch(hub.now)
+        assert hub.leases()["app#1"].executor.machine == "alpha"
+    finally:
+        hub.close()
+
+
+def test_the_model_rules_of_a_runners_take_read_the_tasks_labels_from_the_cache(tmp_path):
+    hub = HubWorld(tmp_path)
+    try:
+        hub.ready(1)
+        intake = open_intake(front.core_file(hub.state), lambda: hub.now, lambda text: None)
+        read_into(intake.store, "fake", None, Key("tracker", "task", (1,)), ports.Task(1, "t", "open", None, labels=("big",)), hub.now)
+        intake.store.close()
+        assert list(leasing._listed(hub.state, "app#1")) == ["app#1"]
+        assert leasing._listed(hub.state, "app#2") == {}
     finally:
         hub.close()

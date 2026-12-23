@@ -7,16 +7,22 @@ A runner's journals reach the hub as replicas: an entry of the owner there makes
 itself, continues the replica.
 """
 import json
+import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 from vataga.dispatch.adapters import front
 from vataga.dispatch.adapters.store import NO_GENERATION, Store
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.application.ready import report_done
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, kept_for
-from vataga.engine import settings
+from vataga.engine import providers, refs, settings
 from vataga.engine.fleet import channel, placement, replica, store as fleet_store, writers
+from vataga.engine.fleet.ports import Hold
 from vataga.engine.journal import NOTICES, Journal, state_root
 from vataga.engine.writes import ledger as write_ledger
+from vataga.intake.application.cache import task_of
+from vataga.intake.start import open_intake
 
 
 def is_hub(loaded) -> bool:
@@ -43,6 +49,61 @@ def permitted(loaded, machine: str, repository: str) -> bool:
     return machine in placement.switched_on(loaded, hub_name, repository, placement.may(loaded, hub_name, repository))
 
 
+def _layer(loaded, repository: str):
+    return loaded.derived(f"dispatch.placement.{repository}", lambda: settings.load(
+        repository, machine_file=loaded.files[settings.MACHINE], shipped=loaded.shipped, others_stop=True))
+
+
+def _listed(state, reference: str) -> dict:
+    """What the cache holds of the task, for the model rules that read its labels or its size."""
+    number = reference.rpartition("#")[2]
+    if not number.isdigit() or not front.core_file(state).exists():
+        return {}
+    intake = open_intake(front.core_file(state), time.time, lambda text: None)
+    try:
+        task = task_of(intake.store, int(number))
+    finally:
+        intake.store.close()
+    return {} if task is None else {reference: task}
+
+
+def _placement(state, loaded, reference: str, only: str | None = None):
+    """Where the task could go if every machine had a free slot (`fleet.placement.choose`: who may run its workflow and roles, who is on for its
+    repository and who has a model for each role); `only`: that machine alone, which is asking and so is online and has the repository."""
+    from vataga.engine.fleet import hub as fleet_hub       # which imports this module
+    repository, hub_name = reference.rpartition("#")[0], settings.machine_name(loaded)
+    try:
+        layer = _layer(loaded, repository)
+        ref = refs.parse(layer, reference)
+        engine = SimpleNamespace(loaded=layer, workflow=None, repository=repository, now=providers.now)
+        fleet = fleet_hub.Hub(loaded, state, None)
+        roles = fleet.roles_models(engine, ref, SimpleNamespace(known={}, listed_tasks=_listed(state, reference)))
+        models = frozenset(model for found in roles.values() for model in found if model.partition(":")[0] in layer.names("providers"))
+        candidates = [placement.Candidate(hub_name, True, frozenset({repository}), 1, models),
+                      *(replace(found, slots_free=1) for found in fleet.runners())]
+        if only is not None:
+            asking = next((found for found in candidates if found.name == only), placement.Candidate(only, True, frozenset(), 1, frozenset()))
+            candidates = [replace(asking, online=True, repositories=frozenset({repository}))]
+        return placement.choose(layer, hub_name, ref, roles, candidates)
+    except (settings.SettingsError, ValueError, OSError) as error:
+        return Hold(str(error))
+
+
+def can_run(state, loaded, machine: str, reference: str) -> bool:
+    return not isinstance(_placement(state, loaded, reference, machine), Hold)
+
+
+def note_waits(state, loaded, store: Store, repositories, now: float) -> None:
+    """Keeps, for each ready task that no machine could run even with a free slot, why (`rows` shows it as the task's hold)."""
+    for item in store.ready(now):
+        if item.repository not in repositories:
+            continue
+        found = _placement(state, loaded, item.reference)
+        why = found.reason if isinstance(found, Hold) else ""
+        if (store.meta(f"wait:{item.reference}") or "") != why:
+            store.set_meta(f"wait:{item.reference}", why)
+
+
 def has_free_slot(state, loaded, store: Store, machine: str, repository: str) -> bool:
     """Whether `machine` could take a task of the repository now. The hub's free slots are those its leases leave; a runner's are what its
     latest poll reported, while it is online and has the repository."""
@@ -56,12 +117,13 @@ def has_free_slot(state, loaded, store: Store, machine: str, repository: str) ->
 
 
 def may_take(state, loaded, store: Store, machine: str, reference: str) -> bool:
-    """Whether the task may be leased to `machine`: it is permitted and on for the repository, and no machine ahead of it in `prefer` is free."""
+    """Whether the task may be leased to `machine`: it may run it (`can_run`), and no machine ahead of it in `prefer` that may is free."""
     repository = reference.rpartition("#")[0]
-    if not permitted(loaded, machine, repository):
+    if not permitted(loaded, machine, repository) or not can_run(state, loaded, machine, reference):
         return False
     prefer = list(loaded.value(f"repositories.{repository}.prefer") or [])
-    return kept_for(prefer, machine, lambda name: has_free_slot(state, loaded, store, name, repository)) is None
+    return kept_for(prefer, machine,
+                    lambda name: has_free_slot(state, loaded, store, name, repository) and can_run(state, loaded, name, reference)) is None
 
 
 def raise_fences(state, loaded, leases: list[Lease], log=print) -> None:

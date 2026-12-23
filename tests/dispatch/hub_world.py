@@ -11,6 +11,8 @@ from vataga.engine.decisions import Wait
 from vataga.engine.fleet import channel, clock, routes, store as fleet_store
 from vataga.engine.run import Outcome
 
+PROVIDERS = {"claude": {"kind": "claude", "models": ["sonnet"]}}       # a model for each role of the shipped workflows
+
 
 class HubWorld:
     def __init__(self, tmp_path, on='["alpha", "beta"]', extra=""):
@@ -70,17 +72,20 @@ class HubWorld:
         return handler(self.server, {}, {":machine": machine}, json.dumps(body).encode())
 
     def take(self, machine="beta", epoch=1, slots=1, repositories=("app",)):
+        if machine not in fleet_store.machines(self.state):     # a runner polls before it takes: its row holds what it can run
+            self.polled(machine=machine, repositories=repositories)
         return self.post("take", machine, executor={"machine": machine, "epoch": epoch}, slots={"app": slots},
                          capabilities={"repositories": list(repositories)})
 
     def renew(self, leases, machine="beta", epoch=1):
         return self.post("renew", machine, executor={"machine": machine, "epoch": epoch}, leases=leases)
 
-    def polled(self, slots_free=1, ago=0, repositories=("app",)):
-        """beta's row as its latest poll left it, `ago` seconds old."""
-        fleet_store.save_machine(self.state, fleet_store.Machine("beta", "synthetic-beta", fleet_store.now_text(), fleet_store.now_text(),
-                                                                 slots_free=slots_free, capabilities={"repositories": list(repositories)}))
-        channel.SEEN["beta"] = clock.elapsed() - ago
+    def polled(self, slots_free=1, ago=0, repositories=("app",), machine="beta", providers=PROVIDERS):
+        """A runner's row as its latest poll left it, `ago` seconds old."""
+        fleet_store.save_machine(self.state, fleet_store.Machine(machine, f"synthetic-{machine}", fleet_store.now_text(), fleet_store.now_text(),
+                                                                 slots_free=slots_free,
+                                                                 capabilities={"repositories": list(repositories), "providers": providers}))
+        channel.SEEN[machine] = clock.elapsed() - ago
 
     def close(self):
         for core in self.cores:

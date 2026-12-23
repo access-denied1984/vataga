@@ -550,6 +550,7 @@ class Core:
         taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may)
         if on_hub:
             hub.raise_fences(self.state, self.loaded, taken, self.log)
+            hub.note_waits(state, self.loaded, self.store, free, now)
         for lease in taken:
             self.start_step(lease, now)
 
