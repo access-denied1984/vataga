@@ -13,7 +13,7 @@ def _text(value):
 
 def _evidence_problems(evidence):
     if not isinstance(evidence, dict):
-        return ["an escalation of a claim carries `evidence`: the command, its exit code and the tail of its output"]
+        return ["a claim is escalated only with evidence: the escalation carries `evidence`, the command, its exit code and the tail of its output"]
     missing = [key for key in ("command", "exit", "tail") if key not in evidence or (key == "command" and not evidence[key])]
     return [f"the `evidence` of the escalation lacks `{key}`" for key in missing]
 

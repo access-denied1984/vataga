@@ -1,4 +1,7 @@
 """The rule of a role's question (context `questions`, ADR 0003 decision 4)."""
+import pytest
+
+from vataga.questions.application import is_claim
 from vataga.questions.domain.question import Limits, Option, question_of, question_problems, scheme_question
 
 LIMITS = Limits("[a-z0-9][a-z0-9_-]{0,39}", 2, 20, 10, 10, 10, ("retry", "stop"))
@@ -56,3 +59,10 @@ def test_a_scheme_question_takes_the_options_of_the_scheme():
     found = scheme_question("worker: round limit", "", ["one more round", "stop"])
     assert found.scheme and found.asker == "worker: round limit" and found.text == "worker: round limit"
     assert [o.id for o in found.options] == ["one more round", "stop"]
+
+
+
+@pytest.mark.parametrize("kind, claims, expected", [("infrastructure", ["infrastructure"], True), ("money", ["infrastructure"], False),
+                                                    ("", ["infrastructure"], False), ("", [""], False), ("x", [], False)])
+def test_a_kind_is_a_claim_when_the_settings_list_it(kind, claims, expected):
+    assert is_claim(kind, claims) is expected
