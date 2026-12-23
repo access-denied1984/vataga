@@ -227,7 +227,7 @@ class GitAdapter:
     def checkout_commit(self, fetch_ref, commit, folder, fetch=True):
         """A detached worktree at exactly `commit`, which `git fetch <remote> <fetch_ref>` brought (a PR's `pull/<N>/head`, a fork's too);
         ValueError when the ref does not hold that commit. Without `fetch` the commit is checked against the ref the git source's pass fetched it
-        into (`refs/vataga/fetched/<fetch_ref>`); `NotFetched` when no pass has brought that ref."""
+        into (`refs/vataga/fetched/<fetch_ref>`); `NotFetched` when no pass has brought that ref or the ref does not hold the commit yet."""
         target = self._folder_of(folder)
         if target.is_dir() and run_git(target, "rev-parse", "HEAD").strip() == commit:
             return str(target)
@@ -240,6 +240,8 @@ class GitAdapter:
             fetched = run_git(self.repo, "rev-parse", f"{FETCHED}/{fetch_ref}").strip()
         held = subprocess.run(["git", "-C", str(self.repo), "merge-base", "--is-ancestor", commit, fetched], capture_output=True)
         if held.returncode != 0:
+            if not fetch:       # the pass's ref is older than the commit: the next pass brings it
+                raise NotFetched(fetch_ref)
             raise ValueError(f"{fetch_ref} does not hold the commit {commit}")
         if target.is_dir():
             run_git(target, "checkout", "--detach", commit)
