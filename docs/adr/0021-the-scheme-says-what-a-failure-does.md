@@ -84,7 +84,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 | `failed_on` | string | the engine's commit it happened on; `""` in an entry made before this ADR |
 | `engine_commit` | string | the commit the serving process runs |
 
-- A transient error of the code host counts in neither, as today; the core marks it as the daemon does.
+- A failure of a service (GitHub, git's remote, the tracker, a provider) counts in neither: ADR 0024.
 - A conflict is no failure. The abort that leaves a merge open for a role is marked `"conflict": true` and counts in neither:
   it goes to the worker, bounded by `fired('conflict') >= 5`.
 - The entries `error` and `aborted` gain `"engine": "<commit>"`; `error` also `"at": "<file>:<line>"` (ADR 0022).
