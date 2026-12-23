@@ -256,3 +256,26 @@ def test_a_push_that_takes_in_returns_to_itself_on_moved_with_no_limit():
     assert [p for p in run(t) if "cycle" in p.message] == []
     del t["nodes"]["gate"]["args"]
     assert [p for p in run(t) if "cycle" in p.message]
+
+
+@pytest.mark.parametrize("bound, loop", [
+    ("role_answers('broke') && visits('broke') < 2", False),
+    ("visits('broke') < 2 && role_answers('broke')", False),
+    ("role_answers('broke')", True),                                  # the answering role could send it round for ever
+    ("role_answers('broke') && visits('work') < 2", True),            # the count of another node
+    ("role_answers('broke') || visits('broke') < 2", True),           # no bound: either side is enough
+    ("", True),                                                       # no edge to the answering role at all
+])
+def test_a_cycle_through_an_ask_is_bounded_when_the_answering_role_gets_it_a_counted_number_of_times(bound, loop):
+    """ADR 0021, decision 5: the role answers an ask at most N times, past that every turn needs an answer of the owner."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "push", "passes": ["ok"], "next": "review"}
+    t["nodes"]["broke"] = {"kind": "ask", "options": ["retry"]}
+    t["nodes"]["answering"] = {"kind": "role", "role": "{setting:questions.answered_by}"}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: broke"] = {"from": "gate", "to": "broke", "when": "result == 'refused'"}
+    t["edges"]["broke: retry"] = {"from": "broke", "to": "gate", "when": "result == 'retry'"}
+    t["edges"]["broke: owner"] = {"from": "broke", "to": "@owner"}
+    if bound:
+        t["edges"]["broke: answering"] = {"from": "broke", "to": "answering", "when": bound}
+    assert bool([p for p in run(t) if "cycle" in p.message]) is loop
