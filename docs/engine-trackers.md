@@ -292,6 +292,9 @@ and QA run again, the worker and the review do not.
 - A push the remote refuses by a rule of its own (a protected branch, a hook), or while its branch did not move, is `refused`, with or without `take_in`.
   It never goes back to the round: in `task`, `epic` and `pr comments` it is the ask `<step>: refused` with the reason git gave
   (`retry` pushes again, `stop` ends the task). The orchestrator, where it answers, gets the ask at most twice in a round; after that it is the owner's.
+- A push the code host refuses for what the commits hold (GitHub's secret protection, a file too large) is `content refused`. In `task` it goes
+  to the worker and in `pr comments` to the fixer, who is told the host's answer and the commits that were never pushed, to write them anew; it
+  spends a round of that role and the review follows. An epic has no role that writes code, so there it is the ask `push: refused`.
 - `push` says `not shown` when the pull request still shows an old head 120 seconds after the engine's last push of it; no edge leaves
   it, so the owner is asked. Until then the step waits and the worker does not run.
 

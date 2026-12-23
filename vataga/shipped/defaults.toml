@@ -1272,6 +1272,14 @@ order = 2
 from = "push: refused"
 to = "@owner"
 
+# The code host does not take the branch for what its commits hold (a secret): the worker is told its answer and writes them anew.
+[workflows."task".edges."push: content refused"]
+from = "push"
+to = "worker"
+when = "result == 'content refused'"
+order = 1
+limit_of = "worker"
+
 [workflows."task".edges."push: moved"]
 from = "push"
 to = "push"
@@ -2872,6 +2880,13 @@ order = 2
 [workflows.epic.edges."push: refused: owner"]
 from = "push: refused"
 to = "@owner"
+
+# The code host does not take the branch for what its commits hold (a secret): no role of an epic writes code, so the task asks.
+[workflows.epic.edges."push: content refused"]
+from = "push"
+to = "push: refused"
+when = "result == 'content refused'"
+order = 1
 
 [workflows.epic.edges."push: moved"]
 from = "push"
@@ -5145,6 +5160,14 @@ order = 2
 [workflows."pr comments".edges."push: refused: owner"]
 from = "push: refused"
 to = "@owner"
+
+# The code host does not take the branch for what its commits hold (a secret): the fixer is told its answer and writes them anew.
+[workflows."pr comments".edges."push: content refused"]
+from = "push"
+to = "fixer"
+when = "result == 'content refused'"
+order = 1
+limit_of = "fixer"
 
 [workflows."pr comments".edges."push: moved"]
 from = "push"

@@ -22,7 +22,7 @@ from vataga.engine.adapters.git import clean, status_outside
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
-from vataga.engine.ports import Pr, PushRefused, RemoteMoved, StaleHead, Task
+from vataga.engine.ports import Pr, PushContentRefused, PushRefused, RemoteMoved, StaleHead, Task
 from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine import schemes
@@ -1788,6 +1788,26 @@ def test_a_refused_push_of_the_shipped_task_is_a_named_ask_and_never_the_worker(
     engine_step(engine)
     said(tmp_path, "push: refused", "stop")
     assert label(engine_step(engine))[0] == "stop" and len(agent.started) == started
+
+
+def test_a_push_of_the_shipped_task_refused_for_its_content_is_the_workers(tmp_path):
+    world, agent, engine = build(tmp_path, {**SCRIPT, "worker": [*SCRIPT["worker"], ("done", {})]})
+    drive(engine, 13)
+
+    def refusing_content(folder, expected):
+        raise PushContentRefused("the remote refused the push: Push cannot contain secrets")
+
+    engine.git.push = refusing_content
+    assert label(engine_step(engine)) == ("push", "content refused")
+    assert "cannot contain secrets" in journal(tmp_path).read()[-1]["data"]["reason"]
+    assert label(engine_step(engine)) == ("worker", "started")
+
+
+@pytest.mark.parametrize("workflow, to, limit_of", [("task", "worker", "worker"), ("pr comments", "fixer", "fixer"), ("epic", "push: refused", "")])
+def test_every_shipped_push_leads_a_content_refusal_to_who_writes_the_branch(workflow, to, limit_of):
+    scheme = LOADED.scheme(REPOSITORY, workflow)
+    edges = [edge for edge in scheme.edges if edge.from_ == "push" and "content refused" in edge.when]
+    assert [(edge.to, edge.limit_of) for edge in edges] == [(to, limit_of)]
 
 
 @pytest.mark.parametrize("workflow, node", [("task", "push"), ("epic", "push"), ("pr comments", "push")])
