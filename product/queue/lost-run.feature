@@ -1,17 +1,26 @@
 Feature: The work of a lost run
-  The files a lost run of a role that writes code left in its worktree are committed on the task's branch,
-  so the task goes on without the owner.
+  The changes a lost run of a role that writes code left in its worktree are committed on the task's branch, and its new
+  files are kept in a local ref, so the task goes on without the owner.
 
-  Rule: The work a lost run of a role that writes code left is kept as a commit
+  Rule: The work a lost run of a role that writes code left is kept
 
     @target @task-1126
-    Scenario: The files of a lost worker are committed and journalled
+    Scenario: The changes of a lost worker are committed and journalled
       Given task 1 is in work and its worker runs
-      And the worker changed "a.py" and its process is gone
+      And the worker changed the tracked file "a.py" and its process is gone
       When the daemon steps task 1 until it waits
       Then the worktree of task 1 has no changes but the engine's own folder
-      And the branch of task 1 has a commit "wip: work of a lost run (worker" that holds "a.py" and nothing of ".vataga/"
+      And the branch of task 1 has a commit "wip: kept work of worker" that holds the change of "a.py" and nothing of ".vataga/"
       And the journal of task 1 names that commit as the kept work of the worker
+
+    @target @task-1126
+    Scenario: A new file of a lost worker is kept in a local ref
+      Given task 1 is in work and its worker runs
+      And the worker wrote the new file "new.py", did not stage it, and its process is gone
+      When the daemon steps task 1 until it waits
+      Then the worktree of task 1 has no changes but the engine's own folder
+      And the branch of task 1 has no new commit
+      And the prompt of the next worker names "new.py" and the local ref that holds it
 
     @target @task-1126
     Scenario: The next worker is told of the kept work
@@ -39,7 +48,7 @@ Feature: The work of a lost run
     @target @task-1126
     Scenario: A commit of the kept work that fails is journalled and the run goes on
       Given task 1 is in work and its worker runs
-      And the worker changed "a.py" and its process is gone
+      And the worker changed the tracked file "a.py" and its process is gone
       And a commit in the worktree of task 1 fails
       When the engine steps task 1
       Then the journal of task 1 names why the work could not be kept
