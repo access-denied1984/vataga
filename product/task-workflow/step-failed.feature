@@ -56,13 +56,12 @@ Feature: A step that keeps failing
       Then the condition "failures_in_row == 0" holds for task 1
 
     @target @task-wait
-    Scenario: An ask the interrupt leads to is the owner's also where the orchestrator answers
-      Given the orchestrator answers the questions of the repository
-      And the settings lead the interrupt "step fails" of the workflow task to an ask
+    Scenario: An ask the interrupt leads to is the owner's when the orchestrator cannot start
+      Given the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers
+      And the orchestrator cannot be started
       And the step "push" of task 1 raises in every run
       When the daemon steps task 1 until it waits
       Then the inbox holds that ask of task 1 once
-      And the orchestrator of task 1 was run 0 times
 
     @target @task-wait
     Scenario: A conflict of an epic that comes again is asked again

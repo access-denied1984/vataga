@@ -46,7 +46,8 @@ own failures; the notice of the filed tasks) and `0017-a-notice-of-a-repository-
   belong to the machine and cannot be written by the public listener. `merge_without_owner` and `cards.confirm` stay as they are.
 - `filed` is a notice with the token `filed:<finding>`, one for each finding. It closes when it was sent, alone or in a digest, or
   by `seen`.
-- `waits for repair` is a problem of the kind `engine` in the store of ADR 0024, key `repair:<key>`: one for each cause. It names the tasks and the cause, and closes when none waits:
+- `waits for repair` is a problem of the kind `engine` in the store of ADR 0024, key `repair:<key>`: one for each cause. It names
+  the tasks and the cause, and closes when none waits:
   the step of each has a result or its round ended. A try that fails again opens nothing.
 - `telegram.notify` still says which notices are sent at all.
 - `owner notice: filed` leaves the workflow `finding`; the edge goes to `done`.

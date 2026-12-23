@@ -51,8 +51,8 @@ The scheme decides where a result goes, and the owner is what is left over, in c
    - after an hour.
 
    A run that was lost or refused five times is tried again only after six hours: it costs an agent each time. A repository
-   that wants to be asked points the interrupt at an ask; that question goes to the owner and holds the task until it is
-   answered. The answering role is not run for it: it may be what fails.
+   that wants to be asked points the interrupt at an ask; that question holds the task until it is answered. The scheme can
+   give it to the answering role. When that role cannot be started or fails too, the question is the owner's.
 4. **Every result has an edge.** The hidden edge goes. The scheme check refuses a node with a result no edge takes, and names
    both. A written edge to `@owner` stays valid: it is how a role's own question reaches him.
    - The shipped workflows get a named ask for each result that has none today. It is a decision: the answering role gets it
@@ -131,7 +131,9 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 - A read of the facts that fails is `{"error": "facts", ...}`; the first one that works after it is `{"read": "facts"}`, which ends the
   count and the wait. In the core the read is made by the pass (ADR 0016): it gives its failure to each task that waits for
   the key, and the entry is written there.
-- An ask this interrupt leads to has no edge to the answering role, and `scheme_check` demands none.
+- An ask this interrupt leads to needs no edge to the answering role, and `scheme_check` demands none. Where the scheme has one, the
+  `asked` entry is written before the role is started, and a role that raised, was refused, was lost or whose facts cannot be
+  read is not started again for that ask: it is then the owner's.
 - A task that comes to `wait for repair` gets one entry `{"repair": "<step>", "cause": "<cause>", "key": "<key>", "engine": "<commit>"}`.
   Tasks with one key wait for one cause. For a step that raised the key is the type of the error and the function at its place
   (ADR 0022, decision 4), whatever the step; for any other failure it is the step and the cause. The task waits until its step
