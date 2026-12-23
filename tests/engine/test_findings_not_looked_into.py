@@ -1,4 +1,6 @@
 """A finding nothing looks into (ADR 0008, decision 6): what `enter_all` gives back, what journal 0 records, the text of the notice."""
+from types import SimpleNamespace
+
 from vataga import shipped
 from vataga.engine import findings, inbox, run, settings
 from vataga.engine.findings import NOT_LOOKED_INTO, NotEntered
@@ -49,6 +51,24 @@ def test_enter_all_names_the_missing_workflow(tmp_path):
 
 def entries(engine):
     return Journal(REPOSITORY, NOTICES, engine.state).read()
+
+
+def test_busy_notice_journal_is_retried_and_records_the_finding(tmp_path, monkeypatch):
+    engine = world_of(tmp_path)
+    real_record = findings.record_not_entered
+    attempts = iter([True, False])
+
+    def busy_once(*args):
+        if next(attempts):
+            raise inbox.AnswerError("busy")
+        return real_record(*args)
+
+    monkeypatch.setattr(findings, "record_not_entered", busy_once)
+    ctx = SimpleNamespace(engine=engine, ref=SimpleNamespace(text=lambda: "r#1"), journal=SimpleNamespace(append=lambda entry: None))
+    run.record_not_looked_into(ctx, "worker", [NotEntered("a.py:1", "one", "first", "why not")])
+    found = entries(engine)
+    assert found[0]["asked"] == NOT_LOOKED_INTO
+    assert found[1]["not_looked_into"] == {"location": "a.py:1", "seen": "one", "why": "first"}
 
 
 def test_the_first_finding_opens_the_notice_and_the_next_only_adds_a_record(tmp_path):

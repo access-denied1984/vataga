@@ -2357,12 +2357,14 @@ def enter_noticed(ctx, data):
 
 
 def record_not_looked_into(ctx, role, refused):
-    """Journal 0 records the findings nothing looks into (ADR 0008, decision 6); a journal 0 that stays busy is said in the task's journal."""
+    """Journal 0 records the findings nothing looks into (ADR 0008, decision 6), retrying while its lock is busy."""
     from . import inbox         # the inbox imports this module
-    try:
-        findings_module.record_not_entered(ctx.engine, refused, role, ctx.ref.text())
-    except inbox.AnswerError as error:
-        ctx.journal.append({"note": f"findings of {role} were not recorded as not looked into: journal 0 is {error}", "source": "engine"})
+    while True:
+        try:
+            findings_module.record_not_entered(ctx.engine, refused, role, ctx.ref.text())
+            return
+        except inbox.AnswerError:
+            continue
 
 
 def enter_remainder(ctx, role, data):
