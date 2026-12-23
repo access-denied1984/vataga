@@ -5,8 +5,6 @@ from vataga.engine import run
 from tests.product.world import LOADED
 
 
-
-
 def ctx(entries, model="claude:sonnet", token=""):
     return SimpleNamespace(entries=entries, model=model, loaded=LOADED, token=token)
 

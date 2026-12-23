@@ -30,6 +30,10 @@ spent = 0
 kind = "api_key"
 budget = 10
 spent = 0
+[providers.claude]
+kind = "api_key"
+budget = 10
+spent = 0
 [roles.worker]
 models = {models}
 tier_min = "local"
