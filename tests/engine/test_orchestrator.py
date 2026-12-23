@@ -62,7 +62,8 @@ def asked(tmp_path):
 def test_the_shipped_setting_leaves_every_question_to_the_owner():
     loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
     assert loaded.repository_value("demo", "questions.answered_by") == "owner"
-    assert loaded.repository_value("demo", "questions.always_owner") == ["money", "keys", "infrastructure", "product"]
+    assert loaded.repository_value("demo", "questions.always_owner") == ["money", "keys", "product"]
+    assert loaded.repository_value("demo", "questions.claims") == ["infrastructure"]
 
 
 def test_the_setting_is_read_per_repository(tmp_path):
@@ -162,11 +163,25 @@ def test_the_owners_answer_to_an_escalation_reaches_the_worker(tmp_path):
     assert "go plain" in agent.started[2]["prompt"] and asked(tmp_path) == []
 
 
-@pytest.mark.parametrize("kind", ["money", "keys", "infrastructure", "product"])
+@pytest.mark.parametrize("kind", ["money", "keys", "product"])
 def test_a_question_marked_with_a_kind_of_always_owner_goes_straight_to_the_owner(tmp_path, kind):
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": kind})]})
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
     assert [a["asked"] for a in asked(tmp_path)] == ["worker"] and roles(agent) == ["worker"]
+
+
+def test_a_question_marked_infrastructure_goes_to_the_orchestrator_with_its_kind_as_a_claim(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "infrastructure"}), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    prompt = next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
+    assert 'claims the kind "infrastructure"' in prompt and "only with evidence" in prompt
+    assert asked(tmp_path) == []
+
+
+def test_a_question_of_another_kind_is_not_told_as_a_claim(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "technical"}), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    assert "claims the kind" not in next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
 
 
 def test_a_kind_outside_always_owner_goes_to_the_orchestrator(tmp_path):
