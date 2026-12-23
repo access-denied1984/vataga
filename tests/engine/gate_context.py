@@ -26,7 +26,7 @@ def gate_ctx(tmp_path, do, ask="", requires="", setting="", entries=()):
     git = SimpleNamespace(commit=lambda branch: facts.commit, branch_head=lambda target, where: facts.head)
     journal = GateJournal(entries)
     return SimpleNamespace(flow=SchemeFlow(scheme, live, False), entries=journal, journal=journal, round=journal, loaded=loaded,
-                           engine=SimpleNamespace(repository="demo", git=git), facts=facts, git=git, branch="feat/x", begun=lambda: True, token="", via="", args={}, do="")
+                           engine=SimpleNamespace(repository="demo", git=git, loaded=loaded), per=lambda head: {}, facts=facts, git=git, branch="feat/x", begun=lambda: True, token="", via="", args={}, do="")
 
 
 def asked(ctx):

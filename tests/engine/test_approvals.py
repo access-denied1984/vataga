@@ -3,10 +3,9 @@ import pytest
 
 from vataga import shipped
 from vataga.engine import run, scheme, settings, settings_view
-from vataga.engine.decisions import End
+from vataga.engine.decisions import Wait
 from vataga.engine.scheme_flow import SchemeFlow
-from tests.engine.gate_context import HEAD_A, asked, gate_ctx
-from tests.engine.test_pr_comments import Flow, answers
+from tests.engine.gate_context import HEAD_B, asked, gate_ctx
 
 WRITES = [("push", "owner yes on push"), ("push target", "owner yes on push target"), ("post review", "owner yes on review"),
           ("reply in threads", "owner yes on reply"), ("resolve threads", "owner yes on resolve")]
@@ -67,30 +66,23 @@ def test_an_ask_that_approves_two_writes_passes_only_when_neither_waits(tmp_path
     assert run.ask_stands(loaded, "demo", flow, "go ahead") is passed
 
 
-def flow_of(tmp_path, extra):
-    flow = Flow(tmp_path, extra)
-    flow.script = {"fixer": [("done", answers())] * 4, "reviewer": [("go", {})] * 4}
-    flow.say("t1")
-    return flow
+def test_with_no_approval_needed_the_asks_of_pr_comments_pass_and_nothing_is_asked(tmp_path):
+    ctx = gate_ctx(tmp_path, "push", setting='approvals.push = "none"\napprovals."reply in threads" = "none"')
+    ctx.flow = SchemeFlow(ctx.loaded.scheme("demo", "pr comments"), settings.SettingsLive(ctx.loaded, "demo"), False)
+    for ask in ("owner yes on push", "owner yes on reply"):
+        assert run.ask_stands(ctx.loaded, "demo", ctx.flow, ask)
+        run.idle(ctx, Wait(ask))
+    assert asked(ctx) == []
+    assert [(e["step"], e["result"], e["source"]) for e in ctx.journal] == [("owner yes on push", "yes", "setting"),
+                                                                          ("owner yes on reply", "yes", "setting")]
 
 
-def test_with_no_approval_needed_the_asks_of_the_workflow_pass_and_nothing_is_asked(tmp_path):
-    flow = flow_of(tmp_path, '[repositories.demo.approvals]\npush = "none"\n"reply in threads" = "none"\n')
-    assert flow.drive().decision == End("done")
-    assert flow.remote == "c1" and [thread for thread, _ in flow.posted] == ["t1"]
-    assert not [e for e in flow.entries() if "asked" in e]
-    passed = [(e["step"], e["source"]) for e in flow.entries() if e.get("step", "").startswith("owner yes")]
-    assert passed == [("owner yes on push", "setting"), ("owner yes on reply", "setting")]
-
-
-def test_an_earlier_yes_of_another_commit_does_not_hold_a_push_that_no_longer_waits(tmp_path):
-    flow = flow_of(tmp_path, "")
-    flow.drive()
-    flow.answer_only("yes")
-    flow.local = "c9"           # the worktree moved after the yes; then the setting is flipped
-    flow.configure('[repositories.demo.approvals]\npush = "none"\n"reply in threads" = "none"\n')
-    flow.drive()
-    assert flow.remote == "c9" and "changed" not in [e.get("result") for e in flow.entries() if e.get("step") == "push"]
+@pytest.mark.parametrize("value, binds", [("none", False), ("owner", True)])
+def test_an_earlier_yes_of_another_commit_binds_only_a_push_that_still_waits(tmp_path, value, binds):
+    earlier = {"step": "owner yes on push", "result": "yes", "source": "owner", "head": HEAD_B, "commit": HEAD_B}
+    ctx = gate_ctx(tmp_path, "push", "owner yes on push", requires="owner yes on push", setting=f'approvals.push = "{value}"',
+                   entries=[earlier])
+    assert run.bound_yes(ctx, "write") == (earlier if binds else None)
 
 
 def test_write_setting_passes_ask_when_its_auto_yes_is_false(tmp_path):
