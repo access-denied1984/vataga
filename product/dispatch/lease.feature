@@ -1,6 +1,6 @@
 Feature: A task is stepped under a lease
   A task is stepped only by the executor that holds its lease. A lease lasts `lease.ttl` seconds and is renewed while
-  its task is held; one that expires returns its task (docs/adr/0015-work-is-pulled-under-a-lease.md).
+  its task is held; one that expires returns its task.
 
   Rule: One executor holds a task at a time
 
@@ -75,7 +75,7 @@ Feature: A task is stepped under a lease
     Scenario: The settings that asked about a lost machine are refused
       Given the machine's settings set hub.on_lost = "ask"
       When the settings are loaded
-      Then they are refused with "hub.on_lost is gone: a lease that expires returns its task (docs/adr/0015-work-is-pulled-under-a-lease.md)"
+      Then they are refused with "hub.on_lost is gone: a lease that expires returns its task"
 
   Rule: The hub and a runner take a lease the same way
 
@@ -116,4 +116,4 @@ Feature: A task is stepped under a lease
     Scenario: A runner does not look for work by itself
       Given the machine's settings set hub.fallback = "all"
       When the settings are loaded
-      Then they are refused with "hub.fallback is gone: a lease that expires returns its task (docs/adr/0015-work-is-pulled-under-a-lease.md)"
+      Then they are refused with "hub.fallback is gone: a lease that expires returns its task"

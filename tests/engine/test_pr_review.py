@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from vataga.engine import ports, refs, run, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import End, Step
 from vataga.engine.works_on import SOURCES, WORKS_ON
 
@@ -30,6 +31,8 @@ class Host:
 class Git:
     def commit(self, branch): return "c0"
     def base_ahead(self, branch, base=None, *_): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
 
 
@@ -184,6 +187,8 @@ class ReviewGit:
     def status_outside(self, folder, keep): return []
     def clean(self, folder, keep): return []
     def base_ahead(self, branch, base, *_): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
 
     def checkout_commit(self, fetch_ref, commit, folder):
@@ -251,7 +256,7 @@ def steps_of(engine):
 
 
 def answer(engine, option, text=None):
-    inbox.answer(engine, ref_of(engine), option, text)
+    answer_of(engine, ref_of(engine), option, text)
 
 
 def test_a_colleagues_pr_is_checked_out_detached_drafted_and_asked(tmp_path):

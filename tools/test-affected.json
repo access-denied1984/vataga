@@ -43,6 +43,7 @@
           "tests/engine/test_fleet_writers.py",
           "tests/engine/test_git_adapter.py",
           "tests/engine/test_github_adapter.py",
+          "tests/engine/test_history.py",
           "tests/engine/test_holds.py",
           "tests/engine/test_inbox.py",
           "tests/engine/test_inbox_branches.py",
@@ -79,6 +80,7 @@
           "tests/engine/test_telegram_auth.py",
           "tests/engine/test_telegram_bot.py",
           "tests/engine/test_tools_choice.py",
+          "tests/engine/test_write_gate.py",
           "tests/engine/test_write_ledger.py",
           "{files}"
         ],
@@ -107,6 +109,7 @@
           "tests/engine/test_fleet_writers.py",
           "tests/engine/test_git_adapter.py",
           "tests/engine/test_github_adapter.py",
+          "tests/engine/test_history.py",
           "tests/engine/test_holds.py",
           "tests/engine/test_inbox.py",
           "tests/engine/test_inbox_branches.py",
@@ -143,6 +146,7 @@
           "tests/engine/test_telegram_auth.py",
           "tests/engine/test_telegram_bot.py",
           "tests/engine/test_tools_choice.py",
+          "tests/engine/test_write_gate.py",
           "tests/engine/test_write_ledger.py"
         ]
       },

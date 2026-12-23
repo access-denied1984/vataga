@@ -262,7 +262,7 @@ def breaks_once(monkeypatch, cls, method, calls):
     monkeypatch.setattr(cls, method, call)
 
 
-@pytest.mark.parametrize("cls, method, steps", [(base.Tracker, "set_status", 0), (base.Git, "push", 6)])
+@pytest.mark.parametrize("cls, method, steps", [(base.Tracker, "set_status", 0), (base.Git, "push", 13)])
 def test_a_replayed_write_of_unknown_outcome_waits_and_is_not_sent_again(tmp_path, monkeypatch, cls, method, steps):
     world, agent, engine = gated(tmp_path)
     base.drive(engine, steps)

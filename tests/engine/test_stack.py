@@ -19,7 +19,7 @@ from tests.product.world import LOADED, REF1, REPOSITORY, go
 
 def say_yes(tmp_path, number, head):
     Journal(REPOSITORY, number, tmp_path / "state").append(
-        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
+        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": f"fork..{head}", "per": {"change": f"fork..{head}"}})      # the yes counts for the change
 
 
 # ---- stacking
@@ -37,8 +37,8 @@ def test_the_second_task_of_an_epic_branches_from_the_first_ones_pr_and_is_retar
     world.ahead[("feat/sp-2/task-2", "main")] = 3                  # the merge put commits on main that the branch lacks
     assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step retarget: ok"
     assert world.retargets == [(world.prs["feat/sp-2/task-2"].number, "main")] and world.prs["feat/sp-2/task-2"].base == "main"
-    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step merge base: ok"       # main is merged in: a new head, reviewed again
-    assert world.merged_bases[-1] == ("sp-2", "main")
+    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "wait owner yes on merge"       # the base is taken in by the merge that finds it moved, not by an interrupt
+    assert world.merged_bases[-1] != ("sp-2", "main")
 
 
 def test_a_task_waits_while_its_blocker_has_no_open_pr(tmp_path):
@@ -118,8 +118,10 @@ def e(step, result, head=None, source="role", **extra):
     return {"step": step, "result": result, "head": head, "source": source, **extra}
 
 
-EARLY = [e("take task", "ok"), e("branch", "ok"), e("merge base", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1")]
-CHECKED = EARLY + [e("reviewer", "go", "h1"), e("checks", "passed", "h1"), e("open PR", "ok", "h1")]
+CHANGE = {"per": {"change": "..h1"}}        # the facts here read no fork: the change of the head h1 is `..h1`
+EARLY = [e("take task", "ok"), e("branch", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1", **CHANGE)]
+CHECKED = EARLY + [e("reviewer", "go", "h1", **CHANGE), e("rules", "ok", "h1"), e("merge base", "ok", "h1"), e("push base", "ok", "h1"),
+                   e("checks", "passed", "h1"), e("open PR", "ok", "h1"), e("review status", "ok", "h1", "engine")]
 SPLIT = e("worker", "split", "h1", data={"tasks": ["a", "b"]})
 
 
@@ -128,7 +130,7 @@ SPLIT = e("worker", "split", "h1", data={"tasks": ["a", "b"]})
     (facts(blocked=(1,), wanted="main"), EARLY[:1], Step("branch")),                        # begun: not stopped any more
     (facts(pr=7, base="feat/x", wanted="main"), CHECKED, Step("retarget", via="retarget")),
     (facts(pr=7, base="feat/x", wanted="feat/x"), CHECKED, Wait("owner yes on merge")),
-    (facts(pr=7, base="feat/x", wanted="main"), CHECKED + [e("owner yes on merge", "yes", "h1", "owner"), e("merge", "ok", "h1")],
+    (facts(pr=7, base="feat/x", wanted="main"), CHECKED + [e("owner yes on merge", "yes", "h1", "owner", **CHANGE), e("merge", "ok", "h1")],
      Step("task status: done")),                                                          # merged: no retarget any more
     (facts(pr=7, base="main", wanted="main"), CHECKED, Wait("owner yes on merge")),
     (facts(), EARLY[:3] + [SPLIT], Ask("worker", {})),                                      # a `split` no edge routes goes to the owner
@@ -265,8 +267,12 @@ class UnreadableHost:
 
 class AnyGit:
     def base_ahead(self, *a): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
     def commit(self, branch): return "c"
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def branch_head(self, branch, where): return None
 
 
 @pytest.mark.parametrize("own_base,wait,expected_blocked", [

@@ -47,7 +47,7 @@ def _profile(client: dict) -> str | None:
     return client.get("profile") or None
 
 
-# the failure kind and scope of each error_surface code Hermes gives (ADR 0009 decision 6); an unknown code reads as client
+# the failure kind and scope of each error_surface code Hermes gives; an unknown code reads as client
 _HERMES_FAILURES = {
     "rate_limit": ("limit", None),
     "upstream_rate_limit": ("limit", "model"),
@@ -86,7 +86,7 @@ def _hermes_failure(surface: dict | None, error: str) -> dict:
         retry_after = None                           # the failure field is epoch seconds
     if code:
         if code == "free_tier_rate_limited":
-            retry_after = None                       # ADR 0009: no retry_after for the free tier
+            retry_after = None                       # no retry_after for the free tier
         if code == "unknown" and re.search(r"HTTP 5\d\d", error or ""):
             kind, scope = "unavailable", None          # the classification Hermes could not make, but the status says 5xx
         else:

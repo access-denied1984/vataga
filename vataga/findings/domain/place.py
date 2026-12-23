@@ -1,4 +1,4 @@
-"""The place of a finding: the code it points at, not its line (docs/adr/0014-a-finding-is-entered-once-per-place.md, decisions 2 and 3)."""
+"""The place of a finding: the code it points at, not its line."""
 import ast
 import hashlib
 import re

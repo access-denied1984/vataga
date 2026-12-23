@@ -992,6 +992,20 @@
             "minLength": 1
           }
         },
+        "digest": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "digest_at": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "max_age": {
           "type": "integer",
           "minimum": 1
@@ -1733,7 +1747,7 @@
           },
           "result_schema": {
             "type": "object",
-            "description": "The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
+            "description": "The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
           },
           "tail_lines": {
             "type": "integer",
@@ -1749,6 +1763,27 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requests": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."
+              },
+              "window": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds of the window `requests` counts in."
+              },
+              "writes_reserve": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Requests of a window only writes may use: a read is sent only while more than this many are free. Must be below `requests`."
+              }
+            }
+          },
           "poll_interval": {
             "type": "integer",
             "minimum": 10,
@@ -2706,10 +2741,15 @@
           "minimum": 0,
           "description": "Seconds a stopping daemon waits for steps in flight."
         },
+        "start_record_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."
+        },
         "lost_limit": {
           "type": "integer",
           "minimum": 1,
-          "description": "Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`; such a run is no failure."
+          "description": "Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; such a run is no failure."
         },
         "update_wait": {
           "type": "integer",
@@ -2793,6 +2833,57 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "approvals": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "push": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `push` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "push target": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `push target` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "post review": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `post review` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "reply in threads": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `reply in threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "resolve threads": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `resolve threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            }
+          }
+        },
         "forgejo": {
           "type": "object",
           "additionalProperties": false,
@@ -2854,6 +2945,11 @@
           "type": "string",
           "minLength": 1,
           "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
+        },
+        "kept_message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."
         },
         "folder": {
           "type": "string",
@@ -3162,13 +3258,26 @@
               },
               "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
             },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
+            },
             "continue_ids": {
               "type": "array",
               "items": {
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+              "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."
+            },
+            "history_answer_max": {
+              "type": "integer",
+              "minimum": 100,
+              "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
             },
             "no_progress_roles": {
               "type": "array",
@@ -3218,6 +3327,11 @@
               "type": "string",
               "minLength": 1,
               "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
+            },
+            "wait_notice_after": {
+              "type": "integer",
+              "minimum": 60,
+              "description": "Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."
             }
           }
         },
@@ -3291,6 +3405,20 @@
               "minLength": 1,
               "description": "The role that checks a finding and proposes its outcome."
             },
+            "not_looked_into": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "notice",
+                "journal"
+              ],
+              "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+            },
+            "notice_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+            },
             "outcomes": {
               "type": "object",
               "additionalProperties": false,
@@ -3331,6 +3459,17 @@
             "size_labels": {
               "type": "object",
               "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
+            }
+          }
+        },
+        "steps": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tries": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
             }
           }
         },
@@ -3574,6 +3713,57 @@
           },
           "merge_without_owner": {
             "type": "boolean"
+          },
+          "approvals": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "push": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `push` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "push target": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `push target` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "post review": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `post review` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "reply in threads": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `reply in threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "resolve threads": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `resolve threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              }
+            }
           },
           "token_file": {
             "type": "string",
@@ -3867,13 +4057,26 @@
                 },
                 "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
               },
+              "claims": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
+              },
               "continue_ids": {
                 "type": "array",
                 "items": {
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+                "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."
+              },
+              "history_answer_max": {
+                "type": "integer",
+                "minimum": 100,
+                "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
               },
               "no_progress_roles": {
                 "type": "array",
@@ -3923,6 +4126,11 @@
                 "type": "string",
                 "minLength": 1,
                 "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
+              },
+              "wait_notice_after": {
+                "type": "integer",
+                "minimum": 60,
+                "description": "Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."
               }
             }
           },
@@ -4064,6 +4272,20 @@
                 "minLength": 1,
                 "description": "The role that checks a finding and proposes its outcome."
               },
+              "not_looked_into": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "notice",
+                  "journal"
+                ],
+                "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+              },
+              "notice_lines": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+              },
               "outcomes": {
                 "type": "object",
                 "additionalProperties": false,
@@ -4085,6 +4307,17 @@
                     "description": "The allowed outcomes that wait for the owner's yes."
                   }
                 }
+              }
+            }
+          },
+          "steps": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "tries": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
               }
             }
           },
@@ -4170,6 +4403,11 @@
             "type": "string",
             "minLength": 1,
             "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
+          },
+          "kept_message": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."
           },
           "folder": {
             "type": "string",

@@ -1,5 +1,4 @@
-"""A pass reads its lists whole and fills what they answer, then what is wanted and stale, each once
-(`docs/adr/0016-a-source-reads-within-its-budget.md` decision 4)."""
+"""A pass reads its lists whole and fills what they answer, then what is wanted and stale, each once."""
 from typing import Callable
 
 from vataga.intake.domain.cache import Key, lifetime, stale
@@ -45,3 +44,8 @@ def plan_pass(store, source: str, lists: list[Key], now: float, max_age: int = 9
         if is_stale(store, key, now, max_age, poll_interval):
             planned.append(key)
     return planned
+
+
+def marked(store, lists: list[Key]) -> bool:
+    """Whether an event marked one of the lists a pass reads stale: the pass comes before its interval."""
+    return any((entry := store.entry(key)) is not None and entry.stale for key in lists)

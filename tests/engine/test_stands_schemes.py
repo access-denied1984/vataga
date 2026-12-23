@@ -10,7 +10,8 @@ from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.ports import Epic, Facts, Task
 from tests.engine import test_run
-from tests.engine.cases import CHECKED, PR, e, facts
+from tests.engine.cases import PR, e, facts
+from tests.engine.order_cases import CHECKED, LOCAL
 from tests.engine.test_settings import home  # noqa: F401
 from tests.engine.test_stands_reconcile import context  # noqa: F401
 
@@ -55,7 +56,7 @@ class Harness:
     def entries(self):
         return test_run.journal(self.tmp).read()
 
-    def results(self, after="open PR"):
+    def results(self, after="review status"):
         found = [(x["step"], x["result"]) for x in self.entries() if "result" in x and "step" in x]
         return found[[step for step, _ in found].index(after) + 1:]
 
@@ -156,7 +157,7 @@ def test_a_kind_of_the_walk_stays_the_owners_after_stands_down(workflow):
     scheme = LOADED.scheme(None, workflow)
     live = settings.SettingsLive(settings.load(None, shipped=shipped.DIR, machine_text=
                                                '[repository_defaults.questions]\nanswered_by = "orchestrator"\n'), "demo")
-    base = CHECKED if workflow == "task" else CHECKED[:3] + [e("worker", "done", "h1"), e("reviewer", "go", "h1"), e("checks", "passed", "h1")]
+    base = CHECKED if workflow == "task" else LOCAL
     found = facts(task=Task(1, "a task", "open", None, labels=("qa",)), **(PR if workflow == "task" else {}))
     for kind, expected in ((None, "orchestrator"), ("money", "qa: no scenario")):
         journal = base + [e("stands up", "none", "h1", "engine"), e("qa", "no scenario", "h1", data={"kind": kind} if kind else {}),

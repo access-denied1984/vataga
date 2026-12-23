@@ -1,4 +1,4 @@
-"""`run_failures.*`: the shipped table of decision 2 of ADR 0009 and what the load refuses."""
+"""`run_failures.*`: the shipped table and what the load refuses."""
 import pytest
 
 from vataga import shipped

@@ -362,7 +362,7 @@ def test_describe_reads_a_remote_marketplace_plugin_by_name(tmp_path, monkeypatc
     assert 'superpowers:verification-before-completion' in skills
 
 
-# --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
+# --- the failure kind of a failed turn ---------------------------------------------------------------------------
 
 def test_usage_limit_is_a_limit_of_the_provider(tmp_path, monkeypatch):
     """A hand-made turn (the frames of `codex_final` with the failure written in, not a recording) whose turn/completed error is

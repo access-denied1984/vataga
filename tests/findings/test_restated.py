@@ -1,4 +1,4 @@
-"""Whether a finding restates a failed test (docs/adr/0014, decision 1)."""
+"""Whether a finding restates a failed test."""
 from vataga.findings.application import restates
 from vataga.findings.domain.place import Place
 from vataga.findings.domain.restated import restated_test

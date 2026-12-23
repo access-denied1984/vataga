@@ -68,8 +68,9 @@ ask that approves them (`push` of `task` is not).
 
 - The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
   e.g. `owner yes on merge`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
-  node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
-- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`; no shipped workflow runs it, so the yes holds only in a repository's own workflow).
+  node may have `requires`. The ask must be passed on every path to the node; only the default ask of a merge or a split, which have a standing yes, is exempt.
+- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`; no shipped workflow runs it, so the yes holds only in a repository's own workflow),
+  `approvals.<action> = "none"` (the action of that name).
 - The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
   the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing. A `yes` to
   `<node>: approval` of the replies, resolving or a review also counts for one head only.
@@ -288,6 +289,19 @@ answer is `409 {"error": "edit <key> in engine.toml by hand"}`.
 Instructions of a role have their own routes, `GET|PUT|DELETE /api/roles/<name>/instruction`; their `version` is
 `<sha256 of engine.toml>.<sha256 of the instruction file>`, so a hand edit of either makes the next write `409`.
 
+A line `{include: common/architecture.md}` in an instruction is replaced by the text of that file, so the role gets it in
+its prompt (a link to a file does not do that: an agent may not open it).
+
+- The line stands alone (spaces around it are allowed). Other text in braces stays as it is.
+- The path is relative to the folder of the instruction file. An absolute path, a path with `..` and a link that leads out
+  of that folder are refused.
+- An included file holds no `{include: ...}` line of its own.
+- A missing, unreadable or refused file stops the run before the agent starts: the run ends `failed` (kind `client`) and
+  the reason names the instruction and the file. `vataga engine role-probe` prints the same and exits `1`.
+- The settings page and `GET|PUT /api/roles/<name>/instruction` show and save the instruction as it is written, with the
+  line. A saved instruction is a copy under `<machine folder>/roles/`, so its included files are read from that folder:
+  put them there (the included files are not copied). Their edits are not part of `version`.
+
 ## Reading by section
 
 `GET /api/settings` answers the version and the list of sections (`path`, `title`) and nothing else.
@@ -348,7 +362,7 @@ Machine layer only; a list of patterns of keys that are shown but not written fr
 App behind the tunnel; the local listener is not affected). A pattern is dot-separated segments, `*` matching one
 whole segment; it matches a key when it matches the key's first segments, so `api` covers every `api.*`. Shipped:
 the listeners and credentials (`api`, `telegram`, `web`, `funnel`, `daemon`, `agents`, `skills`), the boundary a role runs in (`isolation`), what runs a
-repository (`repositories.*.check`, `repositories.*.setup`, `repositories.*.live_check`, the same two of `repository_defaults`, `repositories.*.merge_without_owner`), `providers.*.credits|url|config_dir` and `roles.*.instruction`.
+repository (`repositories.*.check`, `repositories.*.setup`, `repositories.*.live_check`, the same two of `repository_defaults`, `repositories.*.merge_without_owner`, `repositories.*.approvals` and `repository_defaults.approvals`), `providers.*.credits|url|config_dir` and `roles.*.instruction`.
 
 The workflow schemes (`workflows.*` and `repositories.*.workflows.*`: nodes, edges, interrupts) are not in the list: the
 phone edits them, and every write is validated per repository before the file is written.
@@ -480,8 +494,11 @@ A run is lost when it ended without saying how:
 The step first stops what is left of the run: SIGTERM, then SIGKILL at its next pass. Once nothing is left it records
 `aborted` with `lost` (`daemon gone`: the orphan watcher stopped the run; `process gone`: any other loss), and the daemon
 runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit` (shipped 5)
-runs of one step in a row that ended again for a cause outside the model (lost, or refused for a cause; none of them a
-failure) the inbox says `<step>: gave up`; a result of the step, or an answer of the owner, starts the count again.
+runs of one step in a row that ended again for a cause outside the model (lost, `too large`, `no result` or `client`; none of them a
+failure) the inbox says `<step>: gave up`; a result of the step, or an answer of the owner, starts the count again. A result of
+another step does not. A transient error of the code host, a run its provider refused (`limit`, `unavailable`, `auth`) and a
+merge conflict are counted by neither limit. The daemon and the core count the same way, with the function behind the facts
+`failures_in_row` and `aborts_in_row`.
 
 When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
 records `error`, which counts towards `daemon.failures`.
@@ -511,8 +528,15 @@ too; inside it the package and the interpreter's virtual environment are bound r
 
 A run's temporary files live in `<state>/tmp/<sha256 of the folder's real path>[:16]`, outside the worktree; removing a task's worktree removes it.
 
-`roles.<r>.result_schema` (table, optional, none shipped) is a JSON Schema merged into the schema of the result's `data`: an adapter run's result
-must satisfy `{"verdict": one of roles.<r>.verdicts, "data": {"type": "object", ...result_schema}}`.
+`roles.<r>.result_schema` (table, optional) holds the JSON Schema of the `data` of the role's result, one for each verdict
+(`result_schema.<verdict>`). The shipped roles have one for every verdict, with
+`additionalProperties = false`: a repository that writes a field of its own names it, `[roles.reviewer.result_schema.go]` `properties.risk = { type = "string" }`.
+The layers are merged by verdict and by property; inside a property, and `required`, the higher layer replaces. One table for all verdicts (its keys are
+words of JSON Schema, such as `required`) replaces the lower layers and is replaced by a higher by-verdict table. `properties.<name> = { enum = "{options}" }`
+is filled with the option ids of the open question when the role starts; with no question or no options the property is left out. For a run that answers a
+question the engine also requires `option` (an ask of the scheme) or `text` (a role's question) of the answer and `reason` of the escalation.
+The prompt of the role shows the schemas. An adapter holds the result to the schema of its verdict; a client that takes a schema (Claude) is given the
+union of the fields of the verdicts. A wrong form is put right in the same run (`agents.result_retries`).
 
 ## `roles.<r>.effort`: the reasoning effort of a role
 
@@ -565,7 +589,7 @@ set on `splitter`; `question`, set on `worker`, `reviewer` and `fixer`, see "`qu
 and `invalid verdict` (the report fails the check); the role's `verdicts` list them. `roles.<r>.tail_lines` (`qa`: 40) is how many last lines of a
 check command's output the prompt shows. A name that is no key of `CHECKS` is refused.
 
-`roles.<r>.inputs` lists the input blocks the role is told at its start, after the description of the work, each as `## <name>` and its text: keys of the registry `INPUTS` (`vataga/engine/inputs.py`), in list order; an unknown name stops loading with the key path. Shipped: `[]`, except the `orchestrator` with `["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]`: `question` is the question the role is run to answer, the asker's text and options (`- <id>: <label>`; of an ask node its name, text and options), and adds nothing for a finding; `open_cards` is the open cards of the epic of the task it is about, `#<number> <title> (<status>)`, or `(the task is in no epic)`; the last three are about a finding and add nothing to the prompt of a task: `finding_overlap` says whether the finding's lines are among the lines the origin task's epic branch changes (`git diff -U0`, both numberings), `similar_tasks` lists up to five open tasks of the queue that name the finding's file or share three of its longer words, `epic_labels` names the labels of the origin task's epic. They are facts for the role, no condition reads them. The blocks are read once per role start; when a read fails the role is not started and the step is tried again.
+`roles.<r>.inputs` lists the input blocks the role is told at its start, after the description of the work, each as `## <name>` and its text: keys of the registry `INPUTS` (`vataga/engine/inputs.py`), in list order; an unknown name stops loading with the key path. Shipped: `[]`, except the `orchestrator` with `["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]`: `question` is the question the role is run to answer, the asker's text and options (`- <id>: <label>`; of an ask node its name, text and options), and adds nothing for a finding; `claim` says that the asker marked the question with a kind of `questions.claims` ("a claim, not a fact: check it by running the failing command again, and escalate it only with evidence") and adds nothing for any other question; `open_cards` is the open cards of the epic of the task it is about, `#<number> <title> (<status>)`, or `(the task is in no epic)`; the last three are about a finding and add nothing to the prompt of a task: `finding_overlap` says whether the finding's lines are among the lines the origin task's epic branch changes (`git diff -U0`, both numberings), `similar_tasks` lists up to five open tasks of the queue that name the finding's file or share three of its longer words, `epic_labels` names the labels of the origin task's epic. They are facts for the role, no condition reads them. The blocks are read once per role start; when a read fails the role is not started and the step is tried again.
 
 `[walk]` is the table of the check `walk` (shipped values below; every layer may set any key, and `repositories.<r>.walk.<key>` wins for one repository):
 
@@ -586,6 +610,17 @@ that failed keeps that result and its reason. Its step ends
 `invalid verdict`, with the reasons in `data.problems`, unless every scenario name appears once, every `Then` step has a
 result and non-empty evidence, each `fail` or `not run` one has a finding, and a `pass` has no `fail` or `not run` step.
 
+## `approvals`: which writes wait for the owner's yes
+
+`repositories.<r>.approvals` (also a table of `repository_defaults`; machine layer only, not written from the public listener). One key for each
+of `push`, `push target`, `post review`, `reply in threads`, `resolve threads`, quoted where it has a space: `"push target" = "none"`.
+
+- `owner` (shipped): the write waits for the owner's yes, as said in "Gated writes". No role can give it.
+- `none`: it does not wait. The ask node of the workflow that approves it passes by itself, and nothing is asked at the write. An ask that approves
+  several writes passes only when none of them waits.
+
+A `push` and a `post review` wait only in a workflow that has their ask. `merge_without_owner` and `cards.confirm` are settings of their own.
+
 ## `cards`: how the cards a role proposes are filed
 
 `repositories.<r>.cards` (also a table of `repository_defaults`):
@@ -603,7 +638,7 @@ result and non-empty evidence, each `fail` or `not run` one has a finding, and a
 
 ### The role `splitter`
 
-No shipped workflow cuts a task: a task is cut by whoever files it (ADR 0006), and the worker's verdicts are `done` and `ask_owner`. A worker that
+No shipped workflow cuts a task: a task is cut by whoever files it, and the worker's verdicts are `done` and `ask_owner`. A worker that
 answers `split` anyway gives a result no edge routes; it is no question, so it goes on by the implicit `else` edge to the owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
 check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) only turns a remainder into cards, in the workflow `remainder`
 (enabled by default): see below. The action `split task` stays in the engine for a repository's own workflow, which must then add `split` to the
@@ -661,6 +696,15 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   finding may end in. The orchestrator names one; `[workflows.finding]` refuses any other (`outcome refused`: nothing is made, the owner is asked).
 - `outcomes.needs_owner` (shipped `["attach to epic"]`): the allowed outcomes that wait for the owner's yes (`owner yes on outcome`; `no` ends the
   finding). One that is not in `allowed` stops the load.
+- `not_looked_into` (shipped `"notice"`): what the engine does with a finding nothing looks into: the repository runs no
+  workflow for findings, or the item of a role's `noticed` is refused (no `location`, a location that is not `file:line`, an empty `seen` or `why`, or an
+  item that is no `{location, seen, why}`). The journal of the task notes it (`a finding of <role> was not entered: <why not>`) and journal 0 of the
+  repository records it. With `"notice"` the repository has one open notice, **`findings not looked into`**: its output says how many findings were not
+  looked into since it opened and lists each in one line, `- <location> | <seen> | <why> — <why not> (<role> of <reference>)`, the same finding (location,
+  seen and why) once. The owner answers `seen`, which closes it; the next finding opens a new one that counts from one. The owner's phone is told once per
+  notice, when it opens; a finding added to an open notice changes its output and sends nothing. A finding listed there is not entered later when the
+  workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
+- `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
@@ -668,7 +712,7 @@ The shipped workflow `finding` (enabled by default; a repository that lists its 
 `starts_from = "file"` or `"tracker label"` takes those) runs a finding through the role `orchestrator`, which answers `investigate` (with `outcome`
 and `reason`), `drop` (with `reason`: a duplicate of an open task or a known limit, or no defect) or `escalate`. `investigate` runs the role `triage`:
 `confirmed` files the tasks of its `tasks` by `add tasks` as the outcome says and closes the finding with a link, `disproved` closes it with its reason,
-`escalate` asks the owner. With `cards.confirm = "owner"` the tasks to be filed wait for the owner's yes first (`owner yes on tasks`: one line `- <title>` per task; `no` ends the finding); with `none` they are filed at once and the owner gets a notice (`owner notice: filed`, answered `noted`; its words are `option.noted` in the strings of the web page, `en` and `ru`). A place the owner chose (`owner decides place`) is not asked twice and gets no notice. The outcomes are carried out as data, by the args of `add tasks` (`field = "tasks"`, `placed_by` = the orchestrator, whose
+`escalate` asks the owner. With `cards.confirm = "owner"` the tasks to be filed wait for the owner's yes first (`owner yes on tasks`: one line `- <title>` per task; `no` ends the finding); with `none` they are filed at once, the finding ends, and the owner gets the notice `filed`: a row of the inbox, one for each finding, that closes when it was sent to the phone (in the digest, or by itself) or by `seen`. A place the owner chose (`owner decides place`) is not asked twice and gets no notice; the steps that count as asked are `args.unless_asked` of the `close finding` node. `telegram.digest` (default `["filed"]`) lists the notices that go into the digest, by the name of the notice (what its text starts with); `[]` sends each by itself. `telegram.digest_at` (default `["09:00"]`) lists the local times the digest is sent; `"Mon 09:00"` is one weekday; with nothing to tell nothing is sent; a question is always sent at once. A digest, or a notice `filed` sent by itself, that the phone refused is tried again no sooner than `daemon.poll_interval` later. The outcomes are carried out as data, by the args of `add tasks` (`field = "tasks"`, `placed_by` = the orchestrator, whose
 `outcome` and `reason` end the text of each new task):
 
 | outcome | made by |
@@ -683,8 +727,7 @@ The epic of a finding is the epic of the task it was seen in (`origin`); a findi
 epic` or `standalone after epic` for it is an owner item. A closed finding that came as a tracker issue gets a comment with the reason and the tasks and is closed
 (`close finding`); for any other source the journal holds them. A refactoring epic (by its labels) takes no behaviour fix: the instruction of the orchestrator says so.
 
-A role's `noticed` item that restates a test that failed in the checks of the role's own reference is not entered
-(`docs/adr/0014-a-finding-is-entered-once-per-place.md`): the engine has that failure already, as the task's, or as the finding of a flaky test or a base
+A role's `noticed` item that restates a test that failed in the checks of the role's own reference is not entered: the engine has that failure already, as the task's, or as the finding of a flaky test or a base
 failure (`checks`, below). The failed tests are those of every `checks` result of the reference's journal, every round (the task's, flaky and base ones), and the
 ids `checks.failures_from` finds in the whole output of each command run the step `checks` started. An item restates a test when its **place** is the test's place, or
 when its `seen` or `why` names the test's id or its name (the last part of the place's name) as a whole word. The place of `file:line` is read from the file as the
@@ -693,23 +736,21 @@ that holds the line, named by its qualified name (`file::Outer.inner`); in a Mar
 line a block of its own), named by the nearest heading above it and its first line (`file::## Decision / 1. **A failed test`); in another file what `places` says; else
 the line itself (`file:line`). A name that occurs again in a file is numbered from its second occurrence on (`name#2`). The place of a test id is `checks.test_place_from` over it.
 The journal of the reference notes `a finding of <role> was not entered: it restates the failed test <id> of the checks of this task`. A reference with no `checks` step
-(a finding, `pr review`, `mention`), checks that come from the code host, the command `vataga engine finding add` and the findings the engine enters for a test
-(ADR 0012) are checked against no task's tests. The roles `worker`, `reviewer`, `fixer` and `qa` are told that a test that failed in the checks is not `noticed`.
+(a finding, `pr review`, `mention`), checks that come from the code host, the command `vataga engine finding add` and the findings the engine enters for a test are checked against no task's tests. The roles `worker`, `reviewer`, `fixer` and `qa` are told that a test that failed in the checks is not `noticed`.
 
 A finding is entered once per place. One at a place that another finding of the repository covers is not entered: no journal is made, no role runs, and the covering
 journal gets a `covered` line (once per finding and day). A finding covers its place while it is open (no `ended` after its last restart) and when it ended with an open
 task filed or named. A finding the owner stopped (`Known.stopped`) covers its place too, until the digest of its place on the target
 differs from the digest it recorded (its code changed on the target); one with no recorded digest does not cover by a stop. The stop-cover does not apply to a
 finding the engine entered for a test (`for_engine_test`). The entry that holds a finding's record keeps its place's key (`place`) and the digest of the place's text on the target when it was entered
-(`digest`: 12 hex digits, or none when the target does not hold the place); a finding the engine entered for a test (ADR 0012) also has `engine_test`, and the place
+(`digest`: 12 hex digits, or none when the target does not hold the place); a finding the engine entered for a test also has `engine_test`, and the place
 of its test, not of its location `<file>:1`. A journal entered before places were recorded gets them the first time it is read as a cover, in one entry
 `{"place", "digest", "backfilled": true}`: its place from its location (the place of the test for a finding of a test), its digest from the target of the day. A finding
 the owner adds himself (`vataga engine finding add`) is entered whatever covers its place.
 
 ## `checks` and `rerun`: a test that fails on the base is not the task's
 
-With `repositories.<r>.rerun` set, a failed check command (`checks_from` `command` or `both`) is looked at test by test
-(`docs/adr/0012-a-test-that-fails-on-the-base-is-not-the-tasks.md`); without it nothing changes. Set `rerun` only for a `check` that is one
+With `repositories.<r>.rerun` set, a failed check command (`checks_from` `command` or `both`) is looked at test by test; without it nothing changes. Set `rerun` only for a `check` that is one
 test command: a check with more steps fails in ways no test id names.
 
 - `rerun` (a machine setting, as `check`): the command that runs the failed tests again; `{tests}` is their ids, each quoted for the shell. It runs as
@@ -728,11 +769,19 @@ when it fails on the head and on the base, and otherwise the task's. Only the ta
 pass and `{check_notes}` of `pr_body` names the others. On the target a flaky test or a base failure is entered once as a finding; a stacked
 task whose blocker's branch fails the test waits (`checks: base moved` ends the wait when the base or the head moves).
 
+## `steps.tries`: a task worked step by step
+
+A task whose body has a section `## Steps` is worked one step per run of the worker.
+After each run the step `step tests` runs the step's `Green:` ids with `repositories.<r>.rerun`, under `checks.outcome_from` and
+`checks.rerun_timeout`; without `rerun` the step is done by its commit.
+
+- `steps.tries` (repository, shipped 2): the runs a step is given before a failed check of its tests spends a round of the worker. A step run within
+  them spends none.
+
 ## `rules`: a task does not change the rules
 
 `repositories.<r>.rules` (also a table of `repository_defaults`) says which files are the repository's rules: the examples of its
-designs (`.feature` files), their glossary, the ADRs. They change only through a design pull request the owner merges
-(`docs/adr/0007-a-task-does-not-change-the-rules.md`).
+designs (`.feature` files), their glossary, the ADRs. They change only through a design pull request the owner merges.
 
 - `paths` (shipped `[]`): the folders (an entry ending in `/`), files and globs of the rules (a glob is matched with `fnmatchcase`,
   as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing is checked and the roles are told
@@ -743,6 +792,9 @@ designs (`.feature` files), their glossary, the ADRs. They change only through a
 - `question_kind` (shipped `"product"`): the kind a role marks a question about a wrong rule with. For a repository with
   `paths` set and `questions.answered_by` other than `owner`, the load stops when it is not in `questions.always_owner`
   (the question would not reach the owner).
+- `wait_notice_after` (shipped `600`, at least 60): the seconds a role or the action `rules` waits for the tracker before the
+  inbox shows one notice, `<reference> waits for the tracker`, with the only option `seen`. `seen` dismisses it: the task keeps
+  waiting and is tried again, and no other notice opens for that wait. A wait that ends closes its notice.
 
 The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
 their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its
@@ -771,16 +823,31 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
   The name of a role of `roles.*` (say `orchestrator`; any other name stops the load) sends role questions and decision asks to the
   role first (shipped `roles.orchestrator`, instruction `roles/orchestrator.md`; the node `orchestrator` runs the role the setting
   names, which needs the verdicts `answer` and `escalate`). Nothing changes until it is switched.
-- `always_owner` (shipped `["money", "keys", "infrastructure", "product"]`): the kinds a role marks on its question (`data.kind`)
+- `always_owner` (shipped `["money", "keys", "product"]`): the kinds a role marks on its question (`data.kind`)
   that go to the owner whatever `answered_by` says. For a decision ask the kind is that of the latest result on the path, the one that led to it (at a round limit,
   the one that used the last round).
+- `claims` (shipped `["infrastructure"]`): the kinds a role marks on its question (`data.kind`) that are a claim of fact, not a decision. Such a question goes
+  to the answering role (it is not the owner's), which is told the kind as the asker's claim (the input `claim`), checks it by running the failing command
+  again in the task's worktree, and escalates it only with `evidence`: `{"command", "exit", "tail"}`, which the owner is shown beside the question. An
+  escalation of a claim without `evidence` is refused (`invalid answer`) and the role is run again. No kind (`""`) is never a claim; a kind that is in
+  neither list is answered as any other question.
 - `continue_ids` (shipped `["continue", "resume", "proceed", "retry", "reassign"]`): the option ids that mean going on with the
   task. An id is one of them, or one of them followed by `-` and more (`continue-worker`).
+- `history_answer_max` (shipped `1000`, at least `100`): the characters of one answer of the owner a role's history shows. A longer answer is
+  cut there and names the index of its entry in the task's journal.
 - `no_progress_roles` (shipped `["worker"]`): the roles (a name that is not a role of `roles.*` stops the load) whose question is no
   progress when the run made no commit, the question has no `kind`, and it offers fewer than two options or one that goes on
   (`continue_ids`). That is a result of its own, `no progress`, tested before the shape of the question: the role is run again
   (the edge `worker: no progress`), nobody is asked, and the run counts toward its rounds; at the round limit the ask goes where
-  every ask goes. The prompt of the next run says which facts held (ADR 0011).
+  every ask goes. The prompt of the next run says which facts held.
+- A `done` of a role that writes code counts only when everything is in a commit; there is no setting to turn it off. When the run leaves files
+  in no commit (changed, deleted, staged or new ones; ignored files and `.vataga/` do not count) or an open merge, its result is `not committed`
+  (the edge `worker: not committed`, `fixer: not committed` in `pr comments`): the role is run again once, told the files and what it said, and the run
+  spends no round and is no try of a planned step. After that the engine commits what is tracked or staged with `repository_defaults.kept_message`
+  (`{step}`, `{handle}`; shipped `"wip: kept work of {step} ({handle})"`) and puts the other new files into the local ref `refs/vataga/left/<handle>`,
+  which is never pushed, and out of the worktree; the review and the next run are told the commit, the files and the ref. A run for a conflict, and a
+  workflow with no such edge, take the work at once. When the engine cannot commit (a hook refuses, a conflict marker is left, the worktree is on another
+  branch), the run is `failed` and the files stay. In `pr comments` and the epics the interrupt `redo` merges a moved target only after a run that handed its work over; `task` and `task local` take the target in once, after the review (`docs/engine-trackers.md`, "The target is taken in once").
 - `authorities` (shipped `"owner yes on cards" = "approval"` and `"rules: changed" = "approval"`): a table `<ask node> = "approval" | "decision"`, read by the ask's
   name in every workflow. An `approval` is the owner's alone; a `decision` goes to `answered_by`. An ask that an action's
   `requires` or `approved_by` names is an approval without a line here, and saying `decision` for it stops the load. Every other ask
@@ -799,7 +866,7 @@ Only a question reaches the answering role: the load stops on an edge into its n
 to itself), and on a route from a role node whose condition can hold for a result that is not in the role's `asks`.
 
 - To a role's question, the role's `answer` goes back to the step that asked, which reads the answer's `data` ("Recorded since you
-  last ran").
+  last handed over").
 - To an ask, the role's `answer` must name one of the ask's options in `data.option`: it is recorded as the ask's result, with the
   role's name as its `source`, and the run goes on by that option's edge.
 - The answering role is given the open question with the ids of its options, and its result is checked by `check = "answer"` (shipped on
@@ -822,13 +889,13 @@ published review or reply) are never sent to a role.
 `[roles.qa]` is shipped (`writes_code = false`, verdicts `pass` and `fail`, `passes = ["pass"]`, `rounds = 3`; its prompt is
 `roles/qa.md`). A task that carries the label `qa.label` is walked once the review and the checks passed: in `task` after `open PR` (also
 when the pull request exists already), in `task local` after `checks`; the node `qa gate` sends any other task straight to
-`owner yes on merge`. `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
+`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change, `per = ["change"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
 stand nodes (below), and the results of `qa` route after `stands down`.
 
 - `fail` goes back to the `worker` (the findings are in the journal's entry of the step).
 - `no scenario` asks (`qa: no scenario`): one more round, accept (the owner's yes follows) or stop.
 - `invalid verdict` runs the node `qa again` once; a second one asks (`qa: invalid verdict`).
-- The third visit of `qa` asks (`qa: round limit`): one more round, accept or stop. Accepting goes to `owner yes on merge` with the
+- The third visit of `qa` asks (`qa: round limit`): one more round, accept or stop. Accepting goes to `yes gate` and `owner yes on merge` with the
   failures kept in the journal.
 
 `qa.label` (shipped `"qa"`; `repository_defaults.qa`, or `repositories.<r>.qa` for one repository; not empty) is that
@@ -1086,7 +1153,9 @@ Shipped: no groups, no rules, so every choice is as without them. Both are refus
 - `provider_groups.<name>`: a list of providers; every member is a key of `providers`.
 - `model_rules.<name>`: `when` (a condition, default `"true"`), `roles` (role names or `["*"]`, default every role), `action` (required: `replace`, `prepend`, `append` or `remove`), `models` (required: `provider:model` entries) and `order` (default `0`; rules apply in `order`, ties by name).
 
-`when` is the engine's CEL (single-quoted strings) over the `choice` scope and must be bool; a workflow fact such as `checks` is refused. The facts read only recorded readings, never a reader: `role`, `hour`, `weekday` (UTC), `local_hour`, `local_weekday` (the machine's time zone, as `queue.schedule`; `local_weekday` is one of `mon`..`sun`, checked at load), `has_reading(p)`, `used(p, w)`, `used_min(g, w)`, `used_avg(g, w)`, `used_max(g, w)`, `open(p)`, `on_credits(p)`, `credits_allowed(p)`, `started(p, h)` (starts of provider `p` in the last `h` hours), `running(p)` (its running models); Facts of the task the choice is made for: `has_task` (false when the choice is for no task, as the poll of the settings view), `repository` (the task's repository; null without a task, and a literal compared with it must name a `repositories` entry, checked at load), `labels` (the task's tracker labels, `[]` without a task; `'small' in labels`), `tries(p)` (runs of the `report.models.producers` roles on this task that ran on a model of provider `p`) and `failures(p)` (those of them that a review step judged rejected, by `roles.<r>.rejects`; a reviewer's own `no_go` or crash is no failure). The engine hands the task to a role's choice only when a model rule for the role names one of these facts in `when` or sorts `by` one (`tries`, `failures`). `tries` and `failures` are 0 without a task, and `repository != 'x'` is true without one. `p` is a provider, `g` a group, `w` is `'five_hour'` or `'week'`. `used*` is null when no member has a reading: `<`, `>`, `<=`, `>=` and `== n` are then false, so guard with `has_reading('p') && ...` when that matters.
+`when` is the engine's CEL (single-quoted strings) over the `choice` scope and must be bool; a workflow fact such as `checks` is refused. The facts read only recorded readings, never a reader: `role`, `hour`, `weekday` (UTC), `local_hour`, `local_weekday` (the machine's time zone, as `queue.schedule`; `local_weekday` is one of `mon`..`sun`, checked at load), `has_reading(p)`, `used(p, w)`, `used_min(g, w)`, `used_avg(g, w)`, `used_max(g, w)`, `open(p)`, `on_credits(p)`, `credits_allowed(p)`, `started(p, h)` (starts of provider `p` in the last `h` hours), `running(p)` (its running models); Facts of the task the choice is made for: `has_task` (false when the choice is for no task, as the poll of the settings view), `repository` (the task's repository; null without a task, and a literal compared with it must name a `repositories` entry, checked at load), `labels` (the task's tracker labels, `[]` without a task; `'small' in labels`), `size` (`'s'`, `'m'`, `'l'` or `''`: of the step a worker run is given, its `Size:`, else the task's size label by `cards.size_labels`; `''` for other roles and without a task; a literal compared with it is checked at load), `tries(p)` (runs of the `report.models.producers` roles on this task that ran on a model of provider `p`) and `failures(p)` (those of them that a review step judged rejected, by `roles.<r>.rejects`; a reviewer's own `no_go` or crash is no failure). The engine hands the task to a role's choice only when a model rule for the role names one of these facts in `when` or sorts `by` one (`tries`, `failures`). `tries` and `failures` are 0 without a task, and `repository != 'x'` is true without one. `p` is a provider, `g` a group, `w` is `'five_hour'` or `'week'`. `used*` is null when no member has a reading: `<`, `>`, `<=`, `>=` and `== n` are then false, so guard with `has_reading('p') && ...` when that matters.
+
+For a task with a plan, placement (and a move) takes only a machine that offers a model for the worker at the whole task's size at every stage, because answers and excursions are given no step. With no passed step of the plan recorded in the journal, the machine also needs a model at the size of the first step. Once any passed step is recorded, it needs one at the size of every step of the plan, since the hub may hold no branch of the task and cannot tell whether that step is still in it.
 
 ```toml
 [provider_groups]
@@ -1106,8 +1175,7 @@ models = ["local:big"]
 ## `lease`: who holds a task
 
 `lease.ttl` (any layer; at least 10, shipped 120) is the seconds a lease of a task lasts without a renewal; its executor renews
-it every third of that while it holds the task. Two executors never hold one task: a grant is one transaction of the core's store
-(`docs/adr/0015-work-is-pulled-under-a-lease.md`).
+it every third of that while it holds the task. Two executors never hold one task: a grant is one transaction of the core's store.
 
 ## `core`: the process that steps the repositories that are pulled
 
@@ -1115,7 +1183,7 @@ A repository whose settings say `repositories.<r>.core = "pull"` (machine layer 
 it: `on` names no machine but this one) is stepped and read by the core, `vataga engine core` (the unit `vataga-core.service`, written by
 `vataga engine install`), and by nobody else. The daemon still answers the API for it; its loop skips it in every phase. Removing the key
 gives the repository back to the daemon at once: the core lets go of its leases and of the marks on its runs, and the daemon steps its tasks
-from their journals (`docs/adr/0015-work-is-pulled-under-a-lease.md`).
+from their journals.
 
 | Key | Shipped | Meaning |
 |---|---|---|
@@ -1185,7 +1253,7 @@ The owner makes a code with `POST /api/machines/join-code` (local listener only;
 
 ## `run_failures`: what a refused run holds
 
-A run that ended without a valid result says why (its failure kind, ADR 0009). `[run_failures.<kind>]` says what each kind
+A run that ended without a valid result says why (its failure kind). `[run_failures.<kind>]` says what each kind
 does; the kinds are `limit`, `unavailable`, `auth`, `"too large"`, `"no result"`, `client` and `lost`, and another name stops
 the load. `closes` (`provider`, `model` or `nothing`) is what the run holds when its adapter named no scope; `lasts` is `time`
 (until the reset time the client gave, else `pause` seconds, `backoff` times longer for each further hold of one key in a row,

@@ -110,7 +110,8 @@ def test_a_review_is_posted_by_a_node_of_any_name():
     host = SimpleNamespace(pr=lambda number: SimpleNamespace(state="open", head="h1"),
                            post_review=lambda pr, head, draft, marker: posted.append(draft) or "r1")
     ctx = SimpleNamespace(flow=SchemeFlow(scheme.parse("w", table), None, False), host=host, ref=REF, entries=[],
-                          loaded=SimpleNamespace(names=lambda table: ("critic",)), facts=SimpleNamespace(pr=3, head="h1"),
+                          loaded=SimpleNamespace(names=lambda table: ("critic",), repository_value=lambda repository, key: "owner"),
+                          engine=SimpleNamespace(repository="demo"), facts=SimpleNamespace(pr=3, head="h1"),
                           round=[{"step": "checkout", "result": "ok", "head": "h1"}, {"step": "critic", "data": {"draft": {"body": "b"}}}])
     assert run.ACTIONS["post review"].run(ctx, "send").result == "ok" and posted == [{"body": "b"}]
 
@@ -209,7 +210,7 @@ def test_approved_commit_follows_the_approves_key_of_the_node(tmp_path, approves
     text = PROBE.replace(node, f'{node}approves = "{approves}"\n')
     world, agent, engine = probe(tmp_path, text)
     target = {"head": "t1"}
-    engine.git.branch_head = lambda branch, where: target["head"]
+    engine.git.branch_head = lambda branch, where: target["head"] if branch != world.branch else world.local if where == "local" else world.remote.get(branch)
     to_the_merge_ask(engine)
     asked = inbox.open_ask(journal(engine))
     assert asked["commit"] == commit

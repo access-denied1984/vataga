@@ -1,4 +1,4 @@
-"""An answer to a question and which answer is valid (`docs/adr/0003-a-question-reaches-whoever-can-answer-it.md`, decision 5).
+"""An answer to a question and which answer is valid.
 
 The answering role is given one open question. Its `answer` names one of the options offered (or none, with words alone) and carries a
 text, an answer to the ask of a scheme names one of its options, and an escalation carries a reason (and, for a claim, its evidence).
@@ -13,7 +13,7 @@ def _text(value):
 
 def _evidence_problems(evidence):
     if not isinstance(evidence, dict):
-        return ["an escalation of a claim carries `evidence`: the command, its exit code and the tail of its output"]
+        return ["a claim is escalated only with evidence: the escalation carries `evidence`, the command, its exit code and the tail of its output"]
     missing = [key for key in ("command", "exit", "tail") if key not in evidence or (key == "command" and not evidence[key])]
     return [f"the `evidence` of the escalation lacks `{key}`" for key in missing]
 

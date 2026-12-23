@@ -74,7 +74,11 @@ def _queued(scene):
 
 
 @given(parsers.parse('the settings of alpha say core = "pull"'))
-def _alpha_pulled(scene):
+def _alpha_pulled(scene, monkeypatch):
+    if getattr(scene, "update", None) is None:      # a scenario that has only this: the core serves alpha from the start
+        from tests.product.steps.hook_steps import hooked_world
+        hooked_world(scene, monkeypatch)
+        return
     world = scene.update
     world.pull("alpha")
     world.daemon.reload(force=True)
@@ -339,6 +343,8 @@ def _not_ready(scene):
 
 @given("queue.parallel is 1")
 def _parallel_one(scene):
+    if getattr(scene, "update", None) is None:      # a scenario that steps tasks itself (`budget_steps`) has no core to set it on
+        return
     scene.update.set_queue(parallel=1)
 
 

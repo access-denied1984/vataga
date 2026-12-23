@@ -19,7 +19,7 @@ from vataga.engine.daemon import NOT_UPDATED, RESTART_CODE
 from vataga.engine.journal import Journal
 from tests.engine import shell_agent
 from tests.product.patience import WAIT
-from tests.product.update_world import UpdateWorld
+from tests.product.update_world import UpdateWorld, before_worker
 
 
 def world_of(scene, repositories=("alpha",)):
@@ -47,6 +47,14 @@ def recorded(world, repository, number, step="worker", result="done"):
     return any(e.get("step") == step and e.get("result") == result for e in entries)
 
 
+def at_the_worker(world, repository, number):
+    """Whether the last step the task recorded is one that leads to its worker."""
+    engine = world.engine(repository)
+    entries = world.daemon.journal(engine, world.ref(repository, number)).read()
+    last = next((e["step"] for e in reversed(entries) if e.get("step") and e.get("result")), None)
+    return last in before_worker(engine.loaded, engine.repository)
+
+
 def worker_runs(world, repository, number):
     handle = world.worker(repository, number)
     return handle is not None and world.agent.poll(handle) == RUNNING
@@ -68,6 +76,9 @@ def last_handle(world, repository, number, role):
 
 @given("task 1 is in work and its worker runs")
 def _task_1_worker_runs(scene):
+    if scene.feature == "lost-run.feature":      # the engine's fake world: no daemon thread and no real process
+        from tests.product.steps.kept_lost_steps import runs
+        return runs(scene, "worker")
     world = world_of(scene, ("alpha",))
     drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"),
           "task 1's worker to run with its step harvested")
@@ -179,9 +190,8 @@ def _two_repositories_at_their_worker(scene):
     world.block_worker_step("alpha", 1)
     world.block_worker_step("beta", 2)
     drive(world, lambda: ("alpha#1" in world.daemon.busy and "beta#2" in world.daemon.busy
-                         and recorded(world, "alpha", 1, "merge base", "ok")
-                         and recorded(world, "beta", 2, "merge base", "ok")),
-          "both worker steps to be in flight and both tasks at their merge base")
+                         and at_the_worker(world, "alpha", 1) and at_the_worker(world, "beta", 2)),
+          "both worker steps to be in flight and both tasks at the step before their worker")
     assert world.running.exit_code is None
 
 
@@ -364,8 +374,11 @@ def _worker_of_a_newer_release(scene):
 
 @when("the daemon steps task 1 until it waits")
 def _steps_until_waiting(scene):
+    if scene.feature == "lost-run.feature":
+        from tests.product.steps.kept_lost_steps import steps
+        return steps(scene)
     world = scene.update
-    if not getattr(scene, "newer_release", False):      # the same words in the lost-run examples: a run that was lost
+    if not getattr(scene, "newer_release", False):      # the same words in the daemon-death examples: a run that was lost
         from tests.product.steps.lost_steps import steps_until_it_waits
         return steps_until_it_waits(world)
     journal = world.daemon.journal(world.engine("alpha"), world.ref("alpha", 1))

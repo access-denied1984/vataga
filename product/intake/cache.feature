@@ -1,7 +1,6 @@
 Feature: A step reads the cache
   What the core knows of a tracker, a code host and a git remote is in its cache. A pass of a source reads each thing
-  once; a step reads its facts from the cache and waits for what is stale
-  (docs/adr/0016-a-source-reads-within-its-budget.md).
+  once; a step reads its facts from the cache and waits for what is stale.
 
   Rule: A list answers the single reads it holds
 
@@ -106,9 +105,30 @@ Feature: A step reads the cache
       When a step of task 1 sets its status to "review"
       Then the cache holds task 1 as stale
 
+    @task-1379
+    Scenario: A head without checks is read again after the poll interval
+      Given the cache holds the checks of task 1's head as none
+      And the webhook of alpha is off
+      When sources.github.poll_interval passes
+      Then the checks of task 1's head are stale
+      And the next pass reads them
+
+    @task-1379
+    Scenario: A merge reads the head of its target again first
+      Given the cache holds the pull request of task 1 and the head of its target as fresh
+      And the target moved on the code host 30 seconds ago
+      When task 1 is stepped up to its merge
+      Then the merge of task 1 says "behind"
+
+    @task-1379
+    Scenario: The target is fetched again before it is taken into a task's branch
+      Given the git remote of alpha was fetched 30 seconds ago
+      When task 1 is stepped up to its merge of the target
+      Then alpha's remote was fetched again before the target was merged in
+
   Rule: A webhook only writes an event
 
-    @target @task-1295
+    @task-1295
     Scenario: A delivery is answered at once and read later
       Given the webhook of alpha is on
       When a delivery "pull_request" of alpha for task 1's pull request comes
@@ -117,14 +137,14 @@ Feature: A step reads the cache
       And the cache holds task 1's pull request as stale
       And task 1 is ready
 
-    @target @task-1295
+    @task-1295
     Scenario: A delivery about a new task brings the pass forward
       Given the webhook of alpha is on and its last pass was a minute ago
       When a delivery "issues" opens task 5 of alpha in the queue
       Then the queue list of alpha is stale
       And the next pass of alpha comes at once and finds task 5
 
-    @target @task-1295
+    @task-1295
     Scenario: An adapter's change is an event like a webhook
       Given the tracker of alpha is a process adapter
       When the adapter says task 3 of alpha changed
@@ -133,7 +153,7 @@ Feature: A step reads the cache
 
   Rule: A pass of a source comes on its interval
 
-    @target @task-1295
+    @task-1295
     Scenario Outline: The interval of a pass follows the webhook
       Given the webhook of alpha is <hook>
       When no event comes for an hour

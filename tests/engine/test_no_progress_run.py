@@ -1,4 +1,4 @@
-"""The engine's side of no progress (ADR 0011): the `{no_progress}` part of the prompt and the results a guard may name."""
+"""The engine's side of no progress: the `{no_progress}` part of the prompt and the results a guard may name."""
 from types import SimpleNamespace
 
 from vataga.engine import run, scheme_check

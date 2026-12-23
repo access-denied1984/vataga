@@ -111,6 +111,16 @@ poll_interval = 60                # seconds between passes of a repository with 
 webhook_poll_interval = 900       # seconds between passes of a repository whose webhook is on
 max_age = 900                     # seconds after which a cached fact that no list read since answered is stale
 
+[sources.github.budget]           # per account (host and token): the requests of every repository one token serves share it; none set = no limit but the source's refusals
+requests = 4000                   # requests in one window
+window = 3600                     # seconds of the window
+writes_reserve = 200              # requests of a window only writes may use
+
+[sources.forgejo.budget]
+requests = 3000
+window = 3600
+writes_reserve = 150
+
 # The daemon (`vataga engine daemon`): what it reads and when. Seconds.
 [daemon]
 python = "python3"               # the unit's interpreter: a name = the first on PATH outside a virtual environment (it outlives the one that ran the install); a path is used as given
@@ -136,7 +146,8 @@ setup_timeout = 600              # seconds the step `setup` may run; then its pr
 output_tail_lines = 20           # lines of a failed command's output kept in its journal entry
 restart_on_update = true         # the code's ref (of `code_repository`, a machine setting; unset = off) moved: no new steps; after the running ones the daemon updates its checkout and exits 75, systemd starts it again
 stop_wait = 60                   # seconds a stopping daemon waits for steps in flight
-lost_limit = 5                   # runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`
+start_record_wait = 120          # seconds a starting daemon records the results of finished runs before its first poll of the queues
+lost_limit = 5                   # runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`
 update_wait = 120                # seconds an update waits for the steps in flight, counted from the moment the code moved; then the daemon exits 75 anyway
 code_ref = ""                    # the branch or tag the daemon runs (machine layer); "" = the base of `code_repository`
 runtime_path = ""                # the clone the daemon runs from, made by `engine install` (machine layer); "" = the checkout the package is in
@@ -179,6 +190,8 @@ no_model = {waiting_prefix = "no model is open"}
 via = "bot"                                         # none | bot | hermes: with `bot`, no token_file or no owners (machine layer) means nothing is sent (`GET /health`: telegram: not set up (<key>))
 notify = ["all"]                                    # what the owner is told: "all", a node id (a step's name, an ask's old key text; e.g. "owner yes on merge"), "gave up"
 quiet_hours = []                                    # windows "HH:MM-HH:MM", local time: a question that comes inside one is sent when it ends
+digest = ["filed"]                                  # the notices that go into the digest, by the name of the notice; []: each is sent by itself
+digest_at = ["09:00"]                               # the times the digest is sent, local; "Mon 09:00" is one weekday; nothing to tell, nothing sent
 max_age = 86400                                     # seconds: initData older than this is refused (the page says "reopen the Mini App")
 poll_timeout = 25                                   # seconds: one long poll of the own bot's getUpdates waits for a button tap
 owners = []                                         # nobody is let in until the machine's engine.toml lists user ids
@@ -188,7 +201,7 @@ target = "TELEGRAM_BOT_TOKEN"                       # with `hermes`: the variabl
 origin = "https://access-denied1984.github.io"      # the page's origin: the public listener answers CORS for it and for no other
 page = "https://access-denied1984.github.io/vataga/"   # the Mini App page a notification opens; `api_url` (machine layer, the Funnel URL) is unset: no notifications
 settings_edit = ["local", "public"]                 # the listeners that accept settings writes (machine layer only)
-public_readonly = ["api", "telegram", "web", "funnel", "daemon", "agents", "skills", "isolation", "repositories.*.check", "repositories.*.rerun", "repositories.*.setup", "repositories.*.live_check", "repository_defaults.setup", "repository_defaults.live_check", "repositories.*.merge_without_owner", "providers.*.credits", "providers.*.url", "providers.*.config_dir", "roles.*.instruction"]   # keys shown but not written from the public listener; `*` is one segment (machine layer only)
+public_readonly = ["api", "telegram", "web", "funnel", "daemon", "agents", "skills", "isolation", "repositories.*.check", "repositories.*.rerun", "repositories.*.setup", "repositories.*.live_check", "repository_defaults.setup", "repository_defaults.live_check", "repositories.*.merge_without_owner", "repositories.*.approvals", "repository_defaults.approvals", "providers.*.credits", "providers.*.url", "providers.*.config_dir", "roles.*.instruction"]   # keys shown but not written from the public listener; `*` is one segment (machine layer only)
 first_screen_ms = 500                               # the time budget of the reads of the Settings tab's first screen
 row_output_chars = 200                              # the most characters of a task's last output a row of the page's lists carries
 # What each page may take: the KB of the answers of its reads (tests/test_page_budget.py holds the engine to them).
@@ -277,6 +290,8 @@ install = "hermes plugins install obra/superpowers"
 [skills.superpowers.codex]
 install = "codex plugin add superpowers@openai-curated-remote"
 
+# `roles.<r>.result_schema.<verdict>` is the JSON Schema of the `data` of that verdict: every field the role may give and the engine reads.
+# A layer adds to it by verdict and by property. `{ enum = "{options}" }` is filled with the option ids of the open question when the role starts.
 [roles.worker]
 instruction = "roles/worker.md"  # a file of the settings repository, else the shipped one of that name
 models = ["claude:sonnet", "codex:terra"]   # the first one within its limits
@@ -291,6 +306,24 @@ escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
 rounds = 3
+
+[roles.worker.result_schema.done]
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.worker.result_schema.ask_owner]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 [roles.reviewer]
 instruction = "roles/reviewer.md"
@@ -308,6 +341,30 @@ passes = ["go"]
 rejects = ["no_go"]               # the verdicts that send the reviewed work back
 rounds = 3
 
+[roles.reviewer.result_schema.go]
+properties.findings = { type = "array" }
+properties.summary = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.reviewer.result_schema.no_go]
+properties.findings = { type = "array" }
+properties.summary = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.reviewer.result_schema.escalate]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.findings = { type = "array" }
+properties.summary = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
 # Answers the questions of a task before the owner when `questions.answered_by` names it (the routes of `[workflows.task]`): a role's `ask_owner`
 # or `escalate`, and the round limit of the reviewer. `answer` goes on with the chosen option and text; `escalate` asks the owner with its analysis.
 [roles.orchestrator]
@@ -318,13 +375,45 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are for a finding (`[workflows.finding]`): look into it with an outcome, or drop it
 skills = []
-inputs = ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
+inputs = ["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
 asks = []
 answers = ["answer"]                # the verdicts that answer the open question (check `answer`)
 escalates = ["escalate"]            # the verdicts that pass the open question to the owner, with a reason
 check = "answer"                    # the result check (checks.py): an answer that is not valid is `invalid answer`; a run that answers no question is not checked
 passes = ["answer"]
 rounds = 5                       # answers a task takes before the owner is asked
+
+[roles.orchestrator.result_schema.answer]
+required = ["reason"]
+properties.option = { enum = "{options}" }
+properties.reason = { type = "string" }
+properties.text = { type = "string" }
+properties.remainder = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.orchestrator.result_schema.escalate]
+properties.reason = { type = "string" }
+properties.evidence = { type = "object" }
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.remainder = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.orchestrator.result_schema.investigate]
+required = ["outcome", "reason"]
+properties.outcome = { type = "string" }
+properties.reason = { type = "string" }
+properties.task = { type = ["integer", "string"] }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.orchestrator.result_schema.drop]
+required = ["reason"]
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 # Takes one finding the orchestrator sent to be looked into (see #412): reproduces it, never fixes it and does not say where its tasks go (the orchestrator
 # did). `confirmed` carries the cause, the reproduction, the test, the reason and the tasks to write; `disproved` the reason; `escalate` asks the owner.
@@ -342,6 +431,32 @@ escalates = []
 passes = ["confirmed", "disproved"]
 rounds = 3
 
+[roles.triage.result_schema.confirmed]
+properties.cause = { type = "string" }
+properties.reproduction = { type = "string" }
+properties.test = { type = "string" }
+properties.reason = { type = "string" }
+properties.tasks = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.triage.result_schema.disproved]
+required = ["reason"]
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.triage.result_schema.escalate]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
 [roles.fixer]
 instruction = "roles/fixer.md"
 models = ["claude:sonnet", "codex:terra"]
@@ -356,6 +471,24 @@ escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]
 rounds = 3
+
+[roles.fixer.result_schema.done]
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.fixer.result_schema.ask_owner]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 [roles.qa]
 instruction = "roles/qa.md"
@@ -372,6 +505,26 @@ answers = []
 escalates = []
 passes = ["pass"]
 rounds = 3
+
+[roles.qa.result_schema.pass]
+properties.scenarios = { type = "array" }
+properties.findings = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.qa.result_schema.fail]
+properties.scenarios = { type = "array" }
+properties.findings = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.qa.result_schema."no scenario"]
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.qa.result_schema."invalid verdict"]
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 # Turns a remainder (work an answer left outside its task) into cards, or refuses when it fits one card (`[workflows.remainder]` runs it; `cards.confirm` says whether the owner confirms the cards).
 # Writes nothing: `remainder` carries the cards (`data.tasks`), `refuse` the reason (`data.reason`).
@@ -391,6 +544,20 @@ escalates = []
 passes = ["remainder", "refuse"]
 rounds = 3                                       # answers a card takes before the owner is asked
 
+[roles.splitter.result_schema.remainder]
+properties.tasks = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.splitter.result_schema.refuse]
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.splitter.result_schema."invalid result"]
+properties.noticed = { type = "array" }
+additionalProperties = false
+
 [roles."pr reviewer"]
 instruction = "roles/pr-reviewer.md"
 models = ["claude:sonnet", "codex:terra"]
@@ -405,6 +572,15 @@ escalates = []
 passes = ["draft"]
 rounds = 3
 
+[roles."pr reviewer".result_schema.draft]
+properties.draft = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles."pr reviewer".result_schema.skip]
+properties.noticed = { type = "array" }
+additionalProperties = false
+
 # The workflow "task -> merged PR". A scheme (see `pr review`): a node is a role or an action (take task, branch, merge base, push, checks, open PR,
 # owner yes on merge, merge, task status: done, close task), an ask or a wait; `edges` leave a node by its result, `interrupts` act on a fact at any point.
 [workflows.task]
@@ -414,8 +590,28 @@ works_on = "task"                            # the registry entry its references
 starts_from = "tracker queue"                # where its references come from: a source that yields what it works on
 base_from = "remote"                         # where the target branch is read from: remote (<remote>/<target>) | local (the local branch)
 fetch = true                                 # false: the workflow runs no `git fetch`
-start = "take task"
+start = "taking"
 on_end = "cleanup"
+
+# A task taken again while its PR is open goes back to the status for review, any other one is taken. `optional`: a repository
+# whose `statuses` do not map the event keeps the status it has.
+[workflows."task".nodes."taking"]
+kind = "xor"
+next = "take task"
+
+[workflows."task".edges."taking: open PR"]
+from = "taking"
+to = "back to review"
+when = "pr_open"
+order = 1
+
+[workflows."task".nodes."back to review"]
+kind = "action"
+do = "set status"
+args = { status = "review", optional = true }
+passes = ["ok"]
+tags = ["takes"]
+next = "branch"
 
 [workflows."task".nodes."take task"]
 kind = "action"
@@ -436,7 +632,7 @@ next = "close replaced PR"
 kind = "action"
 do = "close replaced PR"
 passes = ["ok", "none"]
-next = "merge base"
+next = "worker"
 
 # Entered by the interrupt `setup` alone, as an excursion: the run goes on from where it was.
 [workflows."task".nodes.setup]
@@ -444,20 +640,81 @@ kind = "action"
 do = "setup"
 passes = ["ok"]
 tags = ["retries"]
-next = "merge base"
+next = "worker"
 
 [workflows."task".nodes."merge base"]
 kind = "action"
 do = "merge base"
 passes = ["ok"]
-next = "worker"
+next = "push"
+
+# The branch is pushed once its review and rules passed and the target is taken in; what somebody else pushed is taken in first. A pull
+# request that does not show the pushed head for 120 seconds is a question: no edge leaves `not shown`.
+[workflows."task".nodes.push]
+kind = "action"
+do = "push"
+passes = ["ok"]
+args = { take_in = true }
+per = ["change", "remote_head"]
+tags = ["publishes", "head_made"]
+next = "checks gate"
+
+# A task with a plan: each run of the worker is one step, checked by the step's tests; a step run within its tries spends no round.
+[workflows."task".nodes."step tests"]
+kind = "action"
+do = "step tests"
+passes = ["passed"]
+next = "review gate"
+
+[workflows."task".edges."worker: step"]
+from = "worker"
+to = "step tests"
+when = "result == 'step'"
+order = 0
+
+[workflows."task".edges."step tests: next step"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0 && steps_bound"
+counts = false
+
+[workflows."task".edges."step tests: bound"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0"
+order = 1
+return = true
+limit_of = "worker"
+
+[workflows."task".edges."step tests: again"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed' && step_tries < steps_tries && steps_bound"
+counts = false
+
+[workflows."task".edges."step tests: failed"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed'"
+order = 1
+return = true
+limit_of = "worker"
+
+# No step to check, or the worktree moved under the tests: the worker's round goes on as any return to it.
+[workflows."task".edges."step tests: unchecked"]
+from = "step tests"
+to = "worker"
+when = "result == 'none' || result == 'changed'"
+order = 1
+return = true
+limit_of = "worker"
 
 [workflows."task".nodes.worker]
 kind = "role"
 role = "worker"
 tags = ["pr_summary"]
 on_limit = "worker: round limit"
-next = "push"
+next = "review gate"
 
 [workflows."task".edges."worker: failed"]
 from = "worker"
@@ -466,7 +723,16 @@ when = "result == 'failed'"
 order = 1
 return = true
 
-# A question with no commit, no kind and no decision is no progress (ADR 0011): the worker is run again, and nobody is asked until its round limit.
+# A `done` with files left in no commit: the role is run again, told which files; the run spends no round. The engine bounds it: never twice before a `done` is taken.
+[workflows."task".edges."worker: not committed"]
+from = "worker"
+to = "worker"
+when = "result == 'not committed'"
+order = 1
+return = true
+counts = false
+
+# A question with no commit, no kind and no decision is no progress: the worker is run again, and nobody is asked until its round limit.
 [workflows."task".edges."worker: no progress"]
 from = "worker"
 to = "worker"
@@ -481,18 +747,20 @@ when = "result == 'invalid question'"
 order = 1
 return = true
 
-[workflows."task".nodes.push]
-kind = "action"
-do = "push"
-passes = ["ok"]
-per = ["commit"]
-tags = ["publishes", "head_made"]
+# A review that still holds for the change is not asked for again (`stands`); anything a role committed since is reviewed.
+[workflows."task".nodes."review gate"]
+kind = "xor"
 next = "reviewer"
+
+[workflows."task".edges."review gate: stands"]
+from = "review gate"
+to = "rules"
+when = "stands('reviewer')"
 
 [workflows."task".nodes.reviewer]
 kind = "role"
 role = "reviewer"
-per = ["head"]
+per = ["change"]
 tags = ["pr_review"]
 on_limit = "reviewer: round limit"
 next = "rules"
@@ -551,7 +819,7 @@ do = "rules"
 args = { merge = "merge" }
 passes = ["ok"]
 per = ["head"]
-next = "checks gate"
+next = "merge base"
 
 [workflows."task".edges."rules: changed"]
 from = "rules"
@@ -578,12 +846,19 @@ next = "open PR"
 kind = "action"
 do = "open PR"
 passes = ["ok"]
+next = "review status"
+
+[workflows."task".nodes."review status"]
+kind = "action"
+do = "set status"
+args = { status = "review", optional = true }
+passes = ["ok"]
 next = "qa gate"
 
 # Runs only for a task that carries the label `qa.label`: the walk of the scenarios on the head the review and the checks passed.
 [workflows."task".nodes."qa gate"]
 kind = "xor"
-next = "owner yes on merge"
+next = "yes gate"
 
 [workflows."task".nodes."qa"]
 kind = "role"
@@ -671,7 +946,7 @@ recommended = "retry"
 
 [workflows."task".edges."stands down: done"]
 from = "stands down"
-to = "owner yes on merge"
+to = "yes gate"
 
 [workflows."task".edges."qa: walked"]
 from = "qa"
@@ -771,14 +1046,27 @@ kind = "ask"
 options = ["yes", "no", "stop"]
 passes = ["yes"]
 auto_yes = "merge_without_owner"
-per = ["head"]
+per = ["change"]
 next = "merge gate"
+
+# The owner's yes counts for the change, not the head: a gate before the ask lets a yes that stands (a clean merge of the target came on top of it) pass.
+[workflows."task".nodes."yes gate"]
+kind = "xor"
+next = "owner yes on merge"
+
+[workflows."task".edges."yes gate: stands"]
+from = "yes gate"
+to = "merge gate"
+when = "stands('owner yes on merge')"
+order = 1
 
 [workflows."task".nodes."merge gate"]
 kind = "wait"
 until = "!(setting('merge_waits_for_threads') && needs_work) && !earlier_members_pending && (epic == null || in_epic_branch || !epic_branch_ready)"
 next = "merge"
 
+# No merge queue: it saves some repeated checks, but tasks arrive no sooner, and one stuck task would hold all behind it. A target that has moved is taken in
+# again and only the checks are repeated.
 [workflows."task".nodes.merge]
 kind = "action"
 do = "merge"
@@ -856,14 +1144,6 @@ to = "done"
 when = "passed() && in_epic_branch"
 order = 1
 
-# A conflict of the first merge of the base: the worker ran as an excursion (no visit), so the merge that follows goes on to the push, not to the worker again.
-# Only that merge: a later one (`merge: behind`) or a first one that went through (the conflict was a redo's) goes on to the worker, also after the owner's `retry` zeroed its visits.
-[workflows."task".edges."merge base: resolved"]
-from = "merge base"
-to = "push"
-when = "fired('conflict') > 0 && after_abort('merge base') && visits('merge base') == 1 && visits('worker') == 0"
-order = 1
-
 [workflows."task".edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -887,7 +1167,7 @@ order = 1
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress'"
+when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && result != 'step'"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
@@ -923,7 +1203,7 @@ limit_of = "worker"
 # A stacked task waited at its checks for a test its blocker's branch fails, and the base or the head moved: the checks run again.
 [workflows."task".edges."checks: base moved"]
 from = "checks"
-to = "checks gate"
+to = "merge base"
 when = "result == 'base moved'"
 order = 0
 return = true
@@ -942,9 +1222,43 @@ to = "qa gate"
 when = "passed() && pr != null"
 order = 2
 
+# The remote refused a push over the head the engine expected (a hook, a branch rule): the task asks, and never goes back to the round.
+[workflows."task".nodes."push: refused"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."task".edges."push: refused"]
+from = "push"
+to = "push: refused"
+when = "result == 'refused'"
+order = 1
+
+[workflows."task".edges."push: refused: orchestrator"]
+from = "push: refused"
+to = "orchestrator"
+when = "role_answers('push: refused') && visits('push: refused') < 2"
+order = 0
+
+[workflows."task".edges."push: refused: retry"]
+from = "push: refused"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task".edges."push: refused: stop"]
+from = "push: refused"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."push: refused: owner"]
+from = "push: refused"
+to = "@owner"
+
 [workflows."task".edges."push: moved"]
 from = "push"
-to = "worker"
+to = "push"
 when = "result == 'moved'"
 order = 1
 
@@ -1075,7 +1389,7 @@ order = 1
 
 [workflows."task".edges."qa: round limit: accept"]
 from = "qa: round limit"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1097,7 +1411,7 @@ order = 1
 
 [workflows."task".edges."qa: no scenario: accept"]
 from = "qa: no scenario"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1119,7 +1433,7 @@ order = 1
 
 [workflows."task".edges."qa: invalid verdict: accept"]
 from = "qa: invalid verdict"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1185,7 +1499,7 @@ order = 0
 # worker of a conflict), and again after a failure, until the daemon gives up.
 [workflows."task".interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "!no_setup && setup == '' && passed('branch') && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "setup"
 order = 0
 return = true
@@ -1193,31 +1507,17 @@ return = true
 # A pull request on another base than wanted (the blocker merged) is retargeted until the work is delivered.
 [workflows."task".interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "retarget"
 order = 0
 return = true
 via = "retarget"
-
-[workflows."task".interrupts.redo]
-phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
-to = "merge base"
-order = 4
-return = true
-via = "redo"
 
 [workflows."task".interrupts."conflict: limit"]
 phase = "after"
 when = "conflict && fired('conflict') >= 5"
 to = "base conflict: round limit"
 order = 1
-
-[workflows."task".interrupts."conflict: worker limit"]
-phase = "after"
-when = "conflict && visits('worker') >= 3"
-to = "worker: round limit"
-order = 2
 
 [workflows."task".interrupts.conflict]
 phase = "after"
@@ -1228,27 +1528,6 @@ return = true
 via = "conflict"
 after_abort = "merge base"
 reset_on = { node = "merge base", result = "ok", clean = true }
-
-# A conflict goes to the worker before the merge of the base is redone, even while a gate holds the run.
-[workflows."task".interrupts."conflict: redo limit"]
-phase = "before"
-when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "base conflict: round limit"
-order = 1
-
-[workflows."task".interrupts."conflict: redo worker limit"]
-phase = "before"
-when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker: round limit"
-order = 2
-
-[workflows."task".interrupts."conflict: redo worker"]
-phase = "before"
-when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker"
-order = 3
-return = true
-via = "conflict"
 
 # The workflow "task -> merged into the target branch, locally": the same task, with no PR and no code host. It is not enabled (`enabled_workflows` of the
 # repository lists `task` instead); a repository enables it in place of `task` (the two share the empty prefix, and a journal of one is continued by the other).
@@ -1281,7 +1560,7 @@ kind = "action"
 do = "branch"
 passes = ["ok"]
 tags = ["target_journal"]
-next = "merge base"
+next = "worker"
 
 # Entered by the interrupt `setup` alone, as an excursion: the run goes on from where it was.
 [workflows."task local".nodes.setup]
@@ -1289,20 +1568,70 @@ kind = "action"
 do = "setup"
 passes = ["ok"]
 tags = ["retries"]
-next = "merge base"
+next = "worker"
 
 [workflows."task local".nodes."merge base"]
 kind = "action"
 do = "merge base"
 passes = ["ok"]
-next = "worker"
+next = "checks"
+
+# A task with a plan: each run of the worker is one step, checked by the step's tests; a step run within its tries spends no round.
+[workflows."task local".nodes."step tests"]
+kind = "action"
+do = "step tests"
+passes = ["passed"]
+next = "review gate"
+
+[workflows."task local".edges."worker: step"]
+from = "worker"
+to = "step tests"
+when = "result == 'step'"
+order = 0
+
+[workflows."task local".edges."step tests: next step"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0 && steps_bound"
+counts = false
+
+[workflows."task local".edges."step tests: bound"]
+from = "step tests"
+to = "worker"
+when = "result == 'passed' && steps_left > 0"
+order = 1
+return = true
+limit_of = "worker"
+
+[workflows."task local".edges."step tests: again"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed' && step_tries < steps_tries && steps_bound"
+counts = false
+
+[workflows."task local".edges."step tests: failed"]
+from = "step tests"
+to = "worker"
+when = "result == 'failed'"
+order = 1
+return = true
+limit_of = "worker"
+
+# No step to check, or the worktree moved under the tests: the worker's round goes on as any return to it.
+[workflows."task local".edges."step tests: unchecked"]
+from = "step tests"
+to = "worker"
+when = "result == 'none' || result == 'changed'"
+order = 1
+return = true
+limit_of = "worker"
 
 [workflows."task local".nodes.worker]
 kind = "role"
 role = "worker"
 tags = ["pr_summary"]
 on_limit = "worker: round limit"
-next = "reviewer"
+next = "review gate"
 
 [workflows."task local".edges."worker: failed"]
 from = "worker"
@@ -1311,7 +1640,16 @@ when = "result == 'failed'"
 order = 1
 return = true
 
-# A question with no commit, no kind and no decision is no progress (ADR 0011): the worker is run again, and nobody is asked until its round limit.
+# A `done` with files left in no commit: the role is run again, told which files; the run spends no round. The engine bounds it: never twice before a `done` is taken.
+[workflows."task local".edges."worker: not committed"]
+from = "worker"
+to = "worker"
+when = "result == 'not committed'"
+order = 1
+return = true
+counts = false
+
+# A question with no commit, no kind and no decision is no progress: the worker is run again, and nobody is asked until its round limit.
 [workflows."task local".edges."worker: no progress"]
 from = "worker"
 to = "worker"
@@ -1326,10 +1664,20 @@ when = "result == 'invalid question'"
 order = 1
 return = true
 
+# A review that still holds for the change is not asked for again (`stands`); anything a role committed since is reviewed.
+[workflows."task local".nodes."review gate"]
+kind = "xor"
+next = "reviewer"
+
+[workflows."task local".edges."review gate: stands"]
+from = "review gate"
+to = "rules"
+when = "stands('reviewer')"
+
 [workflows."task local".nodes.reviewer]
 kind = "role"
 role = "reviewer"
-per = ["head"]
+per = ["change"]
 tags = ["pr_review"]
 on_limit = "reviewer: round limit"
 next = "rules"
@@ -1341,7 +1689,7 @@ do = "rules"
 args = { merge = "merge locally" }
 passes = ["ok"]
 per = ["head"]
-next = "checks"
+next = "merge base"
 
 [workflows."task local".edges."reviewer: failed"]
 from = "reviewer"
@@ -1382,7 +1730,7 @@ next = "qa gate"
 # Runs only for a task that carries the label `qa.label`: the walk of the scenarios on the head the review and the checks passed.
 [workflows."task local".nodes."qa gate"]
 kind = "xor"
-next = "owner yes on merge"
+next = "yes gate"
 
 [workflows."task local".nodes."qa"]
 kind = "role"
@@ -1470,7 +1818,7 @@ recommended = "retry"
 
 [workflows."task local".edges."stands down: done"]
 from = "stands down"
-to = "owner yes on merge"
+to = "yes gate"
 
 [workflows."task local".edges."qa: walked"]
 from = "qa"
@@ -1570,8 +1918,19 @@ kind = "ask"
 options = ["yes", "no", "stop"]
 passes = ["yes"]
 auto_yes = "merge_without_owner"
-per = ["head"]
+per = ["change"]
 next = "merge gate"
+
+# The owner's yes counts for the change, not the head: a gate before the ask lets a yes that stands (a clean merge of the target came on top of it) pass.
+[workflows."task local".nodes."yes gate"]
+kind = "xor"
+next = "owner yes on merge"
+
+[workflows."task local".edges."yes gate: stands"]
+from = "yes gate"
+to = "merge gate"
+when = "stands('owner yes on merge')"
+order = 1
 
 [workflows."task local".nodes."merge gate"]
 kind = "wait"
@@ -1650,13 +2009,6 @@ to = "done"
 when = "passed() && in_epic_branch"
 order = 1
 
-# The worker that resolved the conflict ran as an excursion (no visit): the merge that follows it goes on to the reviewer, not to the worker again.
-[workflows."task local".edges."merge base: resolved"]
-from = "merge base"
-to = "reviewer"
-when = "fired('conflict') > 0"
-order = 1
-
 [workflows."task local".edges."merge locally: behind"]
 from = "merge locally"
 to = "merge base"
@@ -1685,7 +2037,7 @@ limit_of = "worker"
 # A stacked task waited at its checks for a test its blocker's branch fails, and the base or the head moved: the checks run again.
 [workflows."task local".edges."checks: base moved"]
 from = "checks"
-to = "checks"
+to = "merge base"
 when = "result == 'base moved'"
 order = 0
 return = true
@@ -1818,7 +2170,7 @@ order = 1
 
 [workflows."task local".edges."qa: round limit: accept"]
 from = "qa: round limit"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1840,7 +2192,7 @@ order = 1
 
 [workflows."task local".edges."qa: no scenario: accept"]
 from = "qa: no scenario"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1862,7 +2214,7 @@ order = 1
 
 [workflows."task local".edges."qa: invalid verdict: accept"]
 from = "qa: invalid verdict"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1905,7 +2257,7 @@ return = true
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress'"
+when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && result != 'step'"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
@@ -1986,25 +2338,11 @@ to = "setup"
 order = 0
 return = true
 
-[workflows."task local".interrupts.redo]
-phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
-to = "merge base"
-order = 4
-return = true
-via = "redo"
-
 [workflows."task local".interrupts."conflict: limit"]
 phase = "after"
 when = "conflict && fired('conflict') >= 5"
 to = "base conflict: round limit"
 order = 1
-
-[workflows."task local".interrupts."conflict: worker limit"]
-phase = "after"
-when = "conflict && visits('worker') >= 3"
-to = "worker: round limit"
-order = 2
 
 [workflows."task local".interrupts.conflict]
 phase = "after"
@@ -2015,27 +2353,6 @@ return = true
 via = "conflict"
 after_abort = "merge base"
 reset_on = { node = "merge base", result = "ok", clean = true }
-
-# A conflict goes to the worker before the merge of the base is redone, even while a gate holds the run.
-[workflows."task local".interrupts."conflict: redo limit"]
-phase = "before"
-when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "base conflict: round limit"
-order = 1
-
-[workflows."task local".interrupts."conflict: redo worker limit"]
-phase = "before"
-when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker: round limit"
-order = 2
-
-[workflows."task local".interrupts."conflict: redo worker"]
-phase = "before"
-when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker"
-order = 3
-return = true
-via = "conflict"
 
 # The workflow "epic -> merged PR into the target": an epic whose tasks were delivered into its branch (the setting `epic_branch`) is checked and merged
 # whole. It is not enabled (list `epic` in the repository's `enabled_workflows`, next to `task`). It waits, with its row naming them, while an open task of the
@@ -2478,6 +2795,40 @@ order = 1
 from = "epic start"
 to = "epic branch"
 
+# The remote refused a push over the head the engine expected (a hook, a branch rule): the task asks, and never goes back to the round.
+[workflows.epic.nodes."push: refused"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."push: refused"]
+from = "push"
+to = "push: refused"
+when = "result == 'refused'"
+order = 1
+
+[workflows.epic.edges."push: refused: orchestrator"]
+from = "push: refused"
+to = "orchestrator"
+when = "role_answers('push: refused') && visits('push: refused') < 2"
+order = 0
+
+[workflows.epic.edges."push: refused: retry"]
+from = "push: refused"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."push: refused: stop"]
+from = "push: refused"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."push: refused: owner"]
+from = "push: refused"
+to = "@owner"
+
 [workflows.epic.edges."push: moved"]
 from = "push"
 to = "merge base"
@@ -2883,7 +3234,7 @@ to = "task closed"
 # A pull request on another base than the epic's target (opened by hand, or edited on the code host) is retargeted before anything else is done.
 [workflows.epic.interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
+when = "pr != null && wanted != '' && base != wanted && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('push: refused') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "retarget"
 order = 0
 return = true
@@ -2893,7 +3244,7 @@ via = "retarget"
 # merge of the base and a question about its conflict, and again after a failure, until the daemon gives up.
 [workflows.epic.interrupts.setup]
 phase = "before"
-when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
+when = "!no_setup && setup == '' && (passed('epic branch') || epic_branch_ready) && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('push: refused') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "setup"
 order = 0
 return = true
@@ -2901,13 +3252,13 @@ return = true
 # A conflict is asked about before the merge of the base is redone.
 [workflows.epic.interrupts."conflict: redo"]
 phase = "before"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('push: refused') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "base conflict"
 order = 1
 
 [workflows.epic.interrupts.redo]
 phase = "before"
-when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
+when = "base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('push: refused') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "merge base"
 order = 2
 return = true
@@ -2924,7 +3275,7 @@ order = 1
 # The answer `retry` runs the merge of the base again before the owner is asked again.
 [workflows.epic.interrupts.conflict]
 phase = "after"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base'))"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base'))"
 to = "base conflict"
 order = 2
 
@@ -3737,7 +4088,7 @@ return = true
 # A conflict is asked about before the merge of the base is redone.
 [workflows."epic local".interrupts."conflict: redo"]
 phase = "before"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "base conflict"
 order = 1
 
@@ -3759,7 +4110,7 @@ order = 1
 # The answer `retry` runs the merge of the base again before the owner is asked again.
 [workflows."epic local".interrupts.conflict]
 phase = "after"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base'))"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base'))"
 to = "base conflict"
 order = 2
 
@@ -4479,6 +4830,15 @@ when = "result == 'failed'"
 order = 1
 return = true
 
+# A `done` with files left in no commit: the role is run again, told which files; the run spends no round. The engine bounds it: never twice before a `done` is taken.
+[workflows."pr comments".edges."fixer: not committed"]
+from = "fixer"
+to = "fixer"
+when = "result == 'not committed'"
+order = 1
+return = true
+counts = false
+
 [workflows."pr comments".edges."fixer: invalid question"]
 from = "fixer"
 to = "fixer"
@@ -4652,6 +5012,40 @@ when = "result == 'changed'"
 order = 1
 limit_of = "fixer"
 
+# The remote refused a push over the head the engine expected (a hook, a branch rule): the task asks, and never goes back to the round.
+[workflows."pr comments".nodes."push: refused"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."pr comments".edges."push: refused"]
+from = "push"
+to = "push: refused"
+when = "result == 'refused'"
+order = 1
+
+[workflows."pr comments".edges."push: refused: orchestrator"]
+from = "push: refused"
+to = "orchestrator"
+when = "role_answers('push: refused') && visits('push: refused') < 2"
+order = 0
+
+[workflows."pr comments".edges."push: refused: retry"]
+from = "push: refused"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows."pr comments".edges."push: refused: stop"]
+from = "push: refused"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."push: refused: owner"]
+from = "push: refused"
+to = "@owner"
+
 [workflows."pr comments".edges."push: moved"]
 from = "push"
 to = "fixer"
@@ -4767,7 +5161,7 @@ to = "task closed"
 
 [workflows."pr comments".interrupts.redo]
 phase = "after"
-when = "base_ahead > 0 && visits('merge base') > 0"
+when = "(result('fixer') == '' || passed('fixer')) && base_ahead > 0 && visits('merge base') > 0"
 to = "merge base"
 order = 4
 return = true
@@ -4931,7 +5325,7 @@ next = "place"
 kind = "xor"
 
 # `cards.confirm`: with `owner` the tasks to be filed are shown first (one line each) and wait for the owner's yes; with `none` they are filed at once and
-# `owner notice: filed` tells the owner so.
+# the notice `filed` tells the owner so.
 [workflows.finding.nodes."owner yes on tasks"]
 kind = "ask"
 options = ["yes", "no"]
@@ -4939,12 +5333,6 @@ shows = "tasks"                  # the tasks triage proposed, one line each
 
 [workflows.finding.nodes.filing]
 kind = "xor"
-
-[workflows.finding.nodes."owner notice: filed"]
-kind = "ask"
-text = "The tasks of a finding were filed (cards.confirm is none)."
-options = ["noted"]
-shows = "tasks"
 
 [workflows.finding.nodes."outcome refused"]
 kind = "ask"
@@ -4986,7 +5374,7 @@ next = "close finding: placed"
 [workflows.finding.nodes."close finding: placed"]
 kind = "action"
 do = "close finding"
-args = { from = "triage" }
+args = { from = "triage", unless_asked = ["owner yes on tasks", "owner decides place"] }     # filed with nobody asked: the notice `filed`
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
@@ -5209,17 +5597,6 @@ order = 3
 from = "filing"
 to = "outcome refused"
 
-# Tasks filed with nobody asked (no yes on them, no owner decision of the place) are told to the owner after the finding is closed.
-[workflows.finding.edges."close finding: placed: notice"]
-from = "close finding: placed"
-to = "owner notice: filed"
-when = "(passed('add tasks: standalone') || passed('add tasks: after epic') || passed('add tasks: attach')) && visits('owner yes on tasks') == 0 && visits('owner decides place') == 0"
-order = 1
-
-[workflows.finding.edges."owner notice: filed: noted"]
-from = "owner notice: filed"
-to = "done"
-
 [workflows.finding.edges."owner decides place: file standalone"]
 from = "owner decides place"
 to = "add tasks: standalone"
@@ -5408,6 +5785,7 @@ branch = "feat/sp-{number}/{slug}"   # the task's branch: {number} and {slug} (o
 branch_fallback = "feat/sp-{number}"   # the branch when the title gives no slug (a letter outside a-z, or no letter): {number} of the task
 branch_restart = "{name}-r{n}"       # the branch of a task started again on a fresh one: {name} (its first branch) and {n} (2, then one more)
 restart_note = "Task #{number} was started again on {branch}; this branch is kept as it was."   # the comment on the closed PR of the old branch
+kept_message = "wip: kept work of {step} ({handle})"           # the message of the commit that keeps what a run left in no commit
 folder = "sp-{number}"               # the task's worktree folder under the worktrees directory
 forgejo.parent_line = "Part of #{number}"   # Forgejo: the whole body line that names a task's epic; {number} is the epic's
 webhooks.github = false              # true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it at `daemon.webhook_poll_interval`
@@ -5450,7 +5828,7 @@ pr_comments_on = "engine"          # engine: the open PRs of branches that a tas
 setup = ""                         # a shell command run in the new worktree before any role (e.g. `ln -s ../../.venv .venv`); "" = no step `setup`
 checks_from = "codehost"           # codehost: the code host's checks | command: the repository's `check` command run in the task's worktree | both
 
-# How a failed check is looked at test by test (docs/adr/0012): only with `repositories.<r>.rerun` set.
+# How a failed check is looked at test by test: only with `repositories.<r>.rerun` set.
 [repository_defaults.checks]
 failures_from = '^(?:FAILED|ERROR) (\S+?)(?: - .*)?$'    # one group per line of the whole output: the id of a failed test
 failed_count_from = ["(\\d+) failed", "(\\d+) errors?"]      # one group each; every match is summed
@@ -5464,11 +5842,14 @@ paths = []                         # the folders (ending in `/`), files and glob
 task_tag = "@task-{number}"        # the tag that names a task's examples
 target_tag = "@target"             # the tag that keeps an example that is not built yet out of the run
 question_kind = "product"          # the kind a role marks a question about a wrong rule with; one of questions.always_owner
+wait_notice_after = 600            # seconds a wait for the tracker lasts before one inbox notice tells the owner; at least 60
 
 [repository_defaults.questions]
 answered_by = "owner"              # owner: every question of a task is the owner's | the name of a role (say `orchestrator`, see [roles.orchestrator]): that role answers first
-always_owner = ["money", "keys", "infrastructure", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
+always_owner = ["money", "keys", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
+claims = ["infrastructure"]        # the kinds that are a claim of fact: the answering role runs the failing command again and escalates only with evidence
 continue_ids = ["continue", "resume", "proceed", "retry", "reassign"]   # the option ids that mean going on with the task (a question with no commit and no kind offering fewer than two options, or one of these, is no progress)
+history_answer_max = 1000          # characters of one answer of the owner a role's history shows before it is cut (it names its journal entry)
 no_progress_roles = ["worker"]     # the roles whose question with no work and no decision is no progress, not a question
 
 # The authority of an ask node: `approval` (the owner's alone) or `decision`. An ask a gated action names is an approval without a line here.
@@ -5483,6 +5864,18 @@ tracker = "en"             # the language of the text the engine writes on the t
 pull_requests = "en"       # the language of the pull requests the engine writes: title and body; "" = the clause is dropped
 owner = "en"               # the language of the messages the engine sends the owner; "" = the clause is dropped
 
+# A task whose body carries a plan is worked one step per run of the worker.
+[repository_defaults.steps]
+tries = 2                            # runs of one step before a failed check of its tests spends a round
+
+# Whether a write waits for the owner's yes: owner | none. A `push` and a `post review` wait only in a workflow that has their ask. No role can give the yes.
+[repository_defaults.approvals]
+push = "owner"
+"push target" = "owner"
+"post review" = "owner"
+"reply in threads" = "owner"
+"resolve threads" = "owner"
+
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
 size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
@@ -5495,6 +5888,8 @@ sources = ["command"]              # where findings come from: sources of `SOURC
 label = "finding"                  # the label of the source `tracker label`: an open issue that carries it and holds a finding is entered
 file = ""                          # the Markdown list the source `file` reads: one finding per item, `file:line | what was seen | why it looks wrong`; "" = none
 role = "orchestrator"              # informational: the role the first node of `[workflows.finding]` names (a repository that wants another edits that node)
+not_looked_into = "notice"         # what happens to a finding nothing looks into (no workflow for findings, or the item is refused): "notice" = journal 0 and the notice `findings not looked into`, "journal" = journal 0 only
+notice_lines = 30                  # the findings that notice lists before `… and <n> more`
 
 [repository_defaults.findings.outcomes]
 allowed = ["standalone", "standalone after epic", "attach to epic", "comment on task", "ask owner"]   # the outcomes a confirmed finding may end in; the role names one, any other is refused
@@ -5589,7 +5984,7 @@ result_keep = 200
 relay_wait = 20
 replica_batch = 262144
 
-# What a run that ended for a cause outside the model does (ADR 0009). closes: provider | model | nothing; lasts: time | released | step;
+# What a run that ended for a cause outside the model does. closes: provider | model | nothing; lasts: time | released | step;
 # pause, pause_max: seconds; backoff: the factor of each further hold of a key in a row; again: the step runs again at once and the run is no
 # failure of the role; resume: the run that starts again resumes the session; notice (only where a hold is kept): held | always.
 [run_failures]

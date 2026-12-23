@@ -5,6 +5,7 @@ The workflow is the shipped `task` on the fakes of test_run.py; a repository's o
 from vataga import shipped
 import pytest
 
+from types import SimpleNamespace
 from datetime import timezone
 
 from vataga.engine import inbox, per, providers, report, run, settings
@@ -12,7 +13,7 @@ from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.decisions import Ask, Step
 from vataga.engine.replay import replay
 from vataga.engine import interpret
-from vataga.engine.ports import Epic, Facts
+from vataga.engine.ports import Epic, Facts, PushRefused
 from tests.engine.test_run import REPOSITORY, TASK, build, journal
 
 QUESTION = {"question": "Cache the result?", "options": [{"id": "cache", "label": "Cache it", "recommended": True}, {"id": "plain", "label": "Do not"}]}
@@ -61,7 +62,8 @@ def asked(tmp_path):
 def test_the_shipped_setting_leaves_every_question_to_the_owner():
     loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
     assert loaded.repository_value("demo", "questions.answered_by") == "owner"
-    assert loaded.repository_value("demo", "questions.always_owner") == ["money", "keys", "infrastructure", "product"]
+    assert loaded.repository_value("demo", "questions.always_owner") == ["money", "keys", "product"]
+    assert loaded.repository_value("demo", "questions.claims") == ["infrastructure"]
 
 
 def test_the_setting_is_read_per_repository(tmp_path):
@@ -107,7 +109,7 @@ def test_the_orchestrators_answer_reaches_the_workers_next_run_with_its_text(tmp
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
     assert roles(agent)[:3] == ["worker", "orchestrator", "worker"] and asked(tmp_path) == []
-    assert "Cache it, keyed by the arguments." in agent.started[2]["prompt"] and "Recorded since you last ran" in agent.started[2]["prompt"]
+    assert "Cache it, keyed by the arguments." in agent.started[2]["prompt"] and "Recorded since you last handed over" in agent.started[2]["prompt"]
 
 
 def test_the_orchestrator_is_told_the_question_it_answers(tmp_path):
@@ -161,7 +163,7 @@ def test_the_owners_answer_to_an_escalation_reaches_the_worker(tmp_path):
     assert "go plain" in agent.started[2]["prompt"] and asked(tmp_path) == []
 
 
-@pytest.mark.parametrize("kind", ["money", "keys", "infrastructure", "product"])
+@pytest.mark.parametrize("kind", ["money", "keys", "product"])
 def test_a_question_marked_with_a_kind_of_always_owner_goes_straight_to_the_owner(tmp_path, kind):
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": kind})]})
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
@@ -172,6 +174,19 @@ def test_a_kind_outside_always_owner_goes_to_the_orchestrator(tmp_path):
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "technical"}), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
     assert "orchestrator" in roles(agent)
+
+
+def test_a_question_of_a_claimed_kind_goes_to_the_orchestrator_told_it_is_a_claim(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "infrastructure"}), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    prompt = next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
+    assert 'marked this question "infrastructure": a claim, not a fact' in prompt
+
+
+def test_a_question_of_no_kind_has_no_claim_in_the_prompt_of_the_orchestrator(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    assert "a claim, not a fact" not in next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
 
 
 def test_always_owner_is_a_setting(tmp_path):
@@ -250,7 +265,8 @@ def test_the_report_counts_the_answers_of_the_orchestrator_apart_from_the_owners
 def test_the_history_of_the_orchestrator_starts_after_its_last_run():
     ran = {"step": "orchestrator", "role": "orchestrator", "result": "answer", "source": "orchestrator", "data": {"text": "old"}}
     later = {"step": "worker", "role": "worker", "result": "ask_owner", "source": "role", "data": {"question": "new?"}}
-    text = run.history([ran, later], "orchestrator")
+    ctx = SimpleNamespace(entries=[ran, later], loaded=settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR), engine=SimpleNamespace(repository="demo"))
+    text = run.history(ctx, "orchestrator")
     assert "new?" in text and "old" not in text
 
 
@@ -445,7 +461,7 @@ def test_a_second_run_of_the_answering_role_keeps_the_path_walked_since_the_firs
     world, agent, engine = orchestrated(tmp_path, script)
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "rules")
     walked = replay(engine.loaded.scheme(REPOSITORY, "task"), entries(tmp_path), settings.SettingsLive(engine.loaded, REPOSITORY)).path_nodes()
-    assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "rules"]
+    assert "worker" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "rules"]
 
 
 def members_limit(tmp_path, monkeypatch, members):
@@ -496,3 +512,49 @@ def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
            {"step": "stands down", "result": "ok", "head": "t1", "source": "engine", "per": {"members": ""}}]
     found = interpret.decide(loaded.scheme("demo", "epic close"), facts, log, live)[0]
     assert type(found).__name__ == goes_to
+
+
+def test_a_push_refused_again_and_again_is_the_orchestrators_twice_and_then_the_owners(tmp_path):
+    """`push: refused` goes to the answering role at most twice in a round; `retry` pushes again and never runs the worker."""
+    script = {"worker": [("done", {})], "reviewer": [("go", {})], "orchestrator": [("answer", {"option": "retry", "text": "push it again"})] * 3}
+    world, agent, engine = orchestrated(tmp_path, script)
+
+    def refusing(folder, expected):
+        raise PushRefused("the remote refused the push: hook declined")
+    engine.git.push = refusing
+    until(engine, tmp_path, lambda d: isinstance(d, Ask))
+    assert [a["asked"] for a in asked(tmp_path)] == ["push: refused"] and roles(agent) == ["worker", "reviewer", "orchestrator", "orchestrator"]
+
+
+# ---- the refusal of an answer is shown for the question it answered only (#1438)
+
+SECOND = {"question": "Log the misses?", "options": [{"id": "log", "label": "Log them", "recommended": True}, {"id": "quiet", "label": "Do not"}]}
+NO_OPTION = ("answer", {"option": "merge it", "text": "go"})
+ROUNDS = 5      # of the orchestrator: after them the owner gets the question
+
+
+def refused_until_the_owner_is_asked(tmp_path, script):
+    world, agent, engine = orchestrated(tmp_path, {**script, "orchestrator": [NO_OPTION] * ROUNDS + [("escalate", ANALYSIS)]})
+    until(engine, tmp_path, lambda d: isinstance(d, Ask), 80)
+    prompts = [a["prompt"] for a in agent.started if a["role"] == "orchestrator"]
+    assert len(prompts) == ROUNDS and all("was refused" in p for p in prompts[1:])      # asked again at once: its problems
+    return agent, engine
+
+
+def next_prompt_of_the_orchestrator(tmp_path, agent, engine):
+    until(engine, tmp_path, lambda d: roles(agent).count("orchestrator") > ROUNDS, 80)
+    return [a["prompt"] for a in agent.started if a["role"] == "orchestrator"][-1]
+
+
+def test_a_new_question_of_another_asker_holds_no_refusal(tmp_path):
+    agent, engine = refused_until_the_owner_is_asked(tmp_path, {"worker": [("done", {})] * 4, "reviewer": [NO_GO] * 3 + [("escalate", SECOND)]})
+    inbox.record(engine, TASK, "one more round", asked=asked(tmp_path)[0])
+    prompt = next_prompt_of_the_orchestrator(tmp_path, agent, engine)
+    assert "- log: Log them" in prompt and "was refused" not in prompt
+
+
+def test_a_new_question_of_the_same_asker_holds_no_refusal(tmp_path):
+    agent, engine = refused_until_the_owner_is_asked(tmp_path, {"worker": [("ask_owner", QUESTION), ("ask_owner", SECOND)]})
+    inbox.record_choice(engine, qid(tmp_path), "plain", "go plain")
+    prompt = next_prompt_of_the_orchestrator(tmp_path, agent, engine)
+    assert "- log: Log them" in prompt and "was refused" not in prompt

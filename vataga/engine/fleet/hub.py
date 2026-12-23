@@ -15,6 +15,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from ...plan.domain import plan_of
 from .. import providers, refs, settings
 from ..journal import Journal, state_root
 from ..scheme_flow import SchemeFlow
@@ -658,28 +659,56 @@ class Hub:
     def roles_models(self, engine, ref, daemon=None):
         """`{role: its models after the model rules}` of the roles the workflow of `ref` runs. A node whose setting names no
         role (`questions.answered_by = "owner"`) runs no agent. With a `daemon`, a role whose rules read a task fact is planned
-        with the facts of the task (`task_facts`), as the machine that runs it will choose."""
+        with the facts of the task (`task_keywords`), as the machine that runs it will choose; one whose run may be given
+        several steps is a `placement.EveryStep`."""
         from .. import run
         flow = run.workflow_of(engine, ref)
         if not isinstance(flow, SchemeFlow):
             return {}
         roles = dict.fromkeys(flow.role_of_node(node) for node in flow.scheme.nodes)
-        found = {role: providers.plan(role, engine.loaded, engine.now(), self.state, **self.task_keyword(daemon, engine, ref, role)).models
-                 for role in roles if role in engine.loaded.names("roles")}
-        # A list with nothing at or above the floor stays whole: the machine that takes it records the wait for the settings.
-        return {role: [model for model in models if providers.meets(engine.loaded, role, model)] or models for role, models in found.items()}
+        found = {}
+        for role in roles:
+            if role not in engine.loaded.names("roles"):
+                continue
+            each = []
+            for keyword in self.task_keywords(daemon, engine, ref, role):
+                models = providers.plan(role, engine.loaded, engine.now(), self.state, **keyword).models
+                # A list with nothing at or above the floor stays whole: the machine that takes it records the wait for the settings.
+                each.append([model for model in models if providers.meets(engine.loaded, role, model)] or models)
+            found[role] = each[0] if all(models == each[0] for models in each) else placement.EveryStep(each)
+        return found
 
-    def task_keyword(self, daemon, engine, ref, role):
-        """`{"task": TaskFacts}` when the rules for `role` read a task fact and the daemon knows the task, else nothing."""
-        from .. import choice_facts, model_rules
+    def task_keywords(self, daemon, engine, ref, role):
+        """The keywords of each choice placement makes for `role`: `{"task": TaskFacts}` when its rules read a task fact and the
+        daemon knows the task, one for each size the run may have, else one empty."""
+        from .. import choice_facts, model_rules, plan_steps
         if daemon is None or ref is None or not model_rules.reads_task(engine.loaded, role):
-            return {}
+            return [{}]
         reference = ref.text()
         known = daemon.known.get(reference)
         task = getattr(getattr(known, "facts", None), "task", None)
         listed = daemon.listed_tasks.get(reference)
         labels = task.labels if task is not None else listed.labels if listed is not None else ()
-        return {"task": choice_facts.TaskFacts(ref.repository, tuple(labels), tuple(self.journal_entries(ref, reference)))}
+        entries = tuple(self.journal_entries(ref, reference))
+        sizes = [""]
+        if role == plan_steps.ROLE:
+            body = getattr(task if task is not None else listed, "body", "")
+            sizes = [plan_steps.size_of_run(engine.loaded, ref.repository, labels, step) for step in self.possible_steps(body, entries)]
+        return [{"task": choice_facts.TaskFacts(ref.repository, tuple(labels), entries, size)} for size in dict.fromkeys(sizes)]
+
+    @staticmethod
+    def possible_steps(body, entries):
+        """The steps the next worker run of the task may be given (None: the whole task). The hub may hold no branch of the task, so
+        it cannot tell whether a recorded passed step is still in it: with one recorded, every step of the plan is possible, and the
+        whole task is always possible for answers and excursions."""
+        from .. import plan_steps
+        plan = plan_of(body or "")[0]
+        if plan is None:
+            return [None]
+        passed = {number for number, _ in plan_steps.passed_of(entries, plan.key)}
+        if not passed:
+            return [plan.steps[0], None]
+        return [*plan.steps, None]
 
     def journal_entries(self, ref, reference):
         """The entries of the journal of the machine that last ran the task: the lease's machine while a lease holds, else the

@@ -9,6 +9,8 @@ you read code and Git history. Findings come from reading, not running.
 ## What to look for
 Read the card, then the whole diff with the code around it and its callers.
 1. The card: a part of the contract or acceptance not done, or done differently; a change the card does not ask for.
+1a. A new file the change needs that the branch lacks (the prompt names the files the engine kept out of the branch and the ref that holds them)
+   is a `must`: the worker commits it from that ref.
 2. Failure: a call that throws, times out or runs twice; a swallowed error; state left behind halfway.
 3. Existing code: a helper that already does this (cite its path); a consumer of a changed symbol still using the
    old form; code left unused.
@@ -35,8 +37,10 @@ At the round limit with a `must` still open, finish with the verdict `escalate`.
   characters) and an optional `detail` (at most 300); at most one has `"recommended": true`.
 - Each label names who acts, from the owner's side ("You run the check by hand"); never your own first person ("I will run it").
   The owner may also answer in their own words.
-- `kind` (optional): mark a question about `money`, `keys`, `infrastructure` or `product` meaning with it, beside `question`. Such a question goes to the owner
-  whatever the repository's `questions.answered_by` says; any other question may be answered by the orchestrator first.
+- `kind` (optional): mark a question about `money`, `keys` or `product` meaning with it, beside `question`. Such a question goes to the owner
+  whatever the repository's `questions.answered_by` says. Mark `infrastructure` on a question whose cause you claim is the environment (a missing
+  interpreter, a command that cannot run): it is a claim, and the answering role checks it by running the failing command again before the owner is
+  asked. Any other question may be answered by the orchestrator first.
 - No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
 - Data that does not keep to this shape is refused: you are run again with the problems.
 

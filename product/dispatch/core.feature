@@ -1,7 +1,6 @@
 Feature: The core serves the repositories that are pulled
   The core is a process of its own beside the daemon. A repository whose settings say `core = "pull"` is stepped and
-  read by the core alone; the daemon stays its front door until no repository is left to it
-  (docs/adr/0015-work-is-pulled-under-a-lease.md).
+  read by the core alone; the daemon stays its front door until no repository is left to it.
 
   Rule: A repository is served by the core when its settings say so
 
@@ -38,7 +37,7 @@ Feature: The core serves the repositories that are pulled
 
   Rule: The daemon is the front door of a pulled repository
 
-    @target @task-1295
+    @task-1295
     Scenario: A webhook of a pulled repository reaching the daemon is an event of the core
       Given the settings of alpha say core = "pull"
       When a delivery "issues" of alpha for task 1 reaches the API of the daemon

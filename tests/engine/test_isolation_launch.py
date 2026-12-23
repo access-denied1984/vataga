@@ -354,7 +354,7 @@ def test_a_credential_in_the_worktree_stops_the_role(tmp_path, world):   # noqa:
     loaded = load(world, ADAPTER)
     values = {key: value for key, value in loaded.values.items() if key.startswith("isolation.")}
     world, agent, engine, _ = bounded(tmp_path / "engine", "all", ADAPTER, values)
-    test_run.drive(engine, 4)
+    test_run.drive(engine, 3)
     leaked = Path(engine.git.folder(None)) / "leak"
     leaked.write_text("synthetic-gh-token-0001\n")
     outcome = test_run.engine_step(engine)
@@ -399,7 +399,7 @@ def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, actio
 
 def test_chat_of_a_required_repository_fails_without_an_adapter(tmp_path, monkeypatch):
     world, agent, engine, _ = bounded(tmp_path, "shared")
-    test_run.drive(engine, 6)
+    test_run.drive(engine, 5)
     engine.loaded.values["isolation.require"] = ("all", "test")
     ran = []
     monkeypatch.setattr(chat, "turn", lambda *args, **keys: ran.append(args[5]) or ("hi", None))      # `turn(engine, model, session, folder, text, isolate, handle)`

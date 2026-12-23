@@ -260,7 +260,7 @@ def get_inbox(server, query, headers, body):
     """`GET /api/inbox`: each item with its `epic` and `position` (as its task row has them), so the page reads no task for them."""
     from . import daemon
     daemon_ = server.daemon
-    found = api_json.items(daemon_.state, daemon_.engines().get, daemon_.facts().get)
+    found = api_json.items(daemon_.state, daemon_.engines().get, daemon_.facts().get, server.loaded)
     groups, snapshots = getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}
     for item in found:
         item["epic"], item["position"] = daemon.place_of(item["ref"], item["number"], groups, snapshots)

@@ -69,10 +69,10 @@ def _command_edits(scene, path, when):
     ctx_of(scene).world.command_effects.append(edit(path, when == "its first run only"))
 
 
-@given(parsers.parse('the worker of task 1 undoes the edit of "{path}" in its second run'))
-def _undoes(scene, path):
+@given(parsers.re(r'the worker of task 1 undoes the edit of "(?P<path>[^"]+)" in (?P<when>its second run|every run)'))
+def _undoes(scene, path, when):
     def act(folder, run):
-        if run == 1:
+        if run == 1 or when == "every run":
             subprocess.run(["git", "-C", str(folder), "checkout", "--", path], check=True)
     ctx_of(scene).engine.agent.acts.setdefault(("worker", 1), []).append(act)
 

@@ -54,6 +54,7 @@ UNEXPOSED = {
     "members_pending": "a tuple of numbers; the fact `members_not_ready` is its scalar projection",
     "members_set": "an encoding of the epic's tasks and their states; the fact `members` is it",
     "wait_note": "free text that explains a wait on the row, not a value a condition decides on",
+    "now": "the time the facts were read at; the fact `failure_age` is measured from it",
     "changed_paths": "a tuple of paths; the fact `touched(glob)` is its predicate",
     "blocked": "a tuple of numbers and texts; the fact `blocked_reason` is its text",
 }
@@ -97,6 +98,7 @@ _live("head", "string", nullable=True, ports=("host.pr_for_branch", "host.branch
       per=PerKind(now=per.PER["head"], recorded=per.PER["head"].recorded_value))
 _live("base", "string", ports=("host.pr_for_branch", "host.default_branch"), cost=Cost(2, _POLL))               # ports.py:318,320
 _live("pr", "int", nullable=True, ports=("host.pr_for_branch",), cost=Cost(1, _POLL))                           # ports.py:318
+_live("pr_open", "bool", ports=("host.pr_for_branch",), cost=Cost(1, _POLL))
 _live("checks", "string", enum=ports.CHECKS, ports=("host.checks",), cost=Cost(1, _POLL))                       # ports.py:327
 _live("closed", "bool", ports=("tracker.task",), cost=Cost(1, _POLL))                                           # ports.py:315, works_on.py:79
 _live("base_ahead", "int", ports=("git.base_ahead",), cost=Cost(1, _POLL))                                      # ports.py:329
@@ -104,6 +106,8 @@ _live("conflict", "bool", ports=("git.conflict",), cost=Cost(1, _POLL))         
 _live("wanted", "string", ports=("tracker.blockers", "host.pr_for_branch", "git.contains"), cost=Cost(2, _POLL))  # ports.py: _stack
 _live("commit", "string", nullable=True, ports=("git.commit",), cost=Cost(1, _POLL),                            # ports.py:331
       per=PerKind(now=per.PER["commit"], recorded=per.PER["commit"].recorded_value))
+_live("remote_head", "string", nullable=True, ports=("host.pr_for_branch", "host.branch_head"), cost=Cost(1, _POLL),   # ports.remote_head_of
+      per=PerKind(now=per.PER["remote_head"], recorded=per.PER["remote_head"].recorded_value))
 _live("reviewed", "bool", ports=("host.reviews_by",), cost=Cost(1, _POLL))                                      # works_on.py:334
 _live("unreviewed", "bool", lambda facts: not facts.reviewed)
 _live("branch", "string", nullable=True)                                                                        # works_on.round_of: the journal's name, else the title's; a fresh restart asks `git.exists` until `branch` journals it
@@ -118,6 +122,10 @@ _live("origin_epic", "string", nullable=True)                                   
 _live("in_epic_branch", "bool")                                                                                 # works_on.py:92: wanted == the epic branch (a stacked member is not)
 _live("epic_branch_ready", "bool", ports=("git.branch_head",), cost=Cost(1, _POLL))                             # works_on.py:92
 _live("earlier_members_pending", "bool", ports=("tracker.epic_tasks", "tracker.blockers"), cost=Cost(2, _POLL)) # works_on.py:92
+_live("steps_left", "int", ports=("git.contains",), cost=Cost(1, _POLL))                                        # works_on.with_steps: plan_steps.of
+_live("step_tries", "int", ports=("git.contains",), cost=Cost(1, _POLL))
+_live("steps_bound", "bool", ports=("git.contains",), cost=Cost(1, _POLL))
+_live("steps_tries", "int")                                                                                      # a setting, no request
 _live("labels", "list<string>", lambda facts: list(facts.subject.labels) if facts.subject is not None else [])      # the subject's labels: no request
 _live("sections", "list<string>", lambda facts: _sections(facts.subject.body if facts.subject is not None else ""))
 _live("scenario_tags", "list<string>", lambda facts: list(facts.scenario_tags))   # filled only while surfaces are chosen; empty elsewhere
@@ -130,6 +138,7 @@ _live("touched", "bool", lambda facts, glob: any(fnmatchcase(path, glob) for pat
       args=("string",), ports=("git.changed_paths",), cost=Cost(1, _DECISION),                                  # works_on.py:110
       wake=lambda facts: tuple(facts.changed_paths))
 _live("needs_work", "bool", lambda facts: bool(facts.needs_work), ports=("host.threads",), cost=Cost(1, _DECISION))   # works_on.py:97,236
+_live("engine_commit", "string")                                   # run.read: the commit the serving process runs
 _live("no_setup", "bool")                                          # run.read
 _live("setup_mark", "string")                                     # run.read: the marker of the worktree
 _live("setup", "string", lambda facts: facts.setup_mark,
@@ -137,3 +146,8 @@ _live("setup", "string", lambda facts: facts.setup_mark,
 _live("blocked_reason", "string", lambda facts: ports.blocked_reason(facts.blocked))
 _live("threads", "string", lambda facts: per.work_digest(facts.needs_work),
       per=PerKind(now=per.PER["threads"], recorded=per.PER["threads"].recorded_value))
+_live("fork", "string", nullable=True, ports=("git.fork_point",), cost=Cost(1, _POLL))                          # works_on.task_facts: `git merge-base <base> <head>`, read when a `per` of the workflow names `change`
+_live("change", "string", lambda facts: per.change_value(facts, []),
+      per=PerKind(now=per.PER["change"], recorded=per.PER["change"].recorded_value))
+_live("own_commit", "string", lambda facts: per.own_commit_value(facts, []), nullable=True,
+      per=PerKind(now=per.PER["own_commit"], recorded=per.PER["own_commit"].recorded_value))

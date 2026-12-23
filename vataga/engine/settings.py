@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
-from . import machine_file
+from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
 from .checks import CHECKS, TABLE as RERUN_TABLE
@@ -141,7 +141,9 @@ LIVE_CHECK = Table({
 QUESTIONS = Table({
     "answered_by": Leaf("str", description="`owner`: every question of a task (a role's `ask_owner` or `escalate`, a round limit) is the owner's. The name of a role of `roles.*`: that role answers first; only what it escalates, or a question of a kind in `always_owner`, reaches the owner."),
     "always_owner": Leaf("list", empty=True, description="The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."),
-    "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."),
+    "claims": Leaf("list", empty=True, description="The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."),
+    "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."),
+    "history_answer_max": Leaf("int", minimum=100, description="Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."),
     "no_progress_roles": Leaf("list", empty=True, description="The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."),
     "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
 })
@@ -152,6 +154,7 @@ RULES = Table({
     "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
     "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
     "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
+    "wait_notice_after": Leaf("int", minimum=60, description="Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."),
 })
 
 # `repository_defaults.checks` and `repositories.<r>.checks`: how the failed tests of a check command are read and run again (docs/engine-settings.md, "checks").
@@ -188,6 +191,17 @@ CARDS = Table({
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
+# `repository_defaults.approvals` and `repositories.<r>.approvals`: whether each of these writes waits for the owner's yes.
+APPROVAL_WRITES = ("push", "push target", "post review", "reply in threads", "resolve threads")
+APPROVAL_TABLE = Table({write: Leaf("str", machine=True, own=False, enum=("owner", "none"),
+                                    description=f"`owner`: `{write}` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself.")
+                        for write in APPROVAL_WRITES})
+
+# `repository_defaults.steps` and `repositories.<r>.steps`: a task worked step by step.
+PLAN_STEPS = Table({
+    "tries": Leaf("int", minimum=1, description="Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."),
+})
+
 # `repository_defaults.qa` and `repositories.<r>.qa`: the walk of the scenarios by the role `qa` (docs/engine-settings.md, "qa").
 QA = Table({
     "label": Leaf("str", description="The task label that sends a task to the role `qa` once the review and the checks passed. Schemes read it as `setting('qa.label')`."),
@@ -200,6 +214,8 @@ FINDINGS = Table({
     "label": Leaf("str", description="The label of the source `tracker label`: an open issue that carries it and holds a finding is a finding."),
     "file": Leaf("str", empty=True, description="The Markdown list the source `file` reads, one finding per item `file:line | what was seen | why it looks wrong` (relative to the repository's `path`); empty: none."),
     "role": Leaf("str", description="The role that checks a finding and proposes its outcome."),
+    "not_looked_into": Leaf("str", enum=("notice", "journal"), description="What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."),
+    "notice_lines": Leaf("int", minimum=1, description="The findings the notice `findings not looked into` lists before `… and <n> more`."),
     "outcomes": Table({
         "allowed": Leaf("list", empty=True, description="The outcomes a finding may end in."),
         "needs_owner": Leaf("list", empty=True, description="The allowed outcomes that wait for the owner's yes."),
@@ -274,9 +290,9 @@ def _names(description="", **more):
     return Leaf("list", empty=True, description=description, **more)
 
 
-FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")     # decision 2 of ADR 0009; `lost` is ADR 0004's
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")
 
-# `[run_failures.<kind>]`: what a run that ended for this cause does (docs/adr/0009-a-run-says-why-it-ended.md, decision 2).
+# `[run_failures.<kind>]`: what a run that ended for this cause does.
 RUN_FAILURE = Table({
     "closes": Leaf("str", enum=("provider", "model", "nothing"), description="What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."),
     "lasts": Leaf("str", enum=("time", "released", "step"), description="How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."),
@@ -499,6 +515,8 @@ SPEC = Table({
                     description="Who sends the owner's notifications: nobody, the own bot, the Hermes bot, or the adapter `process:<name>` (`[adapters.<name>]`)."),
         "notify": Leaf("list", empty=True),                                  # what is sent: `all`, a step name, `gave up`
         "quiet_hours": Leaf("list", empty=True),                             # windows "HH:MM-HH:MM" (local time) in which nothing is sent; held until they end
+        "digest": Leaf("list", empty=True),                                  # the notices that go into the digest, by the name of the notice
+        "digest_at": Leaf("list", empty=True),                               # the times the digest is sent, local: "HH:MM", or "Mon HH:MM" for one weekday
         "max_age": Leaf("int", minimum=1),                                   # seconds: Mini App initData older than this is refused
         "poll_timeout": Leaf("int", minimum=1, maximum=50),                  # seconds one long poll of the own bot's `getUpdates` waits for a tap
         "token_file": Leaf("str", machine=True),                             # the bot token (the Mini App's initData is checked against it)
@@ -550,10 +568,15 @@ SPEC = Table({
         "skills": Leaf("list", empty=True),             # the practices the role is told to load (names in the skill set)
         "check": Leaf("str", description="The result check of the role: a key of the registry `CHECKS` (checks.py); unset: none."),
         "tools": Leaf("list", machine=True, own=True, empty=True, description="The tools the role is given: keys of `tools.TOOLS`."),
-        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
+        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
     "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key
+        "budget": Table({
+            "requests": Leaf("int", minimum=1, description="Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."),
+            "window": Leaf("int", minimum=1, description="Seconds of the window `requests` counts in."),
+            "writes_reserve": Leaf("int", minimum=0, description="Requests of a window only writes may use: a read is sent only while more than this many are free. Must be below `requests`."),
+        }),
         "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
         "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
         "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
@@ -642,7 +665,8 @@ SPEC = Table({
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
         "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
-        "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`; such a run is no failure."),
+        "start_record_wait": Leaf("int", minimum=0, description="Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."),
+        "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; such a run is no failure."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
@@ -651,6 +675,7 @@ SPEC = Table({
     }),
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
+        "approvals": APPROVAL_TABLE,
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
         "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
@@ -661,6 +686,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -686,6 +712,7 @@ SPEC = Table({
         RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
+        "steps": PLAN_STEPS,
         "qa": QA,
         "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
@@ -726,6 +753,7 @@ SPEC = Table({
         "base_date_pattern": Leaf("str", empty=True, description="A regular expression with the named groups `day`, `month` and optionally `year`: the key `name date` of `base_order` reads a branch name by it."),
         "delivery": Leaf("str", machine=True, own=False),
         "merge_without_owner": Leaf("bool", machine=True, own=False),
+        "approvals": APPROVAL_TABLE,
         "token_file": Leaf("str", machine=True),
         "require_up_to_date": Leaf("bool", description="true: a merge needs the target's head in the head it merges; a head that lacks it is `behind` and the target is merged in again first."),
         "merge_message": Leaf("str", description="The message of a local merge commit and of a merge the engine pushes: {number} and {title} of the task."),
@@ -751,6 +779,7 @@ SPEC = Table({
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
+        "steps": PLAN_STEPS,
         "qa": QA,
         "pr_body": _text(),
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),
@@ -765,6 +794,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
@@ -998,6 +1028,9 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
             if renamed is not None:
                 renamed.append((file, here))
             key, here, found = "enabled_workflows", join(path, "enabled_workflows"), (*at, "enabled_workflows")
+        if key == "workflows" and isinstance(value, list) and len(at) == 2 and at[0] == "repositories":
+            raise SettingsError((f"{file}: repositories.{at[1]}.workflows holds the repository's own workflow tables; "
+                                f"the workflows it runs are repositories.{at[1]}.enabled_workflows"), here, toml_key(found))
         if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
             raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
@@ -1198,7 +1231,7 @@ class Settings:
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
 
     def source_value(self, adapter, key):
-        """`sources.<adapter>.<key>`, else `sources.default.<key>` (ADR 0016)."""
+        """`sources.<adapter>.<key>`, else `sources.default.<key>`."""
         return self.value(f"sources.{adapter}.{key}", self.value(f"sources.default.{key}"))
 
     def provider_value(self, provider, key):
@@ -1366,13 +1399,13 @@ class Settings:
         """The branch and folder templates and `restart_note` hold only their own placeholders. A template needs `{number}` (else tasks collide),
         `branch_restart` needs `{name}`, which holds it, and `restart_note`, a comment, needs none."""
         allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"},
-                   "branch_restart": {"name", "n"}, "restart_note": {"number", "branch"}}
+                   "branch_restart": {"name", "n"}, "restart_note": {"number", "branch"}, "kept_message": {"step", "handle"}}
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
-            if key not in allowed or head not in ("repositories", "repository_defaults"):
-                continue
-            needed = {"branch_restart": "name", "restart_note": None}.get(key, "number")        # a task's first name holds its number
+            if key not in allowed or head not in ("repositories", "repository_defaults") or ".workflows." in path:
+                continue        # repositories.<r>.workflows.<w>.folder is a workflow's folder (it ends with {id}), not the task-folder template
+            needed = {"branch_restart": "name", "restart_note": None, "kept_message": None}.get(key, "number")        # a task's first name holds its number
             found = self.check_fields(path, allowed[key])
             if needed and needed not in found:
                 self.fail(path, f"must contain {{{needed}}}: {self.values[path][0]!r}")
@@ -1464,6 +1497,23 @@ class Settings:
         own = f"repositories.{repository}.enabled_workflows" if repository else None
         return own if own is not None and own in self.values else "repository_defaults.enabled_workflows"
 
+    def check_enabled_names(self):
+        """Every name in an `enabled_workflows` list is a workflow: of the settings or of the repository's own tables. A name in
+        `repository_defaults.enabled_workflows` that only some repositories define is kept."""
+        from . import refs
+        repositories = self.names("repositories")
+        for repository in repositories:
+            path = f"repositories.{repository}.enabled_workflows"
+            known = refs.workflow_names(self, repository)
+            for name in self.values.get(path, ([], None))[0]:
+                if name not in known:
+                    self.fail(path, f'names "{name}", which is no workflow')
+        path = "repository_defaults.enabled_workflows"
+        known = {name for repository in ["", *repositories] for name in refs.workflow_names(self, repository)}
+        for name in self.values.get(path, ([], None))[0]:
+            if name not in known:
+                self.fail(path, f'names "{name}", which is no workflow')
+
     def check_enabled(self, repository):
         """Among a repository's enabled workflows at most one works on epics, at most one finds its references in each source, and its task and epic workflows read
         their base from the same place (`base_from`)."""
@@ -1494,6 +1544,9 @@ class Settings:
             for window in self.value(key, []):
                 if not WINDOW.fullmatch(window) or any(int(h) > 23 or int(m) > 59 for h, m in re.findall(r"(\d\d):(\d\d)", window)):
                     self.fail(key, f"has {window!r}, which is not a window of hours and minutes like \"22:00-07:00\"")
+        for moment in self.value("telegram.digest_at", []):
+            if not notify.DIGEST_TIME.fullmatch(moment):
+                self.fail("telegram.digest_at", f"has {moment!r}, which is not a time like \"09:00\" or \"Mon 09:00\"")
 
     def check_web(self):
         for key in ("web.page", "web.api_url"):
@@ -1550,6 +1603,7 @@ class Settings:
         self.check_test_place_from()
         self.check_places()
         self.check_works_on()
+        self.check_enabled_names()
         self.check_stack_in_epic()
         self.check_findings()
         self.check_schedule()
@@ -1563,6 +1617,7 @@ class Settings:
         self.check_answered_by()
         self.check_no_progress_roles()
         self.check_pulled()
+        self.check_budgets()
         self.check_rules()
         self.check_role_effort()
         self.check_live_check()
@@ -1687,7 +1742,7 @@ class Settings:
 
     def check_pulled(self):
         """A pulled repository is handed over (`engine = "new"`), and no runner is on for it: until #1297 the fleet's leases and the core's
-        never hold one repository (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 1 and 10)."""
+        never hold one repository."""
         for repository in self.names("repositories"):
             path = f"repositories.{repository}.core"
             if self.values.get(path, (None,))[0] != PULLED:
@@ -1695,7 +1750,17 @@ class Settings:
             if not handed_over(self, repository):
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
             if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
-                self.fail(path, f'= "{PULLED}" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)', repository)
+                self.fail(path, f'= "{PULLED}" needs the leases of the hub', repository)
+
+    def check_budgets(self):
+        """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""
+        for adapter in self.names("sources"):
+            requests, reserve = (self.source_value(adapter, f"budget.{key}") for key in ("requests", "writes_reserve"))
+            if requests is not None and reserve is not None and reserve >= requests:
+                path = next((p for p in (f"sources.{adapter}.budget.writes_reserve", "sources.default.budget.writes_reserve") if p in self.values),
+                            f"sources.{adapter}.budget.writes_reserve")
+                self.fail(path, f"is {reserve} but sources.{adapter}.budget.requests is {requests}: the reserve must be below the requests, "
+                                f"or no read of source {adapter} could be sent")
 
     def check_answered_by(self):
         """`questions.answered_by` is `owner` or the name of a role of `roles.*`; the error names the path, the key and the repository."""

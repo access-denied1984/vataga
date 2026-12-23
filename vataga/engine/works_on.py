@@ -6,10 +6,11 @@
   workflows it can feed (the settings refuse another).
 The engine knows no workflow by name: a workflow's settings pick one of each.
 """
+import subprocess
 from dataclasses import dataclass, replace
 from typing import Callable, NamedTuple
 
-from . import branches, epics, findings, queue_tree, remainders, targets
+from . import branches, epics, findings, plan_steps, queue_tree, remainders, targets
 from .flow import tagged
 from .journal import Journal, state_root
 from .ports import Facts, IncompleteRead, read_facts
@@ -129,8 +130,10 @@ def task_facts(engine, ref, entries):
     base_from = loaded.workflow_value(repository, ref.workflow, "base_from", "remote")
     route = epics.route(engine, ref, number, base_from == "local")
     branch, n = round_of(engine, flow, entries, number, lambda: task.title, base_from == "local")
-    # a task that has not begun has no branch to read (ADR 0016 decision 4): the facts keep the name the step `branch` will take
-    read_branch = branch if branches.begun_since_restart(entries, flow.on_end()) else None
+    # a task that has not begun has no branch to read: the facts keep the name the step `branch` will take.
+    # A restart that kept the branch is the exception: its branch is there, and `taking` reads whether its PR is open
+    there = branches.begun_since_restart(entries, flow.on_end()) or branches.branch_of(flow, entries)
+    read_branch = branch if there else None
     found = read_facts(engine.tracker, engine.host, number, read_branch, loaded.value(f"repositories.{repository}.base"),
                        engine.git, loaded.repository_value(repository, "stack_on_blockers"),
                        checks_from(loaded, repository, ref.workflow) != "command",
@@ -138,7 +141,7 @@ def task_facts(engine, ref, entries):
                        target=known_target(loaded, repository, ref.workflow, entries, flow),
                        base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route, subject=task,
                        stack_in_epic=loaded.repository_value(repository, "stack_in_epic"), branch_of=blocker_branch(engine, ref, flow),
-                       begun_on=branches.base_of(flow, entries))
+                       begun_on=branches.base_of(flow, entries), local_head=True)
     found = replace(found, title=found.task.title, url=found.task.url, branch=branch, folder=engine.git.folder(number, n))
     if route is not None:
         found = replace(found, epic=route.epic, in_epic_branch=bool(route.branch) and found.wanted == route.branch, epic_branch_ready=route.ready(),
@@ -148,9 +151,41 @@ def task_facts(engine, ref, entries):
         checkout = (epics.checkout_of(engine, found.wanted) or "") if found.in_epic_branch else engine.git.main_checkout()
         found = replace(found, checkout_busy=bool(checkout) and engine.git.checkout_busy(delivered_to, checkout))
     found = with_changed_paths(engine, flow, found, delivered_to or found.base, base_from)
+    if any(flow.reads(name) for name in STEP_FACTS):
+        found = with_steps(engine, flow, found, entries)
+    if "change" in flow.per_facts():
+        found = replace(found, fork=fork_of(engine, found.base, base_from, found.head))
     if found.pr is not None and flow.reads("needs_work"):
         found = replace(found, needs_work=needs_work(engine, found.pr))     # the merge waits for what it names; a task not waiting reads no threads
     return found
+
+
+STEP_FACTS = ("steps_left", "step_tries", "steps_bound", "steps_tries")
+
+
+def with_steps(engine, flow, found, entries):
+    """`found` with what the journal and the plan of the task's body say of its steps."""
+    tries = engine.loaded.repository_value(engine.repository, "steps.tries")
+    found = replace(found, steps_tries=tries)
+    plan, _, progress = plan_steps.of(engine.git, found.task.body, found.commit, entries)
+    if plan is None:
+        return found
+    round_ = flow.round_of(found, entries)[0]
+    current = progress.next
+    return replace(found, steps_left=len(plan.steps) - len(progress.done),
+                   step_tries=plan_steps.tries(round_, plan.key, current.number) if current else 0,
+                   steps_bound=plan_steps.uncounted_visits(round_) < len(plan.steps) * tries)
+
+
+def fork_of(engine, base, base_from, head):
+    """`git merge-base <base> <head>`: where the head left the base. None without either, or when git does not hold the head yet (it is not fetched): the change is then another one."""
+    if not (base and head):
+        return None
+    ref = targets.ref_of(engine.loaded.repository_value(engine.repository, "remote"), base, base_from)
+    try:
+        return engine.git.fork_point(ref, head)
+    except subprocess.CalledProcessError:
+        return None
 
 
 def with_changed_paths(engine, flow, found, base, base_from):
@@ -167,7 +202,7 @@ def task_describe(engine, facts):
 
 
 def task_fingerprint(facts):
-    return (facts.task.state, facts.task.status, facts.head, facts.pr, facts.checks, facts.base_ahead, facts.conflict,
+    return (facts.task.state, facts.task.status, facts.head, facts.remote_head, facts.pr, facts.checks, facts.base_ahead, facts.conflict,
             facts.base, facts.wanted, facts.blocked) + ((True,) if facts.checkout_busy else ()) \
         + ((facts.epic, facts.in_epic_branch, facts.earlier_members_pending) if facts.epic is not None else ())
 
@@ -396,7 +431,7 @@ def pr_facts(engine, ref, entries):
     by_hand = engine.loaded.repository_value(engine.repository, "review_reviewed_by_owner_counts") and any(
         review["commit"] == pr.head for review in engine.host.reviews_by(number, engine.host.me()))
     refused = any(e.get("source") == "owner" and e.get("result") == "no" and e.get("head") == pr.head for e in entries)
-    return Facts(task=None, head=pr.head, base=pr.base, pr=number, checks="none", closed=pr.state != "open",
+    return Facts(task=None, head=pr.head, base=pr.base, pr=number, pr_open=pr.state == "open", checks="none", closed=pr.state != "open",
                  base_ahead=git.base_ahead(branch, pr.base, *source(engine, ref)) if pr.state == "open" else 0,
                  conflict=git.conflict(branch) if pr.state == "open" else False,
                  threads=threads, needs_work=comments_needing_work(engine, number, threads), reviewed=bool(by_hand or refused),

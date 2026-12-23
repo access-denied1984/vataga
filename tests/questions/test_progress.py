@@ -1,4 +1,4 @@
-"""A question with no work and no decision is no progress (ADR 0011, decision 1)."""
+"""A question with no work and no decision is no progress."""
 from vataga.questions.domain.progress import NO_PROGRESS, Progress, goes_on, no_progress
 
 IDS = ("continue", "resume", "proceed", "retry", "reassign")

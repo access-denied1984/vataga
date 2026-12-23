@@ -78,10 +78,10 @@ def reviews(scene):
 
 def step_until_it_waits(scene, reference=REFERENCE):
     """Step the task (task 1) until a step adds nothing: it waits (for the owner's yes, or for a change)."""
-    for _ in range(40):
+    for _ in range(80):
         if not application.step_task(scene.ctx, reference)["entries"]:
             return
-    pytest.fail(f"{reference} did not settle in 40 steps")
+    pytest.fail(f"{reference} did not settle in 80 steps")
 
 
 def reviewers_started(scene):
@@ -110,6 +110,9 @@ def _new_commit(scene):
 
 @when("the engine steps task 1 until it waits")
 def _step_until_waits(scene):
+    if scene.feature == "lost-run.feature":      # its runs go on until a step ends them
+        from tests.product.steps.kept_lost_steps import until_the_owner_is_asked
+        return until_the_owner_is_asked(scene)
     running(scene)
     step_until_it_waits(scene)
 

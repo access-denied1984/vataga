@@ -1,4 +1,4 @@
-"""A step's ports over the cache (`docs/adr/0016-a-source-reads-within-its-budget.md` decision 6).
+"""A step's ports over the cache.
 
 Before the step's first write a read is answered from the cache, and a missing or stale entry raises `NeedsFacts`; after it, a read is the check
 after the step's own write: it goes to the source and refreshes the cache. A write goes to the source whole, and makes what its scopes touch stale.
@@ -11,14 +11,17 @@ from typing import Callable
 
 from vataga.engine import ports
 from vataga.engine.writes import context, scopes
+from vataga.intake.adapters.account import Account
 from vataga.intake.application.cache import mark_written
 from vataga.intake.application.passes import apply_read, is_stale
+from vataga.intake.domain.budget import RateLimited
 from vataga.intake.domain.cache import Key, NeedsFacts
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
 # `find_marked` is the dedupe check before a create: a cached answer would let a re-run create a duplicate, so it always reads the source.
 NOT_READS = {"tracker": {"closing_reference", "find_marked"}, "host": {"supports"}, "git": set()}
+PURE = {"closing_reference", "supports"}      # answered from what the adapter holds: no request, so a busy account does not matter
 FETCHING = ("branches", "sync_branch", "worktree", "prepare", "checkout_detached", "base_ahead", "merge_base", "contains", "checkout_commit")
 
 
@@ -36,12 +39,15 @@ def read_into(store, source: str, port, key: Key, value, now: float) -> list[tup
 
 
 class Cached:
-    """`port` (a tracker, a host or a git, behind the write gate) for one step or one pass. `wrote()`: the step made a write. `kind`: which port it is."""
+    """`port` (a tracker, a host or a git, behind the write gate) for one step or one pass. `wrote()`: the step made a write. `kind`: which port it is.
+    `account`: the `Account` the port's requests are spent from, or its name. A call that would send a request raises `RateLimited` while the account
+    is busy or full, with nothing sent; a refusal of the source makes it busy."""
 
-    def __init__(self, port, source: str, account: str, *, wrote: Callable[[], bool], kind: str, store, now: Callable[[], float] = time.time,
+    def __init__(self, port, source: str, account: "str | Account", *, wrote: Callable[[], bool], kind: str, store, now: Callable[[], float] = time.time,
                  max_age: int = 900, poll_interval: int = 60, reference: str | None = None, through: bool = False,
                  readied: list | None = None):
-        self._port, self._source, self._account, self._wrote, self._kind = port, source, account, wrote, kind
+        self._limits = account if isinstance(account, Account) else Account(store, account, clock=now)
+        self._port, self._source, self._account, self._wrote, self._kind = port, source, self._limits.name, wrote, kind
         self._store, self._now, self._max_age, self._poll, self._reference = store, now, max_age, poll_interval, reference
         self.readied = [] if readied is None else readied       # `(reference, "changed" | "read")` of what this port read made ready
         self._through = through     # a pass: what the cache lacks is read from the source, once (the pass is the source's reading)
@@ -54,8 +60,10 @@ class Cached:
             return lambda *args, **kwargs: self._write(name, found, args, kwargs)
         if self._kind == "git":
             return self._git(name, found)
-        if name in NOT_READS[self._kind] or not hasattr(PORTS[self._kind], name):
+        if name in PURE or not hasattr(PORTS[self._kind], name) and name not in NOT_READS[self._kind]:
             return found
+        if name in NOT_READS[self._kind]:        # the dedupe check: it reads the source
+            return lambda *args, **kwargs: self._reach(found, args, kwargs, "read")
         return lambda *args, **kwargs: self._read(name, found, args, kwargs)
 
     # ---- the arguments
@@ -81,10 +89,10 @@ class Cached:
         key = Key(self._kind, name, tuple(self._given(name, args, kwargs).values()))
         reference = self._who()
         entry = None if self._wrote() else self._store.entry(key)
-        if entry is not None and not is_stale(self._store, key, self._now(), self._max_age, self._poll):
+        if entry is not None and not is_stale(self._store, key, self._now(), self._max_age, self._poll) and not self._older(entry):
             value = entry.value
-        elif self._wrote() or self._through:
-            value = found(*args, **kwargs)
+        elif self._wrote() or self._through or (entry is not None and context.age_limit() is not None):
+            value = self._reach(found, args, kwargs, "read")
             self.readied += read_into(self._store, self._source, self._port, key, value, self._now())
         else:
             self.wait_for(key, reference)
@@ -92,26 +100,63 @@ class Cached:
             self._store.add_reader(key, reference)
         return value
 
+    def _older(self, entry) -> bool:
+        """Whether `entry` was read longer ago than the `at_most` the call is made inside allows."""
+        limit = context.age_limit()
+        return limit is not None and self._now() - max(entry.read_at, entry.listed_at or 0.0) > limit
+
     def wait_for(self, key: Key, reference: str | None = None):
         """The step cannot go on before the source has read `key`: it is wanted by the task, and the step waits."""
         self._store.add_wanted(key, reference if reference is not None else self._who() or "", self._now())
+        if self._kind != "git" and (until := self._limits.busy_until() or self._limits.room("read")):
+            raise RateLimited(self._source, until)       # the source cannot read it before then: the step waits for the time, not for the facts
         raise NeedsFacts(self._source, [key])
 
     def read_list(self, method: str, args: tuple = ()):
         """A list a pass reads whole, whatever the cache holds: the entry and every single read it answers are fresh from now."""
-        found = getattr(self._port, method)(*args)
+        found = self._reach(getattr(self._port, method), args, {}, "read")
         self.readied += read_into(self._store, self._source, self._port, Key(self._kind, method, tuple(args)), found, self._now())
         return found
 
     # ---- the writes
 
     def _write(self, name, found, args, kwargs):
+        self._refuse_when_busy()
         with context.collecting() as touched:
             try:
-                return found(*args, **kwargs)
+                return self._send(found, args, kwargs, "write")
             finally:      # a write that raised may have reached the source: what it touches is stale either way
                 # the scopes are the gate's; a write that reached no gate (or whose scopes it could not read) touches everything
                 mark_written(self._store, self._source, touched or [scopes.REPOSITORY])
+
+    # ---- the requests
+
+    def _refuse_when_busy(self):
+        if self._kind != "git" and (until := self._limits.busy_until()):
+            raise RateLimited(self._source, until)
+
+    def _reach(self, found, args, kwargs, kind):
+        """A call that sends a request: nothing is sent while the account is busy."""
+        self._refuse_when_busy()
+        return self._send(found, args, kwargs, kind)
+
+    def _send(self, found, args, kwargs, kind):
+        """The call, spent per call when the port's transport has no meter; a refusal of the source makes the account busy."""
+        if self._kind == "git":
+            return found(*args, **kwargs)
+        if not self._limits.metered:
+            self._limits.spend(kind)
+        try:
+            found = found(*args, **kwargs)
+        except Exception as error:      # RateLimited is no Exception: the meter's refusal passes
+            until = getattr(error, "rate_limited_until", None)
+            if until is None:
+                raise
+            self._limits.refused(until)
+            raise RateLimited(self._source, until) from error
+        if not self._limits.metered:        # no transport tells the account it was answered
+            self._limits.seen(200, {})
+        return found
 
     # ---- git
 
@@ -133,11 +178,22 @@ class Cached:
             for commit in (given["ancestor"], given["head"]):
                 if COMMIT.fullmatch(commit) and not holds(commit):
                     self.wait_for(Key("git", "fetch", (commit,)))
+        if given.get("fetch") and context.age_limit() is not None and self._fetch_older():
+            self.fetch_now()        # the fetch the step makes itself, the one before its first write
         args, kwargs = self._no_fetch(name, args, kwargs)
         try:
             return found(*args, **kwargs)
         except ports.NotFetched as error:
             self.wait_for(Key("git", "fetch", (error.ref,)))
+
+    def _fetch_older(self) -> bool:
+        entry = self._store.entry(Key("git", "fetch", ()))
+        return entry is None or self._older(entry)
+
+    def fetch_now(self):
+        """The remote fetched by the step itself, and the cache told so."""
+        self._port.fetch()
+        self.readied += read_into(self._store, self._source, self._port, Key("git", "fetch", ()), True, self._now())
 
     def _fetched(self, key: Key) -> bool:
         return not is_stale(self._store, key, self._now(), self._max_age, self._poll)

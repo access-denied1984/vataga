@@ -18,7 +18,10 @@ contract and the acceptance; the implementation inside the contract is yours.
    fail.
 2. Write the code. Do not edit the tests to make them pass; change one only when a reviewer found a flaw in it.
 3. Run the tests of the files you changed and of what uses them, after the last commit. Fix what fails.
-4. Commit with explicit paths and the trailer from the brief.
+   When you are given a step, do that step only, commit it with its trailer, and take the `@target` off the examples it names: the other
+   steps are other runs'.
+4. Commit with explicit paths and the trailer from the brief. Before you say `done`, `git status --short` lists nothing: what is work is
+   committed, the rest removed or ignored, and a command you left running is stopped. The engine runs you again for files left in no commit.
 5. On a review's findings: state the root cause of each, reread the module it is in, then fix, commit, rerun the
    affected tests and request the review again.
 
@@ -54,8 +57,10 @@ run. A question with nothing committed that offers fewer than two options, or an
   characters) and an optional `detail` (at most 300); at most one has `"recommended": true`.
 - Each label names who acts, from the owner's side ("You run the check by hand"); never your own first person ("I will run it").
   The owner may also answer in their own words.
-- `kind` (optional): mark a question about `money`, `keys`, `infrastructure` or `product` meaning with it, beside `question`. Such a question goes to the owner
-  whatever the repository's `questions.answered_by` says; any other question may be answered by the orchestrator first.
+- `kind` (optional): mark a question about `money`, `keys` or `product` meaning with it, beside `question`. Such a question goes to the owner
+  whatever the repository's `questions.answered_by` says. Mark `infrastructure` on a question whose cause you claim is the environment (a missing
+  interpreter, a command that cannot run): it is a claim, and the answering role checks it by running the failing command again before the owner is
+  asked. Any other question may be answered by the orchestrator first.
 - No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
 - Data that does not keep to this shape is refused: you are run again with the problems.
 

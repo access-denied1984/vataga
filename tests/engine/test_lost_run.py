@@ -1,4 +1,4 @@
-"""A lost run (ADR 0004, decision 4): what `result()` says of it, how the recovers stop what is left, and how the daemon counts it."""
+"""A lost run: what `result()` says of it, how the recovers stop what is left, and how the daemon counts it."""
 import json
 import time
 from types import SimpleNamespace
@@ -82,7 +82,7 @@ def test_lost_runs_are_no_failures():
     ([{"step": "reviewer", "result": "go"}], 2),
     ([{"error": "worker"}], 2),                                     # a raise is no result of the step
     ([{"step": "worker", "result": "failed"}], 1),
-    ([{"aborted": "worker", "reason": "refused"}], 1),
+    ([{"aborted": "worker", "reason": "refused"}], 2),              # nor is a refusal
     ([{"step": "worker", "result": "retry", "source": "owner"}], 1),
 ])
 def test_the_row_of_lost_runs(between, found):
@@ -149,11 +149,11 @@ def test_runs_ended_for_any_cause_outside_the_model_are_no_failures():
     assert failures([failed, refused("limit"), refused("too large"), lost(), failed], "worker") == 2
 
 
-def test_the_row_counts_every_cause_and_skips_a_refused_resume():
-    row = [lost(), refused("limit"), refused("client", stage="resume"), refused("unavailable")]
+def test_the_row_counts_the_causes_of_the_run_and_skips_a_service_and_a_refused_resume():
+    row = [lost(), refused("too large"), refused("client", stage="resume"), refused("no result"), refused("limit"), refused("unavailable"), refused("auth")]
     assert again_in_a_row(row, "worker") == 3
-    assert again_in_a_row([*row, {"aborted": "worker", "reason": "refused"}], "worker") == 0
-    assert again_in_a_row([*row, {"step": "worker", "result": "failed"}, refused("limit")], "worker") == 1
+    assert again_in_a_row([*row, {"aborted": "worker", "reason": "refused"}], "worker") == 3
+    assert again_in_a_row([*row, {"step": "worker", "result": "failed"}, lost()], "worker") == 1
 
 
 def test_just_again_is_true_after_a_refusal_of_any_cause():

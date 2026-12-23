@@ -27,15 +27,24 @@ def open_question(ctx):
     return asker, questions.question_of(asker, data, ctx.loaded)
 
 
+def asked(ctx):
+    """`(option ids, whether it is an ask of the scheme)` of the open question the run answers, None for a run that answers none."""
+    found = open_question(ctx)
+    if found is None:
+        return None
+    question = found[1]
+    return ([o.id for o in question.options], question.scheme) if question else ([], False)
+
+
 def select(ctx, role, folder):
     found = open_question(ctx)
     if found is None:
         return None
     asker, question = found
     kind = question.kind if question else ""
-    claims = ctx.loaded.value("repository_defaults.questions.claims", []) if kind else []
+    claims = ctx.loaded.repository_value(ctx.engine.repository, "questions.claims") or []
     return {"role": role, "asker": asker, "text": question.text if question else "", "ids": [o.id for o in question.options] if question else [],
-            "kind": kind, "scheme": bool(question and question.scheme), "claim": kind in claims,
+            "kind": kind, "scheme": bool(question and question.scheme), "claim": questions.is_claim(kind, claims),
             "answers": list(ctx.loaded.value(f"roles.{role}.answers", [])), "escalates": list(ctx.loaded.value(f"roles.{role}.escalates", []))}
 
 
@@ -44,11 +53,10 @@ def refusal(ctx, selection):
 
 
 def prompt(ctx, selection, last_checks, tail_lines):
-    """The problems of the role's last result, when the check refused it."""
-    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
-    last = next((entry for entry in reversed(ctx.round) if "result" in entry and entries_module.is_role_source(entry)
-                 and entries_module.role_of(entry, roles, renames) == selection["role"]), None)
-    if last is None or last["result"] != INVALID:
+    """The problems of the answer the check refused, when the role is run again at once for the same question."""
+    last = entries_module.refused_last(ctx.round, ctx.token, selection["role"], INVALID, ctx.loaded.names("roles"),
+                                       entries_module.renames(ctx.entries))
+    if last is None or last.get("answers") != selection["asker"]:
         return ""
     lines = "\n".join(f"- {problem}" for problem in last["data"]["problems"])
     return f"\nYour last result was refused, it is no valid answer to the question. Answer it in a valid form, or escalate it with a reason:\n{lines}\n"

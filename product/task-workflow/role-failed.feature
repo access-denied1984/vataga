@@ -113,10 +113,11 @@ Feature: A role that failed
   Rule: An untracked file is removed before and after the checks
 
     @task-1115
-    Scenario: An untracked file the worker left is removed before the checks run
+    Scenario: An untracked file that appears after the review is removed before the checks run
       Given the checks of the repository run its check command
-      And the worker of task 1 leaves the untracked file "uv.lock"
-      When the engine steps task 1 until it waits
+      When the engine steps task 1 until its review is recorded
+      And a process the worker left running writes the untracked file "uv.lock"
+      And the engine steps task 1 until it waits
       Then the checks of task 1 passed
       And the journal of task 1 names "uv.lock" as removed before the checks
 
@@ -162,6 +163,7 @@ Feature: A role that failed
     Scenario: Checks that are changed every time stop at the rounds of the worker
       Given the checks of the repository run its check command
       And the check command edits the tracked file "README.md" in every run
+      And the worker of task 1 undoes the edit of "README.md" in every run
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 3 times
       And the inbox holds the question "worker: round limit" of task 1

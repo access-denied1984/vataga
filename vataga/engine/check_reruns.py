@@ -1,4 +1,4 @@
-"""A failed check looked at test by test (docs/adr/0012-a-test-that-fails-on-the-base-is-not-the-tasks.md).
+"""A failed check looked at test by test.
 
 The step `checks` runs the repository's `check` command. When it fails and the repository has a `rerun` command, `begin` reads the ids of the failed
 tests from the whole output; the tests are run again on the head (`rerun head`) and, for those that failed there, on the base (`rerun base`): the last

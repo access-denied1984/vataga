@@ -1,4 +1,4 @@
-"""What the daemon, the API and the commands tell the core of a pulled repository (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 2).
+"""What the daemon, the API and the commands tell the core of a pulled repository.
 
 The core's store is SQLite in WAL mode, so another process writes an event into it while the core runs. A task of a repository whose settings say
 `core = "pull"` is told of an answer, a message or a stop by an event; the core makes the task ready, and does the rest.
@@ -9,8 +9,10 @@ from pathlib import Path
 from vataga.dispatch.adapters.store import Store
 from vataga.dispatch.application.ready import record_event
 from vataga.dispatch.application.rows import rows
-from vataga.engine import settings
+from vataga.engine import settings, trackers
 from vataga.engine.journal import state_root
+from vataga.intake.application.hooks import record_hook
+from vataga.intake.start import open_intake
 
 NOW = 0.0       # the `due` of an event of the front door: ready at once, whatever clock the core reads
 
@@ -39,6 +41,38 @@ def tell(state, loaded, kind: str, reference: str, body: dict | None = None, now
     finally:
         store.close()
     return True
+
+
+def scopes_of(found) -> list[str]:
+    """The scopes of a write (`writes/scopes.py`) that a delivery's concerns come to: what it is about changed."""
+    scopes = [f"issue:{number}" for number in (*found.tasks, *found.dependencies)] + [f"epic:{number}" for number in found.epics]
+    scopes += [f"pr:{number}" for number in found.prs] + [f"branch:{name}" for name in (*found.branches, *found.targets)]
+    if found.targets:
+        scopes.append("pushes")
+    if found.poll:
+        scopes.append("repo")
+    return scopes
+
+
+def hook(state, loaded, repository: str, found, event: str, delivery: str | None, now: float | None = None) -> None:
+    """A delivery of a pulled repository, written and not read: what it touched in the cache is stale, and the tasks it names, or that read what
+    it touched, are made ready by a `hook` event. A task the core does not know yet is no event of its own: the pass it brings forward finds it."""
+    now = time.time() if now is None else now
+    intake = open_intake(core_file(state), lambda: now, lambda text: None)
+    store = opened(state, loaded)
+    try:
+        readers = record_hook(intake.store, [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")], scopes_of(found), found.heads)
+        known = {reference for reference, *_ in store.refs(repository)}
+        named = [f"{repository}#{number}" for number in (*found.tasks, *found.dependencies)]
+        body = {"event": event, "delivery": delivery}
+        woken = [reference for reference in dict.fromkeys([*named, *readers]) if reference in known]
+        for reference in woken:
+            record_event(store, "hook", repository, reference, {"due": NOW, **body}, now)
+        if not woken:
+            record_event(store, "hook", repository, None, body, now)
+    finally:
+        store.close()
+        intake.store.close()
 
 
 def holds(state, loaded, repositories, now: float, machine: str = "") -> dict:

@@ -382,11 +382,11 @@ def shipped_flow(name, loaded=None):
 
 def _ready(name, delivered=None):
     """A journal that has passed everything before the gate of the merge of `name`, and the facts of its task."""
-    steps = ["take task", "branch", "merge base", "worker", *(["push"] if name == "task" else []), "reviewer", "checks"]
+    steps = ["take task", "branch", "worker", "reviewer", "merge base", *(["push"] if name == "task" else []), "checks"]
     if name == "task":
         steps.append("open PR")
     results = {"worker": "done", "reviewer": "go", "checks": "passed"}
-    journal = [{"step": step, "result": results.get(step, "ok"), "head": "h"} for step in steps] + [{"step": "owner yes on merge", "result": "yes", "head": "h", "source": "owner"}]
+    journal = _entries(*[(step, results.get(step, "ok")) for step in steps], ("owner yes on merge", "yes"))
     found = dict(task=Task(7, "t", "open", None), head="h", base="master", pr=7 if name == "task" else None, checks="passed", closed=False, no_setup=True)
     return journal, lambda **more: Facts(**{**found, **more})
 
@@ -452,18 +452,20 @@ def test_the_step_epic_branch_chooses_the_pair_makes_the_branch_and_is_skipped_o
 
 
 def _entries(*pairs, head="h"):
-    return [{"step": step, "result": result, "head": head} for step, result in pairs]
+    """Entries of the steps; what counts for the change records it."""
+    per = {"reviewer": {"change": f"..{head}"}, "push": {"change": f"..{head}", "remote_head": None}, "owner yes on merge": {"change": f"..{head}"}}
+    return [{"step": step, "result": result, "head": head, **({"per": per[step]} if step in per else {})} for step, result in pairs]
 
 
 @pytest.mark.parametrize("name, delivering", (("task", "merge"), ("task local", "merge locally")))
-def test_a_changed_delivery_in_the_shipped_tables_goes_back_through_merge_base_reviewer_checks_and_the_yes(name, delivering):
+def test_a_changed_delivery_in_the_shipped_tables_goes_back_through_merge_base_then_the_review_checks_and_the_yes(name, delivering):
     flow = shipped_flow(name)
     journal, facts = _ready(name)
     entries = journal + _entries((delivering, "changed"))
     assert flow.decisions(facts(), entries)[0] == Step("merge base")
     entries += _entries(("merge base", "ok"), head="h2")
-    again = [flow.decisions(facts(head="h2"), entries)[0]]
-    again_steps = (("worker", "done"), ("push", "ok"), ("reviewer", "go"), ("rules", "ok"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the open PR is not run again
+    again = [flow.decisions(facts(head="h2"), entries)[0]]     # the new head is another change: the review is stale
+    again_steps = (("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push", "ok"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the worker and the open PR are not run again
     for step, result in (again_steps if name == "task" else [x for x in again_steps if x[0] != "push"]):
         assert again[-1] == (Wait(step) if step == "owner yes on merge" else Step(step))   # the yes is an ask: the owner is waited for
         entries += _entries((step, result), head="h2")

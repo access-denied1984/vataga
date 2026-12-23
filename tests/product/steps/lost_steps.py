@@ -19,15 +19,17 @@ from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.daemon import failures
 from tests.engine import shell_agent
 from tests.product.patience import WAIT
+from tests.product.steps.start_steps import start_new_daemon
 from tests.product.steps.update_steps import drive, worker_runs
 from tests.product.steps.workflow_steps import journal
 from tests.product.update_world import UpdateWorld
 
 REFERENCE = "alpha#1"
 NODE = "run it"
+RUN_LIFE = 3600      # seconds the sleeping process of a real run lives: a left one must not end by itself while a check looks for it
 COMMAND_NODE = ('[workflows.task.nodes."close replaced PR"]\nnext = "run it"\n'
-                '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "300"]\nrepeat = "safe"\n'
-                'passes = ["ok"]\nnext = "merge base"\n')
+                '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "%d"]\nrepeat = "safe"\n'
+                'passes = ["ok"]\nnext = "worker"\n') % RUN_LIFE
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +101,7 @@ def real_worker(world, handle, env=None):
     with live-check values."""
     agent = shell_agent.agent(world.tmp / "agents")
     folder = next(e["folder"] for e in entries(world) if e.get("handle") == handle)
-    shell_agent.start(agent, folder, "sleep 300; :", handle=handle, env=env)
+    shell_agent.start(agent, folder, f"sleep {RUN_LIFE}; :", handle=handle, env=env)
     world.agent.real[handle] = agent
     info = json.loads((agent.state / handle / "agent.json").read_text())
     wait_for(lambda: len(descendants(info["pid"])) >= 2, "the processes of the worker")
@@ -225,6 +227,9 @@ def _started_again(scene):
 
 @then("the journal of task 1 holds no failed result of the worker")
 def _no_failed(scene):
+    if getattr(scene, "update", None) is None:      # the engine's fake world (`run_ended_steps`)
+        assert [e for e in journal(scene.ctx).read() if e.get("step") == "worker" and e.get("result") == "failed"] == []
+        return
     before = getattr(scene, "failed_before", 0)
     assert len([e for e in entries(scene.update) if e.get("step") == "worker" and e.get("result") == "failed"]) == before
 
@@ -329,6 +334,8 @@ def _check_137(scene):
 @when("a new daemon starts")
 def _new_daemon(scene):
     world = scene.update
+    if getattr(scene, "start_world", False):         # the scenarios of the start of a daemon: the poll comes after
+        return start_new_daemon(scene)
     world.restart()
     steps_until_it_waits(world)
 

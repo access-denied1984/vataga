@@ -1,4 +1,4 @@
-"""Events, ready tasks and the end of a step (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 4 to 6).
+"""Events, ready tasks and the end of a step.
 
 `store` is the core's store (`vataga/dispatch/adapters/store.py`); each use case here is one transaction of it.
 """

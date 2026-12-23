@@ -1,4 +1,4 @@
-"""A store that is gone is made again from the journals (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 4)."""
+"""A store that is gone is made again from the journals."""
 from typing import Iterable
 
 from vataga.dispatch.domain.lease import Ready

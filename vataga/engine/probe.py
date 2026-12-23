@@ -2,7 +2,7 @@
 import json
 import time
 
-from . import agents, languages, settings, skills
+from . import agents, answer_schema, includes, languages, settings, skills
 from .agent import FINISHED
 
 PROMPT = """{brief}
@@ -14,8 +14,23 @@ answer.
 
 
 def brief_text(role, loaded):
+    """The text of the role's instruction with its included files put in; `includes.IncludeError` when a part of it cannot be had."""
     path = settings.instruction_path(loaded.value(f"roles.{role}.instruction"), loaded.repo, shipped=loaded.shipped)
-    return path.read_text() if path.is_file() else f"You are the {role} role."
+    if not path.is_file():
+        return f"You are the {role} role."
+    text = path.read_text()
+    return includes.expand(text, {name: read_included(path, name) for name in includes.names(text, path)}, path)
+
+
+def read_included(instruction, name):
+    """The text of the file `name` beside `instruction`; a link that leads out of that folder is refused."""
+    try:
+        file = (instruction.parent / name).resolve()
+        if not file.is_relative_to(instruction.parent.resolve()):
+            raise includes.IncludeError(f"{instruction}: {name} is refused: it leads out of the folder of the instruction")
+        return file.read_text()
+    except (OSError, RuntimeError, UnicodeDecodeError) as error:
+        raise includes.IncludeError(f"{instruction}: cannot read {name}: {error.__class__.__name__}") from None
 
 
 def report_skills(role, model, loaded):
@@ -35,8 +50,13 @@ def run(role, model, folder, loaded, effort=None, state=None, timeout=900, out=p
     line, practices = report_skills(role, model, loaded)
     out(line)
     verdicts = loaded.value(f"roles.{role}.verdicts", ["done"])
-    prompt = PROMPT.format(brief=brief_text(role, loaded) + "\n" + practices, languages=languages.prompt_line(loaded, None),
-                           finish=agents.finish_text(verdicts))
+    try:
+        brief = brief_text(role, loaded)
+    except includes.IncludeError as error:      # nothing is started: the role would run on a part of its instructions
+        out(str(error))
+        return 1
+    prompt = PROMPT.format(brief=brief + "\n" + practices, languages=languages.prompt_line(loaded, None),
+                           finish=answer_schema.text(answer_schema.of(loaded, role)) + agents.finish_text(verdicts))
     handle = adapter.start(agents.spec_of(loaded, None, role, model, folder, prompt, effort or loaded.value(f"roles.{role}.effort")))
     out(f"agent {handle} started")
     deadline = time.monotonic() + timeout

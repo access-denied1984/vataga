@@ -435,10 +435,11 @@ def test_release_wakes_waiters(context, tmp_path):
 def test_tick_reconciles_after_the_agents_are_watched():
     order = []
     names = ("reload", "migrate", "connect_notifier", "read_wakes", "read_hooks", "try_again", "notice_writes", "watch_agents", "reconcile_stands", "harvest", "flush_waiting_chats",
-             "watch_idle", "watch_holds", "update_code", "notify_owner")
+             "watch_idle", "watch_holds", "watch_rules_waits", "update_code", "notify_owner")
     found = SimpleNamespace(**{name: (lambda *args, name=name: order.append(name)) for name in names},
                             clock=lambda: 0.0, read_adapter_events=lambda: [], last_poll=None, next_poll=1.0, next_safety=1.0,
-                            next_recheck=1.0, fleet=SimpleNamespace(tick=lambda d: None), dispatch=lambda: 0, state=None)
+                            next_recheck=1.0, fleet=SimpleNamespace(tick=lambda d: None), dispatch=lambda: 0, state=None,
+                            chats_queued=False)
     daemon.Daemon.tick(found)
     assert order.index("reconcile_stands") == order.index("watch_agents") + 1
 
@@ -472,7 +473,7 @@ next = "reviewer"
         outcome = run.step(engine, TASK)
         name = getattr(outcome.decision, "name", None)
         if name == "worker" and outcome.result == "started":
-            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original")
+            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original", committed=True)
         if (stands.folder(engine.loaded) / stands.FILE).exists():
             stands.reconcile(engine.loaded, lambda repository, ref: journal(engine), engine.command, time.time())
         if name == "reviewer" and outcome.result == "started":

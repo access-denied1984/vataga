@@ -139,6 +139,10 @@ class ForgejoTracker:
             raise GitHubError(f"engine: no status is set for the event {event!r}: set repositories.<name>.statuses.{event}", reason="invalid")
         return self.statuses[event]
 
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
+        self.http.meter = meter
+
     def lists(self):
         return []
 
@@ -444,6 +448,10 @@ class ForgejoCodeHost:
     def _pr(self, number):
         return pr_of(self.http.get(self._path(f"/pulls/{number}")))
 
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
+        self.http.meter = meter
+
     def lists(self):
         return []
 
@@ -599,7 +607,9 @@ class ForgejoCodeHost:
         except (GitHubError, KeyError, TypeError, ValueError) as error:
             if isinstance(error, IncompleteRead):
                 raise
-            raise IncompleteRead(f"threads of PR #{pr} are incomplete: {error}") from error
+            cut = IncompleteRead(f"threads of PR #{pr} are incomplete: {error}")
+            cut.rate_limited_until = getattr(error, "rate_limited_until", None)
+            raise cut from error
         if general:
             found.append(Thread("conversation", None, None, False, by_age(general)))
         return found

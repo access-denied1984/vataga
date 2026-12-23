@@ -1,10 +1,13 @@
 """The core's own rules over the fake world of `tests/product/update_world.py`: a step that raises, a slot, the order."""
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.application.ready import record_event
+from vataga.engine import inbox, refs
+from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.run import Outcome
@@ -68,6 +71,53 @@ def test_a_step_that_raises_failures_times_asks_the_owner_and_is_stepped_no_more
     assert len(found.core_steps("alpha")) == steps, "nothing is stepped while the question is open"
 
 
+def ends(entry, outcome):
+    """A step that journals `entry` and ends with `outcome`, as a step that was refused, lost or `failed` does."""
+    def step(engine, ref):
+        Journal(engine.repository, ref.name(), engine.state).append({**entry, "source": "engine"})
+        return outcome
+    return step
+
+
+@pytest.mark.parametrize("node, entry, result", [
+    ("worker", {"aborted": "worker", "reason": "refused"}, None),
+    ("setup", {"step": "setup", "result": "failed"}, "failed"),        # `setup` is tagged `retries`
+], ids=["refused", "failed result of a retries node"])
+def test_a_step_that_fails_without_raising_asks_at_the_failures_bound_and_is_stepped_no_more(world, node, entry, result):
+    found = world(fake=ends(entry, Outcome(Step(node), result)))
+    limit = found.core.value("daemon.failures")
+    settle_turns(found, limit + 4)
+    entries = Journal("alpha", 1, found.state).read()
+    assert len(found.core_steps("alpha")) == limit
+    assert [e["asked"] for e in entries if "asked" in e] == [f"{node}: gave up"]
+
+
+def test_a_lost_run_is_run_again_at_once_until_the_lost_bound_asks_the_owner(world):
+    found = world(fake=ends({"aborted": "worker", "lost": True}, Outcome(Step("worker"))))
+    limit = found.core.value("daemon.lost_limit")
+    settle_turns(found, 1)
+    for _ in range(limit + 4):        # the clock stands still: only a task that is ready at once is stepped
+        found.tick()
+        quiet(found)
+    entries = Journal("alpha", 1, found.state).read()
+    assert len(found.core_steps("alpha")) == limit
+    assert [e["asked"] for e in entries if "asked" in e] == ["worker: gave up"]
+
+
+def test_the_core_asks_nothing_while_an_answer_holds_the_task(world, monkeypatch):
+    found = world(fake=raises)
+    value = found.core.value
+    monkeypatch.setattr(found.core, "value", lambda key: 0 if key == "inbox.answer_wait" else value(key))      # the setting's least is 1 s
+    journal = Journal("alpha", 1, found.state)
+    for _ in range(found.core.value("daemon.failures")):
+        journal.append({"error": "worker", "reason": "boom", "source": "core"})
+    flight = SimpleNamespace(lease=SimpleNamespace(reference="alpha#1"), ref=refs.of_name(found.core.loaded, "alpha", "1"), engine=found.core.engine("alpha"))
+    with inbox.step_lock(journal, 0):
+        assert not found.core.give_up(flight, journal, "worker", "boom")
+    assert not [e for e in journal.read() if "asked" in e]
+    assert found.core.give_up(flight, journal, "worker", "boom")
+
+
 def test_a_ready_task_waits_while_the_slots_are_full_and_goes_in_the_order_of_its_class(world):
     found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False), queue={"parallel": 1})
     found.world.labels[1] = "backlog"
@@ -92,7 +142,6 @@ def test_a_task_that_a_hook_names_is_stepped_even_when_no_pass_found_it(world):
 
 
 def test_with_every_thread_hung_the_core_starts_no_step_and_the_notice_says_so(world):
-    from vataga.engine import inbox
     found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False), queue={"parallel": 1}, engine_extra="[core]\nspare_threads = 1\n")
     found.world.labels[1] = "backlog"
     for number in (2, 3, 4):
@@ -215,3 +264,25 @@ def test_a_journal_that_is_not_migrated_holds_its_task_and_the_rest_go_on(world)
     assert found.core.held_unmigrated("alpha#2"), "no one journal to blame: the whole repository waits"
     del found.core.unmigrated["alpha"]
     assert not found.core.held_unmigrated("alpha#1")
+
+
+def test_a_raised_step_names_the_engine_it_ran_on(world):
+    found = world(fake=raises)
+    settle_turns(found, 2)
+    errors = [e for e in Journal("alpha", 1, found.state).read() if e.get("error") == "worker"]
+    assert found.core.started_at and errors[0]["engine"] == found.core.started_at
+
+
+class Limited(Exception):
+    reason, write = "rate_limited", False
+
+
+def test_a_rate_limited_step_waits_for_the_reset_of_the_limit(world, monkeypatch):
+    found = world(fake=raises)
+    settle_turns(found, 1)
+    core, now = found.core, found.clock()
+    flight = SimpleNamespace(ref=refs.of_name(core.loaded, "alpha", "1"), lease=SimpleNamespace(reference="alpha#1"))
+    monkeypatch.setattr(github.STATS, "reset", now + 1234)
+    error = Limited("403")
+    error.failed_step = ("worker", "")
+    assert core.failed(flight, error, now).retry_at == now + 1234

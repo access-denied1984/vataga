@@ -1,0 +1,64 @@
+"""A head the engine just pushed waits for its checks to appear."""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from vataga.engine import run
+from vataga.engine.run import APPEAR_WAIT, Done, Pending
+
+PUSHED = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+HEAD = "a" * 40
+
+
+def context(monkeypatch, shown, now, head=HEAD, pushes=None):
+    pushes = [{"step": "push", "result": "ok", "head": HEAD, "at": PUSHED.isoformat()}] if pushes is None else pushes
+    monkeypatch.setattr(run, "checks_from", lambda *_: "codehost")
+    monkeypatch.setattr(run.flow_module, "tagged", lambda flow, entries, tag, result=None: pushes)
+    return SimpleNamespace(facts=SimpleNamespace(head=head), host=SimpleNamespace(checks=lambda _: shown), entries=[], flow=SimpleNamespace(name="f"), loaded=SimpleNamespace(
+        value=lambda key: 30), engine=SimpleNamespace(repository="r", now=lambda: PUSHED.timestamp() + now))
+
+
+def test_no_checks_right_after_the_push_wait_until_the_poll(monkeypatch):
+    found = run.host_checks(context(monkeypatch, "none", 5), "checks")
+    assert isinstance(found, Pending) and found.retry_at == PUSHED.timestamp() + 35
+
+
+def test_the_wait_is_due_no_later_than_the_end_of_the_allowance(monkeypatch):
+    found = run.host_checks(context(monkeypatch, "none", APPEAR_WAIT - 10), "checks")
+    assert found.retry_at == PUSHED.timestamp() + APPEAR_WAIT
+
+
+def test_no_checks_after_the_allowance_is_a_result(monkeypatch):
+    assert run.host_checks(context(monkeypatch, "none", APPEAR_WAIT), "checks") == Done("none", None, head=HEAD)
+
+
+def test_no_checks_of_a_head_the_engine_did_not_push_is_a_result(monkeypatch):
+    assert isinstance(run.host_checks(context(monkeypatch, "none", 5, pushes=[]), "checks"), Done)
+
+
+def test_checks_that_appeared_are_taken_at_once(monkeypatch):
+    assert run.host_checks(context(monkeypatch, "passed", 5), "checks").result == "passed"
+
+
+
+def settled(monkeypatch, outcome):
+    """`Daemon.settle` of `outcome` for a task, with what it reads of the repository and the journal left out."""
+    from vataga.engine import daemon
+    given = object.__new__(daemon.Daemon)
+    given.known, given.flying, given.log = {"r#1": daemon.Known(ref=SimpleNamespace(repository="r"))}, {}, lambda *_: None
+    given.engine, given.journal = lambda _: None, lambda *_: SimpleNamespace(read=lambda: [])
+    given.member_settled = lambda *_: None
+    monkeypatch.setattr(daemon.run, "workflow_of", lambda *_: SimpleNamespace(tags=None))
+    monkeypatch.setattr(daemon, "head_in", lambda _: None)
+    monkeypatch.setattr(daemon, "agents_running", lambda *_: 0)
+    given.settle("r#1", outcome)
+    return given.known["r#1"]
+
+
+def test_a_wait_that_is_due_at_a_time_is_tried_again_then(monkeypatch):
+    known = settled(monkeypatch, run.Outcome(run.Wait("checks"), None, "no checks yet", retry_at=99.0))
+    assert (known.retry, known.retry_at) == (True, 99.0)
+
+
+def test_a_wait_without_a_time_is_tried_again_at_the_poll(monkeypatch):
+    known = settled(monkeypatch, run.Outcome(run.Wait("checks"), None, "no checks yet"))
+    assert (known.retry, known.retry_at) == (True, None)

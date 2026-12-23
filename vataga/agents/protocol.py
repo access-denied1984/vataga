@@ -202,16 +202,55 @@ def failure_of(value) -> dict | None:
             "stage": value.get("stage"), "detail": (value.get("detail") or "")[:500]}
 
 
+# the words of JSON Schema a table of one schema for all verdicts holds; a table by verdict is keyed by verdicts, none of which is one of these
+SCHEMA_WORDS = frozenset(("$schema", "$id", "$ref", "$defs", "$comment", "type", "title", "description", "required", "properties",
+                          "additionalProperties", "patternProperties", "propertyNames", "minProperties", "maxProperties", "dependentRequired",
+                          "dependentSchemas", "unevaluatedProperties", "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "enum", "const"))
+
+
+def by_verdict(table) -> bool:
+    """Whether a `result_schema` holds a schema for each verdict, not one schema for all."""
+    return bool(table) and not SCHEMA_WORDS & set(table) and all(isinstance(own, dict) for own in table.values())
+
+
+def _union(owns: list) -> dict:
+    """One schema of `data` that takes what any of `owns` takes by its names; None in `owns`: a verdict whose `data` is any object."""
+    held: dict = {}
+    for own in filter(None, owns):
+        for name, one in own.get("properties", {}).items():
+            if one not in held.setdefault(name, []):
+                held[name].append(one)
+    found: dict = {"type": "object"}
+    if held:
+        found["properties"] = {name: ones[0] if len(ones) == 1 else {"anyOf": ones} for name, ones in held.items()}
+    required = [name for name in (owns[0] or {}).get("required", ()) if all(own and name in own.get("required", ()) for own in owns)] if owns else []
+    if required:
+        found["required"] = required
+    if owns and all(own and own.get("additionalProperties") is False for own in owns):
+        found["additionalProperties"] = False
+    return found
+
+
+def _schema(verdicts, data: dict) -> dict:
+    return {"type": "object", "required": ["verdict", "data"], "properties": {"verdict": {"enum": list(verdicts)}, "data": data}}
+
+
 def result_schema(spec: RunSpec) -> dict:
-    return {"type": "object", "required": ["verdict", "data"],
-            "properties": {"verdict": {"enum": list(spec.verdicts)},
-                           "data": {"type": "object", **(spec.result_schema or {})}}}
+    """The schema a client is given. With a schema for each verdict it is the union of their fields: a client's tool schema takes no
+    `oneOf` at its top. `validate` holds the answer to the schema of its own verdict."""
+    table = spec.result_schema
+    data = _union([table.get(verdict) for verdict in spec.verdicts]) if by_verdict(table) else {"type": "object", **(table or {})}
+    return _schema(spec.verdicts, data)
 
 
 def validate(spec: RunSpec, value) -> list[str]:
-    """The errors of `value` against `result_schema(spec)` as text; empty when it is valid."""
+    """The errors of `value` as text, `data` held to the schema of its verdict; empty when it is valid."""
     import jsonschema
-    validator = jsonschema.Draft202012Validator(result_schema(spec))
+    table = spec.result_schema
+    if by_verdict(table):
+        verdict = value.get("verdict") if isinstance(value, dict) else None
+        table = table.get(verdict) if isinstance(verdict, str) else None
+    validator = jsonschema.Draft202012Validator(_schema(spec.verdicts, {"type": "object", **(table or {})}))
     return [f"{'/'.join(map(str, e.absolute_path)) or '<result>'}: {e.message}" for e in sorted(validator.iter_errors(value), key=lambda e: list(map(str, e.path)))]
 
 

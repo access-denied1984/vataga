@@ -30,7 +30,7 @@ A secret reaches the program only as a path (`*_file`) or through `env`; no sett
 
 The engine sends `{"jsonrpc": "2.0", "id": n, "method": "<port>.<method>", "params": {...}}`; the program answers with the line that has the
 same `id`: `{"jsonrpc": "2.0", "id": n, "result": ...}` or `{"jsonrpc": "2.0", "id": n, "error": {"code": 1, "message": "...", "data": {"kind": "..."}}}`.
-`kind` is one of `not_found`, `incomplete`, `missing_labels` (a `split` or a `create_task` wanted labels the repository lacks: the names in `error.data.labels`), `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `other`
+`kind` is one of `not_found`, `incomplete`, `missing_labels` (a `split` or a `create_task` wanted labels the repository lacks: the names in `error.data.labels`), `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `rate_limited` (the source refused for the rate: `error.data.until` is when it takes requests again, epoch seconds, else a minute from now; the engine never waits on it), `other`
 (missing: `other`); each port raises the exception its callers catch for it (`bridge.RAISES`). A line without an `id` and with the method
 `changed` or `tap` is an event the program sends on its own.
 
@@ -65,7 +65,7 @@ Both a tracker and a host may also list `lists` and `answers` at `hello` (option
 list methods of the program that a pass of the source reads whole besides the queue and the open pull requests, `[{"method", "args"}]` (a board, relations). `answers`
 (`{"method", "args", "result"}`, the answer the program gave to that list call) returns the single reads that answer holds, `[{"method", "args", "result"}]`, for example
 `{"method": "task", "args": [12], "result": {...}}` or `{"method": "blockers", "args": [12], "result": [9]}`; the engine keeps each as the answer of that call and does
-not make the call itself while it is fresh (`docs/adr/0016-a-source-reads-within-its-budget.md`).
+not make the call itself while it is fresh.
 
 Every write the engine makes through an adapter passes the forbidden-words check of a `public` repository first, as the built-in
 adapters' do.

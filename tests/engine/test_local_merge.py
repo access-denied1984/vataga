@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from vataga.engine import adapter_agent, inbox, run, settings, works_on
+from tests.engine.answering import answer as answer_of
 from vataga.engine.journal import state_root
 from vataga.engine.adapters import git as git_module
 from vataga.engine.decisions import Ask, End, Step, Wait
@@ -137,7 +138,8 @@ def test_a_target_that_moved_since_the_checks_is_behind_and_goes_back_to_merge_b
     repo, git, folder, engine = build(tmp_path, monkeypatch, world)
     step(engine)
     commit(repo, "other.txt")                               # another task was merged
-    assert base.label(base.engine_step(engine)) == ("merge base", "ok")       # the base moved on: merged in again before the merge
+    assert base.label(base.engine_step(engine)) == ("merge locally", "behind")      # the merge finds the base moved on ...
+    assert base.label(base.engine_step(engine)) == ("merge base", "ok")       # ... and takes it in again before the merge
     assert base.label(base.engine_step(engine)) == ("merge locally", "ok")
     assert len(merges(repo)) == 1 and (repo / "other.txt").exists() and (repo / "feature.txt").exists()
 
@@ -150,7 +152,7 @@ def test_the_target_moving_between_the_plan_and_the_swap_is_behind_and_nothing_i
     def moving(cwd, *args):
         if args[0] == "update-ref" and not any(e.get("result") == "behind" for e in entries(tmp_path)):
             tree = real(repo, "rev-parse", "master^{tree}")
-            other = real(repo, "commit-tree", tree, "-p", "master", "-m", "another writer")
+            other = real(repo, *git._identity(), "commit-tree", tree, "-p", "master", "-m", "another writer")
             real(repo, "update-ref", "refs/heads/master", other, real(repo, "rev-parse", "master"))
         return real(cwd, *args)
     monkeypatch.setattr(git_module, "run_git", moving)
@@ -164,6 +166,8 @@ class Stale:
 
     def __init__(self, git): self.git = git
     def base_ahead(self, *args): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def __getattr__(self, name): return getattr(self.git, name)
 
 
@@ -175,19 +179,19 @@ def test_a_conflict_writes_nothing_and_merge_base_then_conflicts_in_the_tasks_wo
     before = sh(repo, "rev-parse", "master")
     real, engine.git = engine.git, Stale(engine.git)
     outcome = base.engine_step(engine)
-    assert outcome.decision == Step("merge locally") and outcome.result is None       # aborted: no entry of the step
+    assert outcome.decision == Step("merge locally") and outcome.result == "behind"       # the target is taken in at `merge base`
     assert sh(repo, "rev-parse", "master") == before and merges(repo) == []
-    assert any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
+    assert not any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
     engine.git = real
-    assert base.engine_step(engine).decision == Step("merge base") and git.conflict(BRANCH)      # conflicts there, as today
+    assert git.merge_base(folder, "master", "local", False) == "conflict" and git.conflict(BRANCH)      # the merge of the base conflicts in the task's worktree, as today
 
 
 def test_a_merge_done_without_a_journal_entry_is_ok_and_makes_no_second_merge(tmp_path, monkeypatch, world):
     repo, git, folder, engine = build(tmp_path, monkeypatch, world)
     step(engine)
     sh(repo, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "--no-ff", "-m", "by hand", BRANCH)
-    assert step(engine) == ("merge base", "ok")             # the merge commit is base the task has not seen
-    assert step(engine) == ("merge locally", "ok")
+    assert step(engine) == ("merge locally", "ok")          # the merge is found done: no second one
+
     assert len(merges(repo)) == 1
 
 
@@ -301,7 +305,7 @@ def facts(**more):
 def test_merge_base_is_not_redone_once_a_delivering_step_is_done():
     flow = workflow()
     journal = [{"step": "merge base", "result": "ok", "head": "h1", "source": "engine"}]
-    assert flow.decisions(facts(base_ahead=1), journal)[0] == Step("merge base", via="redo")      # the interrupt `redo` sends it back
+    assert flow.decisions(facts(base_ahead=1), journal)[0] == Step("merge locally")      # a base that moved is the merge's to find (`behind`), no interrupt sends it back
     journal.append({"step": "merge locally", "result": "ok", "head": "h1", "source": "engine"})
     assert flow.decisions(facts(base_ahead=1), journal)[0] == End("done")
 
@@ -606,7 +610,7 @@ def drive_until(engine, wanted, limit=200):
 
 def yes(tmp_path, engine, step="owner yes on merge", commit_of=None):
     asked = [e for e in entries(tmp_path) if e.get("asked") == step][-1]
-    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner", "payload": asked.get("payload")})
+    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner", "payload": asked.get("payload"), **({"per": asked["per"]} if asked.get("per") else {})})
 
 
 def to_the_yes(tmp_path, engine):
@@ -618,8 +622,8 @@ def to_the_yes(tmp_path, engine):
 def test_a_task_goes_from_the_queue_to_a_local_merge_without_the_code_host_or_a_push(tmp_path, monkeypatch, world):
     repo, git, outside, engine = local(tmp_path, monkeypatch, world)
     seen = to_the_yes(tmp_path, engine)
-    assert [s for s in seen if isinstance(s[0], str)][:7] == [("take task", "ok"), ("branch", "ok"), ("merge base", "ok"), ("worker", "started"),
-                                                              ("worker", "done"), ("reviewer", "started"), ("reviewer", "go")]
+    assert [s for s in seen if isinstance(s[0], str)][:8] == [("take task", "ok"), ("branch", "ok"), ("worker", "started"), ("worker", "done"),
+                                                              ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok")]
     assert ("checks", "passed") in seen
     head = sh(repo, "rev-parse", "feat/sp-7/calc-add-power")
     asked = [e for e in entries(tmp_path) if e.get("asked") == "owner yes on merge"][-1]
@@ -660,13 +664,13 @@ def checks_entry(tmp_path, kind):
     return [e for e in entries(tmp_path) if (e.get("started") if kind == "started" else e.get("step")) == "checks" and (kind == "started" or "result" in e)][-1]
 
 
-def test_an_untracked_file_the_worker_left_is_removed_before_the_command_and_journalled(tmp_path, monkeypatch, world):
+def test_an_untracked_file_the_worker_left_is_taken_out_by_the_engine_before_the_command(tmp_path, monkeypatch, world):
     repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository='check = "test ! -e left.txt"')
     engine.agent.leave = "left.txt"
     seen = drive_until(engine, ("checks", "passed"))
     assert ("checks", "changed") not in seen
-    assert checks_entry(tmp_path, "started")["cleaned"] == ["left.txt"]
-    assert checks_entry(tmp_path, "result")["data"]["cleaned"] == {"before": ["left.txt"]}
+    [kept] = [e for e in entries(tmp_path) if e.get("kept") == "worker"]       # the second run of the worker left it again: the engine keeps it out of the branch
+    assert kept["left"] == ["left.txt"] and not checks_entry(tmp_path, "started").get("cleaned")
 
 
 def test_a_file_the_command_writes_is_removed_after_it_and_journalled(tmp_path, monkeypatch, world):
@@ -758,7 +762,7 @@ def test_the_scheme_runs_setup_once_after_the_branch_and_before_any_role(tmp_pat
     seen = named(to_the_yes(tmp_path, engine))
     assert seen[:3] == [("take task", "ok"), ("branch", "ok"), ("setup", "started")]
     after = seen[seen.index(("setup", "ok")) + 1:]
-    assert after[:2] == [("merge base", "ok"), ("worker", "started")] and ("setup", "started") not in after
+    assert after[:2] == [("worker", "started"), ("worker", "done")] and ("setup", "started") not in after
     assert runs(tmp_path) == 1
     assert [e["via"] for e in entries(tmp_path) if e.get("step") == "setup"] == ["setup"]      # an excursion, no visit of the path
     yes(tmp_path, engine)
@@ -801,7 +805,7 @@ def test_the_scheme_settles_a_setup_found_running_without_a_second_run(tmp_path,
     drive_until(engine, ("setup", "started"))
     engine.command = CommandCheck(state=tmp_path / "commands")     # a new daemon: nothing in memory
     drive_until(engine, ("setup", "ok"))
-    assert runs(tmp_path) == 1 and base.label(lstep(engine)) == ("merge base", "ok")
+    assert runs(tmp_path) == 1 and base.label(lstep(engine)) == ("worker", "started")
 
 
 def decided(tmp_path, journal, **facts):
@@ -950,7 +954,7 @@ def test_what_the_owner_reads_and_answers_asks_no_code_host(tmp_path, monkeypatc
     status, detail = api.get_task(server, {"ref": "demo#7"}, {}, b"")
     assert status == 200 and detail["pr"] is None
     assert api.get_tasks(server, {}, {}, b"")[0] == 200 and api.get_inbox(server, {}, {}, b"")[0] == 200
-    outcome = inbox.answer(engine, refs_of(engine, "7"), "yes")                         # the yes: `merge locally` runs on it
+    outcome = answer_of(engine, refs_of(engine, "7"), "yes")                         # the yes: `merge locally` runs on it
     assert base.label(outcome) == ("merge locally", "ok")
 
 
@@ -959,7 +963,7 @@ def test_the_no_check_question_is_answerable_without_the_code_host(tmp_path, mon
     drive_until(engine, "stop")
     [item] = inbox.listing(engine.state, lambda repository: engine)
     assert item.step == "checks" and item.pr is None
-    outcome = inbox.answer(engine, refs_of(engine, "7"), "stop")
+    outcome = answer_of(engine, refs_of(engine, "7"), "stop")
     assert outcome.decision.reason if hasattr(outcome.decision, "reason") else True
 
 
@@ -987,14 +991,14 @@ def test_pinned_round_without_requires_asks_owner_once(tmp_path, monkeypatch, wo
 def test_answering_pinned_approval_resumes_same_write(tmp_path, monkeypatch, world):   # noqa: F811
     repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
     base.engine_step(engine)
-    assert base.label(inbox.answer(engine, base.TASK, "yes")) == ("merge locally", "ok")
+    assert base.label(answer_of(engine, base.TASK, "yes")) == ("merge locally", "ok")
     assert sh(repo, "rev-parse", "master") != before
 
 
 def test_pinned_approval_yes_and_stop_through_inbox(tmp_path, monkeypatch, world):   # noqa: F811
     repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
     base.engine_step(engine)
-    outcome = inbox.answer(engine, base.TASK, "stop")
+    outcome = answer_of(engine, base.TASK, "stop")
     assert outcome.decision == End("stopped by the owner")  # this graph has no `stop` end node
     assert sh(repo, "rev-parse", "master") == before
 

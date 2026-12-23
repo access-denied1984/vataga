@@ -161,11 +161,15 @@ def push_fails_with(monkeypatch, stderr):
 
 
 @pytest.mark.parametrize("name", ["fetch_first", "non_fast_forward", "stale_info"])
-def test_a_recorded_rejection_is_a_push_that_wrote_nothing(world, monkeypatch, name):
+def test_a_recorded_rejection_is_a_push_that_wrote_nothing(world, monkeypatch, tmp_path, name):
     repo, origin, git = world
     folder = prepare(git)
     commit(folder, "mine.txt")
     calls = pushes(git, folder)
+    other = tmp_path / "other"                 # the remote moved, as these rejections say
+    subprocess.run(["git", "clone", "-b", BRANCH, str(origin), str(other)], check=True, capture_output=True)
+    commit(other, "theirs.txt")
+    run(other, "push", "origin", BRANCH)
     push_fails_with(monkeypatch, (RECORDED / f"{name}.txt").read_text())
     for call in calls:
         with pytest.raises(ports.RemoteMoved) as caught:
@@ -187,6 +191,74 @@ def test_each_rejection_line_is_a_push_that_wrote_nothing(world, monkeypatch, li
         assert caught.value.write == "none"
 
 
+def test_a_rejection_of_a_remote_that_did_not_move_is_refused_not_moved(world, monkeypatch):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    git.push(folder, None)
+    first = run(folder, "rev-parse", "HEAD")
+    commit(folder, "more.txt")
+    head = run(folder, "rev-parse", "HEAD")
+    push_fails_with(monkeypatch, "! [remote rejected] x -> x (some rule of the remote)\n")
+    for call in (lambda: git.push_branch(BRANCH, head, first), lambda: git.push_merge(BRANCH, first, head)):
+        with pytest.raises(ports.PushRefused) as caught:
+            call()
+        assert caught.value.write == "none"
+
+
+
+@pytest.mark.parametrize("line", ["protected branch", "GH006", "hook declined"])
+def test_a_rejection_that_names_a_rule_of_the_remote_is_refused_without_reading_the_remote(world, monkeypatch, line):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    calls = pushes(git, folder)
+    push_fails_with(monkeypatch, f"! [remote rejected] x -> x ({line})\n")
+    real_run = git_adapter.subprocess.run
+
+    def no_read_after(args, **kwargs):
+        assert "ls-remote" not in args or kwargs.get("check"), "the rule names itself: the remote is not read again"
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(git_adapter.subprocess, "run", no_read_after)
+    for call in calls:
+        with pytest.raises(ports.PushRefused) as caught:
+            call()
+        assert caught.value.write == "none"
+
+
+def test_rejected_push_with_unreadable_remote_does_not_report_moved(world, monkeypatch):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    calls = pushes(git, folder)
+    push_fails_with(monkeypatch, "! [remote rejected] x -> x (some rule)\n")
+    real_run = git_adapter.subprocess.run
+
+    def unreadable(args, **kwargs):
+        if "ls-remote" in args and not kwargs.get("check"):
+            return subprocess.CompletedProcess(args, 1, "", "remote unavailable")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(git_adapter.subprocess, "run", unreadable)
+    for call in calls:
+        with pytest.raises(subprocess.CalledProcessError):
+            call()
+
+def test_a_local_ref_git_cannot_write_raises_its_error_and_a_moved_one_is_moved(world):
+    repo, origin, git = world
+    old = run(repo, "rev-parse", "master")
+    tree = run(repo, "rev-parse", "master^{tree}")
+    new = run(repo, *git._identity(), "commit-tree", tree, "-p", old, "-m", "merge")
+    lock = repo / ".git" / "refs" / "heads" / "master.lock"
+    lock.write_text("")
+    with pytest.raises(subprocess.CalledProcessError):
+        git.apply_merge("master", old, new, repo)
+    lock.unlink()
+    run(repo, "update-ref", "refs/heads/master", new)
+    assert git.apply_merge("master", old, new, repo) == "moved"
+
+
 def test_a_hook_that_declines_refuses_the_lease_push(world):
     repo, origin, git = world
     folder = prepare(git)
@@ -197,6 +269,32 @@ def test_a_hook_that_declines_refuses_the_lease_push(world):
     with pytest.raises(ports.PushRefused) as caught:
         git.push_branch(BRANCH, run(folder, "rev-parse", "HEAD"), None)
     assert caught.value.write == "none"
+
+
+def test_a_push_the_remote_refuses_while_its_branch_did_not_move_is_refused_not_moved(world):
+    repo, origin, git = world
+    folder, first = published(world)
+    commit(folder, "more.txt")
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho no-more-pushes >&2\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(ports.PushRefused, match="pre-receive hook declined") as caught:
+        git.push(folder, first)
+    assert caught.value.write == "none" and run(origin, "rev-parse", BRANCH) == first
+
+
+def test_a_branch_that_moves_after_the_read_of_a_push_is_moved(world, monkeypatch):
+    folder, first = published(world)
+    commit(folder, "more.txt")
+    real = git_adapter.run_git
+
+    def late(cwd, *args):
+        if args[0] == "push":
+            by_somebody_else(world)          # between the `ls-remote` of the push and the push itself
+        return real(cwd, *args)
+    monkeypatch.setattr(git_adapter, "run_git", late)
+    with pytest.raises(ports.RemoteMoved):
+        world[2].push(folder, first)
 
 
 def test_a_lost_connection_during_the_push_leaves_the_write_unknown(world):
@@ -616,3 +714,333 @@ def test_checkout_commit_without_fetch_waits_when_the_ref_holds_an_older_head(wo
         git.checkout_commit("pull/1/head", new, str(tmp_path / "work" / "review-1"), fetch=False)
     run(repo, "update-ref", f"{git_adapter.FETCHED}/pull/1/head", new)
     assert git.checkout_commit("pull/1/head", new, str(tmp_path / "work" / "review-1"), fetch=False)
+
+
+# ---- keep_work and conflict
+
+REF = "refs/vataga/left/h1"
+
+
+def kept_world(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    return git, folder
+
+
+def test_keep_work_commits_changes_and_staged_files_and_puts_new_files_into_the_ref(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "a.txt").write_text("changed\n")
+    (Path(folder) / "staged.py").write_text("s\n")
+    run(folder, "add", "staged.py")
+    (Path(folder) / "sub").mkdir()
+    (Path(folder) / "sub" / "new.log").write_text("n\n")
+    kept = git.keep_work(folder, BRANCH, "wip: kept", REF)
+    assert kept.paths == 2 and kept.left == ("sub/new.log",) and kept.ref == REF and kept.commit == run(folder, "rev-parse", "HEAD")
+    assert run(folder, "show", "--name-only", "--format=", "HEAD").splitlines() == ["a.txt", "staged.py"]
+    assert run(folder, "show", f"{REF}:sub/new.log") == "n"
+    assert (Path(folder) / "sub" / "new.log").exists()        # the engine removes it, after the journal
+    assert "sub/new.log" not in run(folder, "ls-tree", "-r", "--name-only", "HEAD")
+
+
+def test_keep_work_leaves_ignored_files_the_engine_folder_and_a_repository_of_its_own(world):
+    git, folder = kept_world(world)
+    (Path(folder) / ".gitignore").write_text("*.pyc\n")
+    run(folder, "add", ".gitignore")
+    (Path(folder) / "x.pyc").write_text("x")
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    (Path(folder) / "inner").mkdir()
+    run(Path(folder) / "inner", "init", "-q")
+    kept = git.keep_work(folder, BRANCH, "wip", REF)
+    assert kept.left == () and kept.ref is None and kept.paths == 1
+    assert run(folder, "for-each-ref", "refs/vataga") == ""
+
+
+def test_discard_restores_tracked_files_removes_untracked_ones_and_counts_them(world):
+    git, folder = kept_world(world)
+    (Path(run(folder, "rev-parse", "--git-common-dir")) / "info").mkdir(exist_ok=True)
+    with (Path(run(folder, "rev-parse", "--git-common-dir")) / "info" / "exclude").open("a") as out:
+        out.write("*.pyc\n.vataga\n")
+    (Path(folder) / "a.txt").write_text("changed\n")
+    (Path(folder) / "staged.py").write_text("s\n")
+    run(folder, "add", "staged.py")
+    (Path(folder) / "sub").mkdir()
+    (Path(folder) / "sub" / "new.log").write_text("n\n")
+    (Path(folder) / "x.pyc").write_text("x")
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    assert git.discard(folder) == 3
+    assert run(folder, "status", "--porcelain", "--untracked-files=all") == ""
+    assert (Path(folder) / "x.pyc").exists() and (Path(folder) / ".vataga" / "result.json").exists() and not (Path(folder) / "sub").exists()
+    assert (Path(folder) / "a.txt").read_text() != "changed\n"
+    assert git.discard(folder) == 0
+
+
+def test_discard_leaves_the_paths_that_were_dirty_before_the_run(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "b.txt").write_text("b\n")
+    run(folder, "add", "b.txt")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b")
+    (Path(folder) / "a.txt").write_text("dirty before\n")
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "b.txt").write_text("run\n")
+    (Path(folder) / "new.py").write_text("n\n")
+    (Path(folder) / "a.txt").write_text("dirty before and the run\n")      # a path dirty before is not the run's to restore
+    assert git.discard(folder, found) == 2
+    assert (Path(folder) / "a.txt").read_text() == "dirty before and the run\n" and (Path(folder) / "old.py").exists()
+    assert (Path(folder) / "b.txt").read_text() == "b\n" and not (Path(folder) / "new.py").exists()
+    assert git.discard(folder, found) == 0
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_discard_leaves_a_repository_of_its_own_and_does_not_count_it(world, staged):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    nested = Path(folder) / "nested"
+    subprocess.run(["git", "init", "-q", str(nested)], check=True)
+    (nested / "f").write_text("f\n")
+    run(nested, "add", "f")
+    run(nested, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "f")
+    if staged:
+        run(folder, "add", "nested")
+    (Path(folder) / "new.py").write_text("n\n")
+    assert git.discard(folder, found) == (2 if staged else 1)      # staged: the run's entry in the index goes
+    assert (nested / "f").exists() and not (Path(folder) / "new.py").exists()
+    assert git.discard(folder, found) == 0
+
+
+def test_discard_takes_a_path_literally_not_as_a_glob(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "b.txt").write_text("one\n")
+    run(folder, "add", "b.txt")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b")
+    (Path(folder) / "b.txt").write_text("dirty before\n")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "[ab].txt").write_text("run\n")      # untracked: no exact entry, so a glob would reach a.txt and b.txt
+    assert git.discard(folder, found) == 1
+    assert not (Path(folder) / "[ab].txt").exists()
+    assert run(folder, "status", "--porcelain", "--untracked-files=all") == "M b.txt"      # `run` strips the leading space
+
+
+def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "one.txt").write_text("1\n")
+    first = git.keep_work(folder, BRANCH, "wip", REF)
+    assert first.commit is None and first.paths == 0
+    (Path(folder) / "one.txt").unlink()
+    (Path(folder) / "two.txt").write_text("2\n")
+    git.keep_work(folder, BRANCH, "wip", REF)
+    assert run(folder, "ls-tree", "--name-only", REF).splitlines() == ["one.txt", "two.txt"]
+
+
+def test_keep_work_takes_the_name_of_a_new_file_literally_not_as_a_pathspec(world):
+    git, folder = kept_world(world)
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    (Path(folder) / "*").write_text("star\n")
+    (Path(folder) / ":notes").write_text("colon\n")
+    kept = git.keep_work(folder, BRANCH, "wip", REF)
+    assert kept.left == ("*", ":notes")
+    assert run(folder, "ls-tree", "-r", "--name-only", REF).splitlines() == ["*", ":notes"]
+
+
+def test_keep_work_ends_an_open_merge_and_is_none_on_another_branch(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    move_base(repo, "b.txt")
+    run(folder, "fetch", "origin")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "--no-commit", "--no-ff", "origin/master")
+    assert git.conflict(BRANCH)
+    assert git.keep_work(folder, "other", "wip", REF) is None and git.conflict(BRANCH)
+    kept = git.keep_work(folder, BRANCH, "wip", REF)
+    assert kept.commit and not git.conflict(BRANCH) and run(folder, "rev-list", "--merges", "--count", "HEAD") == "1"
+
+
+@pytest.mark.parametrize("what", ["unmerged", "marker", "hook"])
+def test_keep_work_fails_with_nothing_committed(world, what):
+    repo, origin, git = world
+    folder = prepare(git)
+    before = run(folder, "rev-parse", "HEAD")
+    if what == "unmerged":
+        commit(repo, "a.txt", "theirs\n")
+        run(repo, "push", "origin", "master")
+        commit(folder, "a.txt", "ours\n")
+        run(folder, "fetch", "origin")
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "origin/master"], capture_output=True)
+    elif what == "marker":
+        (Path(folder) / "a.txt").write_text("<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n")
+    else:
+        (Path(folder) / "a.txt").write_text("edited\n")
+        hook = Path(run(folder, "rev-parse", "--git-path", "hooks/pre-commit"))
+        hook = hook if hook.is_absolute() else Path(folder) / hook
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+    head = run(folder, "rev-parse", "HEAD")
+    with pytest.raises(ports.KeepFailed) as failed:
+        git.keep_work(folder, BRANCH, "wip", REF)
+    assert failed.value.why and run(folder, "rev-parse", "HEAD") == head and run(folder, "for-each-ref", "refs/vataga") == ""
+    assert before  # the folder was prepared on a commit
+
+
+def test_conflict_is_true_while_a_merge_is_open_resolved_or_not(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    assert not git.conflict(BRANCH)
+    commit(repo, "a.txt", "theirs\n")
+    run(repo, "push", "origin", "master")
+    commit(folder, "a.txt", "ours\n")
+    run(folder, "fetch", "origin")
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "origin/master"], capture_output=True)
+    assert git.conflict(BRANCH)
+    (Path(folder) / "a.txt").write_text("both\n")
+    run(folder, "add", "a.txt")
+    assert git.conflict(BRANCH)
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-edit")
+    assert not git.conflict(BRANCH)
+
+
+def test_discard_restores_the_source_of_a_rename_the_run_made(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    before = (Path(folder) / "a.txt").read_text()
+    run(folder, "mv", "a.txt", "moved.txt")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "a.txt").read_text() == before and not (Path(folder) / "moved.txt").exists()
+    assert git.status_outside(folder, ".vataga") == ["old.py"]
+
+
+def test_discard_leaves_a_rename_staged_before_the_run(world):
+    git, folder = kept_world(world)
+    run(folder, "mv", "a.txt", "moved.txt")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "new.py").write_text("n\n")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "moved.txt").exists() and not (Path(folder) / "a.txt").exists()
+
+
+def test_discard_restores_the_source_of_a_rename_git_sees_in_the_worktree(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    before = (Path(folder) / "a.txt").read_text()
+    (Path(folder) / "a.txt").rename(Path(folder) / "moved.txt")
+    run(folder, "add", "-N", "moved.txt")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "a.txt").read_text() == before and not (Path(folder) / "moved.txt").exists()
+    assert git.status_outside(folder, ".vataga") == ["old.py"]
+
+
+# ---- `take_in`: what the remote branch has is taken in before a push
+
+def published(world, name="mine.txt"):
+    """The worktree of the task branch with one commit of its own, pushed; `(folder, head)`."""
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, name)
+    run(folder, "push", "origin", f"HEAD:refs/heads/{BRANCH}")
+    return folder, run(folder, "rev-parse", "HEAD")
+
+
+def by_somebody_else(world, name="theirs.txt", text="x\n", reset=None):
+    """A commit on the remote branch from a clone that is not the engine's (`reset`: a ref the branch is written anew from, forced)."""
+    repo, origin, git = world
+    other = repo.parent / "other"
+    if not other.exists():
+        subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True, capture_output=True)
+    run(other, "fetch", "-q", "origin")
+    run(other, "checkout", "-q", "-B", "by-hand", reset or f"origin/{BRANCH}")
+    commit(other, name, text)
+    run(other, "push", "-q", "-f", "origin", f"HEAD:refs/heads/{BRANCH}")
+    return run(other, "rev-parse", "HEAD")
+
+
+def test_take_in_finds_no_remote_branch_missing(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    assert git.take_in(folder, BRANCH, None) == ("missing", None)
+
+
+def test_take_in_is_current_when_the_remote_has_only_what_the_worktree_has(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    commit(folder, "more.txt")
+    assert git.take_in(folder, BRANCH, head) == ("current", head)
+
+
+def test_take_in_moves_the_worktree_forward_to_a_remote_that_is_ahead(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world)
+    assert git.take_in(folder, BRANCH, head) == ("forward", theirs)
+    assert run(folder, "rev-parse", "HEAD") == theirs
+
+
+def test_take_in_merges_a_remote_that_both_sides_moved(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world)
+    commit(folder, "more.txt")
+    mine = run(folder, "rev-parse", "HEAD")
+    assert git.take_in(folder, BRANCH, head) == ("merged", theirs)
+    assert run(folder, "rev-parse", "HEAD^1") == mine and run(folder, "rev-parse", "HEAD^2") == theirs
+
+
+def test_take_in_leaves_a_conflict_open_in_the_worktree(world):
+    repo, origin, git = world
+    folder, head = published(world, "same.txt")
+    theirs = by_somebody_else(world, "same.txt", "by hand\n")
+    commit(folder, "same.txt", "by worker\n")
+    assert git.take_in(folder, BRANCH, head) == ("conflict", theirs)
+    assert git.conflict(BRANCH)
+
+
+def test_take_in_says_rewritten_when_the_remote_lacks_the_head_the_engine_pushed(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world, reset="origin/master")
+    assert git.take_in(folder, BRANCH, head) == ("rewritten", theirs)
+    assert run(folder, "rev-parse", "HEAD") == head
+
+
+def test_take_in_says_dropped_when_the_worktree_lacks_the_head_the_engine_pushed(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    run(folder, "reset", "--hard", "-q", "origin/master")
+    commit(folder, "anew.txt")
+    anew = run(folder, "rev-parse", "HEAD")
+    assert git.take_in(folder, BRANCH, head) == ("dropped", head)
+    assert run(folder, "rev-parse", "HEAD") == anew
+
+
+def test_take_in_goes_on_when_neither_side_holds_the_head_the_engine_pushed(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world, reset="origin/master")
+    run(folder, "reset", "--hard", "-q", "origin/master")
+    commit(folder, "anew.txt")
+    assert git.take_in(folder, BRANCH, head) == ("merged", theirs)
+
+
+def test_a_branch_is_unpushed_while_the_remote_lacks_a_commit_of_it(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    assert not git.unpushed(BRANCH)                  # nothing of its own yet
+    commit(folder, "mine.txt")
+    assert git.unpushed(BRANCH)
+    git.push(folder, None)
+    assert not git.unpushed(BRANCH)
+    commit(folder, "more.txt")
+    assert git.unpushed(BRANCH)
+
+
+def test_a_branch_without_a_worktree_is_still_seen_as_unpushed(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    git.remove(None, folder)
+    assert git.unpushed(BRANCH) and not git.unpushed("no-such-branch")

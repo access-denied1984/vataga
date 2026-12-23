@@ -21,7 +21,7 @@ from vataga.engine.writes import gate
 from vataga.intake.adapters.cached import read_into
 from vataga.intake.adapters.store import FactStore
 from vataga.intake.adapters.wrapped import Intake
-from vataga.intake.application.passes import is_stale
+from vataga.intake.application.passes import apply_read, is_stale
 from vataga.intake.domain.cache import Key
 from tests.product.steps.workflow_steps import BRANCH, REFERENCE, journal, reach_the_ask, serve
 from tests.product.world import Git, Host, REPOSITORY, World, build, go
@@ -275,13 +275,13 @@ def _nothing_merged(scene):
     assert {pr.state for pr in scene.cw.ctx.world.prs.values()} == {"open"}
 
 
-@given("the cache holds the checks of task 1's head as pending")
-def _pending(scene, cw_cleanup):
+@given(parsers.parse("the cache holds the checks of task 1's head as {state}"))
+def _checks_held(scene, state, cw_cleanup):
     cw = cached_world(scene)
-    cw.ctx.world.checks_result = "pending"
+    cw.ctx.world.checks_result = state
     warm(cw)
     cw.head = next(iter(cw.ctx.world.prs.values())).head
-    assert cw.store.entry(Key("host", "checks", (cw.head,))).value == "pending"
+    assert cw.store.entry(Key("host", "checks", (cw.head,))).value == state
     cw.read_at = NOW
 
 
@@ -449,6 +449,9 @@ def _list_holds(scene, count):
 
 @when("the pass of alpha comes")
 def _pass_of_alpha(scene):
+    if getattr(scene, "cw", None) is None and getattr(scene, "budget_plan", None) is not None:      # a scenario of the budget (`budget_steps`) names no world before it
+        from tests.product.steps.budget_steps import at_the_merge_with_the_reserve
+        scene.cw = at_the_merge_with_the_reserve(scene)
     the_pass_comes(scene.cw)
 
 
@@ -697,3 +700,65 @@ def _branch_not_read(scene):
     cw = scene.cw
     settle(cw)      # the step goes on past what it waits for: still no branch of a task that has not begun
     assert [call[1] for call in cw.log if call[1] in ("branch_head", "pr_for_branch")] == []
+
+
+# ---- the target is read again at a merge and before it is taken in
+
+TARGET_AGE = 15     # the examples move the clock past it
+
+
+@given(parsers.parse("the target moved on the code host {seconds:d} seconds ago"))
+def _target_moved(scene, seconds):
+    cw = scene.cw
+    world = cw.ctx.world
+    world.ancestry = set()      # the PR's head holds no head of the target that the cache does not
+    world.remote[cw.target] = "moved-target"
+    cw.clock[0] = NOW + seconds
+    assert seconds > TARGET_AGE
+
+
+def step_until(cw, done, limit=60):
+    for _ in range(limit):
+        if done():
+            return
+        cw.clock[0] += 60
+        if waits_for_facts(step_of(cw)):
+            cw.readied += cw.intake.read_wanted(cw.engine)
+    pytest.fail("the step never got there")
+
+
+@when("task 1 is stepped up to its merge")
+def _stepped_to_merge(scene):
+    cw = scene.cw
+    step_until(cw, lambda: any(e.get("step") == "merge" and "result" in e for e in journal(cw.ctx).read()))
+
+
+@then(parsers.parse('the merge of task 1 says "{result}"'))
+def _merge_says(scene, result):
+    said = [e["result"] for e in journal(scene.cw.ctx).read() if e.get("step") == "merge" and "result" in e]
+    assert said == [result]
+    assert asked(scene.cw, "host", "merge") == []
+
+
+@given(parsers.parse("the git remote of alpha was fetched {seconds:d} seconds ago"))
+def _fetched_ago(scene, seconds, cw_cleanup):
+    assert seconds > TARGET_AGE
+    scene.ctx = serve(scene.tmp)
+    cw = install(scene.ctx.engine, scene.ctx.folder, [NOW])
+    cw.ctx, cw.ref = scene.ctx, Ref(REPOSITORY, "task", "1", "")
+    scene.cw = cw
+    apply_read(cw.store, "git", Key("git", "fetch", ()), True, None, NOW - seconds, {})
+    cw.clock[0] = NOW
+
+
+@when("task 1 is stepped up to its merge of the target")
+def _stepped_to_merge_base(scene):
+    cw = scene.cw
+    step_until(cw, lambda: asked(cw, "git", "merge_base") != [])
+
+
+@then("alpha's remote was fetched again before the target was merged in")
+def _fetched_before_merge_base(scene):
+    log = scene.cw.log
+    merged = position(log, "git", "merge_base")[0]
+    assert [i for i in position(log, "git", "fetch") if i < merged] != []
