@@ -9,7 +9,7 @@ from pytest_bdd import given, parsers, then, when
 from vataga.engine import application, daemon
 from tests.product.steps.task_base_failure_steps import RERUN
 from tests.product.steps.role_failed_steps import script
-from tests.product.steps.workflow_steps import REFERENCE, ctx_of, journal
+from tests.product.steps.workflow_steps import REFERENCE, ctx_of, journal, settings_of
 
 REVIEW_CHANGE = ("no_go", {"findings": [{"severity": "must", "summary": "handle the empty list", "file": "a.py", "line": 1}]})
 
@@ -35,6 +35,18 @@ def worker_prompts(scene):
 @given(parsers.parse("task 1 has a plan of {count:d} steps"))
 def _plan(scene, count):
     ctx_of(scene).world.task_bodies[1] = body_of(count)
+
+
+@given(parsers.parse('a model rule removes "{model}" when the size is not "{size}"'))
+def _sized_rule(scene, model, size):
+    settings_of(ctx_of(scene), f'[model_rules.small_only]\nwhen = "size != \'{size}\'"\naction = "remove"\nmodels = ["{model}"]\nroles = ["worker"]\n')
+
+
+@given(parsers.parse('task 1 has the label "{label}" and a plan of {count:d} steps, the second of size "{size}"'))
+def _labelled_plan(scene, label, count, size):
+    world = ctx_of(scene).world
+    world.task_labels[1] = (label,)
+    world.task_bodies[1] = body_of(count).replace(f"Green: {test_of(2)}\n", f"Green: {test_of(2)}\n   Size: {size}\n")
 
 
 @given("task 1 has a plan whose second step has no test")
@@ -184,6 +196,12 @@ def _given_after(scene, phrase):
     entries = journal(scene.ctx).read()
     restart = max(i for i, entry in enumerate(entries) if entry.get("restart"))
     assert [e.get("plan_step") for e in entries[restart:] if e.get("started") == "worker" and e.get("runs") == "agent"] == steps_of(phrase)
+
+
+@then(parsers.parse('the run of the worker of task 1 given step {number:d} was on "{model}"'))
+def _step_on(scene, number, model):
+    starts = [(entry.get("plan_step"), entry["model"]) for entry in worker_starts(scene)]
+    assert [found for step, found in starts if step == number] == [model], starts
 
 
 @then("the journal of task 1 notes once that its plan was not read")

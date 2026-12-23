@@ -3,7 +3,7 @@
 `of` is the one place that says which steps are done and which is next: the facts, the step a run is given and the step `step tests` checks all
 read it. The counts of the current round (`tries`, `uncounted_visits`) and the `{step}` part of the worker's prompt are here too.
 """
-from ..plan.domain import plan_of, progress
+from ..plan.domain import plan_of, progress, size_of
 from .outcomes import pairs
 
 ROLE, STEP, NOT_COMMITTED, PASSED = "worker", "step", "not committed", "passed"
@@ -22,6 +22,11 @@ def of(git, body, head, entries):
     if plan is None:
         return None, problems, None
     return plan, (), progress(plan, passed_of(entries, plan.key), lambda commit: head is not None and git.contains(commit, head, False))
+
+
+def size_of_run(loaded, repository, labels, step):
+    """The size of a worker run given `step` (None: it is given the whole task): the step's, else the task's size label's, else ""."""
+    return size_of(step, tuple(labels), loaded.repository_value(repository, "cards.size_labels") or {})
 
 
 def _worker_result(entry):
