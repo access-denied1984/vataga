@@ -301,3 +301,38 @@ def test_the_open_pr_of_a_branch_is_taken_from_the_list_read_in_the_poll():
     assert len(seen) == 2
     host.pr_for_branch("b1")                        # outside the poll: always asked
     assert len(seen) == 3
+
+
+def test_the_default_branch_is_asked_once_in_a_poll_and_every_time_outside_it():
+    seen = []
+
+    class Http:
+        def get(self, path, query=None):
+            seen.append(path)
+            return {"default_branch": "main"}
+
+    host = github.GitHubCodeHost("acme/demo", Http(), "squash")
+    with host.from_lists():
+        assert [host.default_branch() for _ in range(5)] == ["main"] * 5
+    assert len(seen) == 1                           # the repository does not change between the reads of one poll
+    host.default_branch()
+    host.default_branch()
+    assert len(seen) == 3                           # outside the poll: always asked
+
+
+def test_a_pr_not_in_the_list_is_asked_once_in_a_poll_and_every_time_outside_it():
+    seen = []
+
+    class Http:
+        def pages(self, path, query=None):
+            seen.append(query["head"])
+            return []
+
+    host = github.GitHubCodeHost("acme/demo", Http(), "squash")
+    with host.from_lists():
+        assert [host.pr_for_branch("b2") for _ in range(3)] == [None] * 3       # the facts' read and the PR read next to it ask for the same branch
+        assert len(seen) == 1
+        host.pr_for_branch("b3")
+    assert len(seen) == 2
+    host.pr_for_branch("b2")
+    assert len(seen) == 3
