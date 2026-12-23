@@ -1,4 +1,4 @@
-"""The rules of a lease (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 8): who may hold a task, and for how long."""
+"""The rules of a lease: who may hold a task, and for how long."""
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 

@@ -198,7 +198,7 @@ class GitHubTracker:
         return [QueueEntry("epic", epic=epic_of_task(task)) if self._is_epic(task) else QueueEntry("task", task=task) for task in found]
 
     def set_meter(self, meter):
-        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
         self.http.meter = meter
 
     def lists(self):
@@ -510,7 +510,7 @@ class GitHubCodeHost:
         return login
 
     def set_meter(self, meter):
-        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
         self.http.meter = meter
 
     def lists(self):

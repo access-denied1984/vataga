@@ -1,4 +1,4 @@
-"""What an account may ask of its source, and what a refusal says (`docs/adr/0016-a-source-reads-within-its-budget.md` decisions 3 and 7).
+"""What an account may ask of its source, and what a refusal says.
 Nothing here reads or writes."""
 import email.utils
 from dataclasses import dataclass

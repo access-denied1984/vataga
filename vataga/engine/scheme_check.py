@@ -46,12 +46,12 @@ def _names(text):
     return calls, names
 
 
-MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head (docs/adr/0012)
+MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head
 
 
-MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move (ADR 0018, decision 2)
+MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move
 MERGES = ("merge", "merge locally")
-TAKEN_IN = "result == 'moved'"        # the `when` of the edge of a `push` that takes in back to itself: each turn needs a new push of somebody else (ADR 0020)
+TAKEN_IN = "result == 'moved'"        # the `when` of the edge of a `push` that takes in back to itself: each turn needs a new push of somebody else
 
 
 def _moves(scheme, e):
@@ -74,7 +74,7 @@ def _counted(text, ask):
 
 
 def _answered_a_counted_number_of_times(scheme, ask):
-    """ADR 0021, decision 5: the answering role gets the ask `ask`, by edges that each count its visits, so past them every turn needs an answer
+    """the answering role gets the ask `ask`, by edges that each count its visits, so past them every turn needs an answer
     of the owner: a cycle through it is no unbounded loop. An ask with no edge to that role is not taken for one."""
     routes = [e for e in scheme.edges if e.from_ == ask and is_route(scheme, e)]
     return scheme.nodes[ask].kind == "ask" and bool(routes) and all(_counted(e.when, ask) for e in routes)
@@ -218,7 +218,7 @@ def check_graph(scheme, live):
 COMMAND_RESULTS = ("ok", "failed", "timeout")
 ENGINE_ROLE_RESULTS = (FAILED,)      # the results the engine gives a role run beside its verdicts
 NO_PROGRESS = questions.NO_PROGRESS     # the engine's result for a run of a role of `questions.no_progress_roles` that asked with no work and no decision
-NOT_COMMITTED = "not committed"      # the engine's result for a `done` of a role that writes code that left files in no commit (ADR 0019)
+NOT_COMMITTED = "not committed"      # the engine's result for a `done` of a role that writes code that left files in no commit
 CHANGED = "changed"                  # the engine's result for a run of a role that writes no code and left the worktree changed (a moved head, new paths)
 COMMAND_WORDS = ("folder", "branch", "head", "ref")      # the `{word}`s of a command's `run`, beside `{file:PATH}` and `{env:NAME}`
 
@@ -261,7 +261,7 @@ def engine_results(live, role):
 
 
 def _step_results(scheme, node):
-    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan (ADR 0013)."""
+    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan."""
     return (STEP,) if STEP in _named_results(scheme, node) else ()
 
 

@@ -1,4 +1,4 @@
-"""Holds (ADR 0009, decisions 2, 3 and 7): what a run refused by its provider closes, until when, and how the owner lets it go.
+"""Holds: what a run refused by its provider closes, until when, and how the owner lets it go.
 
 `<state>/holds.json` keeps one entry per key, `<provider>` or `<provider>:<model>`. An entry whose time has passed no longer closes
 anything but keeps its `streak`, the row of holds in a row that `hold` grows and `cleared` (a valid result) resets. Only the kinds

@@ -11,7 +11,7 @@ The source `tracker label` (for a session that cannot call the engine) takes eve
 (`Location:`, `Seen:`, `Why it looks wrong:` lines in the body; the title stands for a missing location) and enters it the same way, with the issue's number
 in the entry; its workflow `starts_from` the `tracker label`.
 A finding at the place of a finding not ended yet, or of one that ended with an open task filed, is not entered: no journal is made, so no role
-runs; the covering journal gets one `covered` line (once per finding and day). The place is the code the location points at (docs/adr/0014-a-finding-is-entered-once-per-place.md): its
+runs; the covering journal gets one `covered` line (once per finding and day). The place is the code the location points at: its
 key and the digest of its text on the target are kept in the entry that holds the record. The rules of a place and of a cover are in the context `findings`.
 """
 import fnmatch
@@ -163,7 +163,7 @@ def tasks_of(entries):
 
 
 LINE = re.compile(r"[0-9]+")
-TEST_FINDING = re.compile(r"`([^`]+)` (?:passed when run again|fails without the change of a task)")     # what `seen` says of a finding the engine entered for a test (ADR 0012)
+TEST_FINDING = re.compile(r"`([^`]+)` (?:passed when run again|fails without the change of a task)")     # what `seen` says of a finding the engine entered for a test
 FAILURES = (subprocess.CalledProcessError, OSError, ValueError)        # what reading a file at a revision may raise
 
 
@@ -310,7 +310,7 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, p
     `issue` is the number of the tracker issue it came from, `task` the task whose role's result held it (no part of the marker: the same finding
     seen from two tasks is one, and keeps the first). The record's entry keeps the finding's place (`place` when given, else the place of the location
     in the file at `seen_at`, else on the target of `workflow`, the task's when none) and the digest of the place on the target; `engine_test` marks the
-    finding the engine enters for a test (ADR 0012). A finding at the place of an open finding or of one with an open task is not entered, unless
+    finding the engine enters for a test. A finding at the place of an open finding or of one with an open task is not entered, unless
     `by_owner`: the owner adds it himself. With `again` a journal whose last round ended, and was not stopped by the owner, gets a `restart` and the
     record once more (`entered`): the finding is looked into again, whatever covers its place."""
     loaded, repository = engine.loaded, engine.repository
@@ -403,7 +403,7 @@ def of_label(engine, workflow, since):
 
 
 def failed_tests(entries, output, failures_from, steps):
-    """The ids of the tests that failed in the checks of a reference (docs/adr/0014, decision 1), every round of its journal: the `tests` of each result of
+    """The ids of the tests that failed in the checks of a reference, every round of its journal: the `tests` of each result of
     a step of `steps` (the nodes that run the action `checks`: the task's, flaky and base ones), and the ids `failures_from` finds in the whole output of
     each command run those steps started (`output(handle)`: the text, or None). Each id once, in the order found."""
     found = []

@@ -1,4 +1,4 @@
-"""The cache: what a key is, when an entry is stale, what a read and a write do to the store (ADR 0016 decisions 4 to 6)."""
+"""The cache: what a key is, when an entry is stale, what a read and a write do to the store."""
 import pytest
 
 from vataga.intake.adapters.store import FactStore

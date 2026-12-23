@@ -1,4 +1,4 @@
-"""Journals of the shipped `task` and `task local` in the order of ADR 0018: the target is taken in after the review and the rules, before the checks.
+"""Journals of the shipped `task` and `task local` in the shipped order: the target is taken in after the review and the rules, before the checks.
 The facts of `cases.facts` have no fork, so the change of a head `h` is `..h`; reviews and pushes count for it."""
 from tests.engine.cases import e
 

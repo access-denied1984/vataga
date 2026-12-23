@@ -1,4 +1,4 @@
-"""The boundary check of `docs/adr/0002-new-code-by-context.md`: import-linter contracts made from `product/contexts.md`.
+"""The boundary check of `docs/adr/0001-a-module-per-context.md`: import-linter contracts made from `product/contexts.md`.
 
 The modules and the legacy paths are read from that file; one contract per rule and module, so a failure names the
 module and the layer in the contract's name and the import it found.

@@ -716,7 +716,7 @@ def test_checkout_commit_without_fetch_waits_when_the_ref_holds_an_older_head(wo
     assert git.checkout_commit("pull/1/head", new, str(tmp_path / "work" / "review-1"), fetch=False)
 
 
-# ---- keep_work and conflict (ADR 0004 decision 6, ADR 0019)
+# ---- keep_work and conflict
 
 REF = "refs/vataga/left/h1"
 
@@ -934,7 +934,7 @@ def test_discard_restores_the_source_of_a_rename_git_sees_in_the_worktree(world)
     assert git.status_outside(folder, ".vataga") == ["old.py"]
 
 
-# ---- `take_in` (ADR 0020): what the remote branch has is taken in before a push
+# ---- `take_in`: what the remote branch has is taken in before a push
 
 def published(world, name="mine.txt"):
     """The worktree of the task branch with one commit of its own, pushed; `(folder, head)`."""

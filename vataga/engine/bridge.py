@@ -185,7 +185,7 @@ class Process:
         cls = RAISES[port][error.kind if error.kind in KINDS else "other"]
         raised = cls([self.scrub(name) for name in error.names]) if cls is MissingLabels else cls(self.scrub(error))
         raised.kind, raised.adapter = error.kind, self.name
-        if error.kind == "rate_limited":        # never slept on: the account is busy until then (ADR 0016 decision 7)
+        if error.kind == "rate_limited":        # never slept on: the account is busy until then
             raised.rate_limited_until = error.until if error.until is not None else time.time() + REFUSED_FOR
         return raised
 
@@ -526,7 +526,7 @@ class _Raw(threading.local):
 
 
 def _listed(self, port, decoders):
-    """`lists` and `answers` of a proxy (ADR 0016): only for an adapter that listed them at `hello`; the others are no attributes, so a caller asks
+    """`lists` and `answers` of a proxy: only for an adapter that listed them at `hello`; the others are no attributes, so a caller asks
     `getattr(port, "answers", None)`."""
     def lists():
         return [(one["method"], tuple(one["args"])) for one in self.process.call(port, "lists", {})]

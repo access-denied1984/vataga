@@ -140,7 +140,7 @@ class ForgejoTracker:
         return self.statuses[event]
 
     def set_meter(self, meter):
-        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
         self.http.meter = meter
 
     def lists(self):
@@ -449,7 +449,7 @@ class ForgejoCodeHost:
         return pr_of(self.http.get(self._path(f"/pulls/{number}")))
 
     def set_meter(self, meter):
-        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
         self.http.meter = meter
 
     def lists(self):

@@ -388,7 +388,7 @@ def test_sigterm_interrupts(short):
     assert list((short / ".local" / "state" / "vataga" / "hermes-sessions").iterdir()) == []
 
 
-# --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
+# --- the failure kind of a failed turn ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("code,kind,scope", [
     ("rate_limit", "limit", None),

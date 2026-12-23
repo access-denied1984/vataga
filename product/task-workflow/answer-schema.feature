@@ -1,6 +1,5 @@
 Feature: The form of a role's answer
-  The settings say what the answer of a role holds, and the agent is held to it while it runs
-  (docs/adr/0026-a-role-answers-by-a-schema.md).
+  The settings say what the answer of a role holds, and the agent is held to it while it runs.
 
   Rule: A wrong form is put right in the same run
 

@@ -1,4 +1,4 @@
-"""The reruns of a failed check (vataga/engine/check_reruns.py, docs/adr/0012): the rules called with a fake runner, the whole task over the fake world."""
+"""The reruns of a failed check (vataga/engine/check_reruns.py): the rules called with a fake runner, the whole task over the fake world."""
 import shlex
 import time
 from dataclasses import replace

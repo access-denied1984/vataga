@@ -26,7 +26,7 @@ REASONS = ("missing", "scope", "invalid", "rate_limited", "transient", "unsuppor
 
 class GitHubError(TrackerError):
     """A provider failure with its class (`reason`, one of `REASONS`) and whether it may have written (`write`). A refusal for the rate
-    (`rate_limited`) carries `rate_limited_until`, the time the source takes requests again (epoch seconds): never slept on (ADR 0016 decision 7)."""
+    (`rate_limited`) carries `rate_limited_until`, the time the source takes requests again (epoch seconds): never slept on."""
 
     def __init__(self, message, status=None, reason="transient", write="none", rate_limited_until=None):
         super().__init__(message, status)

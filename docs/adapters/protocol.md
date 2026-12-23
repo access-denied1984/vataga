@@ -65,7 +65,7 @@ Both a tracker and a host may also list `lists` and `answers` at `hello` (option
 list methods of the program that a pass of the source reads whole besides the queue and the open pull requests, `[{"method", "args"}]` (a board, relations). `answers`
 (`{"method", "args", "result"}`, the answer the program gave to that list call) returns the single reads that answer holds, `[{"method", "args", "result"}]`, for example
 `{"method": "task", "args": [12], "result": {...}}` or `{"method": "blockers", "args": [12], "result": [9]}`; the engine keeps each as the answer of that call and does
-not make the call itself while it is fresh (`docs/adr/0016-a-source-reads-within-its-budget.md`).
+not make the call itself while it is fresh.
 
 Every write the engine makes through an adapter passes the forbidden-words check of a `public` repository first, as the built-in
 adapters' do.
