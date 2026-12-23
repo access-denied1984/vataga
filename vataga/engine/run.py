@@ -1167,6 +1167,8 @@ def session_of(ctx, handle):
     """The session a finished run named (the outcome's, else the adapter's `session` file); None when it named none or cannot be read."""
     try:
         session = ctx.agent.result(handle).get("session")
+    except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
+        raise
     except Exception:
         return None
     return session if isinstance(session, str) and session else None
