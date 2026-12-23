@@ -1310,7 +1310,7 @@ def host_checks(ctx, step):
     cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # the command runs on the commit: what is not in it is not there
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": head, "commit": commit,
-                        "branch": ctx.branch, "source": "engine", **({"cleaned": cleaned} if cleaned else {}), **isolation_mark(ctx), **marks_token(ctx)})   # known before the process exists
+                        "branch": ctx.branch, "source": "engine", **({"cleaned": cleaned} if cleaned else {}), **isolation_mark(ctx), **marks(ctx, step)})   # known before the process exists
     command_check(ctx).start(handle, folder, command, **isolated(ctx))
     return Pending(f"command {handle}", started=True)
 
