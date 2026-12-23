@@ -928,7 +928,8 @@ def run_engine_lists(args):
             elif args.action == "inbox":
                 lines = inbox.render([inbox.Item(i["ref"], i["id"], i["title"], i["step"], i["options"], i["pr"], i["output"] or "", i["head"],
                                                  i["workflow"], i["number"], branch=i["branch"] or "", qid=i["qid"],
-                                                 machine=i.get("machine", "")) for i in asked]) or ["the inbox is empty"]
+                                                 machine=i.get("machine", ""), question=inbox.question_from_json(i.get("question")))
+                                       for i in asked]) or ["the inbox is empty"]
             else:
                 lines = json.dumps(asked, indent=2).splitlines()
         else:

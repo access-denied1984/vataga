@@ -744,6 +744,27 @@ def test_the_listing_shows_the_options_the_role_offered(tmp_path):
     assert line == "  options: worker-runs, owner-runs, skip, retry, stop"
 
 
+def test_the_listing_of_a_running_daemon_shows_the_options_the_role_offered(tmp_path, monkeypatch, capsys):
+    from vataga import cli
+    from vataga.engine import api, daemon
+    world, agent, engine = at_worker_question(tmp_path)
+    found = inbox.find(engine, TASK)
+    sent = json.loads(json.dumps([api_json.item(found, found.qid)]))       # what /api/inbox carries over the wire
+    monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: SimpleNamespace(loaded=engine.loaded, state=tmp_path))
+    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(api, "ask_local", lambda loaded, path, *a, **k: sent)
+    assert cli.run_engine_lists(SimpleNamespace(action="inbox", config=None)) == 0
+    line = next(l for l in capsys.readouterr().out.splitlines() if l.startswith("  options:"))
+    assert line == "  options: worker-runs, owner-runs, skip, retry, stop"
+
+
+def test_a_refused_option_lists_the_role_options_too(tmp_path):
+    world, agent, engine = at_worker_question(tmp_path)
+    with pytest.raises(inbox.BadOption) as refused:
+        inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "nope")
+    assert "worker-runs" in refused.value.options and "retry" in refused.value.options
+
+
 def test_answer_accepts_an_option_the_role_offered(tmp_path):
     world, agent, engine = at_worker_question(tmp_path)
     inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "worker-runs", "go")

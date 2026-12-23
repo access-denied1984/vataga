@@ -495,6 +495,14 @@ def listing(state, engine_of, read=None):
     return items + _fleet_items(state) + _replica_items(state, engine_of, read)
 
 
+def question_from_json(shape):
+    """The role's `Question` out of its JSON shape (`api_json.question`), or None when the item holds none."""
+    if not shape:
+        return None
+    return Question("", shape["text"], tuple(Option(o["id"], o["label"], o.get("detail", ""), o.get("recommended", False)) for o in shape["options"]),
+                    done=tuple(shape.get("done", ())), not_done=tuple(shape.get("not_done", ())))
+
+
 def shown_options(item):
     """What the listing offers: the options the role's question names, then the engine's own."""
     return list(dict.fromkeys([o.id for o in item.question.options] + item.options)) if item.question else item.options
@@ -785,7 +793,7 @@ def record(engine, ref, option, text=None, asked=None):
         if question is not None and any(o.id == option for o in question.options):      # an option the role offered
             return write_choice(engine, ref, journal.read(), asked, option, text)
         shown = [o.id for o in question.options] + options if question is not None else options
-        raise BadOption(f"{option!r} is not an option of {asked['asked']!r} (options: {', '.join(shown) or 'none'})", options)
+        raise BadOption(f"{option!r} is not an option of {asked['asked']!r} (options: {', '.join(shown) or 'none'})", shown)
     data = {"text": text} if text else None
     entries = journal.read()
     if option == STOP and option not in own_options(workflow_of(engine, ref), asked) \
