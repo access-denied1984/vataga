@@ -29,6 +29,7 @@ UPDATE_FILE = "update.json"             # the `update` command being carried out
 COMMIT = re.compile("[0-9a-f]{40}")
 RESULTS_FILE = "results.json"           # results the hub does not have yet
 REVOKED = "this hub refused the machine"
+REVOKED_TOKEN = "revoked"
 UNKNOWN = "unknown command"
 EPOCH = re.compile("[0-9a-f]{32}")
 NO_LEASE = {"id": "", "seq": 0, "term": [0, ""]}       # a lease the hub did not describe
@@ -738,9 +739,8 @@ class Runner:
         if repository is None:
             return
         notices = Journal(repository, 0, engines[repository].state)
-        ask = inbox.open_ask_of(notices.read())
-        if not (ask and ask["asked"] == REVOKED):
-            notices.append({"asked": REVOKED, "options": {}, "head": None, "reason": self.loaded.value("hub.url"), "source": "daemon"})
+        if inbox.open_ask_of(notices.read(), REVOKED_TOKEN, REVOKED) is None:
+            notices.append({"asked": REVOKED, "token": REVOKED_TOKEN, "options": {}, "head": None, "reason": self.loaded.value("hub.url"), "source": "daemon"})
             daemon.inbox_changed = True
         self.noticed = True
 
