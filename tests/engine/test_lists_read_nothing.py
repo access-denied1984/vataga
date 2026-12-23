@@ -321,3 +321,44 @@ def test_a_task_answer_carries_its_row(machine):
     machine.tracker.add(6)
     unlisted = api.ROUTES[("GET", "/api/task")](server, {"ref": f"{REPOSITORY}#6"}, {}, b"")[1]
     assert unlisted["row"] is None
+
+
+def stopped_by_owner(machine, number):
+    journal = machine.journal(number)
+    journal.append({"step": "worker", "result": "ok"})
+    journal.append({"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"})
+    journal.append({"ended": "stopped by the owner"})
+    journal.append({"step": "cleanup", "result": "ok"})
+
+
+def test_an_owner_stopped_task_is_no_row_in_the_lists(machine):
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    stopped_by_owner(machine, 1)
+    assert rows_of(found, machine) == []
+    server = server_of(found)
+    assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []
+    assert api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1] == []
+
+
+def test_a_restarted_owner_stopped_task_is_a_row_again(machine):
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    stopped_by_owner(machine, 1)
+    machine.journal(1).append({"restart": True, "source": "owner"})
+    machine.journal(1).append({"started": "worker", "handle": "a", "source": "engine"})
+    assert [row.reference for row in rows_of(found, machine)] == [f"{REPOSITORY}#1"]
+
+
+def test_a_task_closed_on_the_tracker_and_cleaned_up_is_no_row_in_the_lists(machine):
+    machine.journal(7).append({"step": "worker", "result": "ok"})
+    machine.journal(7).append({"step": "cleanup", "result": "ok"})
+    node = store.Node(7, "t", "closed", (), "", 0, 0, ())
+    store.save(machine.state, store.Stored(queues={REPOSITORY: store.QueueTree((7,), {7: node}, 0)}))
+    found = machine.daemon()
+    assert rows_of(found, machine) == []
+    server = server_of(found)
+    assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []
+    assert api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1] == []
