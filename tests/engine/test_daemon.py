@@ -2072,6 +2072,40 @@ def test_label_hook_reads_list(machine):
     assert tracker.count("queue") == 1 and tracker.count("task") == 0 and 4 in found.trees[REPOSITORY].nodes
 
 
+def send(found, batch, *hooks):
+    for event, payload in hooks:
+        found.receive(event, f"{batch}-{len(found.hooks)}", {"repository": {"full_name": "acme/demo"}, **payload})
+    found.read_hooks()
+
+
+def test_a_burst_of_hooks_for_unknown_tasks_reads_the_list_once(machine):
+    """Every hook of the batch came before the read, so one read of the list has seen what each is about."""
+    tracker, found, engine = tree_world(machine)
+    found.read_queue(engine, REPOSITORY)
+    tracker.calls.clear()
+    unknown = [("issues", {"issue": {"number": n}}) for n in (97, 98, 99)] + [("issue_dependencies", {"blocked_issue": {"number": 99}})]
+    send(found, "first", *unknown, ("issues", {"issue": {"number": 1}}))
+    assert tracker.count("queue") == 1
+    assert ("task", 1) in tracker.calls                         # a node the tree has is still read on its own
+    send(found, "second", unknown[0])                           # a later batch is news again
+    assert tracker.count("queue") == 2
+
+
+def test_a_read_of_the_list_that_failed_is_tried_by_the_next_hook_of_the_burst(machine):
+    tracker, found, engine = tree_world(machine)
+    found.read_queue(engine, REPOSITORY)
+    reads = []
+
+    def discover(repository, engine):
+        reads.append(repository)
+        if len(reads) == 1:
+            raise OSError("no route")
+        return {}, set()
+    found.discover = discover
+    send(found, "burst", *[("issues", {"issue": {"number": n}}) for n in (97, 98, 99)])
+    assert len(reads) == 2
+
+
 def test_sub_issues_hook_reads_members(machine):
     tracker, found, engine = tree_world(machine)
     found.read_queue(engine, REPOSITORY)

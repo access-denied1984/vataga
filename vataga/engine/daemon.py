@@ -1263,13 +1263,17 @@ class Daemon:
     def read_hooks(self):
         with self.hooks_lock:
             batch, self.hooks = self.hooks, []
+        read = set()
         for event, delivery, payload, provider in batch:
             try:
-                self.handle_hook(event, delivery, payload, provider)
+                self.handle_hook(event, delivery, payload, provider, read)
             except Exception as error:      # one delivery must not stop the others
                 self.log(f"engine: the webhook {event} {delivery}: {error!r}")
 
-    def handle_hook(self, event, delivery, payload, provider="github"):
+    def handle_hook(self, event, delivery, payload, provider="github", read=None):
+        """`read`: what was read for an earlier delivery of this batch, `(repository, "sources" | "poll")`. The whole batch came before that read,
+        so it saw what this delivery is about: a burst (five new issues are thirty deliveries) costs one read of the list, not one each."""
+        read = set() if read is None else read
         name = webhooks.repository_of(payload)
         repository = self.repository_named(name, provider) if name else None
         if repository is None:
@@ -1279,14 +1283,16 @@ class Daemon:
         reading = engine is not None and not self.pause_reads()
         if found.poll:
             self.record_wake(repository, None, event, delivery, "polled")
-            if reading:
+            if reading and (repository, "poll") not in read:
                 self.poll_repository(repository, engine)
+                read |= {(repository, "poll"), (repository, "sources")}
             return
         news = {}
         if found.discover and reading and (event not in webhooks.NODE_EVENTS or not self.read_nodes(repository, engine, found)) \
-                and self.fleet.discovers(repository):
+                and (repository, "sources") not in read and self.fleet.discovers(repository):
             try:
                 news = self.discover(repository, engine)[0]
+                read.add((repository, "sources"))
             except Exception as error:      # the sources failing must not drop the wake of the references the delivery names
                 self.log(f"engine: {repository}: the webhook {event} {delivery}: the sources were not read: {error}")
         for reference, known in list(self.known.items()):

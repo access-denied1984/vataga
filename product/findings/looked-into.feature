@@ -171,7 +171,7 @@ Feature: A finding is looked into
 
   Rule: A role names a line for each finding
 
-    @target @task-1163
+    @task-1163
     Scenario Outline: The instructions of a role say how a finding names its line
       When the shipped instructions of the role "<role>" are read
       Then they say that a failing test is named by the line of its def
