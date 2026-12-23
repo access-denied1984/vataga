@@ -40,4 +40,4 @@ unclear in the `reason`.
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as
 `"noticed": [{"location": "path:line", "seen": "what you saw", "why": "why it is a defect"}]`. Each item is entered once as a finding for the owner's
-workflow; leave `noticed` out when you saw nothing.
+workflow; leave `noticed` out when you saw nothing. Its `location` is always `path:line`: for a failing test, the line of its `def` (or `it(`, `test(`); for a file as a whole, `:1`. An item with another location is not looked into; it is recorded, and listed to the owner unless the repository's `findings.not_looked_into` is `journal`.
