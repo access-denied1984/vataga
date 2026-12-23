@@ -53,7 +53,7 @@ from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
 from ..questions import application as questions
-from . import adapter_agent, agent_hooks, answer_check, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -2199,7 +2199,8 @@ def role_prompt(ctx, role, folder, selection=None, given=None):
         part = "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
-                         finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
+                         finish=answer_schema.text(answer_schema.of(loaded, role, answer_check.asked(ctx)))
+                         + agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
                          qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role),
@@ -2602,7 +2603,7 @@ def role_run(ctx, step):
         try:
             again = resumes(ctx, step)
             spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, again[1] if again else prompt, entry["effort"], ctx.tools,
-                                  resume=again[0] if again else None)
+                                  resume=again[0] if again else None, question=answer_check.asked(ctx))
             ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
             return Done("failed", {"reason": str(error), "failure": CLIENT})

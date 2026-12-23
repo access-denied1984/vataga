@@ -30,6 +30,8 @@ def env(tmp_path, monkeypatch):
     shutil.rmtree(short, ignore_errors=True)
 
 
+ASKED = {"question": "Which?", "options": [{"id": "a", "label": "A"}]}
+
 def connect(tmp_path, monkeypatch, result=None, case="final"):
     (tmp_path / "engine.toml").write_text('[agent]\nadapter = "hermes"\n' + hermes_client.install(tmp_path, monkeypatch, result, case))
     loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
@@ -50,11 +52,11 @@ def wait_finished(agent, handle):
 
 def test_verdict_session_and_usage_are_read(env):
     tmp_path, folder, monkeypatch = env
-    loaded, agent = connect(tmp_path, monkeypatch, {"verdict": "ask_owner", "data": {"n": 1}})
+    loaded, agent = connect(tmp_path, monkeypatch, {"verdict": "ask_owner", "data": ASKED})
     handle = start(loaded, agent, folder)
     wait_finished(agent, handle)
     result = agent.result(handle)
-    assert (result["verdict"], result["data"], result["session"]) == ("ask_owner", {"n": 1}, hermes_client.SESSION)
+    assert (result["verdict"], result["data"], result["session"]) == ("ask_owner", ASKED, hermes_client.SESSION)
     assert result["usage"] and set(result["usage"]) == {"input", "output", "cache_read", "cache_write", "reasoning"}
     [created] = hermes_client.sent("session.create")
     assert (created["profile"], created["model"], created["reasoning"]) == ("claude", "sonnet", "high")
@@ -108,12 +110,12 @@ def test_stop_during_a_turn_is_stopped(env):
 
 def test_engine_restart_reads_the_result_once(env):
     tmp_path, folder, monkeypatch = env
-    loaded, agent = connect(tmp_path, monkeypatch, {"verdict": "ask_owner", "data": {"why": "x"}})
+    loaded, agent = connect(tmp_path, monkeypatch, {"verdict": "ask_owner", "data": ASKED})
     handle = start(loaded, agent, folder)
     restarted = agents.connect(loaded)                 # a new engine: no memory of the process
     wait_finished(restarted, handle)
     first = restarted.result(handle)
-    assert first["verdict"] == "ask_owner" and first["data"] == {"why": "x"} and first["session"] == hermes_client.SESSION
+    assert first["verdict"] == "ask_owner" and first["data"] == ASKED and first["session"] == hermes_client.SESSION
     assert agents.connect(loaded).result(handle) == first
     assert len(hermes_client.sent("session.create")) == 1         # the agent ran once
 
