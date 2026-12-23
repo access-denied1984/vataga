@@ -45,8 +45,24 @@ def work(scene, folder, run, number):
         commit(folder, SHARED if scene.conflicts else f"task-{number}.txt", f"run {run} of task {number}\n")
 
 
+CONTENT = ("tree-of-git", "Auto-merging shared.txt\nCONFLICT (content): Merge conflict in shared.txt",
+           "-<<<<<<< ours\n-run 0 of task 1\n-=======\n-of the target\n->>>>>>> target\n+of both")
+
+
+def scripted(scene, extra=""):
+    """The daemon over the fake world alone, for a rule of the workflow or the prompt: the fake git says what a conflict and its resolution are."""
+    scene.ctx = serve(scene.tmp, extra='base = "main"\n' + extra)
+    scene.ctx.world.resolution = CONTENT
+
+
+def in_git(scene):
+    return hasattr(scene, "repository")
+
+
 def move(scene):
-    if scene.local:
+    if not in_git(scene):
+        scene.ctx.world.move_target()
+    elif scene.local:
         scene.repository.move_local_target()
     else:
         scene.repository.move_target(SHARED if scene.conflicts else None)
@@ -84,6 +100,8 @@ def _refuses(scene):
 
 @given("the target and task 1 change the same line")
 def _conflicts(scene):
+    if scene.ctx is None:       # no real git was asked for
+        scripted(scene)
     scene.conflicts = True
 
 
@@ -252,6 +270,8 @@ def _pushed(scene, count):
 
 
 def holds_target(scene, head):
+    if not in_git(scene):
+        return scene.ctx.world.target is not None and scene.ctx.world.holds_target(head)
     folder = scene.repository.work if scene.local else scene.repository.origin
     return scene.repository.holds(head, scene.repository.head("main", folder), folder)
 

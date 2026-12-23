@@ -696,7 +696,7 @@ order = 1
 [workflows."task".edges."conflict review: escalate orchestrator"]
 from = "conflict review"
 to = "orchestrator"
-when = "result == 'escalate' && role_answers('conflict review')"
+when = "result == 'escalate' && role_answers('conflict review') && visits('orchestrator') < 12"
 order = 0
 
 [workflows."task".edges."orchestrator: answer to conflict review"]
@@ -2367,7 +2367,7 @@ order = 0
 [workflows."task local".edges."conflict review: escalate orchestrator"]
 from = "conflict review"
 to = "orchestrator"
-when = "result == 'escalate' && role_answers('conflict review')"
+when = "result == 'escalate' && role_answers('conflict review') && visits('orchestrator') < 12"
 order = 0
 
 [workflows."task local".edges."orchestrator: answer to conflict review"]

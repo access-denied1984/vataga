@@ -1,12 +1,14 @@
 """Steps of `product/task-workflow/pushed-after-review.feature`: nothing of a task is on the remote before its review passed, and a stop keeps what
-was not pushed. The real git is that of `target_taken_in_steps.py`; `scene` comes from conftest."""
+was not pushed. The examples of the pushes run over the real git of
+`target_taken_in_steps.py`, those of a resolution over the fake git port; `scene` comes from conftest."""
 from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import application
-from tests.product.real_git import SHARED, commit, git
+from tests.product.real_git import SHARED, git
 from tests.product.steps.stepwise_steps import body_of, committing, with_passing_reruns
-from tests.product.steps.target_taken_in_steps import _yes, branch, move, real, results
+from tests.product.steps.target_taken_in_steps import _yes, branch, move, real, results, scripted
 from tests.product.steps.workflow_steps import REFERENCE, ctx_of, step_until_it_waits
+from tests.product.world import TARGET
 
 
 def step_until(scene, done):
@@ -79,11 +81,14 @@ def runs(scene, role):
     return scene.ctx.engine.agent.runs(role, 1)
 
 
-def conflicting(scene, extra=""):
+def remote_head(scene):
+    return scene.ctx.world.remote.get(branch(1))
+
+
+def conflicting(scene):
     """The world where the target moves over the line of task 1 while its first review runs."""
-    if getattr(scene, "ctx", None) is None:
-        real(scene, extra)
-    scene.conflicts = True
+    if scene.ctx is None:
+        scripted(scene)
     scene.ctx.engine.agent.effects[("reviewer", 1, 0)] = lambda world: move(scene)
 
 
@@ -94,14 +99,8 @@ def resolved(scene):
 @given("the worker of task 1 resolved a conflict and dropped the line of the target")
 def _dropped(scene):
     conflicting(scene)
-    work = scene.ctx.engine.agent.acts[("worker", 1)][0]
-
-    def drop(folder, run):
-        if git(folder, "diff", "--name-only", "--diff-filter=U"):
-            commit(folder, SHARED, "run 0 of task 1\n")
-        else:
-            work(folder, run)
-    scene.ctx.engine.agent.acts[("worker", 1)] = [drop]
+    scene.ctx.world.resolution = ("tree-of-git", "CONFLICT (content): Merge conflict in shared.txt",
+                                  "-<<<<<<< ours\n run 0 of task 1\n-=======\n-of the target\n->>>>>>> target")
     resolved(scene)
 
 
@@ -110,7 +109,7 @@ def _says(scene, verdict):
     agent = scene.ctx.engine.agent
     agent.verdicts[("reviewer", 1)] = [("go", {}), (verdict, {"findings": []}), ("go", {})]
     scene.pushed_then = []
-    agent.effects[("worker", 1, 2)] = lambda world: scene.pushed_then.append(scene.repository.head(branch(1)))
+    agent.effects[("worker", 1, 2)] = lambda world: scene.pushed_then.append(remote_head(scene))
     step_until(scene, lambda: scene.pushed_then)
 
 
@@ -121,7 +120,7 @@ def _again(scene):
 
 @then("the task itself is not reviewed again")
 def _not_the_task(scene):
-    step_until(scene, lambda: scene.repository.head(branch(1)))
+    step_until(scene, lambda: remote_head(scene))
     told = reviews_told(scene)
     assert len(told) == 3 and [OF_A_RESOLUTION in prompt for prompt in told] == [False, True, True]
 
@@ -136,20 +135,15 @@ def _only_the_resolution(scene):
     last = reviews_told(scene)[-1]
     assert runs(scene, "reviewer") == 2 and OF_A_RESOLUTION in last
     assert "-<<<<<<< " in last and "+of both" in last and "CONFLICT (content)" in last
+    before, after = [entry["data"]["commit"] for entry in results(scene, "worker")]
+    assert f"the task's head was {before}, the target is {scene.ctx.world.target}, the resolved head is {after}" in last
     assert "git diff origin/main...HEAD" not in last
 
 
 @given("the target deleted a file that task 1 changed, and the worker kept it")
 def _deleted(scene):
     conflicting(scene)
-
-    def delete(world):
-        other = scene.repository.other
-        git(other, "pull", "-q", "origin", "main")
-        git(other, "rm", "-q", SHARED)
-        git(other, "commit", "-q", "-m", "delete")
-        git(other, "push", "-q", "origin", "main")
-    scene.ctx.engine.agent.effects[("reviewer", 1, 0)] = delete
+    scene.ctx.world.resolution = ("tree-of-git", f"CONFLICT (modify/delete): {SHARED} deleted in {TARGET} and modified in HEAD.", "")
 
 
 @when("the resolution is reviewed")
@@ -159,14 +153,14 @@ def _is_reviewed(scene):
 
 @then("the reviewer is told that the target deleted that file")
 def _told(scene):
-    last, target = reviews_told(scene)[-1], scene.repository.head("main")
+    last, target = reviews_told(scene)[-1], scene.ctx.world.target
     assert f"CONFLICT (modify/delete): {SHARED} deleted in {target}" in last
     assert f"the target is {target}" in last
 
 
 @given("the settings of the repository switch the review of a resolution off")
 def _off(scene):
-    real(scene, NOT_REVIEWED)
+    scripted(scene, NOT_REVIEWED)
 
 
 @given("the worker of task 1 resolved a conflict")
@@ -187,9 +181,9 @@ def _checks_failed(scene):
 def _fixes(scene):
     scene.ctx.world.checks_result = "passed"
     scene.at_review = []
-    scene.ctx.engine.agent.effects[("reviewer", 1, 1)] = lambda world: scene.at_review.append(scene.repository.head(branch(1)))
-    scene.before = scene.repository.head(branch(1))
-    step_until(scene, lambda: scene.repository.head(branch(1)) != scene.before)
+    scene.ctx.engine.agent.effects[("reviewer", 1, 1)] = lambda world: scene.at_review.append(remote_head(scene))
+    scene.before = remote_head(scene)
+    step_until(scene, lambda: remote_head(scene) != scene.before)
 
 
 @then("the reviewer of task 1 reads that fix before the next push")
@@ -200,7 +194,7 @@ def _reads_the_fix(scene):
 
 @given("the owner said yes to the merge of task 1")
 def _said_yes(scene):
-    real(scene)
+    scripted(scene)
     scene.conflicts = True
     step_until_it_waits(scene)
     _yes(scene)
