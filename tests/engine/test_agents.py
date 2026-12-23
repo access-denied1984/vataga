@@ -29,9 +29,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     short = Path(tempfile.mkdtemp(prefix="a", dir="/tmp"))        # a run's unix socket (`adapter.sock`) lives in its state folder: its path is limited to about 100 bytes
     monkeypatch.setattr(processes, "STATE", short)
-    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"n": 1}})
-                                          + hermes_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"n": 1}})
-                                          + codex_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"n": 1}}))      # last: a test appends keys to its table
+    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"summary": "n1"}})
+                                          + hermes_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"summary": "n1"}})
+                                          + codex_client.install(tmp_path, monkeypatch, {"verdict": "done", "data": {"summary": "n1"}}))      # last: a test appends keys to its table
     folder = tmp_path / "folder"
     folder.mkdir()
     yield tmp_path, folder
@@ -74,7 +74,7 @@ def argv_of(tmp_path):
 def test_claude_gets_the_shipped_adapter_for_a_worker_and_its_session_is_read(env):
     tmp_path, folder = env
     result, argv = run_agent(tmp_path, folder, '[agent]\nadapter = "claude"\n', "worker", "claude:sonnet")
-    assert result == {"verdict": "done", "data": {"n": 1}, "session": CLAUDE_SESSION,
+    assert result == {"verdict": "done", "data": {"summary": "n1"}, "session": CLAUDE_SESSION,
                       "usage": {"input": 11, "output": 7, "cache_read": 3, "cache_write": 2, "reasoning": 0}, "failure": None}
     assert argv[:9] == ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--effort"]
     assert argv[9:13] == ["high", "--permission-mode", "bypassPermissions", "--permission-prompt-tool"]
@@ -111,7 +111,7 @@ def test_hermes_role_runs_through_adapter(env):
     until(lambda: agent.poll(handle) == "finished")
     assert agent.of(handle).__class__.__name__ == "AdapterAgent"
     result = agent.result(handle)
-    assert result["verdict"] == "done" and result["data"] == {"n": 1} and result["session"] == HERMES_SESSION
+    assert result["verdict"] == "done" and result["data"] == {"summary": "n1"} and result["session"] == HERMES_SESSION
     assert list(folder.iterdir()) == []            # no result file, no `.vataga/`
     [created] = hermes_client.sent("session.create")
     assert created["cwd"] == str(folder.resolve()) and created["profile"] == "alt" and created["model"] == "x" and created["reasoning"] == "high"
@@ -161,7 +161,7 @@ def test_codex_role_runs_through_adapter(env):
     until(lambda: agent.poll(handle) == "finished")
     assert agent.of(handle).__class__.__name__ == "AdapterAgent"
     result = agent.result(handle)
-    assert result["verdict"] == "done" and result["data"] == {"n": 1} and result["session"] == CODEX_SESSION
+    assert result["verdict"] == "done" and result["data"] == {"summary": "n1"} and result["session"] == CODEX_SESSION
     assert result["usage"] == {"input": 8, "output": 5, "cache_read": 2, "cache_write": 0, "reasoning": 1}
     assert list(folder.iterdir()) == []            # no result file, no `.vataga/`
     started = next(m for m in codex_client.log(tmp_path)[1:] if m.get("method") == "thread/start")["params"]
