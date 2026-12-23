@@ -773,6 +773,37 @@ def test_discard_leaves_the_paths_that_were_dirty_before_the_run(world):
     assert git.discard(folder, found) == 0
 
 
+@pytest.mark.parametrize("staged", [False, True])
+def test_discard_leaves_a_repository_of_its_own_and_does_not_count_it(world, staged):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    nested = Path(folder) / "nested"
+    subprocess.run(["git", "init", "-q", str(nested)], check=True)
+    (nested / "f").write_text("f\n")
+    run(nested, "add", "f")
+    run(nested, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "f")
+    if staged:
+        run(folder, "add", "nested")
+    (Path(folder) / "new.py").write_text("n\n")
+    assert git.discard(folder, found) == (2 if staged else 1)      # staged: the run's entry in the index goes
+    assert (nested / "f").exists() and not (Path(folder) / "new.py").exists()
+    assert git.discard(folder, found) == 0
+
+
+def test_discard_takes_a_path_literally_not_as_a_glob(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "b.txt").write_text("one\n")
+    run(folder, "add", "b.txt")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b")
+    (Path(folder) / "b.txt").write_text("dirty before\n")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "[ab].txt").write_text("run\n")      # untracked: no exact entry, so a glob would reach a.txt and b.txt
+    assert git.discard(folder, found) == 1
+    assert not (Path(folder) / "[ab].txt").exists()
+    assert run(folder, "status", "--porcelain", "--untracked-files=all") == "M b.txt"      # `run` strips the leading space
+
+
 def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world):
     git, folder = kept_world(world)
     (Path(folder) / "one.txt").write_text("1\n")

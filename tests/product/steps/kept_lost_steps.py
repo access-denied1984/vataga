@@ -16,6 +16,7 @@ from tests.product.world import Agent
 
 FEATURE = "lost-run.feature"      # the steps it shares with other features call this module for a scenario of this file
 KEEP = "wip: kept work of worker"
+TAIL = "".join(f"line {n}\n" for n in range(1, 10))      # keeps the worker's line and the target's line apart, so their changes merge
 
 
 class HeldAgent(Agent):
@@ -95,7 +96,7 @@ def until_the_owner_is_asked(scene):
 def track(scene, path):
     """The file `path` is in the first commit of the worktree; what the run does to it afterwards is a change of a tracked file."""
     folder = Path(folder_of(scene))
-    (folder / path).write_text("one\n")
+    (folder / path).write_text("one\n" + TAIL)
     git(folder, "add", path)
     git(folder, "commit", "-q", "-m", f"holds {path}")
 
@@ -106,7 +107,7 @@ def run_is_lost(scene, role, path=None, tracked=False):
     if path is not None:
         if tracked:
             track(scene, path)
-        (Path(folder_of(scene)) / path).write_text("two\n")
+        (Path(folder_of(scene)) / path).write_text("two\n" + TAIL if tracked else "two\n")
     scene.head = head(scene)
     agent_of(scene).lost_handles.add(scene.handle)
 
@@ -161,9 +162,10 @@ def _commit_fails(scene):
 def _target_moved(scene):
     folder = folder_of(scene)
     target = scene.tmp / "target"
-    git(folder, "worktree", "add", "-b", "moving-target", str(target), f"{scene.head}^")
-    (target / "target.txt").write_text("target moved\n")
-    git(target, "add", "target.txt")
+    git(folder, "worktree", "add", "-b", "moving-target", str(target), scene.head)
+    changed = target / "a.py"       # the file the lost run left changed: git refuses the merge until that change is committed
+    changed.write_text(changed.read_text().replace("line 9", "target moved"))
+    git(target, "add", "a.py")
     git(target, "commit", "-m", "move target")
     scene.target_commit = git(target, "rev-parse", "HEAD")
     real = GitAdapter(folder, "moving-target", scene.tmp, "origin", "sp-{number}")
@@ -191,7 +193,7 @@ def _commit_holds(scene, message, path):
     folder = folder_of(scene)
     assert git(folder, "log", "-1", "--format=%s").startswith(message)
     assert git(folder, "show", "--name-only", "--format=", "HEAD").splitlines() == [path]
-    assert git(folder, "show", f"HEAD:{path}") == "two"
+    assert git(folder, "show", f"HEAD:{path}") == ("two\n" + TAIL).strip()
 
 
 @then("the journal of task 1 names that commit as the kept work of the worker")
@@ -247,4 +249,8 @@ def _again_as_it_is(scene):
 @then("the base of task 1 is merged")
 def _base_merged(scene):
     assert git(folder_of(scene), "merge-base", "--is-ancestor", scene.target_commit, "HEAD") == ""
-    assert git(folder_of(scene), "show", "HEAD:target.txt") == "target moved"
+    merged = git(folder_of(scene), "show", "HEAD:a.py").splitlines()
+    assert merged[0] == "two" and merged[-1] == "target moved", merged
+    found = [e for e in kept(scene) if e["handle"] == scene.handle]      # kept when the run was lost: a later run that found the change lying there is not it
+    assert found, kept(scene)
+    git(folder_of(scene), "merge-base", "--is-ancestor", found[0]["commit"], "HEAD")

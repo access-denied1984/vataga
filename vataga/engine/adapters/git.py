@@ -96,7 +96,8 @@ def markers(diff):
 
 def discard(folder, found=(), keep=".vataga"):
     """The module-level `GitAdapter.discard`: see the port."""
-    entries = [(path, source) for path, source in status_entries(folder, keep) if path not in found]
+    entries = [(path, source) for path, source in status_entries(folder, keep)
+               if path not in found and not path.endswith("/")]      # `dir/`: an untracked repository of its own, which stays (as `git clean` leaves it)
     paths = [path for path, _ in entries]
     if not paths:
         return 0
@@ -108,11 +109,12 @@ def discard(folder, found=(), keep=".vataga"):
     for path in paths + sources:      # the paths that were dirty before the run stay as they are
         held = subprocess.run(["git", "-C", str(folder), "cat-file", "-e", f"HEAD:{path}"], capture_output=True).returncode == 0
         if held:
-            subprocess.run(["git", "-C", str(folder), "checkout", "-q", "HEAD", "--", path], check=True, capture_output=True, text=True)
+            subprocess.run(["git", "--literal-pathspecs", "-C", str(folder), "checkout", "-q", "HEAD", "--", path], check=True, capture_output=True, text=True)
         else:
-            subprocess.run(["git", "-C", str(folder), "rm", "-qrf", "--cached", "--ignore-unmatch", "--", path], check=True, capture_output=True, text=True)
+            subprocess.run(["git", "--literal-pathspecs", "-C", str(folder), "rm", "-qrf", "--cached", "--ignore-unmatch", "--", path], check=True, capture_output=True, text=True)
             target = Path(folder) / path
-            target.unlink(missing_ok=True)
+            if target.is_symlink() or not target.is_dir():      # a repository the run staged leaves the index; its folder stays
+                target.unlink(missing_ok=True)
             for parent in Path(path).parents:
                 if str(parent) == "." or not (Path(folder) / parent).is_dir() or any((Path(folder) / parent).iterdir()):
                     break
