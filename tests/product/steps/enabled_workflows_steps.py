@@ -194,7 +194,10 @@ def _load_stops(scene, first, second):
     assert scene.refused is not None, "the load did not stop"
     text = str(scene.refused)
     assert first in text and second in text, text
-    assert text.endswith(f": {first} names {second}, which is no workflow"), text      # the message of the contract (ADR 0008), whole
+    if second.startswith('"'):      # a name that is no workflow: the message of the contract (ADR 0008), whole
+        assert text.endswith(f": {first} names {second}, which is no workflow"), text
+    else:       # the old list and the new one together
+        assert text.endswith(f"{first} and {second} are both set; keep enabled_workflows"), text
 
 
 @when(parsers.cfparse('the daemon polls repository "{repository}"'))
