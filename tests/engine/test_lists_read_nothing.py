@@ -113,6 +113,8 @@ def test_not_read_only_without_any_title(machine, listed, node):
 
 def test_a_closed_task_is_dropped_from_the_store_alone(machine):
     found, calls = seeded(machine)
+    machine.journal(1).append({"ended": "stopped"})
+    machine.journal(1).append({"step": "cleanup", "result": "ok"})
     known = found.known[f"{REPOSITORY}#1"]
     from dataclasses import replace
     known.facts = replace(known.facts, closed=True)
@@ -321,3 +323,76 @@ def test_a_task_answer_carries_its_row(machine):
     machine.tracker.add(6)
     unlisted = api.ROUTES[("GET", "/api/task")](server, {"ref": f"{REPOSITORY}#6"}, {}, b"")[1]
     assert unlisted["row"] is None
+
+
+def stopped_by_owner(machine, number):
+    journal = machine.journal(number)
+    journal.append({"step": "worker", "result": "ok"})
+    journal.append({"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"})
+    journal.append({"ended": "stopped by the owner"})
+    journal.append({"step": "cleanup", "result": "ok"})
+
+
+def test_an_owner_stopped_open_task_stays_a_row_that_shows_ended(machine):
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    stopped_by_owner(machine, 1)
+    [row] = rows_of(found, machine)
+    assert (row.reference, row.state, row.step) == (f"{REPOSITORY}#1", "ended", "ended: stopped by the owner")
+    server = server_of(found)
+    [queued] = api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"]
+    assert (queued["state"], queued["step"]) == ("ended", "ended: stopped by the owner")
+    [listed] = api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1]
+    assert (listed["state"], listed["step"]) == ("ended", "ended: stopped by the owner")
+
+
+def test_a_restarted_owner_stopped_task_is_a_row_again(machine):
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    stopped_by_owner(machine, 1)
+    machine.journal(1).append({"restart": True, "source": "owner"})
+    machine.journal(1).append({"started": "worker", "handle": "a", "source": "engine"})
+    assert [row.reference for row in rows_of(found, machine)] == [f"{REPOSITORY}#1"]
+
+
+def test_a_task_closed_on_the_tracker_and_cleaned_up_is_no_row_in_the_lists(machine):
+    machine.journal(7).append({"step": "worker", "result": "ok"})
+    machine.journal(7).append({"step": "cleanup", "result": "ok"})
+    node = store.Node(7, "t", "closed", (), "", 0, 0, ())
+    store.save(machine.state, store.Stored(queues={REPOSITORY: store.QueueTree((7,), {7: node}, 0)}))
+    found = machine.daemon()
+    assert rows_of(found, machine) == []
+    server = server_of(found)
+    assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []
+    assert api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1] == []
+
+
+def test_closed_task_with_open_round_stays_in_lists(machine):
+    from dataclasses import replace
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    machine.journal(1).append({"step": "worker", "result": "ok"})
+    known = found.known[f"{REPOSITORY}#1"]
+    known.facts = replace(known.facts, closed=True)
+    assert [row.reference for row in rows_of(found, machine)] == [f"{REPOSITORY}#1"]
+    server = server_of(found)
+    assert [row["ref"] for row in api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"]] == [f"{REPOSITORY}#1"]
+    assert [row["ref"] for row in api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1]] == [f"{REPOSITORY}#1"]
+
+
+def test_owner_stopped_task_disappears_when_tracker_closes_it(machine):
+    from dataclasses import replace
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    stopped_by_owner(machine, 1)
+    assert [row.state for row in rows_of(found, machine)] == ["ended"]
+    known = found.known[f"{REPOSITORY}#1"]
+    known.facts = replace(known.facts, closed=True)
+    assert rows_of(found, machine) == []
+    server = server_of(found)
+    assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []
+    assert api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1] == []
