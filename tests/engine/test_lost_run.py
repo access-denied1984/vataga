@@ -9,7 +9,7 @@ from vataga.engine import processes, run
 from vataga.engine.agent import FINISHED
 from vataga.engine.adapter_agent import AdapterAgent
 from vataga.engine.adapters.command_check import CommandCheck
-from vataga.engine.daemon import failures, just_lost, lost_in_a_row
+from vataga.engine.daemon import failures, just_again, again_in_a_row
 
 RESULT = {"verdict": "done", "data": {}}
 
@@ -86,12 +86,12 @@ def test_lost_runs_are_no_failures():
     ([{"step": "worker", "result": "retry", "source": "owner"}], 1),
 ])
 def test_the_row_of_lost_runs(between, found):
-    assert lost_in_a_row([lost(), *between, lost()], "worker") == found
+    assert again_in_a_row([lost(), *between, lost()], "worker") == found
 
 
-def test_just_lost_is_of_the_last_thing_of_the_step():
-    assert just_lost([lost(), {"started": "worker"}], "worker")
-    assert not just_lost([lost(), {"error": "worker"}], "worker")
+def test_just_again_is_of_the_last_thing_of_the_step():
+    assert just_again([lost(), {"started": "worker"}], "worker")
+    assert not just_again([lost(), {"error": "worker"}], "worker")
 
 
 def passes(states):
@@ -138,3 +138,33 @@ def test_what_is_left_of_a_lost_answering_run_is_stopped_though_the_owner_answer
     ctx.entries = [{"waiting": "answer", **first.wait}]
     second = run.role_recover(ctx, "answer", started)
     assert second == run.Aborted("stale: the owner answered the question first") and forced == [False, True]
+
+
+def refused(kind="limit", step="worker", **more):
+    return {"aborted": step, "cause": kind, "reason": f"{kind} refused", **more}
+
+
+def test_runs_ended_for_any_cause_outside_the_model_are_no_failures():
+    failed = {"step": "worker", "result": "failed"}
+    assert failures([failed, refused("limit"), refused("too large"), lost(), failed], "worker") == 2
+
+
+def test_the_row_counts_every_cause_and_skips_a_refused_resume():
+    row = [lost(), refused("limit"), refused("client", stage="resume"), refused("unavailable")]
+    assert again_in_a_row(row, "worker") == 3
+    assert again_in_a_row([*row, {"aborted": "worker", "reason": "refused"}], "worker") == 0
+    assert again_in_a_row([*row, {"step": "worker", "result": "failed"}, refused("limit")], "worker") == 1
+
+
+def test_just_again_is_true_after_a_refusal_of_any_cause():
+    assert just_again([refused("limit")], "worker")
+    assert not just_again([refused("limit"), {"step": "worker", "result": "failed"}], "worker")
+
+
+@pytest.mark.parametrize("held", ["nous:solar", "nous"])
+def test_a_too_large_hold_on_a_model_or_on_its_provider_closes_the_model_for_the_step(held, tmp_path):
+    from tests.engine.test_holds import load
+    ctx = SimpleNamespace(loaded=load(tmp_path), token="", entries=[refused("too large", held=held)])
+    found = run.step_holds(ctx, "worker")
+    assert run.step_refusal(found, "nous:solar") == "too large"
+    assert run.step_refusal(found, "other:solar") is None
