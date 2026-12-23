@@ -314,7 +314,7 @@ def restated_by(engine, finding, seen_at, failed):
                            engine.loaded.repository_value(engine.repository, "checks.test_place_from"))
 
 
-def enter_all(engine, items, task=None, seen_at=None, failed=(), workflow=None):
+def enter_all(engine, items, task=None, seen_at=None, failed=()):
     """`(new, problems, restated)` of the findings a role's result carries: each item that is a mapping with a `location` is entered as the command enters it
     (once: a retry finds its journal there); other items (a reviewer's plain lines, a QA finding with a title and a body) are not findings of this kind.
     `new` are the refs made now; `problems` say what was refused (a field missing, no workflow for findings); `restated` is `[(location, test id)]` of the
