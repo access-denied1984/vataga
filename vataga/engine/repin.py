@@ -25,5 +25,5 @@ def repin(engine, ref) -> dict:
             journal.append({"action": REPIN, "source": "owner", "scheme": {"hash": pin.digest(scheme)}})
             journal.append({"scheme": pin.pin_record(scheme)})
     if differs:
-        daemon.wake(engine.state, ref.text())
+        daemon.wake(engine.state, ref.text(), engine.loaded)
     return {"hash": pin.digest(scheme), "differs": differs}
