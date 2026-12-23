@@ -239,7 +239,7 @@ def engine_journal(tmp_path, monkeypatch, renamed):
         if isinstance(decision, End):
             break
         if isinstance(decision, Wait) and decision.step == ids["owner yes on merge"]:
-            change = f"fork..{world.remote[world.branch]}"       # what the yes counts for (ADR 0018): the fake git forks every head at "fork"
+            change = f"fork..{world.remote[world.branch]}"       # what the yes counts for: the fake git forks every head at "fork"
             journal.append({"step": decision.step, "result": "yes", "head": world.remote[world.branch], "source": "owner",
                             "payload": change, "per": {"change": change}})
     else:

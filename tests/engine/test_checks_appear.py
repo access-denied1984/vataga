@@ -1,4 +1,4 @@
-"""A head the engine just pushed waits for its checks to appear (ADR 0018, decision 9)."""
+"""A head the engine just pushed waits for its checks to appear."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
 

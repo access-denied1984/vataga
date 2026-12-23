@@ -13,7 +13,7 @@ from vataga.engine.journal import Journal
 from tests.product.steps.update_steps import drive, last_handle, worker_runs
 from tests.product.update_world import UpdateWorld
 
-SLOW = 467          # the seconds the tracker took to answer on 16 December (ADR 0004)
+SLOW = 467          # the seconds the tracker took to answer on 16 December
 NAMES = {1: "alpha", 2: "beta", 3: "gamma", 4: "delta"}
 
 

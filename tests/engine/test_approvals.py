@@ -1,4 +1,4 @@
-"""`approvals.<action>` (ADR 0022, decision 5): whether a write waits for the owner's yes."""
+"""`approvals.<action>`: whether a write waits for the owner's yes."""
 import pytest
 
 from vataga import shipped

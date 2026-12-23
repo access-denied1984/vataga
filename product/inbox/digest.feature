@@ -1,6 +1,5 @@
 Feature: The digest
-  What needs no answer is told to the owner at the times the settings name
-  (docs/adr/0022-what-the-owner-is-told-and-what-waits-for-his-yes.md).
+  What needs no answer is told to the owner at the times the settings name.
 
   Rule: What the settings put into the digest sends no message of its own
 

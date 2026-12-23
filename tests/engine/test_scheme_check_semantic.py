@@ -257,7 +257,7 @@ def test_approved_by_must_dominate():
 
 
 def test_an_edge_guarded_by_stands_of_the_ask_passes_the_ask():
-    """ADR 0018: a gate lets an answer that still holds go on to the write, so the write is reached through the ask's own answer."""
+    """a gate lets an answer that still holds go on to the write, so the write is reached through the ask's own answer."""
     t = approval_table(ask_on_path=False)
     t["nodes"]["owner yes on push"]["options"] = ["yes", "no"]
     t["nodes"]["owner yes on push"]["passes"] = ["yes"]

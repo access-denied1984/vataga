@@ -1,4 +1,4 @@
-"""`run.settle_lost`: a git failure on the path of a lost run is journalled and the step goes on (ADR 0004 decision 6)."""
+"""`run.settle_lost`: a git failure on the path of a lost run is journalled and the step goes on."""
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace

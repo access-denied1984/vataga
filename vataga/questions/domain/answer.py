@@ -1,4 +1,4 @@
-"""An answer to a question and which answer is valid (`docs/adr/0003-a-question-reaches-whoever-can-answer-it.md`, decision 5).
+"""An answer to a question and which answer is valid.
 
 The answering role is given one open question. Its `answer` names one of the options offered (or none, with words alone) and carries a
 text, an answer to the ask of a scheme names one of its options, and an escalation carries a reason (and, for a claim, its evidence).

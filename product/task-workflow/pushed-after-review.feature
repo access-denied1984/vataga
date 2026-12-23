@@ -1,6 +1,5 @@
 Feature: A branch is pushed after its review
-  The work of a task stays on the machine until its review passed. After a conflict only the resolution is reviewed
-  (docs/adr/0023-a-branch-is-pushed-after-its-review.md).
+  The work of a task stays on the machine until its review passed. After a conflict only the resolution is reviewed.
 
   Rule: Nothing is pushed before the review passed
 

@@ -1,4 +1,4 @@
-"""Taking and renewing leases (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 8).
+"""Taking and renewing leases.
 
 `store` is the core's store (`vataga/dispatch/adapters/store.py`); each grant and each renewal is one transaction of it.
 """
