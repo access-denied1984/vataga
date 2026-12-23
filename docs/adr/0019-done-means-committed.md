@@ -69,7 +69,7 @@ when = "(result('worker') == '' || passed('worker')) && ..."     # the rest as t
      hold the task.
   2. `Git.status_outside(folder, ".vataga")`. With files or an open merge: the result `not committed` when the scheme has
      the edge, the run has no `via` and none came since the last `done` taken; else `keep_work`, the entry `kept`, and only
-     then `Git.clean`, so that a daemon that dies in between loses nothing.
+     then the files of `left` are removed, no others, so that a daemon that dies in between loses nothing.
 - The result: `{"step": "worker", "result": "not committed", "data": {"paths": [...], "said": <the role's data>, "commit", "remote", "folder"}}`.
 - The prompt part `{not_committed}`, beside `{no_progress}`: the files (40 at most, then how many more) and the `summary`.
 - `run.history` prints the `kept` entries since the run before the role's last one, so a role is told of its own files too.

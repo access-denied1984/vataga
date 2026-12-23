@@ -218,8 +218,9 @@ class Aborted:                        # run.py
 def keep_work(self, folder: str, branch: str, message: str, ref: str) -> Kept | None: ...
     # None when HEAD is not `branch`. Commits, with the engine's identity, the changes of tracked files and what is staged, and
     # ends an open merge. Writes the other new files, ignored ones and `.vataga/` aside, as a commit into the local `ref` (adds to
-    # one that exists) and leaves them in the folder: the engine removes them (`clean`) after it journalled the entry.
-    # Raises KeepFailed(why) with nothing committed: an unmerged file, an added line that starts with `<<<<<<<` or `>>>>>>>`, a hook
+    # one that exists) and leaves them in the folder: the engine removes the files of `left`, no others, after it
+    # journalled the entry. A new folder that is a git repository of its own is not kept: it stays in the folder and is not in `left`.
+    # Raises KeepFailed(why) with nothing committed: an unmerged file, a file git cannot read, an added line that starts with `<<<<<<<` or `>>>>>>>`, a hook
 def discard(self, folder: str) -> int: ...
     # restores the tracked files and removes the untracked ones, `.vataga/` and ignored files aside; how many paths
 
