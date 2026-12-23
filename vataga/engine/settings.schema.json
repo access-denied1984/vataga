@@ -1743,6 +1743,30 @@
         }
       }
     },
+    "sources": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "poll_interval": {
+            "type": "integer",
+            "minimum": 10,
+            "description": "Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."
+          },
+          "webhook_poll_interval": {
+            "type": "integer",
+            "minimum": 60,
+            "description": "Seconds between two passes of a source of a repository whose webhook is on."
+          },
+          "max_age": {
+            "type": "integer",
+            "minimum": 10,
+            "description": "Seconds after which a cached fact that no list read since answered is stale."
+          }
+        }
+      }
+    },
     "provider_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -2786,11 +2810,11 @@
           "properties": {
             "github": {
               "type": "boolean",
-              "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+              "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
             },
             "forgejo": {
               "type": "boolean",
-              "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+              "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
             }
           }
         },
@@ -3492,11 +3516,11 @@
             "properties": {
               "github": {
                 "type": "boolean",
-                "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+                "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
               },
               "forgejo": {
                 "type": "boolean",
-                "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+                "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
               }
             }
           },

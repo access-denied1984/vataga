@@ -149,6 +149,13 @@ def epic_of_task(task):
 DEFAULT_BRANCH = ("default branch",)       # the key of the repository's default branch in `Listed.rows` (a branch's name is a string)
 
 
+def open_prs_answers(repo, method, result):
+    if method != "open_prs":
+        return {}
+    found = {("pr_for_branch", (pr.branch,)): pr for pr in sorted(result, key=lambda pr: pr.number, reverse=True) if pr.state == "open" and pr.head_repo == repo}
+    return {**found, **{("pr", (pr.number,)): pr for pr in result if pr.state == "open"}}
+
+
 class Listed:
     """What the last list read of a port showed, `{key: value}`; `from_lists()` is the window in which the port answers a single read from it
     (a poll's reads of the facts: the lists were read a moment before), and clears it at the end of the window."""
@@ -189,6 +196,15 @@ class GitHubTracker:
         found = [task_of(row, row["number"], self.prefix) for row in rows if "pull_request" not in row]
         self.listed.rows = {task.number: task for task in found}
         return [QueueEntry("epic", epic=epic_of_task(task)) if self._is_epic(task) else QueueEntry("task", task=task) for task in found]
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        """The single reads the queue answers (what `Listed` holds): the task of each row that is no epic."""
+        if method != "queue":
+            return {}
+        return {("task", (entry.task.number,)): entry.task for entry in result if entry.kind == "task"}
 
     def _is_epic(self, task):
         """From the row's sub-issue count; a row without one asks for the members."""
@@ -488,6 +504,13 @@ class GitHubCodeHost:
         if not login:
             raise GitHubError("GitHub: /user has no login", reason="invalid")
         return login
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        """The single reads the open pull requests answer: the PR of each branch of this repository, and each PR by its number."""
+        return open_prs_answers(self.repo, method, result)
 
     def pr(self, number):
         return self._pr(number)
