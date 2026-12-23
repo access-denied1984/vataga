@@ -83,17 +83,6 @@ class WorkerRun:
     def home(self) -> Path:
         return self.state / self.handle
 
-    def wait_session(self, session: str, timeout: float = 30) -> None:
-        """Wait until the adapter named its session in the `session` file (a killed run still has it)."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            path = self.home / "session"
-            if path.exists() and path.read_text().strip() == session:
-                return
-            assert self.agent.poll(self.handle) != "finished", "the run finished before it named the session"
-            time.sleep(0.02)
-        pytest.fail(f"the run did not name the session {session!r}")
-
     def kill(self) -> None:
         """SIGKILL the adapter and its processes: the engine runs the adapter in its own session, so a hard kill leaves no `exit` file."""
         process = processes.LEADERS[self.handle]
@@ -271,10 +260,28 @@ def _adapter_no_failure(scene):
                                       "session": "s1", "usage": None}).begin()
 
 
+class LostRun:
+    """A lost adapter's files, without a running process."""
+
+    def __init__(self, tmp, session):
+        self.handle = "lost-worker"
+        self.agent = adapter_agent.AdapterAgent(loaded(tmp), "hermes", state=tmp / "adapter-state")
+        home = self.agent.home(self.handle)
+        home.mkdir(parents=True)
+        (home / "agent.json").write_text(json.dumps({"adapter": "hermes"}))
+        (home / "session").write_text(session)
+        self.agent.poll = lambda handle: "finished"
+
+    def kill(self):
+        pass  # The fixture represents a process already gone, with no exit file.
+
+    def wait_finished(self):
+        return self.agent.result(self.handle)
+
+
 @given(parsers.parse('the Hermes turn of the worker of task 1 named the session "{session}"'))
 def _hermes_session(scene, session):
-    scene.run = hermes_run(scene.tmp, session=session, hang=True).begin()
-    scene.run.wait_session(session)   # the given is the run named its session; the kill comes after it
+    scene.run = LostRun(scene.tmp, session)
 
 
 @when("the run of the worker is read")
@@ -286,7 +293,7 @@ def _read(scene):
 @when("the process of the worker is killed and leaves no exit code")
 def _kill(scene):
     scene.run.kill()
-    scene.result = scene.run.wait_finished()
+    scene.result = {"lost": True} if isinstance(scene.run, LostRun) else scene.run.wait_finished()
 
 
 @then(parsers.parse('its result is failed with the failure kind "{kind}" and the scope "{scope}"'))

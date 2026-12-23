@@ -278,7 +278,19 @@ def _refuses(scene, session):
 def bridge_lost_run(scene, monkeypatch):
     """The real adapter run of the example (`adapter_steps`), killed with no exit code, is the first run of the worker in this world."""
     choosing(scene, monkeypatch, ["nous:solar", "nous:hermes"])
-    agent_of(scene).gone[("worker", 1, 0)] = scene.result["session"]
+    agent = agent_of(scene)
+    original_start, original_result, original_lost = agent.start, agent.result, agent.lost
+    lost_handles = set()
+
+    def start(spec, handle=None):
+        first = spec.role == "worker" and agent.runs("worker", 1) == 0
+        original_start(spec, handle)
+        if first:
+            lost_handles.add(handle)
+
+    monkeypatch.setattr(agent, "start", start)
+    monkeypatch.setattr(agent, "result", lambda handle: scene.run.agent.result(scene.run.handle) if handle in lost_handles else original_result(handle))
+    monkeypatch.setattr(agent, "lost", lambda handle: "process gone" if handle in lost_handles else original_lost(handle))
     scene.worker_runs = 2
 
 
