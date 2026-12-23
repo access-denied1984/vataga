@@ -29,6 +29,13 @@ Feature: A daemon that died
       Then the child process of the worker is stopped
       And then the worker of task 1 is started again
 
+    @task-1124
+    Scenario: No worker is started beside what is left of a lost run that cannot be told apart
+      Given task 1 is in work and its worker runs
+      And the leader of the worker is gone but a child process of it runs whose owner cannot be told
+      When the daemon steps task 1 three times
+      Then the worker of task 1 was not started again
+
     @target @task-wait
     Scenario: What is left of a lost run that cannot be told apart makes the task wait for repair
       Given task 1 is in work and its worker runs

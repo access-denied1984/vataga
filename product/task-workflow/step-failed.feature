@@ -33,7 +33,35 @@ Feature: A step that keeps failing
       Given the settings lead the interrupt "step fails" of the workflow task to an ask
       And the step "push" of task 1 raises in every run
       When the daemon steps task 1 until it waits
-      Then the inbox holds that ask of task 1
+      And an hour passes
+      Then the inbox holds that ask of task 1 once
+      And the step "push" of task 1 was run 3 times
+
+    @target @task-wait
+    Scenario: A task whose facts cannot be read waits for repair
+      Given the code host refuses every read of task 1
+      When the daemon steps task 1 until it waits
+      Then the facts of task 1 were read 3 times
+      And task 1 waits for repair
+
+    @target @task-wait
+    Scenario: A worker without its skills makes its task wait for repair
+      Given the skills of the worker are not installed
+      When the daemon steps task 1 until it waits
+      Then task 1 waits for repair for "missing skills"
+
+    @target @task-wait
+    Scenario: A lost run is not tried again by another commit of the engine
+      Given task 1 waits for repair after its worker was lost 5 times
+      When the engine starts on another commit
+      Then the worker of task 1 is not started
+      But it is started when 6 hours have passed
+
+    @target @task-wait
+    Scenario: A workflow that says nothing of a failure is refused
+      Given the settings hold a workflow that runs steps and has no interrupt that reads "failures_in_row"
+      When the settings are loaded
+      Then they are refused, and the problem names that workflow
 
     @target @task-wait
     Scenario: A round that began under an older scheme still asks
@@ -118,6 +146,13 @@ Feature: A step that keeps failing
       Then the tasks of the repository beta are stepped
       And the inbox holds a notice of alpha that names the problem
 
+    @target @task-load
+    Scenario: An update that could not load the settings of the machine does not start
+      Given the next commit of the engine refuses the settings of the machine
+      When the engine is to be updated
+      Then the engine goes on with the commit it runs
+      And the inbox holds a notice that names the problem
+
   Rule: An answer that was given is not dropped
 
     @target @task-1150
@@ -152,7 +187,14 @@ Feature: A step that keeps failing
       And the inbox holds the question of the worker of task 1
 
     @target @task-1150
-    Scenario: An edge into the answering role without a limit is refused
+    Scenario: The orchestrator is asked again after the owner gave another round
+      Given the orchestrator failed 5 times on the round limit of the reviewer of task 1
+      And the owner answered it with "one more round"
+      When the reviewer of task 1 comes to its round limit again
+      Then the orchestrator is started for it
+
+    @target @task-1150
+    Scenario: An edge that hands a question to the answering role without a limit is refused
       Given the settings hold an edge from an ask to the orchestrator that reads no visits
       When the settings are loaded
       Then they are refused, and the problem names that edge

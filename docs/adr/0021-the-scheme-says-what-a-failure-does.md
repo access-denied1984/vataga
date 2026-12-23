@@ -41,30 +41,35 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 2. **A condition can read a failure:** how many times in a row a step failed, why, how long ago, and on which commit of the
    engine. The daemon and the core count with the same function.
    - A step's count ends with a result of that same step or an answer of the owner. A result of another step does not end it.
-   - The facts say 0 unless the failure is the last thing that happened to the task. An old failure holds nothing.
+   - The facts say 0 once something else came after the failure: a result of any step, an answer or an action of the owner.
+     An old failure holds nothing.
 3. **A task whose step keeps failing waits for repair, and nobody is asked.** Each shipped workflow has one interrupt for all
    its steps, which leads to a `wait`. It comes before every other rule, so it also covers a setup, a retarget, giving back
    a stand and the closing step. The task takes no slot. It is tried again, once each time:
    - when the engine runs another commit;
-   - after an hour, or after six hours when it was a run that was lost or refused.
+   - after an hour.
 
-   A repository that wants to be asked points the interrupt at an ask.
+   A run that was lost or refused five times is tried again only after six hours: it costs an agent each time. A repository
+   that wants to be asked points the interrupt at an ask; that question holds the task until it is answered.
 4. **Every result has an edge.** The hidden edge goes. The scheme check refuses a node with a result no edge takes, and names
    both. A written edge to `@owner` stays valid: it is how a role's own question reaches him.
    - The shipped workflows get a named ask for each result that has none today. It is a decision: the answering role gets it
      first, where the workflow has one.
-   - A limit without `on_limit` is refused too.
+   - A limit without `on_limit` is refused too, except the answering role's: past it the owner gets the asker's question.
 5. **An answer that was given is never dropped.** `rounds` of the answering role bounds its runs on one question that gave no
    valid answer. Every other bound is read before the role is asked, on the edge that leads to it:
    - it answers each ask of the scheme, a round limit or a failed stand, at most twice in a round of the task;
-   - it is started for a role's own question at most 12 times in a round of the task.
+   - it is given a role's own question while it was started fewer than 12 times in the round, for whatever reason.
 
-   Past that the question is the owner's. The scheme check refuses an edge into the answering role that reads no `visits`.
+   Past that the question is the owner's. The scheme check refuses an edge that hands a question to the answering role
+   (one that reads `role_answers`) and reads no `visits`.
 6. **A forbidden word and missing skills are failures as any other.** The step is refused with that cause, and decision 3
    holds the task. An answering role that cannot start waits for its model like any role.
 7. **A workflow that does not load stops its repository, not the engine.** The others go on, and the owner gets one notice
    that names the problem. The settings of the machine itself are checked before an update restarts the engine: the old
    one stays when the new one could not load them.
+8. **What fails outside a step is a failure too.** When the facts of a task cannot be read, that is recorded and counted like
+   a step that raised, and decision 3 holds the task.
 
 ## Contract
 
@@ -88,7 +93,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 [workflows.task.interrupts."step fails"]         # in every shipped workflow that runs steps
 phase = "first"
 order = -1
-when = "failed_on == engine_commit && ((failures_in_row >= 3 && failure_age < 3600) || (aborts_in_row >= 5 && failure_age < 21600))"
+when = "(failures_in_row >= 3 && failed_on == engine_commit && failure_age < 3600) || (aborts_in_row >= 5 && failure_age < 21600)"
 to = "wait for repair"
 
 [workflows.task.nodes."wait for repair"]
@@ -104,10 +109,18 @@ when = "role_answers('worker: round limit') && visits('worker: round limit') < 2
 when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && visits('orchestrator') < 12"
 ```
 
-- The interrupt is read before a started step is recovered (`run.advance_step`), so a recovery that raises is held too.
+- An interrupt of the phase `first` whose condition reads only the facts above is decided from the journal alone
+  (`run.step_of`), before the facts of the task are read and before a started step is recovered. The scheme check refuses
+  another fact beside `failures_in_row`. A run that still goes on, a Stop and an ended round's own end come before it.
+- The entries `started`, `waiting`, `note`, `notice`, `repair`, `released`, `asked` and the daemon's own end no count and leave
+  the facts as they are. The `asked` entry of an ask this interrupt leads to is held as a question of the daemon is (`_held`).
+- A failure outside a step is `{"error": "facts", ...}`. A write the ledger holds back stays as it is (`writes.notice_after`).
 - A task that comes to `wait for repair` gets one entry `{"repair": "<step>", "cause": "<cause>", "key": "<key>", "engine": "<commit>"}`.
-  `key` is the step, the cause and `at`: tasks with one key wait for one cause. The inbox shows the task as a row that asks
-  nothing and offers `retry`, `repin` and `stop`.
+  Tasks with one key wait for one cause. For a step that raised the key is the type of the error and the function at its place
+  (ADR 0022, decision 4), whatever the step; for any other failure it is the step and the cause. The task waits until its step
+  has a result: a try that fails again is no new wait. The inbox shows the task as a row that asks nothing and offers `retry`,
+  `repin` and `stop`.
+- The notice of decision 7 is `workflow does not load`, token `settings`; it closes when the settings load.
 - For such a scheme `Daemon.fail` and `Core.failed` write no `gave up`. The tries before the interrupt holds are as today.
 - `scheme_check`: a node needs a default edge only when a result is left without an edge; a scheme that runs steps needs an
   interrupt that reads `failures_in_row`. Results no code gives (`no question asked`, `setup: failed` outside its interrupt)
@@ -134,6 +147,7 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 
 ## Consequences
 
+- A task the tracker closed while it waits for repair ends at its next try.
 - A task can stand for hours and the phone stays silent. The inbox and the digest show it, with the cause (ADR 0022).
 - A repair reaches the waiting tasks when the engine runs it, not when its task is closed.
 - A failure that no engine change cures is tried once an hour until somebody looks at the digest.

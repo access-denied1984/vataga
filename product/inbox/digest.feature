@@ -40,7 +40,20 @@ Feature: The digest
     Scenario: Three tasks that wait for one cause give one notice
       Given 3 tasks wait for repair because the step "push" raised the same error
       When the owner is notified
-      Then the owner's phone got 1 message, and it names the 3 tasks and the error
+      Then the owner's phone got 1 message at once, and it names the 3 tasks and the error
+
+    @target @task-digest
+    Scenario: A task that waits alone is told in the digest
+      Given task 1 waits for repair
+      Then the owner's phone got no message before the time of the digest
+      And the digest names task 1
+
+    @target @task-digest
+    Scenario: A try that fails again tells nothing new
+      Given 3 tasks wait for repair because the step "push" raised the same error
+      And the owner was told of it
+      When each of them was tried again and failed
+      Then the owner's phone got no other message
 
   Rule: The engine enters a finding for its own failure
 
@@ -68,10 +81,17 @@ Feature: The digest
       Then "acme/engine" has no new finding
 
     @target @task-repairs
-    Scenario: The tasks of a repair join the queue where the settings say
-      Given the queue takes tasks in the owner's order and repairs stand first
+    Scenario Outline: The tasks of a repair join the queue where the settings say
+      Given the queue takes tasks in the owner's order and repairs stand "<place>"
       When the finding of a failure of the engine files a task
-      Then that task is the first of the queue
+      Then that task is <where>
+      And the owner's order in the settings is as he wrote it
+
+      Examples:
+        | place | where                 |
+        | first | the first of the queue |
+        | last  | the last of the queue  |
+        | none  | not in the queue       |
 
   Rule: Every approval of the owner has a setting
 
