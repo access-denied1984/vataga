@@ -11,6 +11,7 @@ from pytest_bdd import given, parsers, then, when
 from vataga.engine import application
 from vataga.engine.agent import RUNNING
 from vataga.engine.adapters.git import GitAdapter
+from tests.product.steps import history_steps
 from tests.product.steps.workflow_steps import REFERENCE, journal, serve, step_until_it_waits
 from tests.product.world import Agent
 
@@ -177,7 +178,11 @@ def _target_moved(scene):
 
 @when("the engine starts the worker of task 1 again")
 def _starts_again(scene):
-    steps(scene)
+    # One wording in two features and one definition for it: two would leave which one runs to the order the modules load in.
+    if scene.feature == "role-history.feature":
+        history_steps.start(scene, "worker", ("done", {}))
+    else:
+        steps(scene)
 
 
 # ---- the result

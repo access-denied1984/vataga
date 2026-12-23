@@ -532,7 +532,8 @@ def _authorities(scheme, live, err):
 
 
 def _routes(scheme, live, err):
-    """Only a question reaches the answering role: an edge into an answering node, other than its own back to itself, is a route, and a
+    """Only a question reaches the answering role: an edge into an answering node, other than its own back to itself, is a route. A route
+    reads `visits`, which bounds how often the role is asked, and a
     route from a role node can only hold for a result that is one of the questions of its role (`roles.<r>.asks`)."""
     top = f"workflows.{scheme.name}"
     nodes = scheme.nodes
@@ -544,6 +545,8 @@ def _routes(scheme, live, err):
         if not is_route(scheme, e):
             err(path, "to", f"only a route reaches {e.to}: an edge whose condition asks role_answers")
             continue
+        if "visits" not in _named(_parsed(e.when))[0]:
+            err(path, "when", f"{e.id} hands {e.from_} to the answering role and reads no visits: nothing bounds how often it is asked")
         if source.kind != "role" or _unresolved(source, live) or not hasattr(live, "asks"):
             continue
         asks, expr = live.asks(role_of(source, live)), _parsed(e.when)
