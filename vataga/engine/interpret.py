@@ -186,12 +186,12 @@ class _Chain:
         """The token arrives at the ask `node`: the answering role runs for it while the ask's edge to that role holds and the role has
         visits left, else the owner is asked; once the role has run for it and left it open, the owner is."""
         latest = self.r.path[-1].entry if self.r.path else {}
+        if latest.get("answers") == node:
+            return self._owners_question(node, latest)
         standing = standing_question(self.scheme, self.r.entries)
         if standing and standing[0]["asked"] == node and standing[1]:
             self.question = True
             return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
-        if latest.get("answers") == node:
-            return self._owners_question(node, latest)
         env = Env(self.facts, self.r, node)
         for edge in self.scheme.edges_from(node):
             if is_route(self.scheme, edge) and _true(edge.when, env):

@@ -86,6 +86,15 @@ def test_a_run_that_is_no_failure_is_started_again(entry):
     assert isinstance(found, Step) and found.name == ORCHESTRATOR
 
 
+@pytest.mark.parametrize("data, reason", [
+    ({"reason": "cannot read the log"}, "cannot read the log"),
+    ({}, "the orchestrator left no result"),
+])
+def test_failed_answering_role_gives_the_owner_its_reason(data, reason):
+    found = decision([*FAILED_PUSH, asked(), STARTED, result(ORCHESTRATOR, "failed", answers=ASK, data=data)])
+    assert isinstance(found, Ask) and found.reason == reason
+
+
 def test_an_escalation_is_the_owners():
     found = decision([*FAILED_PUSH, asked(), STARTED, result(ORCHESTRATOR, "escalate", answers=ASK, data={"reason": "r"})])
     assert isinstance(found, Ask) and found.step == ASK
