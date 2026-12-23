@@ -3172,6 +3172,14 @@
               },
               "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
             },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
+            },
             "continue_ids": {
               "type": "array",
               "items": {
@@ -3876,6 +3884,14 @@
                   "minLength": 1
                 },
                 "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
+              },
+              "claims": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
               },
               "continue_ids": {
                 "type": "array",

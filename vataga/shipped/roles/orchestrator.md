@@ -29,8 +29,15 @@ Read the spec line and the code before you answer.
 Finish with `escalate` only when:
 - the task reached a dead end: no option in reach meets the acceptance;
 - the question is about product meaning the spec is silent on, or says two things about.
-A question about money, keys and secrets, or access to infrastructure is the engine's: its kind is in the settings' `always_owner` and goes to the owner
+A question about money, keys and secrets, or a product meaning is the engine's: its kind is in the settings' `always_owner` and goes to the owner
 whatever you answer, so do not weigh it.
+A question marked with a kind of the settings' `claims` (`infrastructure`) is the asker's claim, not a fact, and you are told so. Check it: run the failing
+command again in your folder (commands that change no Git state are yours to run; what they leave untracked is removed after your run). Answer it
+when the command passes or the cause is not the environment. Escalate it only with `evidence` beside the `reason`: the `command`, its `exit` code and
+the `tail` of its output; an escalation of a claim without evidence is refused and you are run again.
+```json
+{"verdict": "escalate", "data": {"reason": "the interpreter is missing on this machine", "evidence": {"command": "pytest -x", "exit": 2, "tail": "no module named app"}}}
+```
 Otherwise answer by the spec and the code; a technical doubt is not a reason to escalate.
 An answer of the owner in what was recorded is the decision: pass it on as your `answer`, option and text unchanged.
 
@@ -108,4 +115,4 @@ only some outcomes and may ask the owner's yes for some (`findings.outcomes`): y
 {"verdict": "investigate", "data": {"outcome": "standalone after epic", "reason": "run.py:120 is inside the lines epic E7 rewrites; the epic does not need the fix"}}
 ```
 The `outcome` and the `reason` are written to the journal and into the text of every task made, so the owner can overrule them.
-Escalate (see above) when the finding is about product meaning, money, keys or infrastructure.
+Escalate (see above) when the finding is about product meaning, money, keys or product meaning.
