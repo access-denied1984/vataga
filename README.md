@@ -47,7 +47,7 @@ The engine's settings are described in [`docs/engine-settings.md`](docs/engine-s
 
 ## Documentation
 
-[`docs/engine-settings.md`](docs/engine-settings.md), [`docs/engine-trackers.md`](docs/engine-trackers.md),
+[`docs/engine-operations.md`](docs/engine-operations.md), [`docs/engine-settings.md`](docs/engine-settings.md), [`docs/engine-trackers.md`](docs/engine-trackers.md),
 [`docs/adapters/`](docs/adapters), [`product/glossary.md`](product/glossary.md).
 
 ## License
