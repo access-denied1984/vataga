@@ -16,7 +16,6 @@ Feature: A step that keeps failing
         | step        | fails                           |
         | push        | raises                          |
         | push        | is refused                      |
-        | push        | is refused for a forbidden word |
         | setup       | fails                           |
         | stands down | raises                          |
         | cleanup     | raises                          |

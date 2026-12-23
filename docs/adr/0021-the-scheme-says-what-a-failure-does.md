@@ -63,8 +63,13 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 
    Past that the question is the owner's. The scheme check refuses an edge that hands a question to the answering role
    (one that reads `role_answers`) and reads no `visits`.
-6. **A forbidden word and missing skills are failures as any other.** The step is refused with that cause, and decision 3
-   holds the task. An answering role that cannot start waits for its model like any role.
+6. **A forbidden word is avoided by who writes, and mended by who wrote.**
+   - A role whose text or commits go to a `public` repository is given the words of the deny list with its task, and so is the
+     reviewer. A setting of the provider can withhold them.
+   - The engine's own check of every outside write stays the last one. When it finds a word, the text goes back to the role
+     that wrote it, with the place and the word. After two such returns the ask goes to the answering role, then to the owner.
+   - Missing skills are a failure as any other: decision 3 holds the task. An answering role that cannot start waits for its
+     model like any role.
 7. **A workflow that does not load stops its repository, not the engine.** The others go on, and the owner gets one notice
    that names the problem. The settings of the machine itself are checked before an update restarts the engine: the old
    one stays when the new one could not load them.
@@ -79,7 +84,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 |---|---|---|
 | `failures_in_row` | int | failures of the step that failed last: raised, refused, or `failed` of a node tagged `retries` |
 | `aborts_in_row` | int | the same for runs that ended for a cause outside the model (ADR 0009), `lost` included |
-| `failure_cause` | string | `error`, `refused`, `forbidden word`, `missing skills`, or the failure kind; `""` with no failure |
+| `failure_cause` | string | `error`, `refused`, `missing skills`, or the failure kind; `""` with no failure |
 | `failure_age` | int | seconds since that failure |
 | `failed_on` | string | the engine's commit it happened on; `""` in an entry made before this ADR |
 | `engine_commit` | string | the commit the serving process runs |
@@ -145,6 +150,11 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 - `stands up again` (`failed`, `no scenario`, `no tool`) leads to the asks of `stands up` wherever it stands.
 - `worker: ask_owner`, `reviewer: escalate` and `fixer: ask_owner` get a written edge to `@owner` after the one to the
   answering role.
+- An action that writes outside gains the result `forbidden word`, instead of the ask of the same name. Its edge leads to the role
+  whose text it writes: `from` of the node's `args`, else the role that writes code. It reads `visits` and is bounded by 2.
+  - `providers.<p>.deny_terms` (bool, shipped `true`): the roles run by that provider are given the words.
+  - The journal and the inbox name the place and never the word; the prompt reads it from the list when the role starts.
+  - A deny list that cannot be read is no result of the text: the step is refused, and decision 3 holds the task.
 - `rewritten` and `dropped` of ADR 0020 and `refused` of ADR 0018 get named asks in the tasks that build them.
 - `push` gains the result `content refused`: the code host answers and does not take the branch for what its commits hold, such
   as a secret. Its edge leads to the worker, who is told the host's answer, and the review follows. It spends a round of the
