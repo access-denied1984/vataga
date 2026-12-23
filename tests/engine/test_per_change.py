@@ -1,7 +1,7 @@
 """The `per` kinds `change` and `own_commit` and the journal fact `stands`: a clean merge of the base made by the engine alters neither."""
 from types import SimpleNamespace
 
-from vataga.engine import fact_registry, interpret, per
+from vataga.engine import fact_registry, interpret, per, pin
 from vataga.engine.decisions import End
 from vataga.engine.replay import replay
 from vataga.engine.scheme import parse
@@ -171,3 +171,7 @@ def test_an_entry_written_before_resolutions_were_recorded_counts_for_none():
     entry = {"per": {"change": f"{FORK}..{OWN}"}}
     assert per.entry_value(entry, "resolution") == per.PER["resolution"](facts(OWN, FORK), [])
     assert per.entry_value(entry, "remote_head") is None
+
+
+def test_a_pin_of_this_engine_is_not_run_by_one_that_lacks_the_resolution_fact():
+    assert pin.REGISTRY >= 7        # 6 is the registry of the engines that do not know `resolution`
