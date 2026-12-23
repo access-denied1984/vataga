@@ -31,6 +31,11 @@ from tests.product.world import Agent, Git, Host, World
 TASK_OF = {"alpha": 1, "beta": 2}
 
 
+def before_worker(loaded, repository):
+    """The nodes of `task` whose `next` is its worker."""
+    return {edge.from_ for edge in loaded.scheme(repository, "task").edges if edge.to == "worker" and edge.id == f"{edge.from_}: next"}
+
+
 def git(*args, cwd=None):
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
                           capture_output=True, text=True).stdout.strip()
@@ -349,10 +354,10 @@ class UpdateWorld:
             if event is not None:
                 event.wait()
             elif key in self.block_worker:
-                # the worker step of a task that is at its merge base: blocked until the test lets it start
+                # the worker step of a task that is at the step before its worker: blocked until the test lets it start
                 entries = Journal(engine.repository, ref.name(), self.state).read()
                 last = next((e.get("step") for e in reversed(entries) if e.get("step") and e.get("result")), None)
-                if last == "merge base":
+                if last in before_worker(engine.loaded, engine.repository):
                     self.block_worker[key].wait()
             return (self.fake or run.step)(engine, ref)
         return step
@@ -422,7 +427,7 @@ class UpdateWorld:
             self.block_worker[key].set()
 
     def block_worker_step(self, repository, number):
-        """Block the worker step of a task that is at its merge base, until `release` is called."""
+        """Block the worker step of a task that is at the step before its worker, until `release` is called."""
         event = Event()
         self.block_worker[(repository, str(number))] = event
         return event

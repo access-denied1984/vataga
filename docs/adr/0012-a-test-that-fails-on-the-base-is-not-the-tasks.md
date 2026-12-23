@@ -2,6 +2,8 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It narrows decision 3 of
 `0003-a-question-reaches-whoever-can-answer-it.md` (`checks: failed` goes back to the worker) to the task's own failures.
+Decisions 2 and 5 are changed by `0018-the-target-is-taken-in-once.md`: `redo` is gone, and `checks: base moved` leads to
+`merge base`.
 
 ## Context
 
@@ -32,7 +34,7 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
    rerun command carries `-rA`).
    - **The head**: the task's worktree.
    - **The base**: `git merge-base <head> <base ref>`, computed when the check runs: the last commit of the task's base
-     branch that the head holds. The base ref is the live one, the branch `merge base` and `redo` merge: `facts.base`
+     branch that the head holds. The base ref is the live one, the branch `merge base` merges: `facts.base`
      (the PR's base, else the base the stacking rule wants now, `ports.py:358-394`), not the `data.base` the round's
      `branch` journalled, which is stale once a blocker is delivered. It
      never holds a commit of the task. It is checked out detached (`Git.checkout_detached`) at the task's folder for the
@@ -57,10 +59,10 @@ December 97 of 142 (68%). The tests that failed most were not the tasks': `tests
    every decision (`run.py:2854-2855`), so the wait is ended by the step itself: at each poll `command_recover`
    recomputes the base ref (`facts.base`), the head and `git merge-base <head> <base ref>`. When the base ref differs from the `base` of the
    base rerun's start entry, or that commit from its `base_commit`, or the head moved, the step settles **`base moved`**
-   (data: which of the three). Its edge `checks: base moved` returns to the check (`task`: `checks gate`;
-   `task local`: `checks`). The result is routed, so it is no question, and the `before` interrupts run first: `retarget`
-   when the blocker was delivered, `redo` (`defaults.toml:1107-1113`) merging the moved base when `base_ahead > 0`; then
-   the check runs again (after the reviewer when the head moved, as after a redo today). It is not counted against the
+   (data: which of the three). Its edge `checks: base moved` leads to `merge base` in `task` and `task local`
+   (ADR 0018). The result is routed, so it is no question, and the `before` interrupts run first: `retarget`
+   when the blocker was delivered. Then `merge base` takes the moved base in and the check runs again (after the reviewer
+   when the new head is no clean merge of the base into the reviewed one). It is not counted against the
    worker. Each return needs a real move of the base or the head, so `checks` keeps no `max_visits`. A `changed` check keeps its edges (`task`: the owner; `task local`: the worker). When the blocker is delivered, `facts.base` is the target, so the
    wait ends the same way and the next check is against the target. A flaky test of a stacked task is entered as on the
    target.
@@ -87,8 +89,8 @@ The owner's `vataga` sets `rerun` to its `check` with `-n 6 tests` replaced by `
   dict[str, list[str]]` with keys `task`, `flaky`, `base`; `head`/`base` map an id to its reported outcome. Pure,
   in the context of checks.
 - The step `checks` keeps its results `passed`, `failed`, `changed`, `none` and gains `base moved` (only from a
-  stacked wait). The workflows `task` and `task local` gain the edge `checks: base moved` (`from = "checks"`, `to = "checks
-  gate"` in `task` and `"checks"` in `task local`, `when = "result == 'base moved'"`, `order = 0`, `return = true`; no
+  stacked wait). The workflows `task` and `task local` gain the edge `checks: base moved` (`from = "checks"`, `to = "merge
+  base"` (ADR 0018; was `"checks gate"` in `task` and `"checks"` in `task local`), `when = "result == 'base moved'"`, `order = 0`, `return = true`; no
   `via`: the engine does not use `via` on an edge). The comparison uses `Git.fork_point(<base ref>, <head>)`
   (`ports.py:314`), with the remote-tracking ref (`origin/<base>`) when `base_from = "remote"`, the branch when `local`; `scheme_check` knows the result for the node `checks`. Its data gains `"tests": {"task": [...],
   "flaky": [...], "base": [...]}` and `"base_commit"`.
