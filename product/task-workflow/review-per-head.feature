@@ -20,7 +20,7 @@ Feature: Review per head
 
   Rule: A review holds for a clean merge of the target into its head
 
-    @target @task-1378
+    @task-1378
     Scenario: A stacked task is not reviewed again when its blocker is merged
       Given task 2 is stacked on task 1 in a real git repository and waits for its checks
       When the pull request of task 1 is merged into the target
@@ -46,7 +46,7 @@ Feature: Review per head
 
   Rule: The work of a blocker that is not merged goes to the review of the task that holds it
 
-    @target @task-1378
+    @task-1378
     Scenario: The pull request of the blocker is closed without a merge
       Given task 2 is stacked on task 1 in a real git repository and waits for its checks
       When the pull request of task 1 is closed without a merge
@@ -67,7 +67,7 @@ Feature: Review per head
 
   Rule: The owner's answer to a merge holds while the review holds
 
-    @target @task-1378
+    @task-1378
     Scenario: One yes is enough when the target moves
       Given task 1 is in a real git repository
       And task 1 waits for the owner's yes on its merge
@@ -94,7 +94,7 @@ Feature: Review per head
 
   Rule: The reviewer reads the head of the branch
 
-    @target @task-1378
+    @task-1378
     Scenario: A commit pushed while the checks run
       Given task 1 is in a real git repository, which merges without the owner
       And task 1 waits for its checks
