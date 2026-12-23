@@ -288,6 +288,19 @@ answer is `409 {"error": "edit <key> in engine.toml by hand"}`.
 Instructions of a role have their own routes, `GET|PUT|DELETE /api/roles/<name>/instruction`; their `version` is
 `<sha256 of engine.toml>.<sha256 of the instruction file>`, so a hand edit of either makes the next write `409`.
 
+A line `{include: common/architecture.md}` in an instruction is replaced by the text of that file, so the role gets it in
+its prompt (a link to a file does not do that: an agent may not open it).
+
+- The line stands alone (spaces around it are allowed). Other text in braces stays as it is.
+- The path is relative to the folder of the instruction file. An absolute path, a path with `..` and a link that leads out
+  of that folder are refused.
+- An included file holds no `{include: ...}` line of its own.
+- A missing, unreadable or refused file stops the run before the agent starts: the run ends `failed` (kind `client`) and
+  the reason names the instruction and the file. `vataga engine role-probe` prints the same and exits `1`.
+- The settings page and `GET|PUT /api/roles/<name>/instruction` show and save the instruction as it is written, with the
+  line. A saved instruction is a copy under `<machine folder>/roles/`, so its included files are read from that folder:
+  put them there (the included files are not copied). Their edits are not part of `version`.
+
 ## Reading by section
 
 `GET /api/settings` answers the version and the list of sections (`path`, `title`) and nothing else.
