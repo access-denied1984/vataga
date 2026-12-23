@@ -3583,6 +3583,12 @@ def waits_out_failures(engine, ref, entries):
     return isinstance(flow, SchemeFlow) and interpret.waits_out_failures(flow.scheme)
 
 
+def step_waited_for(engine, ref, entries):
+    """The step whose wait for repair still stands in `entries`, else None."""
+    found = failures.waiting(entries, retries_of(engine, ref, entries))
+    return found["repair"] if found else None
+
+
 def a_run_goes_on(engine, entries):
     """Whether a process started for the reference still runs."""
     return any((command_runner(engine) if runs_of(entries, item["step"], item["handle"]) == "command" else engine.agent)

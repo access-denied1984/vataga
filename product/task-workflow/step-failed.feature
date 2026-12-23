@@ -101,7 +101,7 @@ Feature: A step that keeps failing
       When the daemon steps task 1 until it waits
       Then the inbox holds the question "push: gave up" of task 1
 
-    @target @task-1469
+    @task-1469
     Scenario: The owner tries a task that waits for repair again
       Given task 1 waits for repair after its step "push" raised 3 times
       And the step "push" works again

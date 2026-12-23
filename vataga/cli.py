@@ -268,7 +268,8 @@ def engine_of(args):
 
 def run_engine_answer(args):
     """`engine answer <reference> [option] [text] [--words T]`: the owner's answer to the question of the reference, then one step.
-    An option is an id of the role's question or an option of the engine; `--words` (or `text`) is the owner's own answer."""
+    An option is an id of the role's question or an option of the engine; `--words` (or `text`) is the owner's own answer.
+    With nothing asked, `retry` tries a task that waits for repair at once."""
     from .engine import inbox, run as engine_run, settings
     from .engine.journal import NOTICES, Journal
     from .ports.tracker import TrackerError
@@ -299,14 +300,15 @@ def run_engine_answer(args):
             return 2
         from .engine import daemon
         qid = inbox.sole_qid(ref.text(), inbox.journal_of(engine, ref).read())
-        if qid is None:
-            raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
-        entries = inbox.journal_of(engine, ref).read()
-        # the item is built from the journal alone: a `read` that finds nothing keeps the answer off the tracker and the code host
-        asked = next((i for i in inbox.items_of(engine, ref, entries, read=lambda _: None) if i.qid == qid), None)
-        if asked is None:
-            raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
-        inbox.apply_answer(engine, qid, inbox.resolve_answer(asked, args.option, args.words or args.text))
+        if qid is None:     # nothing is asked: a task that waits for repair still takes `retry`
+            inbox.answer_task(engine, ref, args.option, args.words or args.text)
+        else:
+            entries = inbox.journal_of(engine, ref).read()
+            # the item is built from the journal alone: a `read` that finds nothing keeps the answer off the tracker and the code host
+            asked = next((i for i in inbox.items_of(engine, ref, entries, read=lambda _: None) if i.qid == qid), None)
+            if asked is None:
+                raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
+            inbox.apply_answer(engine, qid, inbox.resolve_answer(asked, args.option, args.words or args.text))
         if daemon.running(engine.state):        # the daemon moves the task on, under its queue
             print(f"answered {args.reference}: the daemon moves it on")
         else:

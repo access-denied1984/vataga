@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application, daemon, epics, pin, run
+from vataga.engine import application, daemon, epics, inbox, pin, run
 from vataga.engine.agent import RUNNING
 from vataga.engine.journal import Journal
 from tests.product.real_git import SHARED, commit, git
@@ -217,6 +217,17 @@ def _an_hour(scene):
     world = scene.update
     world.advance(3601)
     until_it_waits(world, done=lambda: passed(world, "push"))
+
+
+@when(parsers.parse('the owner answers task 1 with "{option}"'))
+def _owner_answers(scene, option):
+    world = scene.update
+    inbox.answer_task(world.engine("alpha"), world.ref("alpha", 1), option)
+
+    def stepped():      # the clock stands still: only the answer can bring the next try
+        world.tick()
+        return passed(world, "push")
+    world.wait_until(stepped, what="the try the owner asked for")
 
 
 @then('the step "push" of task 1 passes')
