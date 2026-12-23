@@ -263,8 +263,13 @@ Before a repository takes a task the daemon checks the machine at each poll of t
 - the tracker's token works (a poll or queue read that fails with a refused login, `Bad credentials` or 401, is the cause `tracker`);
 - the state folder and the temporary folder have `daemon.disk_min_mib` MiB (shipped 512) and `daemon.inodes_min` free inodes
   (shipped 1000; a file system that counts no inodes is not looked at), and a file can be written in them (`disk:state`, `disk:tmp`); 0 turns a minimum off;
-- the repository's checks can run: the program of its `check` command is on `PATH` (when `checks_from` is `command` or `both`) and
-  the interpreter of the agents' hooks exists (`checks:<program>`, `checks:interpreter`).
+- the repository's checks can run: the program of its `check` command is not missing (when `checks_from` is `command` or `both`) and
+  the interpreter of the agents' hooks exists (`checks:<program>`, `checks:interpreter`). The program is the first word of the command
+  after its assignments (`A=1 make`); the shell that runs the command (`sh`) is asked for it (`command -v`), so a keyword or a builtin
+  (`if`, `cd`) is no missing program. Only a program that is surely missing is a cause. Nothing is a cause when the word is not a plain
+  name or absolute path (`$HOME/bin/x`, `(cd x`, `./check.sh`, which is found from the task's folder), when the command sets `PATH`
+  before it, when an assignment before it holds a substitution or a shell operator (`A=$(date +%s) make`), or when the command cannot be
+  split into words: the check itself tells what is wrong with such a command.
 
 While a repository has a cause it starts no new step (a step that is running goes on to its end), and its journal 0 holds one inbox notice
 per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
