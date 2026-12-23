@@ -2,7 +2,8 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It is the other half of
 `0015-work-is-pulled-under-a-lease.md`: what the core knows of the outside world, and how it learns it. It applies to
-the repositories the core serves.
+the repositories the core serves. In decisions 5 and 6 `0018-the-target-is-taken-in-once.md` adds the answer "no checks"
+and the head of the target at a merge.
 
 ## Context
 
@@ -105,7 +106,7 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
    - An entry is stale when an event marked it, when a write of the engine touched it (the write's scopes,
      `writes/scopes.py:125-147`, name the task, the PR or the branch), or when it is older than
      `sources.<adapter>.max_age` (shipped 900) and no list read since answered it. A value that says it is not final
-     (checks `pending`, a PR whose mergeable state is unknown) is stale after `sources.<adapter>.poll_interval`, and so is
+     (checks `pending` or `none`, a PR whose mergeable state is unknown) is stale after `sources.<adapter>.poll_interval`, and so is
      the head of a branch a task delivers into (its target), which moves while work goes on; a `push` webhook marks it
      stale at once.
    - A pass that reads a value that differs from the cached one writes a `changed` event for every task whose facts
@@ -124,8 +125,8 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
    - A write method is sent to the source whole, the reads the adapter makes inside it included (`set_status`'s read
      before its write, `merge`'s check of the head, `github.py:379-391`, `:633-649`). The merge carries the PR's head it
      expects (`sha`), so a merge decided on a cached PR head that moved is refused by the host (`StaleHead`). The target's
-     head `merge_one` reads for `require_up_to_date` (`run.py:1312`) is a cached entry as old as one
-     `poll_interval` at most, or as the last `push` delivery; a target that moved within that time is not seen by that
+     head `merge_one` reads for `require_up_to_date` (`run.py:1312`) is an entry at most 15 seconds old (`TARGET_AGE`,
+     ADR 0018); an older one is stale and is read at the source first. A target that moves after that is not seen by this
      check (the host's own branch protection still applies).
    - After the step's first write, every read of the step is the check after its own write: it goes to the source, is
      spent from the budget and refreshes the cache, and never raises `NeedsFacts`. The first write is the first one the

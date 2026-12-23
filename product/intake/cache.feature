@@ -106,6 +106,21 @@ Feature: A step reads the cache
       When a step of task 1 sets its status to "review"
       Then the cache holds task 1 as stale
 
+    @target @task-core-reads
+    Scenario: A head without checks is read again after the poll interval
+      Given the cache holds the checks of task 1's head as none
+      And the webhook of alpha is off
+      When sources.github.poll_interval passes
+      Then the checks of task 1's head are stale
+      And the next pass reads them
+
+    @target @task-core-reads
+    Scenario: A merge reads the head of its target again first
+      Given the cache holds the pull request of task 1 and the head of its target as fresh
+      And the target moved on the code host 30 seconds ago
+      When task 1 is stepped up to its merge
+      Then the merge of task 1 says "behind"
+
   Rule: A webhook only writes an event
 
     @target @task-1295

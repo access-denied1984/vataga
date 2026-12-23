@@ -44,37 +44,37 @@ Feature: Review per head
         | the target and task 1 change the same line                     |
         | a git hook of the repository adds a file to every merge commit |
 
-    @task-base-once
-    Scenario: The work of a blocker that was never delivered is reviewed with the task that holds it
+  Rule: The work of a blocker that is not merged goes to the review of the task that holds it
+
+    @target @task-base-once
+    Scenario: The pull request of the blocker is closed without a merge
       Given task 2 is stacked on task 1 in a real git repository and waits for its checks
       When the pull request of task 1 is closed without a merge
-      And the target moves
       And the repository starts to merge without the owner
       And the checks of task 2 end green
       And the engine steps task 2 until it waits
       Then task 2 is merged into the target
       And the reviewer of task 2 was run 2 times
 
-  Rule: The owner's answer to a merge holds while the review holds
+    @task-base-once
+    Scenario: The branch of the blocker is written anew
+      Given task 2 is stacked on task 1 in a real git repository and waits for its checks
+      When somebody else writes the branch of task 1 anew, without its commit
+      And the repository starts to merge without the owner
+      And the checks of task 2 end green
+      And the engine steps task 2 until it waits
+      Then the reviewer of task 2 was run 2 times
 
-    @target @task-yes-holds
-    Scenario: A yes is not asked for again when the target moved
-      Given task 1 is in a real git repository
-      And task 1 waits for the owner's yes on its merge
-      When the target moves
-      And the owner says yes to the merge of task 1
+  Rule: The reviewer reads the head of the branch
+
+    @target @task-base-once
+    Scenario: A commit pushed while the checks run
+      Given task 1 is in a real git repository, which merges without the owner
+      And task 1 waits for its checks
+      When somebody else pushes a commit to the branch of task 1
+      And the checks of task 1 end green
       And the engine steps task 1 until it waits
       Then task 1 is merged into the target
-      And the owner was asked for the merge of task 1 1 time
-      And the checks of task 1 passed on 2 heads
-
-    @task-yes-holds
-    Scenario: A yes is asked for again when the worker resolved a conflict
-      Given task 1 is in a real git repository
-      And the target and task 1 change the same line
-      And task 1 waits for the owner's yes on its merge
-      When the target moves
-      And the owner says yes to the merge of task 1
-      And the engine steps task 1 until it waits
-      Then the reviewer of task 1 was run 2 times
-      And the owner was asked for the merge of task 1 2 times
+      And the worker of task 1 was run 1 time
+      And the reviewer of task 1 was run 2 times
+      And the last review of task 1 read the commit of somebody else

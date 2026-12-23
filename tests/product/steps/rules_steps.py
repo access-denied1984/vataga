@@ -321,10 +321,10 @@ def _new_head(scene, number, change):
     world = ctx.world
     apply_change(plan, change)
     world.rules_base, head = files_of(plan)
-    world.rules_head = world.rules_base
     branch = next(e["data"]["name"] for e in entries_of(scene, "task", number)
                   if e.get("step") == "branch" and (e.get("data") or {}).get("name"))
-    world.rules_at["head-new"] = head
+    world.rules_at[world.remote[branch]] = world.rules_base     # the head reviewed changed no rule; the new one does, and so do the worker's after it
+    world.rules_head = head
     world.remote[branch] = "head-new"
     world.prs[branch] = Pr(world.prs[branch].number, "open", "head-new", world.prs[branch].base, branch, world.prs[branch].url)
 

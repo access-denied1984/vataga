@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from vataga.engine.adapters.git import GitAdapter
+from vataga.engine.ports import StaleHead
 from tests.product.world import Host
 
 SHARED = "shared.txt"       # the file the target and a task both change when they conflict
@@ -60,11 +61,12 @@ class Repository:
 
 
 class RealHost(Host):
-    """The code host over `origin`: the heads are the branches' own, a merge makes a merge commit of the target. `appeared` False: it shows no checks yet."""
+    """The code host over `origin`: the heads are the branches' own, a merge makes a merge commit of the target. `appeared` False: it shows no checks yet.
+    `late`: {branch: the head its pull request still shows}."""
 
     def __init__(self, world, repository):
         super().__init__(world)
-        self.repository, self.appeared = repository, True
+        self.repository, self.appeared, self.late = repository, True, {}
 
     def branch_head(self, branch): return self.repository.head(branch)
     def checks(self, head): return self.w.checks_result if self.appeared else "none"
@@ -72,7 +74,7 @@ class RealHost(Host):
     def pr_for_branch(self, branch):
         found = self.w.prs.get(branch)
         if found is not None and found.state == "open":
-            found = self.w.prs[branch] = replace(found, head=self.branch_head(branch))
+            found = self.w.prs[branch] = replace(found, head=self.late.get(branch) or self.branch_head(branch))
         return found
 
     def open_pr(self, branch, base, title, body):
@@ -85,7 +87,8 @@ class RealHost(Host):
 
     def merge(self, pr, head):
         found, origin = self.pr(pr), self.repository.origin
-        assert self.branch_head(found.branch) == head, "the merge is for another head"
+        if self.branch_head(found.branch) != head:
+            raise StaleHead(f"the pull request #{pr} is not at {head}")
         old = self.branch_head(found.base)
         tree = git(origin, "merge-tree", "--write-tree", old, head).splitlines()[0]
         made = git(origin, "commit-tree", tree, "-p", old, "-p", head, "-m", f"Merge pull request #{pr}")

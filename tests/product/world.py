@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from vataga.engine import providers, run, settings
@@ -270,16 +270,14 @@ class Git:
             branch = f"feat/sp-{number_of(folder)}/x"
         made = self.w.made.pop(branch, None)        # what was made is published: the worktree holds the remote head again
         self.w.local.pop(branch, None)
+        count = self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
         if made in self.w.merges:
-            self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
-            self.w.remote[branch] = made
-            return True
-        if not str(folder).rsplit("/", 1)[-1].startswith("sp-"):            # an epic's worktree: the branch it was made for
-            self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
-            self.w.remote[branch] = f"head-{branch}-{self.w.pushes[branch]}"
-            return True
-        self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
-        self.w.remote[branch] = f"head-{number_of(folder)}" if self.w.pushes[branch] == 1 else f"head-{branch}-{self.w.pushes[branch]}"
+            head = made
+        else:       # a task's first head has a short name; an epic's worktree is no `sp-`
+            head = f"head-{number_of(folder)}" if count == 1 and str(folder).rsplit("/", 1)[-1].startswith("sp-") else f"head-{branch}-{count}"
+        self.w.remote[branch] = head
+        if (pull := self.w.prs.get(branch)) is not None and pull.state == "open":       # its pull request shows the head pushed
+            self.w.prs[branch] = replace(pull, head=head)
         return True
 
     # the files of the rules: `rev` is the fork, a target (`origin/main`) or a head
