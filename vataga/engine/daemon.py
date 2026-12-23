@@ -564,6 +564,7 @@ class Daemon:
         self.notifier = notifier        # the Notify adapter of `telegram.via` (built at start, again after a change of `telegram.*`)
         self.tapped = False             # the notifier's taps are started
         self.sent = notify.Sent(state)
+        self.digest_seen = None         # `(the last time of the digest, quiet hours)` the notifications were last looked at with
         self.inbox_changed = True       # a journal changed (or the daemon just started): the open questions are looked at again
         self.polled = False
         self.stored = store.load(state, log)    # `store.Stored`: what the last daemon read, shown until this one reads it again
@@ -2413,8 +2414,15 @@ class Daemon:
         return "still open" if found.get("settled") is False else "ok"
 
     def notify_owner(self):
-        """After a tick that saw a journal change or a poll: tell the owner of the questions due (`notify.due`), once each."""
-        if not self.fleet.notifies() or not self.inbox_changed or not notify.ready(self.loaded):
+        """After a tick that saw a journal change or a poll, or when a time of the digest or an end of the quiet hours has come: tell the
+        owner of the questions due (`notify.due`) and of the notices of the digest, once each."""
+        if not self.fleet.notifies() or not notify.ready(self.loaded):
+            return
+        now = self.now()
+        clock = (notify.last_digest(self.value("telegram.digest_at"), now), notify.quiet(self.loaded, now))
+        if clock != self.digest_seen:
+            self.digest_seen, self.inbox_changed = clock, True
+        if not self.inbox_changed:
             return
         self.connect_notifier()
         if not self.tapped:
@@ -2422,9 +2430,17 @@ class Daemon:
         self.inbox_changed = False
         try:
             notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
-                       self.log, self.still_open)
+                       self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told)
         except (NotifyError, OSError) as error:
             self.log(f"engine: notifications: {error}")
+
+    def close_told(self, qid):
+        """Close the notice the owner was told of; a busy journal is tried again at the next pass."""
+        try:
+            inbox.close_told(self.state, qid, self.value("inbox.answer_wait"))
+        except inbox.AnswerError as error:
+            self.log(f"engine: {qid}: the notice is not closed: {error}")
+            self.inbox_changed = True
 
     def reconcile_funnel(self):
         """Make the Tailscale Funnel what `funnel.enabled` says; a failing `tailscale` is logged, never stops the queue."""

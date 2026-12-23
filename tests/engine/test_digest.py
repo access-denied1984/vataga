@@ -1,0 +1,128 @@
+"""The digest (ADR 0022, decisions 1 and 2): when it is due, what goes into it, and when the notice `filed` closes."""
+from datetime import datetime
+
+import pytest
+
+from vataga.engine import notify, settings
+from vataga.engine.ports import NotifyError
+from tests.engine.test_notify import Recorder, item, load as load_settings
+
+MONDAY = datetime(2026, 1, 5, 9, 0)
+
+
+def load(tmp_path, keys=""):
+    """The shipped settings with a notifier that is set up, and the `keys` of `[telegram]`."""
+    return load_settings(tmp_path, f'[telegram]\nvia = "none"\n{keys}')
+
+
+def notice(number, step=None):
+    return {**item(f"demo#0@{number}", step or f"filed: finding-{number}: a defect"), "kind": "notice", "options": ["seen"]}
+
+
+class Phone(Recorder):
+    def send(self, found, open_url):
+        self.last = found
+        return super().send(found, open_url)
+
+
+def pass_(loaded, sent, phone, items, now, since=datetime(2026, 1, 5, 8, 0)):
+    closed = []
+    notify.run(loaded, phone, sent, items, now, log=lambda *_: None, since=lambda qid: since, told=closed.append)
+    return closed
+
+
+@pytest.fixture
+def sent(tmp_path):
+    return notify.Sent(tmp_path)
+
+
+@pytest.mark.parametrize("times, now, found", [
+    (["09:00"], datetime(2026, 1, 5, 9, 0), datetime(2026, 1, 5, 9, 0)),
+    (["09:00"], datetime(2026, 1, 5, 8, 59), datetime(2026, 1, 4, 9, 0)),
+    (["09:00", "18:00"], datetime(2026, 1, 5, 20, 0), datetime(2026, 1, 5, 18, 0)),
+    (["Mon 09:00"], datetime(2026, 1, 11, 23, 0), datetime(2026, 1, 5, 9, 0)),
+    (["Mon 09:00"], datetime(2026, 1, 5, 8, 0), datetime(2025, 12, 29, 9, 0)),
+    ([], datetime(2026, 1, 5, 9, 0), None),
+])
+def test_the_last_time_of_the_digest(times, now, found):
+    assert notify.last_digest(times, now) == found
+
+
+@pytest.mark.parametrize("value", ['"9:00"', '"24:00"', '"09:60"', '"Monday 09:00"', '"09:00-10:00"'])
+def test_a_digest_time_that_is_none_is_refused(tmp_path, value):
+    with pytest.raises(settings.SettingsError, match="telegram.digest_at"):
+        load(tmp_path, f"digest_at = [{value}]\n")
+
+
+def test_the_waiting_notices_are_one_message_without_buttons_and_the_filed_ones_close(tmp_path, sent):
+    loaded, phone = load(tmp_path), Phone()
+    closed = pass_(loaded, sent, phone, [notice(1), notice(2)], MONDAY)
+    assert len(phone.sends) == 1 and phone.sends[0][1] == "" and phone.last["options"] == []
+    assert "finding-1" in phone.last["title"] and "finding-2" in phone.last["title"]
+    assert closed == ["demo#0@1", "demo#0@2"] and sent.open_sent() == {}
+
+
+def test_a_notice_waits_for_the_next_time_of_the_digest(tmp_path, sent):
+    loaded, phone = load(tmp_path), Phone()
+    assert pass_(loaded, sent, phone, [notice(1)], MONDAY, since=datetime(2026, 1, 5, 9, 1)) == [] and phone.sends == []
+
+
+def test_quiet_hours_hold_the_digest(tmp_path, sent):
+    loaded, phone = load(tmp_path, 'quiet_hours = ["08:00-10:00"]\n'), Phone()
+    pass_(loaded, sent, phone, [notice(1)], MONDAY)
+    assert phone.sends == []
+
+
+def test_a_notice_the_owner_is_not_told_of_is_in_no_digest(tmp_path, sent):
+    loaded, phone = load(tmp_path, 'notify = ["owner yes on merge"]\n'), Phone()
+    assert pass_(loaded, sent, phone, [notice(1)], MONDAY) == [] and phone.sends == []
+
+
+def test_a_question_is_sent_at_once_even_when_its_name_is_in_the_digest(tmp_path, sent):
+    loaded, phone = load(tmp_path), Phone()
+    pass_(loaded, sent, phone, [item("demo#1@0", "filed: not a notice")], MONDAY, since=datetime(2026, 1, 6))
+    assert [qid for qid, _ in phone.sends] == ["demo#1@0"]
+
+
+def test_another_notice_in_the_digest_stays_open_and_is_told_once(tmp_path, sent):
+    loaded, phone = load(tmp_path, 'digest = ["held"]\n'), Phone()
+    items = [notice(1, "held: claude: quota")]
+    assert pass_(loaded, sent, phone, items, MONDAY) == [] and pass_(loaded, sent, phone, items, MONDAY) == []
+    assert len(phone.sends) == 1
+
+
+def test_a_digest_that_was_refused_is_sent_on_the_next_pass(tmp_path, sent):
+    class Refusing(Phone):
+        def send(self, found, open_url):
+            raise NotifyError("down")
+
+    loaded, phone = load(tmp_path), Phone()
+    assert pass_(loaded, sent, Refusing(), [notice(1)], MONDAY) == []
+    assert pass_(loaded, sent, phone, [notice(1)], MONDAY) == ["demo#0@1"] and len(phone.sends) == 1
+
+
+def test_a_filed_notice_sent_to_nobody_stays_open(tmp_path, sent):
+    class Silent(Phone):
+        def send(self, found, open_url):
+            return []
+
+    loaded = load(tmp_path)
+    assert pass_(loaded, sent, Silent(), [notice(1)], MONDAY) == []
+
+
+def test_a_notice_that_was_sent_but_not_closed_is_closed_on_the_next_pass_and_not_sent_again(tmp_path, sent):
+    loaded, phone = load(tmp_path), Phone()
+    pass_(loaded, sent, phone, [notice(1)], MONDAY)
+    assert pass_(loaded, sent, phone, [notice(1)], MONDAY) == ["demo#0@1"] and len(phone.sends) == 1
+
+
+def test_a_long_digest_is_cut_into_messages_that_name_every_finding(tmp_path, sent):
+    class All(Phone):
+        def send(self, found, open_url):
+            self.titles = [*getattr(self, "titles", []), found["title"]]
+            return super().send(found, open_url)
+
+    loaded, phone = load(tmp_path), All()
+    closed = pass_(loaded, sent, phone, [notice(n, f"filed: finding-{n}: " + "x" * 500) for n in range(30)], MONDAY)
+    assert len(phone.titles) > 1 and all(len(title) <= 3600 for title in phone.titles)
+    assert len(closed) == 30 and all(any(f"finding-{n}:" in title for title in phone.titles) for n in range(30))

@@ -9,7 +9,8 @@ import fcntl
 import hashlib
 import json
 import os
-from datetime import datetime
+import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -21,6 +22,12 @@ ALL, GAVE_UP = "all", "gave up"
 PROVIDERS = "providers"  # the `kind` of a line of sent.jsonl that records the provider list a `/providers` message was sent with
 KEYS = "keys"           # the `kind` of a line of sent.jsonl that records a keyboard generation
 SHORTS = (10, 16, 40)   # hex digits of a short, tried in turn
+FILED = "filed"         # the notice of the tasks filed for a finding (ADR 0022): it closes when it was sent
+DIGEST = "digest"       # the step of a digest, and the prefix of its qid: no question of a journal
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+DIGEST_TIME = re.compile(rf"(?:({'|'.join(WEEKDAYS)}) )?([01]\d|2[0-3]):([0-5]\d)")
+DIGEST_LINE = 200       # the most characters of one notice in a digest
+DIGEST_ROOM = 3500      # the most characters of the lines of one digest message; more notices go into a further one
 
 
 def status(loaded):
@@ -92,6 +99,62 @@ def due(loaded, items, sent, now):
     if quiet(loaded, now):
         return []
     return [item for item in items if item["qid"] not in sent and wanted(loaded, item)]
+
+
+def local(moment):
+    """`moment` as naive local time, the clock the times of the settings are read by."""
+    return moment.astimezone().replace(tzinfo=None)
+
+
+def last_digest(times, now):
+    """The latest of the `times` of `telegram.digest_at` that is not after `now`, as naive local time; None with no times."""
+    now, found = local(now), []
+    for text in times:
+        weekday, hour, minute = DIGEST_TIME.fullmatch(text).groups()
+        for back in range(8):
+            moment = (now - timedelta(days=back)).replace(hour=int(hour), minute=int(minute), second=0, microsecond=0)
+            if moment <= now and (weekday is None or WEEKDAYS[moment.weekday()] == weekday):
+                found.append(moment)
+                break
+    return max(found, default=None)
+
+
+def name_of(item):
+    """The name of a notice (`filed`, `held`, ...): what its text starts with."""
+    return item["step"].partition(": ")[0]
+
+
+def is_filed(item):
+    return item.get("kind") == "notice" and name_of(item) == FILED
+
+
+def in_digest(loaded, item):
+    """Whether `item` waits for the digest: a notice `telegram.digest` names. A question never does."""
+    return item.get("kind") == "notice" and name_of(item) in loaded.value("telegram.digest", [])
+
+
+def chunks(items):
+    """`items` in runs whose lines fit one message, each as `[(item, line)]`."""
+    found, size = [[]], 0
+    for item in items:
+        line = item["step"] if len(item["step"]) <= DIGEST_LINE else item["step"][:DIGEST_LINE - 1] + "\u2026"
+        if found[-1] and size + len(line) + 1 > DIGEST_ROOM:
+            found.append([])
+            size = 0
+        found[-1].append((item, line))
+        size += len(line) + 1
+    return [one for one in found if one]
+
+
+def digest_item(chunk):
+    """The message of a digest, in the shape of an `ItemJson` that offers nothing. Its qid is made of its notices, so that a send that
+    failed for some owners is not repeated to the others."""
+    qids = "\n".join(item["qid"] for item, _ in chunk)
+    repositories = sorted({item["ref"].rpartition("#")[0] for item, _ in chunk})
+    return {"qid": f"{DIGEST}:{hashlib.sha1(qids.encode()).hexdigest()[:16]}", "kind": "notice", "choices": [], "ref": ", ".join(repositories),
+            "branch": None, "title": "\n".join(["Digest", *(line for _, line in chunk)]), "step": DIGEST, "options": [], "pr": None, "output": None,
+            "head": None, "workflow": "", "id": "0", "number": None, "question": None, "recommended": None, "reason": None, "machine": "",
+            "answer_text": False}
 
 
 class Sent:
@@ -177,6 +240,17 @@ class Sent:
     def mark_closed(self, qid):
         self.add({"qid": qid, "short": self.short_of(qid), "state": "closed"})
 
+    def mark_told(self, qid):
+        """The owner was told of the notice `qid`: it is not sent again, and it has no message whose buttons would be removed."""
+        self.add({"qid": qid, "state": "closed", "told": True})
+
+    def told(self, qid):
+        return any(line["qid"] == qid and line.get("told") for line in self.lines())
+
+    def reached(self, qid):
+        """Whether a message of `qid` went out to anybody."""
+        return any(line["qid"] == qid and line["state"] == "sent" and "chat" in line for line in self.lines())
+
     def pending(self):
         """The qids whose last line is `sending`: the send did not finish, it is done again."""
         last = {}
@@ -218,21 +292,68 @@ def deliver(loaded, notifier, sent, item):
     sent.mark_sent(item["qid"], notifier.send(item, url))
 
 
-def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: True):
-    """One pass: send what is due, send again what start left `sending`, close the buttons of answered questions."""
+def deliver_digest(loaded, notifier, sent, items, log):
+    """One message for the notices of `items` (more when their lines do not fit one). Returns the notices somebody was told of."""
+    told = []
+    for chunk in chunks(items):
+        message = digest_item(chunk)
+        qid = message["qid"]
+        try:
+            sent.mark_sending(qid)
+            sent.mark_sent(qid, notifier.send(message, ""))
+        except NotifyError as error:
+            log(f"engine: the digest is not sent: {error}")
+            continue
+        reached = sent.reached(qid)
+        sent.mark_closed(qid)           # a digest has no buttons: nothing is removed from it later
+        for item, _ in chunk:
+            sent.mark_told(item["qid"]) if reached else sent.mark_sent(item["qid"], [])
+            if reached:
+                told.append(item)
+    return told
+
+
+def deliver_filed(loaded, notifier, sent, item):
+    """The notice `filed` sent by itself: no buttons, since it closes now. Whether somebody was told."""
+    sent.mark_sending(item["qid"])
+    sent.mark_sent(item["qid"], notifier.send({**item, "options": [], "choices": []}, ""))
+    if not sent.reached(item["qid"]):
+        return False
+    sent.mark_told(item["qid"])
+    return True
+
+
+def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: True, since=lambda qid: None, told=lambda qid: None):
+    """One pass: send what is due, send again what start left `sending`, send the digest, close the buttons of answered questions.
+    `since(qid)`: when the notice `qid` was opened (it goes into the first digest after that); `told(qid)`: close the notice `filed`."""
     if not ready(loaded):
         return
     known = sent.known()
     by_qid = {item["qid"]: item for item in items}
+    for item in items:          # told before, but not closed then
+        if is_filed(item) and sent.told(item["qid"]):
+            told(item["qid"])
     todo = [by_qid[qid] for qid in sent.pending() if qid in by_qid and not quiet(loaded, now)]
     todo += [item for item in due(loaded, items, known, now) if item not in todo]
     for item in todo:
+        if in_digest(loaded, item):
+            continue
         try:
-            deliver(loaded, notifier, sent, item)
+            if not is_filed(item):
+                deliver(loaded, notifier, sent, item)
+            elif deliver_filed(loaded, notifier, sent, item):
+                told(item["qid"])
         except NotifyError as error:
             log(f"engine: {item['qid']}: not sent: {error}")
+    slot = last_digest(loaded.value("telegram.digest_at", []), now)
+    if slot is not None:
+        waiting = [item for item in due(loaded, items, known, now)
+                   if in_digest(loaded, item) and (opened := since(item["qid"])) is not None and local(opened) <= slot]
+        for item in deliver_digest(loaded, notifier, sent, waiting, log):
+            if is_filed(item):
+                told(item["qid"])
     for qid, messages in sent.open_sent().items():
-        if still_open(qid):
+        if qid.startswith(f"{DIGEST}:") or still_open(qid):
             continue
         try:
             notifier.close(qid, messages, "answered")
@@ -240,5 +361,5 @@ def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: Tr
             log(f"engine: {qid}: buttons not removed: {error}")
         sent.mark_closed(qid)
     for qid in sent.pending():
-        if qid not in by_qid and not still_open(qid):
+        if not qid.startswith(f"{DIGEST}:") and qid not in by_qid and not still_open(qid):
             sent.mark_closed(qid)       # asked once, answered before it went out: nothing to resend
