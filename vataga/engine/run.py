@@ -2243,17 +2243,22 @@ def surfaces_of_round(ctx):
     return result.get("surfaces", []) if result else []
 
 
-def task_facts(ctx, role):
+def task_facts(ctx, role, step=None):
     """The `choice_facts.TaskFacts` the choice of `role` reads: those of the task `ctx` is about, and only when a model rule for the role
-    reads a task fact. None when the subject is no task (an epic, a pull request, none) or no rule reads one."""
+    reads a task fact. None when the subject is no task (an epic, a pull request, none) or no rule reads one. `step` is the node a run is
+    about to start at: it says which step of the task's plan a worker run is given, and so its size."""
     if not isinstance(getattr(ctx, "subject", None), ports.Task) or not model_rules.reads_task(ctx.loaded, role):
         return None
-    return choice_facts.TaskFacts(ctx.ref.repository, tuple(ctx.subject.labels), tuple(ctx.entries))
+    size = ""
+    if role == plan_steps.ROLE:
+        given = planned_step(ctx, step, role)[1]
+        size = plan_steps.size_of_run(ctx.loaded, ctx.ref.repository, ctx.subject.labels, given[1].next if given else None)
+    return choice_facts.TaskFacts(ctx.ref.repository, tuple(ctx.subject.labels), tuple(ctx.entries), size)
 
 
-def task_keyword(ctx, role):
+def task_keyword(ctx, role, step=None):
     """`{"task": ...}` for `choose` when choosing for a task whose facts a rule reads, else nothing."""
-    task = task_facts(ctx, role)
+    task = task_facts(ctx, role, step)
     return {"task": task} if task is not None else {}
 
 
@@ -2333,10 +2338,10 @@ def role_ready(ctx, step):
     refused = step_holds(ctx, step)
     if refused:
         ctx.lacks = either(ctx.lacks, lambda model: f"too large: {step_refusal(refused, model)}" if step_refusal(refused, model) else None)
-        every = providers.plan(role, ctx.loaded, now, state, None, task_facts(ctx, role)).models
+        every = providers.plan(role, ctx.loaded, now, state, None, task_facts(ctx, role, step)).models
         if every and all(step_refusal(refused, model) for model in every):
             return Done("failed", {"reason": f"the request is too large for every model of {role}", "failure": next(iter(refused.values()))})
-    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role), demote=demoted(ctx, role))
+    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role, step), demote=demoted(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
@@ -2507,22 +2512,26 @@ def enter_remainder(ctx, role, data):
         ctx.journal.append({"note": f"a remainder of {role} was not entered: {error}", "source": "engine"})
 
 
-def step_of_run(ctx, step, role):
-    """`(plan, progress)` when the run of `role` about to start is given the next step of its task's plan, else None: the worker's own visit (no
-    excursion, no answer) of a node whose workflow routes the result `step`, on a task whose plan has a step not done. A plan the engine cannot read
-    is noted once per body."""
-    reruns = getattr(ctx.flow, "reruns", None)
-    if role != plan_steps.ROLE or ctx.via or ctx.answers or not isinstance(ctx.subject, ports.Task) or not ctx.branch \
-            or reruns is None or not reruns(step, plan_steps.STEP):
-        return None
+def planned_step(ctx, step, role):
+    """`(problems, given)`: `given` is `(plan, progress)` when the run of `role` about to start at `step` is given the next step of its task's plan,
+    else None: it is the worker's own visit (no excursion, no answer) of a node whose workflow routes the result `step`, on a task whose plan has a
+    step not done. `problems` says why a plan could not be read."""
+    reruns = getattr(ctx.flow, "reruns", None) if step is not None else None
+    if role != plan_steps.ROLE or reruns is None or ctx.via or ctx.answers or not isinstance(ctx.subject, ports.Task) or not ctx.branch \
+            or not reruns(step, plan_steps.STEP):
+        return (), None
     plan, problems, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    return problems, (plan, progress) if plan is not None and progress.next is not None else None
+
+
+def step_of_run(ctx, step, role):
+    """`planned_step`'s `(plan, progress)` or None; a plan the engine cannot read is noted once per body."""
+    problems, given = planned_step(ctx, step, role)
     if problems:
         body = hashlib.sha256((ctx.subject.body or "").encode()).hexdigest()[:12]
         if not any(entry.get("unread_plan") == body for entry in ctx.entries):
             ctx.journal.append({"note": f"the plan was not read: {'; '.join(problems)}", "unread_plan": body, "source": "engine"})
-    if plan is None or progress.next is None:
-        return None
-    return plan, progress
+    return given
 
 
 def role_run(ctx, step):
@@ -2562,7 +2571,7 @@ def role_run(ctx, step):
             return stop
         with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
             pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}),
-                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role),
+                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role, step),
                                      demote=demoted(ctx, role))
             if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
                 return Pending("model choice changed while preparing; chosen again")
