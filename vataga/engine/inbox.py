@@ -411,8 +411,11 @@ def resolve_answer(item, option, words):
     if option is None and words:
         return {"choice": None, "text": words}
     everything = ids + [o for o in item.options if o not in ids]
+
+    def quoted(names):
+        return ', '.join(f'"{n}"' for n in names) or 'none'
     wrong = f"{option!r} is not an option" if option is not None else "an answer needs an option or words"
-    raise UnknownOption(f"{wrong} of the question (options of the role: {', '.join(ids) or 'none'}; options of the engine: {', '.join(item.options) or 'none'})",
+    raise UnknownOption(f"{wrong} of the question (options of the role: {quoted(ids)}; options of the engine: {quoted(item.options)})",
                         everything)
 
 

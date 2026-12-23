@@ -88,7 +88,8 @@ def _answers_words(scene, monkeypatch, capsys, words):
 
 @then(parsers.parse("the journal of task 1 ends with the owner's words \"{words}\""))
 def _words_journalled(scene, words):
-    assert journal(scene.ctx, 1).read()[-1]["data"] == {"text": words}
+    owner = [e for e in journal(scene.ctx, 1).read() if e.get("source") == "owner"]       # the step after an offline answer ends the journal
+    assert owner[-1]["data"] == {"text": words}
 
 
 @then(parsers.re(r'the command line refuses it with the exit code (?P<code>\d+) and names (?P<names>.+)'))
@@ -96,3 +97,9 @@ def _refused(scene, code, names):
     assert scene.code == int(code), scene.output
     for name in names.replace(" and ", ", ").split(", "):
         assert name in scene.errors, scene.errors
+
+
+@then(parsers.parse('the inbox still holds the question "{text}" of task 1'))
+def _still_holds(scene, text):
+    held = [(item["ref"], item["question"]["text"]) for item in application.list_inbox(scene.ctx) if item["question"]]
+    assert held == [(f"{getattr(scene.ctx, 'repository', REFERENCE.partition('#')[0])}#1", text)], held

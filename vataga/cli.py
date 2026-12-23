@@ -293,7 +293,9 @@ def run_engine_answer(args):
         qid = inbox.sole_qid(ref.text(), inbox.journal_of(engine, ref).read())
         if qid is None:
             raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
-        asked = next((i for i in inbox.items_of(engine, ref, inbox.journal_of(engine, ref).read()) if i.qid == qid), None)
+        entries = inbox.journal_of(engine, ref).read()
+        # the item is built from the journal alone: a `read` that finds nothing keeps the answer off the tracker and the code host
+        asked = next((i for i in inbox.items_of(engine, ref, entries, read=lambda _: None) if i.qid == qid), None)
         if asked is None:
             raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
         inbox.apply_answer(engine, qid, inbox.resolve_answer(asked, args.option, args.words or args.text))
