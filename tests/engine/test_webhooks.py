@@ -155,6 +155,29 @@ def test_a_delivery_wakes_exactly_the_references_it_concerns(hooked, event, expe
     assert hooked.polled_repositories == []
 
 
+def pushed(found, reference, head):
+    """The journal of `reference` as a push leaves it: its head is newer than the facts of the last poll, and it has no PR yet."""
+    journal = found.journal(found.engine(REPOSITORY), found.known[reference].ref)
+    journal.append({"step": "branch", "result": "ok", "source": "engine"})
+    journal.append({"step": "push", "result": "ok", "head": head, "source": "engine"})
+    return journal
+
+
+@pytest.mark.parametrize("event", ["check_run", "check_suite"])
+def test_a_check_of_a_head_pushed_since_the_last_poll_wakes_its_task(hooked, event):
+    pushed(hooked, TASK2, HEAD)
+    hooked.settle(TASK2, Outcome(Wait("checks gate")))
+    hooked.woken.clear()
+    assert woken_by(hooked, event) == {TASK1, OUR_PR, TASK2}
+
+
+def test_a_check_of_a_head_pushed_before_a_restart_wakes_its_task(hooked):
+    pushed(hooked, TASK2, HEAD)
+    hooked.add_begun(hooked.engine(REPOSITORY), hooked.known[TASK2].ref)       # what a start does with each journal
+    hooked.woken.clear()
+    assert TASK2 in woken_by(hooked, "check_suite")
+
+
 def test_an_unknown_event_is_one_poll_of_that_repository_and_wakes_no_reference(hooked):
     assert woken_by(hooked, "release") == set()
     assert hooked.polled_repositories == [REPOSITORY]

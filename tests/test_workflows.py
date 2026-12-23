@@ -36,10 +36,16 @@ class PrWorkflowTest(unittest.TestCase):
         # the Python of each job is pinned by tests/test_ci_python.py
         self.assertEqual(24, step_using(job, "actions/setup-node")["with"]["node-version"])
         # the engine waits for this run, and a red result is kept for the commit: without the one rerun a flaky test would hold a task for good
-        self.assertEqual(["pip install -e .[test]", "tools/test-affected --all || tools/test-affected --all --retry-red"], commands(job))
+        self.assertEqual(["pip install -e .[test]", "tools/test-affected --all || tools/test-affected --all --retry-red"], commands(job)[:2])
         # a clean runner has no git identity, and tests that merge in a scratch repository need one
         for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
             self.assertTrue(job.get("env", {}).get(key), key)
+
+    def test_a_red_job_names_what_failed(self):
+        # the engine tells the worker the annotations of a failed job; without them it knows only that CI is red
+        for name, job in load("pr.yml")["jobs"].items():
+            last = [s for s in job["steps"] if "annotate-failures.sh" in s.get("run", "")]
+            self.assertEqual(["failure()"], [s.get("if") for s in last], name)
 
     def test_a_run_of_develop_is_not_cut_off_by_the_next_merge(self):
         self.assertEqual("${{ github.ref != 'refs/heads/develop' }}", load("pr.yml")["concurrency"]["cancel-in-progress"])
@@ -159,6 +165,24 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('git merge --no-ff -m "Move release to master (${SHA:0:8})" "$SHA"', step["run"])
         self.assertIn("git push origin HEAD:release", step["run"])
         self.assertNotIn("--force", step["run"])
+
+
+class AnnotateFailuresTest(unittest.TestCase):
+    def said(self, **logs):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in logs.items():
+                (Path(folder) / f"{name}.log").write_text(text)
+            return subprocess.run([WORKFLOWS.parent / "annotate-failures.sh", folder], check=True, capture_output=True, text=True).stdout
+
+    def test_the_failed_tests_are_one_annotation(self):
+        said = self.said(core="..F\nFAILED tests/a.py::x - assert 50% == 1\n1 failed\n", engine="ERROR tests/b.py\n")
+        self.assertEqual("::error title=What failed::ERROR tests/b.py%0AFAILED tests/a.py::x - assert 50%25 == 1\n", said)
+
+    def test_a_suite_that_names_no_test_shows_the_end_of_its_log(self):
+        self.assertEqual("::error title=What failed::building%0Anpm ERR! no such file\n", self.said(stories="building\nnpm ERR! no such file\n"))
+
+    def test_no_log_is_no_annotation(self):
+        self.assertEqual("", self.said())
 
 
 class DailyReleaseTest(unittest.TestCase):
