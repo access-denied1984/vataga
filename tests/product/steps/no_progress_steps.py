@@ -1,11 +1,11 @@
 """Steps of `product/task-workflow/no-progress.feature`: a worker scripted to commit or not and to ask a question, and what its runs ended as.
 `scene` comes from conftest."""
 import re
+from functools import partial
 
 from pytest_bdd import given, parsers, then
 
 from tests.product.steps.role_failed_steps import agent_of, script
-from functools import partial
 
 from vataga.engine import providers
 from tests.product.steps.workflow_steps import BRANCH, ctx_of, journal, settings_of
