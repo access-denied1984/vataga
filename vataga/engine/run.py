@@ -738,7 +738,9 @@ def git_merge_base(ctx, step):
     if ctx.works.sync and (stopped := ctx.works.sync(ctx, folder)) is not None:
         return stopped
     remote = remote_head(ctx)
-    if ctx.git.merge_base(folder, ctx.facts.base, *ctx.source()) == "conflict":        # left in the folder for the role that the settings route it to
+    with context.at_most(TARGET_AGE):
+        merged = ctx.git.merge_base(folder, ctx.facts.base, *ctx.source())
+    if merged == "conflict":        # left in the folder for the role that the settings route it to
         return Aborted("the base conflicts: the merge is left unfinished in the worktree")
     return Done("ok", changed(ctx, folder, remote))
 
@@ -1199,6 +1201,7 @@ def host_failures(ctx, head):
         return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
 
 
+TARGET_AGE = 15         # ADR 0018, decision 10: the oldest read of the target, in seconds, that `merge base` and a merge may rest on
 APPEAR_WAIT = 120       # ADR 0018, decision 9: seconds a code host gets to show the checks of a head the engine just pushed
 
 
@@ -1417,7 +1420,8 @@ def merge_one(ctx, step):
     fetch = ctx.source()[1]
     if repository_value(ctx, "merge_via") == "push":
         return host_push_merge(ctx, step, pull, target, head, fetch)
-    old = ctx.host.branch_head(target)
+    with context.at_most(TARGET_AGE):
+        old = ctx.host.branch_head(target)
     if repository_value(ctx, "require_up_to_date") and old and not ctx.git.contains(old, head, fetch):
         return Done("behind", {"target": target, "old": old}, head=head)
     ctx.journal.append({"started": step, "via": "host", "old": old, "target": target, "head": head, "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
