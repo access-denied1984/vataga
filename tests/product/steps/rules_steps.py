@@ -34,7 +34,7 @@ def plan_of(scene):
         scene.plan = SimpleNamespace(paths=None, task_tag=None, repo=[], answered_by=None, always_owner=None, workflow="task", base={}, head={},
                                      no_folders=[], parts=[], apart=False, listed=True, unreadable=set(), owner_yes=True, own_workflow=None,
                                      counter=0, ctx=None, epic=None, rule=None, extra_files=[], pre_run=None, extra_workflows=[],
-                                     rules_question_kind=None, verdicts=None)
+                                     rules_question_kind=None, verdicts=None, runs=None)
     return scene.plan
 
 
@@ -344,7 +344,9 @@ def engine_toml(plan):
             enabled.append(name)
     if plan.epic and plan.epic.workflow == "epic local":
         enabled = ["task local", "epic local"]
-    if enabled != ["task"]:
+    if plan.runs is not None:       # the list the example names: what the repository runs, whatever its workflow is
+        lines += ["[repository_defaults]", "enabled_workflows = " + rules_list(plan.runs)]
+    elif enabled != ["task"]:
         lines += ["[repository_defaults]", "workflows = " + rules_list(enabled)]
     lines += [f"[repositories.{REPOSITORY}]", 'engine = "new"', 'tracker = "github:a/b"', *plan.repo]
     if any("local" in name for name in enabled):

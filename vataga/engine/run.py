@@ -2335,7 +2335,7 @@ def revision_seen(ctx, data):
 
 
 def enter_noticed(ctx, data):
-    """`(new, problems, restated)` of the items `data["noticed"]` of any role's result holds (`{location, seen, why}`): each is entered once as a finding;
+    """`(new, not_entered, restated)` of the items `data["noticed"]` of any role's result holds (`{location, seen, why}`): each is entered once as a finding;
     a retry finds its journal there. An item that restates a test that failed in the checks of the role's own reference is not entered (docs/adr/0014)."""
     if not isinstance(data, dict) or not data.get("noticed"):
         return [], [], []
@@ -2343,6 +2343,15 @@ def enter_noticed(ctx, data):
     failed = findings_module.failed_tests(ctx.entries, lambda handle: command_check(ctx).output(handle), repository_value(ctx, "checks.failures_from"), steps) if steps else []
     return findings_module.enter_all(ctx.engine, data["noticed"], task=ctx.task.number if ctx.task is not None else ctx.facts.origin,
                                      seen_at=revision_seen(ctx, data), failed=failed, workflow=ctx.flow.name)
+
+
+def record_not_looked_into(ctx, role, refused):
+    """Journal 0 records the findings nothing looks into (ADR 0008, decision 6); a journal 0 that stays busy is said in the task's journal."""
+    from . import inbox         # the inbox imports this module
+    try:
+        findings_module.record_not_entered(ctx.engine, refused, role, ctx.ref.text())
+    except inbox.AnswerError as error:
+        ctx.journal.append({"note": f"findings of {role} were not recorded as not looked into: journal 0 is {error}", "source": "engine"})
 
 
 def enter_remainder(ctx, role, data):
@@ -2622,9 +2631,11 @@ def role_recover(ctx, step, started):
     if check and not moved and not uncommitted and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
     if verdict != FAILED:
-        _, problems, restated = enter_noticed(ctx, answer)
-        for problem in problems:
-            ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
+        _, refused, restated = enter_noticed(ctx, answer)
+        for one in refused:
+            ctx.journal.append({"note": f"a finding of {role} was not entered: {one.because}", "source": "engine"})
+        if refused:
+            record_not_looked_into(ctx, role, refused)
         for _, test in restated:
             ctx.journal.append({"note": f"a finding of {role} was not entered: it restates the failed test {test} of the checks of this task", "source": "engine"})
         enter_remainder(ctx, role, answer)

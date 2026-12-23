@@ -3314,6 +3314,20 @@
               "minLength": 1,
               "description": "The role that checks a finding and proposes its outcome."
             },
+            "not_looked_into": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "notice",
+                "journal"
+              ],
+              "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+            },
+            "notice_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+            },
             "outcomes": {
               "type": "object",
               "additionalProperties": false,
@@ -4099,6 +4113,20 @@
                 "type": "string",
                 "minLength": 1,
                 "description": "The role that checks a finding and proposes its outcome."
+              },
+              "not_looked_into": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "notice",
+                  "journal"
+                ],
+                "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+              },
+              "notice_lines": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
               },
               "outcomes": {
                 "type": "object",

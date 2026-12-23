@@ -202,6 +202,8 @@ FINDINGS = Table({
     "label": Leaf("str", description="The label of the source `tracker label`: an open issue that carries it and holds a finding is a finding."),
     "file": Leaf("str", empty=True, description="The Markdown list the source `file` reads, one finding per item `file:line | what was seen | why it looks wrong` (relative to the repository's `path`); empty: none."),
     "role": Leaf("str", description="The role that checks a finding and proposes its outcome."),
+    "not_looked_into": Leaf("str", enum=("notice", "journal"), description="What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."),
+    "notice_lines": Leaf("int", minimum=1, description="The findings the notice `findings not looked into` lists before `… and <n> more`."),
     "outcomes": Table({
         "allowed": Leaf("list", empty=True, description="The outcomes a finding may end in."),
         "needs_owner": Leaf("list", empty=True, description="The allowed outcomes that wait for the owner's yes."),

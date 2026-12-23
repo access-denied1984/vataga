@@ -661,6 +661,15 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   finding may end in. The orchestrator names one; `[workflows.finding]` refuses any other (`outcome refused`: nothing is made, the owner is asked).
 - `outcomes.needs_owner` (shipped `["attach to epic"]`): the allowed outcomes that wait for the owner's yes (`owner yes on outcome`; `no` ends the
   finding). One that is not in `allowed` stops the load.
+- `not_looked_into` (shipped `"notice"`): what the engine does with a finding nothing looks into (ADR 0008, decision 6): the repository runs no
+  workflow for findings, or the item of a role's `noticed` is refused (no `location`, a location that is not `file:line`, an empty `seen` or `why`, or an
+  item that is no `{location, seen, why}`). The journal of the task notes it (`a finding of <role> was not entered: <why not>`) and journal 0 of the
+  repository records it. With `"notice"` the repository has one open notice, **`findings not looked into`**: its output says how many findings were not
+  looked into since it opened and lists each in one line, `- <location> | <seen> | <why> — <why not> (<role> of <reference>)`, the same finding (location,
+  seen and why) once. The owner answers `seen`, which closes it; the next finding opens a new one that counts from one. The owner's phone is told once per
+  notice, when it opens; a finding added to an open notice changes its output and sends nothing. A finding listed there is not entered later when the
+  workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
+- `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without

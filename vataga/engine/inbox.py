@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 
 from ..questions import application as questions
 from ..questions.application import Option, Question
-from . import agents, api_json, epics, pin, refs, run, settings
+from . import agents, api_json, epics, findings, pin, refs, run, settings
 from . import entries as entries_module
 from .per import PER
 from .rounds import begun, last_ended, stopped_round
@@ -172,6 +172,12 @@ def open_ask_of(entries, token="", kind=None):
     if found is None and kind is not None and token:
         found = next((entry for entry in opened if not entries_module.token_of(entry) and entry["asked"].startswith(kind)), None)
     return found
+
+
+def open_ask_index(entries, token):
+    """The index in `entries` of the open ask of `token` in a journal of notices (see `open_ask_of`), else None."""
+    at = [index for index, entry in enumerate(entries) if "write" not in entry and "stand" not in entry]
+    return next((at[index] for index, entry in _open([entries[index] for index in at]) if entries_module.token_of(entry) == token), None)
 
 
 def closing_step(ask, source, result, **more):
@@ -431,15 +437,32 @@ def _notice_options(asked):
     return list(options) if isinstance(options, list) and options else [SEEN]
 
 
-def _daemon_notices(repository, entries):
-    """The rows of the open notices of journal 0 (`entries`): they belong to no reference, so nothing is looked up."""
+def _notice_output(repository, entries, index, asked, notice_lines):
+    """What a notice of journal 0 says: the held write's own text, the list of the findings not looked into since it opened, else its reason."""
+    if "write" in asked:
+        return held_writes.output(entries, asked)
+    if asked.get("token") == findings.NOT_LOOKED_INTO:
+        return findings.notice_text([e for e in entries[index + 1:] if isinstance(e.get("not_looked_into"), dict)], repository, notice_lines)
+    return asked.get("reason", "")
+
+
+def _daemon_notices(repository, entries, notice_lines):
+    """The rows of the open notices of journal 0 (`entries`): they belong to no reference, so nothing is looked up. `notice_lines`: the findings
+    the notice of findings not looked into lists."""
     reference = f"{repository}#{NOTICES}"
     return [Item(reference, NOTICES, "daemon", asked["asked"], _notice_options(asked), None,
-                 held_writes.output(entries, asked) if "write" in asked else asked.get("reason", ""), None, kind="notice",
+                 _notice_output(repository, entries, index, asked, notice_lines), None, kind="notice",
                  qid=f"{reference}@{index}", answer_text="write" in asked) for index, asked in _open(entries)]
 
 
-def _replica_items(state, engine_of, read):
+def notice_lines_of(engine_of, repository, loaded):
+    """The cut of the notice of findings for `repository`: the settings of its engine when the daemon serves it, else `loaded`, else the shipped value."""
+    engine = engine_of(repository)
+    source = engine.loaded if engine is not None else loaded
+    return source.repository_value(repository, "findings.notice_lines") if source is not None else findings.SHIPPED_NOTICE_LINES
+
+
+def _replica_items(state, engine_of, read, loaded=None):
     """The open questions and notices of the replicas: of every journal 0, and of each reference `roots.selected` reads from a replica.
     The journals are only read, and no host is asked: the facts are those `read` holds."""
     replicas = replica.roots(state)[1:]
@@ -450,7 +473,7 @@ def _replica_items(state, engine_of, read):
     items = [replace(row, machine=machine, qid=f"{row.qid}~{machine}")
              for machine, journals, root in found for repository, name in journals
              if name == NOTICES and open_asks(entries := ReadOnly(repository, name, root).listed())
-             for row in _daemon_notices(repository, entries)]
+             for row in _daemon_notices(repository, entries, notice_lines_of(engine_of, repository, loaded))]
     held = {}       # reference -> its journals, one per machine that holds one
     for one in roots.physical(state):
         held.setdefault(one.reference, []).append(one)
@@ -487,7 +510,7 @@ def _fleet_items(state):
             for row in fleet_asks.open(state)]
 
 
-def listing(state, engine_of, read=None):
+def listing(state, engine_of, read=None, loaded=None):
     """Every entry of the journals under `state`, then those of the replicas (`_replica_items`); `engine_of(repository)` is the repository's
     engine (None: skip it). `read(reference)` is the stored `Entry` of a reference: the facts and the PR are taken from it and the host is
     not asked."""
@@ -516,7 +539,7 @@ def listing(state, engine_of, read=None):
         if not asks:
             continue
         if name == NOTICES:     # the daemon's own notices (they belong to no reference): nothing to look up
-            items += _daemon_notices(repository, entries)
+            items += _daemon_notices(repository, entries, notice_lines_of(engine_of, repository, loaded))
             continue
         engine = engine_of(repository)
         if engine is None:
@@ -527,7 +550,7 @@ def listing(state, engine_of, read=None):
             continue
         if run.runs_something(engine, ref):
             items += items_of(engine, ref, entries, read)
-    return items + _fleet_items(state) + _replica_items(state, engine_of, read)
+    return items + _fleet_items(state) + _replica_items(state, engine_of, read, loaded)
 
 
 def _option_lines(item):
