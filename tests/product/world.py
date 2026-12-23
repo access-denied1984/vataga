@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from vataga.engine import providers, run, settings
@@ -58,6 +58,8 @@ class World:
     fork_bases: list = field(default_factory=list)  # the base ref of each `fork_point`
     detached: dict = field(default_factory=dict)    # {folder: the ref its detached worktree was made at}
     threads: dict = field(default_factory=dict)     # {PR number: the Thread values of its review threads}
+    made: dict = field(default_factory=dict)        # {branch: the commit its worktree made since the last push}; without one the worktree holds the pushed head
+    merges: dict = field(default_factory=dict)      # {merge commit `merge_base` made: the commit it was made on}
 
 
 class Tracker(Numbered):
@@ -213,9 +215,12 @@ class Git:
             shutil.rmtree(folder, ignore_errors=True)
     def outgoing(self, folder, expected_remote_head): return []
     def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
-    def commit(self, branch): return self.w.local.get(branch, f"local-{branch}")
+    def commit(self, branch): return self.w.local.get(branch) or self.w.made.get(branch) or self.w.remote.get(branch) or f"local-{branch}"
     def status_outside(self, folder, keep): return adapter.status_outside(folder, keep)
     def clean(self, folder, keep): return adapter.clean(folder, keep)
+    def keep_work(self, folder, branch, message, ref):      # the fake's folder is a repository of its own, on its first branch
+        own = subprocess.run(["git", "-C", folder, "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
+        return adapter.keep_work(folder, own, message, ref)
 
     def integration_lock(self, wait):
         import contextlib
@@ -252,6 +257,11 @@ class Git:
 
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
+        branch = self.w.worktrees.get(str(folder))
+        if self.w.ahead.get((branch, base)):        # a base that has nothing new makes no commit
+            made = f"merge-{len(self.w.merges) + 1}"
+            self.w.merges[made] = self.commit(branch)
+            self.w.made[branch] = made
         self.w.ahead = {key: 0 for key in self.w.ahead}
         return "merged"
 
@@ -261,12 +271,16 @@ class Git:
         branch = self.w.worktrees.get(str(folder))
         if branch is None:
             branch = f"feat/sp-{number_of(folder)}/x"
-        if not str(folder).rsplit("/", 1)[-1].startswith("sp-"):            # an epic's worktree: the branch it was made for
-            self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
-            self.w.remote[branch] = f"head-{branch}-{self.w.pushes[branch]}"
-            return True
-        self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
-        self.w.remote[branch] = f"head-{number_of(folder)}" if self.w.pushes[branch] == 1 else f"head-{branch}-{self.w.pushes[branch]}"
+        made = self.w.made.pop(branch, None)        # what was made is published: the worktree holds the remote head again
+        self.w.local.pop(branch, None)
+        count = self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
+        if made in self.w.merges:
+            head = made
+        else:       # a task's first head has a short name; an epic's worktree is no `sp-`
+            head = f"head-{number_of(folder)}" if count == 1 and str(folder).rsplit("/", 1)[-1].startswith("sp-") else f"head-{branch}-{count}"
+        self.w.remote[branch] = head
+        if (pull := self.w.prs.get(branch)) is not None and pull.state == "open":       # its pull request shows the head pushed
+            self.w.prs[branch] = replace(pull, head=head)
         return True
 
     # the files of the rules: `rev` is the fork, a target (`origin/main`) or a head
@@ -296,6 +310,7 @@ class Git:
 
     def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)
     def fetch(self, *refs): pass
+    def clean_merge(self, commit, first, second): return self.w.merges.get(commit) == first
     def fork_point(self, base, head):
         self.w.fork_bases.append(base)
         return "fork"
@@ -384,6 +399,8 @@ class Agent:
         if spec.resume in self.refuses:
             verdict, data = "failed", {"reason": "the client refused the session"}
             failure = {"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": "no such session"}
+        if verdict == "done" and (branch := self.w.worktrees.get(str(folder))):       # a role that hands its work over has committed it
+            self.w.made[branch] = f"local-{branch}-{len(self.starts)}"
         if effect := self.effects.get((role, subject, run)):
             effect(self.w)
         if Path(folder).is_dir():       # a role's own files, as a real one leaves them: the engine's folder, outside what it is blamed for
