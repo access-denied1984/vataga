@@ -143,7 +143,7 @@ def keep_work(folder, branch, message, ref):
         try:
             if parent:
                 git("read-tree", parent, env=env)
-            added = git("add", "--", *new, env=env, check=False)
+            added = git("--literal-pathspecs", "add", "--", *new, env=env, check=False)
             if added.returncode:
                 raise KeepFailed(f"git cannot read a file: {added.stderr.strip()[-200:]}")
             tree = git("write-tree", env=env).stdout.strip()

@@ -815,6 +815,17 @@ def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world
     assert run(folder, "ls-tree", "--name-only", REF).splitlines() == ["one.txt", "two.txt"]
 
 
+def test_keep_work_takes_the_name_of_a_new_file_literally_not_as_a_pathspec(world):
+    git, folder = kept_world(world)
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    (Path(folder) / "*").write_text("star\n")
+    (Path(folder) / ":notes").write_text("colon\n")
+    kept = git.keep_work(folder, BRANCH, "wip", REF)
+    assert kept.left == ("*", ":notes")
+    assert run(folder, "ls-tree", "-r", "--name-only", REF).splitlines() == ["*", ":notes"]
+
+
 def test_keep_work_ends_an_open_merge_and_is_none_on_another_branch(world):
     repo, origin, git = world
     folder = prepare(git)

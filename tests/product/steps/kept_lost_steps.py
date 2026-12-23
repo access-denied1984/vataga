@@ -231,7 +231,7 @@ def _no_kept(scene):
 def _reviewer_again(scene):
     assert len(runs_of(scene, "reviewer")) == 2 and agent_of(scene).poll(runs_of(scene, "reviewer")[-1]) == RUNNING, entries(scene)
     [found] = kept(scene)      # what the lost reviewer changed is discarded, and the journal says how many paths
-    assert found["kept"] == "reviewer" and found["handle"] == scene.handle and found["discarded"] >= 1, found
+    assert found["kept"] == "reviewer" and found["handle"] == scene.handle and found["discarded"] == 1, found
 
 
 @then("the journal of task 1 names why the work could not be kept")

@@ -2879,17 +2879,21 @@ def keep_left(ctx, step, folder, handle):
 
 
 def settle_lost(ctx, step, role, info):
-    """The work a lost run of `step` left, once nothing of it runs any more (ADR 0004, decision 6): a role that writes code has it kept on the task's branch
-    (a failure is journalled and the step goes on over the worktree as it is); any other role has what it changed discarded, so that it cannot stop `merge base`
-    later, and the journal names how many paths. Nothing for a worktree that is gone."""
+    """The work a lost run of `step` left, once nothing of it runs any more (ADR 0004, decision 6): a role that writes code has it kept on the task's branch; any other role has what it
+    changed discarded, so that it cannot stop `merge base` later, and the journal names how many paths. A git failure of either is journalled and the step goes on over
+    the worktree as it is. Nothing for a worktree that is gone."""
     folder = info.get("folder")
     if not folder or not Path(folder).is_dir():
         return
-    if ctx.loaded.value(f"roles.{role}.writes_code"):
-        if ctx.branch is not None:
-            keep_left(ctx, step, folder, info["handle"])
-    elif discarded := ctx.git.discard(folder, info.get("dirty", [])):
-        ctx.journal.append({"kept": step, "handle": info["handle"], "discarded": discarded, "source": "engine", **marks_token(ctx)})
+    try:
+        if ctx.loaded.value(f"roles.{role}.writes_code"):
+            if ctx.branch is not None:
+                keep_left(ctx, step, folder, info["handle"])
+        elif discarded := ctx.git.discard(folder, info.get("dirty", [])):
+            ctx.journal.append({"kept": step, "handle": info["handle"], "discarded": discarded, "source": "engine", **marks_token(ctx)})
+    except subprocess.CalledProcessError as error:      # such as an index.lock the lost run left
+        ctx.journal.append({"kept": step, "handle": info["handle"], "failed": f"git failed: {(error.stderr or str(error)).strip().split(chr(10) * 2)[0]}",
+                            "source": "engine", **marks_token(ctx)})
 
 
 def remove_file(folder, path):
