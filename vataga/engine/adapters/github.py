@@ -146,6 +146,9 @@ def epic_of_task(task):
     return Epic(str(task.number), task.title, task.state, task.status, task.url, task.body, task.updated, task.labels)
 
 
+DEFAULT_BRANCH = ("default branch",)       # the key of the repository's default branch in `Listed.rows` (a branch's name is a string)
+
+
 def open_prs_answers(repo, method, result):
     if method != "open_prs":
         return {}
@@ -476,6 +479,14 @@ class GitHubCodeHost:
         In a poll's window (`from_lists`) the open one the list of open PRs showed is taken from it; a branch it does not show is asked."""
         if (listed := self.listed.get(branch)) is not None:
             return listed
+        if (asked := self.listed.get(("asked", branch))) is not None:
+            return asked[0]                 # asked already in this poll's window: the facts and the PR shown with them read it
+        found = self.asked_pr(branch)
+        if self.listed.serving:
+            self.listed.rows[("asked", branch)] = (found,)
+        return found
+
+    def asked_pr(self, branch):
         owner = self.repo.split("/", 1)[0]
         rows = self.http.pages(f"/repos/{self.repo}/pulls", {"head": f"{owner}:{branch}", "state": "all"})
         found = sorted((pr_of(row) for row in rows), key=lambda pr: pr.number, reverse=True)
@@ -736,4 +747,9 @@ class GitHubCodeHost:
         return row["commit"]["sha"]
 
     def default_branch(self):
-        return self.http.get(f"/repos/{self.repo}")["default_branch"]
+        if (known := self.listed.get(DEFAULT_BRANCH)) is not None:
+            return known                    # asked already in this poll's window: each task's facts name it
+        name = self.http.get(f"/repos/{self.repo}")["default_branch"]
+        if self.listed.serving:
+            self.listed.rows[DEFAULT_BRANCH] = name
+        return name
