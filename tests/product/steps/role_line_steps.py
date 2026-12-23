@@ -1,14 +1,7 @@
-"""Steps of the features of how a role names the line of a finding: the shipped instructions of a role, read as text. `scene` comes from conftest."""
+"""Steps of the features of how a role names the line of a finding: the shipped instructions of a role, read as text by the `When` of restated_steps. `scene` comes from conftest."""
 import re
 
-from pytest_bdd import parsers, then, when
-
-from vataga import shipped
-
-
-@when(parsers.parse('the shipped instructions of the role "{role}" are read'))
-def _read(scene, role):
-    scene.instructions = " ".join((shipped.DIR / "roles" / f"{role}.md").read_text("utf-8").split())
+from pytest_bdd import then
 
 
 @then("they say that a failing test is named by the line of its def")
