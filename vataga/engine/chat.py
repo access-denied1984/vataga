@@ -188,6 +188,16 @@ def flushing(box):
         yield
 
 
+@contextmanager
+def settling(box):
+    """Serialize Stop requests with the final result of a sending message."""
+    path = box.path.with_suffix(".settle.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def lack_of(engine, model, permission):
     """Why `model`'s client cannot run a chat turn (`run.capability_lacks`: not usable, a hook of the repository it cannot run, no boundary for a
     run that must be isolated, the Hermes gate), or None."""
@@ -247,13 +257,14 @@ def stop_turns(engine, ref, force=False):
     """The owner's Stop reaches the turns of reference `ref` that run (a `sending` message records its handle; no journal entry lists it):
     each is stopped as a role's agent is. The request is recorded in the outbox first (a run that has not started, or a daemon that restarts,
     still finds it: `turn`). The states `agent.stop` answered, `[]` with no turn."""
-    box, states = outbox(engine, ref), []
-    for message in fold(box.read()).values():
-        if message["state"] == SENDING and message["handle"]:
-            if not message.get("stopped"):
-                box.append({"id": message["id"], "stopped": True})
-            states.append(engine.agent.stop(message["handle"], force))
-    return states
+    box, handles = outbox(engine, ref), []
+    with settling(box):
+        for message in fold(box.read()).values():
+            if message["state"] == SENDING and message["handle"]:
+                if not message.get("stopped"):
+                    box.append({"id": message["id"], "stopped": True})
+                handles.append(message["handle"])
+    return [engine.agent.stop(handle, force) for handle in handles]
 
 
 def resuming(engine, ref):
@@ -317,6 +328,9 @@ def flush(engine, ref):
                     else:
                         answer, error = turn(engine, model, session, folder, message["text"], isolate, handle, hold.close,
                                              lambda: fold(box.read())[message["id"]]["stopped"])
-                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
-                           {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
+                    with settling(box):
+                        if fold(box.read())[message["id"]]["stopped"]:
+                            answer, error = None, STOPPED
+                        record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
+                               {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))

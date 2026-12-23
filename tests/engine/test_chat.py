@@ -219,6 +219,21 @@ def test_a_stop_that_lands_while_the_turn_starts_still_stops_it(tmp_path, hermes
     assert live == [agent.turns[0]["handle"]]                  # that second call stopped the run while it was going
 
 
+def test_stop_after_poll_before_recording_result(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    result = agent.result
+
+    def stop_during_result(handle, **kwargs):
+        found = result(handle, **kwargs)
+        chat.stop_turns(engine, TASK)
+        return found
+
+    agent.result = stop_during_result
+    found = chat.send(engine, TASK, "late stop")
+    assert (found["state"], found["error"], found["reply"]) == ("failed", "stopped", None)
+
+
 def test_a_turn_asked_to_stop_is_not_started_after_a_restart(tmp_path, hermes):
     """A `sending` message with its handle and a recorded Stop (the daemon restarted between them) is failed `stopped`, its turn never started."""
     world, agent, engine = start(tmp_path)
