@@ -54,6 +54,7 @@ UNEXPOSED = {
     "members_pending": "a tuple of numbers; the fact `members_not_ready` is its scalar projection",
     "members_set": "an encoding of the epic's tasks and their states; the fact `members` is it",
     "wait_note": "free text that explains a wait on the row, not a value a condition decides on",
+    "now": "the time the facts were read at; the fact `failure_age` is measured from it",
     "changed_paths": "a tuple of paths; the fact `touched(glob)` is its predicate",
     "blocked": "a tuple of numbers and texts; the fact `blocked_reason` is its text",
 }
@@ -137,6 +138,7 @@ _live("touched", "bool", lambda facts, glob: any(fnmatchcase(path, glob) for pat
       args=("string",), ports=("git.changed_paths",), cost=Cost(1, _DECISION),                                  # works_on.py:110
       wake=lambda facts: tuple(facts.changed_paths))
 _live("needs_work", "bool", lambda facts: bool(facts.needs_work), ports=("host.threads",), cost=Cost(1, _DECISION))   # works_on.py:97,236
+_live("engine_commit", "string")                                   # run.read: the commit the serving process runs
 _live("no_setup", "bool")                                          # run.read
 _live("setup_mark", "string")                                     # run.read: the marker of the worktree
 _live("setup", "string", lambda facts: facts.setup_mark,

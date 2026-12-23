@@ -206,6 +206,10 @@ class Replay:
     def fired(self, id: str) -> int:
         return self._fired.get(id, 0)
 
+    def aborted_open(self, node: str) -> bool:
+        """Whether `node` was `aborted` and no result has followed."""
+        return self._abort_open == node
+
     def on_path(self, node: str) -> bool:
         return any(v.node == node for v in self.path)
 
