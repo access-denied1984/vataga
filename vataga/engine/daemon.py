@@ -530,6 +530,7 @@ class Daemon:
         self.hold_notices = None        # the repositories whose journal 0 may hold the notice of a hold: None until the first look
         self.paused_until, self.paused_in = None, None    # GitHub's reset time while the poll reads nothing, and the repository whose journal 0 shows the notice
         self.next_poll = 0.0
+        self.looks = None               # reference -> the stamp of its journal, while `watch_agents` runs
         self.polled_at = {}             # repository -> when it was last polled: a repository with its webhook on waits `daemon.webhook_poll_interval`
         self.last_poll = None           # when the poll last ran: a clock that jumped far past it means the machine slept
         self.hooks, self.hooks_lock = [], threading.Lock()      # the deliveries received and not yet handled: (event, delivery id, payload)
@@ -1453,12 +1454,16 @@ class Daemon:
 
     def looked_at(self, engine, reference, ref):
         """`(the handles of the reference's unfinished steps, its open `stopping` entry or None)`; its journal is read only when the file changed since the last look."""
-        path = self.journal(engine, ref).path
-        try:
-            stat = path.stat()
-            stamp = (stat.st_mtime_ns, stat.st_size)
-        except FileNotFoundError:
-            stamp = None
+        if self.looks is not None and reference in self.looks:
+            stamp = self.looks[reference]       # the pass looked at this journal already
+        else:
+            try:
+                stat = self.journal(engine, ref).path.stat()
+                stamp = (stat.st_mtime_ns, stat.st_size)
+            except FileNotFoundError:
+                stamp = None
+            if self.looks is not None:
+                self.looks[reference] = stamp
         if reference not in self.handles or self.handles[reference][0] != stamp:
             entries = self.journal(engine, ref).read() if stamp else []
             self.handles[reference] = (stamp, handles_of(entries), run.stopping_of(entries), bool(run.open_releases(entries)))
@@ -1471,9 +1476,16 @@ class Daemon:
     def watch_agents(self):
         """A task with fewer running agents than before is woken: an agent's exit. So is one whose command (a check) ended: once per run,
         whether or not this daemon saw it running. A Stop of the owner is carried on first."""
-        self.finish_stops()
-        self.release_rounds()
-        self.scrub_leftovers()
+        self.looks = {}         # one stat of each journal for the three passes below
+        try:
+            self.finish_stops()
+            self.release_rounds()
+            self.scrub_leftovers()
+            self.watch_commands()
+        finally:
+            self.looks = None
+
+    def watch_commands(self):
         now = {}
         for reference, known in self.known.items():
             if not self.fleet.here(reference) or self.failed_migration(reference):
@@ -1685,12 +1697,14 @@ class Daemon:
                 del self.woken[reference]   # its agent runs: the step would only wait
         for reference in [r for r in self.fleet_waits if r not in self.woken]:
             del self.fleet_waits[reference]     # no longer waiting: a later identical hold is logged again
-        entries = {}
+        entries, free = {}, {}              # free: repository -> its free slots, counted once (no step starts in this loop)
         for reference in self.woken:
             if self.held_unmigrated(reference):
                 continue                    # stays woken: its journal is neither read nor stepped
             known = self.known[reference]
-            if isinstance(self.fleet, Solo) and reference not in newer and self.takes_slot(reference) and self.free_for(known.repository) <= 0:
+            if known.repository not in free:
+                free[known.repository] = self.free_for(known.repository)
+            if isinstance(self.fleet, Solo) and reference not in newer and self.takes_slot(reference) and free[known.repository] <= 0:
                 continue                    # Solo only places Here: no slot, no start, and no journal read each pass
             engine = self.engine(known.repository)
             if engine is not None:

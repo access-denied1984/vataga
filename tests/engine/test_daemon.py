@@ -3383,3 +3383,26 @@ def test_what_cannot_be_told_is_charged_to_the_step_whose_recover_raised(machine
     machine.behaviour = recovering
     machine.daemon().tick()
     assert [e["error"] for e in machine.journal(1).read() if "error" in e] == ["worker"]
+
+
+# ---- an idle watch pass costs a bounded amount of work per task (SP-1277)
+
+def test_an_idle_watch_pass_looks_once_at_each_journal_and_asks_the_slots_once_per_repository(machine, monkeypatch):
+    for number in range(1, 31):
+        machine.tracker.add(number)
+    machine.set("[queue]\nparallel = 1\n")
+    found = machine.daemon()
+    for _ in range(3):
+        found.tick()
+        machine.time += 61
+    found.next_poll = machine.time + 10 ** 6
+    assert len(found.woken) > 5                     # tasks wait for the only slot: every pass looks at them
+    stats, slots = [], []
+    original = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda self, **kw: (stats.append(str(self)) if self.suffix == ".jsonl" else None, original(self, **kw))[1])
+    held = daemon.Daemon.held_slots
+    monkeypatch.setattr(daemon.Daemon, "held_slots", lambda self, *a: (slots.append(1), held(self, *a))[1])
+    machine.time += 2
+    found.tick()
+    assert len(stats) <= len(found.known)           # one look at each journal, not one for each of the three passes over the tasks
+    assert len(slots) <= 4                          # not one count of the held slots for each woken task
