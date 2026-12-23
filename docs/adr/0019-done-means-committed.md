@@ -86,7 +86,7 @@ when = "(result('worker') == '' || passed('worker')) && ..."     # the rest as t
 - The engine publishes only what a role changed in a tracked file, staged or committed. A secret there goes out before the
   review, as today.
 - When the server refuses a push for what a file holds (a secret, its size), removing the file does not help: it stays in the
-  commits. As today, the push ends `moved`, the worker is run until its rounds are used, and the owner is asked.
+  commits. The push ends `refused`, and the owner is asked (ADR 0018, ADR 0020).
 - A role that forgets twice leaves a `wip:` commit in the branch, which reaches the target as those of ADR 0004 do.
 - A file a tool leaves in every run costs one more run per `done`, until the role removes, commits or ignores it.
 - The refs stay on the machine until somebody deletes them.
