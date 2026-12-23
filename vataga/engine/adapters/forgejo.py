@@ -31,6 +31,7 @@ HOST_METHODS = frozenset({"close_pr", "pr_for_branch", "open_pr", "pr", "open_pr
 
 class Transport(BaseTransport):
     page_key = "limit"
+    source = "forgejo"
 
     def __init__(self, token, fetch=None, api="", size=PAGE_SIZE, **options):
         super().__init__(token, fetch, api, size, **options)

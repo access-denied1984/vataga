@@ -9,7 +9,7 @@ from tests.product.steps.core_steps import quiet
 from tests.product.update_world import UpdateWorld
 from tests.product.world import build
 
-HOW = {"raises": "error", "is refused": "aborted", "is lost": "aborted", "meets a transient error of the code host": "error"}
+HOW = {"raises": "error", "is refused": "aborted", "is lost": "aborted", "meets a transient error of the code host": "waiting"}
 
 
 class Unanswered(Exception):

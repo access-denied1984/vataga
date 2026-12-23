@@ -13,7 +13,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from ...adapters.github.git_tools import git as run_git
+from ...adapters.github.git_tools import classified, git as run_git
 from .. import targets
 from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
 
@@ -168,10 +168,13 @@ def keep_work(folder, branch, message, ref):
 
 
 def rejection(name, error):
-    """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise."""
+    """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise. A failure of the service is no rejection, and one
+    that came before anything was sent says so (`write`)."""
     text = (error.stderr or "").strip()
-    if not any(line in text for line in REJECTIONS):
-        raise PushUnknown(f"{name}: the push failed, the remote may or may not hold it: {text[-200:]}") from error
+    if getattr(error, "reason", None) or not any(line in text for line in REJECTIONS):
+        unknown = PushUnknown(f"{name}: the push failed, the remote may or may not hold it: {text[-200:]}")
+        unknown.write = getattr(error, "write", unknown.write)
+        raise unknown from error
     return text
 
 
@@ -690,7 +693,8 @@ class GitAdapter:
         if any(line in text for line in REMOTE_RULES):
             return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
-        found.check_returncode()
+        if found.returncode:
+            raise classified(subprocess.CalledProcessError(found.returncode, found.args, found.stdout, found.stderr), "ls-remote")
         if (found.stdout.split() or [None])[0] == (expected or None):
             return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         return RemoteMoved(f"{name}: the push was refused: {text[-200:]}")

@@ -26,7 +26,7 @@ Feature: A service that does not answer
 
   Rule: A failure of a service is no failure of a task
 
-    @target @task-1470
+    @task-1470
     Scenario Outline: The tasks go on when the service answers
       Given <what fails> fails 5 times in a row for task 1
       When the service answers again
