@@ -313,7 +313,6 @@ def test_after_a_restart_a_task_asking_the_owner_goes_after_one_that_can_move(ma
     assert machine.calls[0] == 2
 
 
-
 # ---- a start: the results of finished runs are recorded before the queue is read
 
 def asked_queue(machine):
@@ -357,10 +356,34 @@ def test_a_start_starts_nothing_before_the_queue_is_read(machine):
         machine.tracker.add(number)
     machine.daemon().tick()
     machine.finish(1)                               # task 2's worker still runs: its run is no work
+    starts, steps = list(machine.agent.state), len(machine.engines)
     found = machine.daemon()
     found.record_first()
-    assert not any(e.get("started") for e in machine.journal(1).read()[-1:])
-    assert all(engine.hold for engine in machine.engines[2:])   # the steps of the start record and begin nothing
+    assert len(machine.engines) == steps + 1        # one step, task 1's recording
+    assert all(engine.hold for engine in machine.engines[steps:])   # it records and begins nothing
+    assert list(machine.agent.state) == starts      # no new agent run was started
+    assert any(e.get("result") == "done" for e in machine.journal(1).read())
+
+
+def test_a_start_waits_for_a_recording_step_that_takes_long(machine, monkeypatch):
+    machine.tracker.add(1)
+    machine.daemon().tick()
+    machine.finish(1)
+    pool, polls = Held(), []
+    reads = asked_queue(machine)
+    real = daemon.wait
+
+    def slow(futures, timeout=None, return_when=None):
+        polls.append(len(pool.waiting))
+        if len(polls) == 3:                         # the step ends only at the third poll of the loop
+            pool.release()
+        return real(futures, timeout=0, return_when=return_when)
+    monkeypatch.setattr(daemon, "wait", slow)
+    found = machine.daemon(pool=pool)
+    found.record_first()
+    assert len(polls) >= 3
+    assert [e["step"] for e in machine.journal(1).read() if e.get("result") == "done"] == ["worker"]
+    assert reads == []
 
 
 def test_a_start_waits_for_no_run_that_goes_on(machine):

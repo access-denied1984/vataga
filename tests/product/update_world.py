@@ -512,7 +512,6 @@ class UpdateWorld:
         self.daemon.leave = self.running.leave
         self.daemon.look_at_code()
         self.daemon.record_first()
-
         self.running.start()
 
     def stop(self):

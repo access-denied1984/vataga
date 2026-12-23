@@ -1940,16 +1940,19 @@ class Daemon:
             self.add_unfinished()
             added = set(self.known) - before
             deadline = self.clock() + self.value("daemon.start_record_wait")
+            before_busy = set(self.busy)
             for _ in range(STEPS_AT_MOST):
                 if self.clock() >= deadline:
                     break
                 self.harvest()
-                if not self.with_work():
-                    break
-                if not self.dispatch(hold=True) and not self.busy:
-                    break               # nothing can go on: no slot is free for the rest
-                if self.busy:
-                    wait(list(self.busy.values()), timeout=0.05, return_when=FIRST_COMPLETED)
+                if self.with_work():
+                    if not self.dispatch(hold=True) and not self.busy:
+                        break           # nothing can go on: no slot is free for the rest
+                recording = [future for reference, future in self.busy.items() if reference not in before_busy]
+                if not recording and not self.with_work():
+                    break               # no work and no recording step in flight: all is recorded
+                if recording:           # a recording step in flight is waited for, however long, until the deadline
+                    wait(recording, timeout=0.05, return_when=FIRST_COMPLETED)
             self.harvest()
             for reference in added:
                 self.wake(reference, "recorded at start")      # a step of the start only recorded: the task goes on with the poll
