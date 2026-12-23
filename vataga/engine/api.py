@@ -815,9 +815,13 @@ def post_stop_runs(server, query, headers, body):
         return 409, {"error": f"{name} is not a managed provider"}
     state = server.daemon.state if server.daemon.state is not None else journal.state_root()
     try:
-        return 200, {"stopped": run.release_runs(SimpleNamespace(state=state, loaded=server.loaded), name)}
+        released = run.release_runs(SimpleNamespace(state=state, loaded=server.loaded), name)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
+    from . import daemon        # the daemon imports this module
+    for reference in released:
+        daemon.wake(state, reference, server.loaded, "stop")      # the core of a pulled repository carries its release on from the event
+    return 200, {"stopped": released}
 
 
 def managed_providers(ask):

@@ -136,3 +136,12 @@ def test_stop_runs_with_machine_offline_409(world):
 def test_stop_runs_with_this_machine_is_the_local_stop(tmp_path, monkeypatch):
     server = local(tmp_path, monkeypatch)
     assert stop_on(server, "box", settings.machine_name(server.loaded)) == (200, {"stopped": []})
+
+
+def test_stop_runs_tells_each_released_task_as_a_stop_event(tmp_path, monkeypatch):
+    server = local(tmp_path, monkeypatch)
+    told = []
+    monkeypatch.setattr("vataga.engine.daemon.wake", lambda state, reference, loaded=None, kind="answered": told.append((reference, kind)))
+    Journal("a/b", "1", server.daemon.state).append(STARTED)
+    assert stop(server, "box") == (200, {"stopped": ["a/b#1"]})
+    assert told == [("a/b#1", "stop")]
