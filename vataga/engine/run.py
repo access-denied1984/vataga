@@ -2504,6 +2504,12 @@ def role_recover(ctx, step, started):
         if why and isinstance(found := lost_run(ctx, step, info["handle"], why, ctx.agent.stop), Pending):
             return found                    # what is left of it is stopped first
         if why:
+            try:
+                values = live_check_env(ctx, role)
+            except LiveCheckError:
+                values = None
+            if not scrub_folder(ctx, info["handle"], values):
+                return Pending(f"agent {info['handle']} is being scrubbed")
             settle_lost(ctx, step, role, info)
         return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
@@ -2657,7 +2663,7 @@ def settle_lost(ctx, step, role, info):
     if ctx.loaded.value(f"roles.{role}.writes_code"):
         if ctx.branch is not None:
             keep_left(ctx, step, folder, info["handle"])
-    elif discarded := ctx.git.discard(folder):
+    elif discarded := ctx.git.discard(folder, info.get("dirty", [])):
         ctx.journal.append({"kept": step, "handle": info["handle"], "discarded": discarded, "source": "engine", **marks_token(ctx)})
 
 

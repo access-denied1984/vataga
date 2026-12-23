@@ -86,12 +86,27 @@ def markers(diff):
     return any(line.startswith(("+<<<<<<<", "+>>>>>>>")) for line in diff.splitlines())
 
 
-def discard(folder, keep=".vataga"):
+def discard(folder, found=(), keep=".vataga"):
     """The module-level `GitAdapter.discard`: see the port."""
-    paths = status_outside(folder, keep)
-    if paths:
+    paths = [path for path in status_outside(folder, keep) if path not in found]
+    if not paths:
+        return 0
+    if not found:
         subprocess.run(["git", "-C", str(folder), "reset", "-q", "--hard"], check=True, capture_output=True, text=True)      # also ends an open merge
         clean(folder, [keep])
+        return len(paths)
+    for path in paths:      # the paths that were dirty before the run stay as they are
+        held = subprocess.run(["git", "-C", str(folder), "cat-file", "-e", f"HEAD:{path}"], capture_output=True).returncode == 0
+        if held:
+            subprocess.run(["git", "-C", str(folder), "checkout", "-q", "HEAD", "--", path], check=True, capture_output=True, text=True)
+        else:
+            subprocess.run(["git", "-C", str(folder), "rm", "-qrf", "--cached", "--ignore-unmatch", "--", path], check=True, capture_output=True, text=True)
+            target = Path(folder) / path
+            target.unlink(missing_ok=True)
+            for parent in Path(path).parents:
+                if str(parent) == "." or not (Path(folder) / parent).is_dir() or any((Path(folder) / parent).iterdir()):
+                    break
+                (Path(folder) / parent).rmdir()
     return len(paths)
 
 
@@ -352,8 +367,8 @@ class GitAdapter:
     def keep_work(self, folder, branch, message, ref):
         return keep_work(folder, branch, message, ref)
 
-    def discard(self, folder):
-        return discard(folder)
+    def discard(self, folder, found=()):
+        return discard(folder, found)
 
     def base_ahead(self, branch, base=None, base_from="remote", fetch=True):
         if not self._exists(f"refs/heads/{branch}"):      # no branch yet: nothing to be behind

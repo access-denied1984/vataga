@@ -222,7 +222,7 @@ class Git:
         own = subprocess.run(["git", "-C", folder, "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
         return adapter.keep_work(folder, own, message, ref)
 
-    def discard(self, folder): return adapter.discard(folder)
+    def discard(self, folder, found=()): return adapter.discard(folder, found)
 
     def integration_lock(self, wait):
         import contextlib
@@ -259,6 +259,8 @@ class Git:
 
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
+        if Path(folder, ".git").exists() and adapter.status_outside(folder, ".vataga"):      # git refuses a merge over a dirty worktree
+            raise AssertionError(f"merge base over a dirty worktree: {adapter.status_outside(folder, '.vataga')}")
         branch = self.w.worktrees.get(str(folder))
         if self.w.ahead.get((branch, base)):        # a base that has nothing new makes no commit
             made = f"merge-{len(self.w.merges) + 1}"

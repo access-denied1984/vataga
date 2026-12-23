@@ -159,6 +159,8 @@ def _no_commit(scene):
 def _prompt_ref(scene, path):
     prompt = [p for role, _, p in scene.update.agent.prompts if role == "worker"][-1]
     assert path in prompt and f"refs/vataga/left/{scene.handle}" in prompt, prompt
+    ref = f"refs/vataga/left/{scene.handle}"
+    assert git(folder_of(scene.update), "show", f"{ref}:{path}") == "two", "the ref holds the file"
 
 
 @then("the prompt of the worker names the commit of the kept work")
@@ -177,6 +179,8 @@ def _no_kept(scene):
 def _reviewer_again(scene):
     world = scene.update
     assert len(runs_of(world, "reviewer")) == 2 and world.agent.poll(runs_of(world, "reviewer")[-1]) == RUNNING, entries(world)
+    [found] = kept(world)      # what the lost reviewer changed is discarded, and the journal says how many paths
+    assert found["kept"] == "reviewer" and found["handle"] == scene.handle and found["discarded"] >= 1, found
 
 
 @then("the journal of task 1 names why the work could not be kept")

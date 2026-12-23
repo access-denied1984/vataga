@@ -711,6 +711,23 @@ def test_discard_restores_tracked_files_removes_untracked_ones_and_counts_them(w
     assert git.discard(folder) == 0
 
 
+def test_discard_leaves_the_paths_that_were_dirty_before_the_run(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "b.txt").write_text("b\n")
+    run(folder, "add", "b.txt")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b")
+    (Path(folder) / "a.txt").write_text("dirty before\n")
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "b.txt").write_text("run\n")
+    (Path(folder) / "new.py").write_text("n\n")
+    (Path(folder) / "a.txt").write_text("dirty before and the run\n")      # a path dirty before is not the run's to restore
+    assert git.discard(folder, found) == 2
+    assert (Path(folder) / "a.txt").read_text() == "dirty before and the run\n" and (Path(folder) / "old.py").exists()
+    assert (Path(folder) / "b.txt").read_text() == "b\n" and not (Path(folder) / "new.py").exists()
+    assert git.discard(folder, found) == 0
+
+
 def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world):
     git, folder = kept_world(world)
     (Path(folder) / "one.txt").write_text("1\n")
