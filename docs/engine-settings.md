@@ -698,7 +698,9 @@ The journal of the reference notes `a finding of <role> was not entered: it rest
 
 A finding is entered once per place. One at a place that another finding of the repository covers is not entered: no journal is made, no role runs, and the covering
 journal gets a `covered` line (once per finding and day). A finding covers its place while it is open (no `ended` after its last restart) and when it ended with an open
-task filed or named. The entry that holds a finding's record keeps its place's key (`place`) and the digest of the place's text on the target when it was entered
+task filed or named. A finding the owner stopped (`Known.stopped`) covers its place too, until the digest of its place on the target
+differs from the digest it recorded (its code changed on the target); one with no recorded digest does not cover by a stop. The stop-cover does not apply to a
+finding the engine entered for a test (`for_engine_test`). The entry that holds a finding's record keeps its place's key (`place`) and the digest of the place's text on the target when it was entered
 (`digest`: 12 hex digits, or none when the target does not hold the place); a finding the engine entered for a test (ADR 0012) also has `engine_test`, and the place
 of its test, not of its location `<file>:1`. A journal entered before places were recorded gets them the first time it is read as a cover, in one entry
 `{"place", "digest", "backfilled": true}`: its place from its location (the place of the test for a finding of a test), its digest from the target of the day. A finding
