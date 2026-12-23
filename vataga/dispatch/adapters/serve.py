@@ -822,13 +822,13 @@ class Core:
         if engine is None or now - self.started.setdefault(repository, now) < limit or repository in self.idle_open:
             return
         notices = Journal(repository, 0, self.state)
-        if (ask := inbox.open_ask_of(notices.read())) and ask["asked"].startswith(daemon.IDLE):
+        if inbox.open_ask_of(notices.read(), daemon.IDLE_TOKEN, daemon.IDLE):
             self.idle_open.add(repository)      # a notice of an earlier core is still open
             return
         if not any(item.repository == repository and item.due <= now and not self.held_unmigrated(item.reference) for item in self.store.ready()):
             return
         seconds = int(now - self.started[repository])
-        notices.append({"asked": f"{daemon.IDLE}: nothing has started for {seconds} seconds", "options": {}, "head": None,
+        notices.append({"asked": f"{daemon.IDLE}: nothing has started for {seconds} seconds", "token": daemon.IDLE_TOKEN, "options": {}, "head": None,
                         "reason": f"a slot is free and a task could start, but none has started for {seconds} seconds (daemon.idle_notice is {limit})",
                         "source": "core"})
         self.idle_open.add(repository)
@@ -840,8 +840,8 @@ class Core:
         if repository in self.idle_open:
             self.idle_open.discard(repository)
             notices = Journal(repository, 0, self.state)
-            if (ask := inbox.open_ask_of(notices.read())) and ask["asked"].startswith(daemon.IDLE):
-                notices.append({"step": "core", "result": "moving", "source": "core"})
+            if ask := inbox.open_ask_of(notices.read(), daemon.IDLE_TOKEN, daemon.IDLE):
+                notices.append(inbox.closing_step(ask, "core", "moving"))
 
     # ---- the code
 

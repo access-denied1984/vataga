@@ -157,12 +157,25 @@ def open_ask(entries):
     return None
 
 
-def open_ask_of(entries, token=""):
+def open_ask_of(entries, token="", kind=None):
     """The open ask of one token in a journal of notices (journal 0), else None: what `open_ask` is for the daemon's own notice, with the
     notices of other tokens (a hold's, `hold:<key>`) beside it, neither hiding nor closing the other. A held write's and a stand's notice
-    stand on their own, as for `open_ask`. The journals of references keep `open_ask`."""
+    stand on their own, as for `open_ask`. The journals of references keep `open_ask`.
+    With `kind`, when `token` has none: the open ask without a token whose `asked` starts with `kind` (an earlier release asked it)."""
     own = [entry for entry in entries if "write" not in entry and "stand" not in entry]
-    return next((entry for _, entry in _open(own) if entries_module.token_of(entry) == token), None)
+    opened = [entry for _, entry in _open(own)]
+    found = next((entry for entry in opened if entries_module.token_of(entry) == token), None)
+    if found is None and kind is not None and token:
+        found = next((entry for entry in opened if not entries_module.token_of(entry) and entry["asked"].startswith(kind)), None)
+    return found
+
+
+def closing_step(ask, source, result, **more):
+    """The step that closes `ask` (a notice of journal 0): it carries the token of the ask, none for an ask without one."""
+    step = {"step": source, "result": result, **more, "source": source}
+    if entries_module.token_of(ask):
+        step["token"] = ask["token"]
+    return step
 
 
 def _open(entries):
