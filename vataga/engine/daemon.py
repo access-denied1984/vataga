@@ -1541,7 +1541,7 @@ class Daemon:
                                               repository_of=repository_of,
                                               notices_of=lambda repository: Journal(repository, 0, self.state),
                                               opened=lambda: setattr(self, "inbox_changed", True)):
-                wake(self.state, reference)
+                wake(self.state, reference, self.loaded)
         except Exception as error:      # a claims file that cannot be read must not stop the daemon
             self.log(f"engine: the stands were not reconciled: {error}")
 
