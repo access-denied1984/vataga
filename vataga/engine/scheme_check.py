@@ -48,12 +48,22 @@ def _names(text):
 MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head (docs/adr/0012)
 
 
+MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move (ADR 0018, decision 2)
+MERGES = ("merge", "merge locally")
+
+
+def _moves(scheme, e):
+    """Whether the edge `e` only follows a real move of what its step read: `base moved`, or `behind` or `changed` of a merge."""
+    node = scheme.nodes.get(e.from_)
+    return e.when == MOVED or (e.when in MERGED and node is not None and node.kind == "action" and (node.do or node.id) in MERGES)
+
+
 def _successors(scheme, loops=True):
-    """`{node: targets}`; without `loops` the edges of `MOVED` are left out: each return needs a move of what the step read, so it is no
+    """`{node: targets}`; without `loops` the edges that follow a move (`_moves`) are left out: each return needs a move of what the step read, so it is no
     unbounded loop and a cycle through it needs no limited node."""
     out = {id: [] for id in scheme.nodes}
     for e in scheme.edges:
-        if e.from_ in out and (loops or e.when != MOVED):
+        if e.from_ in out and (loops or not _moves(scheme, e)):
             out[e.from_].append(e.to)
     return out
 
@@ -409,9 +419,19 @@ def _possible(expr, result):
     return {True, False}
 
 
+def _stands_for(edge, ask):
+    """Whether the guard of `edge` calls `stands(<ask>)`: the edge goes on only on an answer of `ask` that holds, so it passes the ask by its answer."""
+    expr = _parsed(edge.when) if edge.when else None
+    return expr is not None and any(isinstance(e, cel.Call) and e.name == "stands" and any(isinstance(a, cel.Lit) and a.value == ask for a in e.args)
+                                    for e in _walk(expr))
+
+
 def _dominated(scheme, ask, target):
-    """Whether every path from start to `target` passes `ask`: without the ask the target is unreachable."""
-    out = {id: ([] if id == ask else ts) for id, ts in _successors(scheme).items()}
+    """Whether every path from start to `target` passes `ask`: without the ask the target is unreachable. An edge guarded by `stands(<ask>)` passes it."""
+    out = {id: [] for id in scheme.nodes}
+    for e in scheme.edges:
+        if e.from_ in out and e.from_ != ask and not _stands_for(e, ask):
+            out[e.from_].append(e.to)
     return target not in _reach([scheme.start], out)
 
 

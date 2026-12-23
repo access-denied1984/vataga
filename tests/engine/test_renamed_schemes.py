@@ -10,7 +10,7 @@ import tomllib
 from vataga.engine import settings
 
 CONDITIONS = ("when", "until", "done_when", "again_when", "starts_when")
-NODE_CALLS = "data|result|visits|passed|visited|stale|came_from|limit_reached|role_answers|after_abort"
+NODE_CALLS = "data|result|visits|passed|visited|stale|stands|came_from|limit_reached|role_answers|after_abort"
 CALL = re.compile(rf"\b({NODE_CALLS}|fired)\(((?:'[^']*'|\s*,\s*)+)\)")     # the functions whose arguments are ids of nodes (`fired`: of interrupts)
 QUOTED = re.compile(r"'([^']*)'")
 
@@ -234,15 +234,16 @@ def engine_journal(tmp_path, monkeypatch, renamed):
     engine = run.Engine(loaded, base.REPOSITORY, base.Tracker(world), base.Host(world), base.Git(world), agent, state=tmp_path / "state", choose=base.PICK)
     ref = Ref(base.REPOSITORY, names["workflows"]["task"], str(base.NUMBER), "")
     journal = Journal(base.REPOSITORY, base.NUMBER, tmp_path / "state")
-    for _ in range(40):
+    for _ in range(60):
         decision = run.step(engine, ref).decision
         if isinstance(decision, End):
             break
         if isinstance(decision, Wait) and decision.step == ids["owner yes on merge"]:
+            change = f"fork..{world.remote[world.branch]}"       # what the yes counts for (ADR 0018): the fake git forks every head at "fork"
             journal.append({"step": decision.step, "result": "yes", "head": world.remote[world.branch], "source": "owner",
-                            "payload": world.remote[world.branch]})
+                            "payload": change, "per": {"change": change}})
     else:
-        pytest.fail("no end in 40 steps")
+        pytest.fail("no end in 60 steps")
     inverse = {new: old for old, new in ids.items()}
     return [(inverse.get(e["step"], e["step"]), e.get("result"), "started" in e) for e in journal.read() if "step" in e], decision.reason
 

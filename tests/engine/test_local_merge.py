@@ -137,7 +137,8 @@ def test_a_target_that_moved_since_the_checks_is_behind_and_goes_back_to_merge_b
     repo, git, folder, engine = build(tmp_path, monkeypatch, world)
     step(engine)
     commit(repo, "other.txt")                               # another task was merged
-    assert base.label(base.engine_step(engine)) == ("merge base", "ok")       # the base moved on: merged in again before the merge
+    assert base.label(base.engine_step(engine)) == ("merge locally", "behind")      # the merge finds the base moved on ...
+    assert base.label(base.engine_step(engine)) == ("merge base", "ok")       # ... and takes it in again before the merge
     assert base.label(base.engine_step(engine)) == ("merge locally", "ok")
     assert len(merges(repo)) == 1 and (repo / "other.txt").exists() and (repo / "feature.txt").exists()
 
@@ -164,6 +165,8 @@ class Stale:
 
     def __init__(self, git): self.git = git
     def base_ahead(self, *args): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def __getattr__(self, name): return getattr(self.git, name)
 
 
@@ -179,15 +182,16 @@ def test_a_conflict_writes_nothing_and_merge_base_then_conflicts_in_the_tasks_wo
     assert sh(repo, "rev-parse", "master") == before and merges(repo) == []
     assert any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
     engine.git = real
-    assert base.engine_step(engine).decision == Step("merge base") and git.conflict(BRANCH)      # conflicts there, as today
+    assert base.engine_step(engine).decision == Step("merge locally")      # still nothing written
+    assert git.merge_base(folder, "master", "local", False) == "conflict" and git.conflict(BRANCH)      # the merge of the base conflicts in the task's worktree, as today
 
 
 def test_a_merge_done_without_a_journal_entry_is_ok_and_makes_no_second_merge(tmp_path, monkeypatch, world):
     repo, git, folder, engine = build(tmp_path, monkeypatch, world)
     step(engine)
     sh(repo, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "--no-ff", "-m", "by hand", BRANCH)
-    assert step(engine) == ("merge base", "ok")             # the merge commit is base the task has not seen
-    assert step(engine) == ("merge locally", "ok")
+    assert step(engine) == ("merge locally", "ok")          # the merge is found done: no second one
+
     assert len(merges(repo)) == 1
 
 
@@ -301,7 +305,7 @@ def facts(**more):
 def test_merge_base_is_not_redone_once_a_delivering_step_is_done():
     flow = workflow()
     journal = [{"step": "merge base", "result": "ok", "head": "h1", "source": "engine"}]
-    assert flow.decisions(facts(base_ahead=1), journal)[0] == Step("merge base", via="redo")      # the interrupt `redo` sends it back
+    assert flow.decisions(facts(base_ahead=1), journal)[0] == Step("merge locally")      # a base that moved is the merge's to find (`behind`), no interrupt sends it back
     journal.append({"step": "merge locally", "result": "ok", "head": "h1", "source": "engine"})
     assert flow.decisions(facts(base_ahead=1), journal)[0] == End("done")
 
@@ -606,7 +610,7 @@ def drive_until(engine, wanted, limit=200):
 
 def yes(tmp_path, engine, step="owner yes on merge", commit_of=None):
     asked = [e for e in entries(tmp_path) if e.get("asked") == step][-1]
-    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner", "payload": asked.get("payload")})
+    base.journal(tmp_path).append({"step": step, "result": "yes", "head": asked["head"], "commit": asked["commit"], "source": "owner", "payload": asked.get("payload"), **({"per": asked["per"]} if asked.get("per") else {})})
 
 
 def to_the_yes(tmp_path, engine):
@@ -618,8 +622,8 @@ def to_the_yes(tmp_path, engine):
 def test_a_task_goes_from_the_queue_to_a_local_merge_without_the_code_host_or_a_push(tmp_path, monkeypatch, world):
     repo, git, outside, engine = local(tmp_path, monkeypatch, world)
     seen = to_the_yes(tmp_path, engine)
-    assert [s for s in seen if isinstance(s[0], str)][:7] == [("take task", "ok"), ("branch", "ok"), ("merge base", "ok"), ("worker", "started"),
-                                                              ("worker", "done"), ("reviewer", "started"), ("reviewer", "go")]
+    assert [s for s in seen if isinstance(s[0], str)][:8] == [("take task", "ok"), ("branch", "ok"), ("worker", "started"), ("worker", "done"),
+                                                              ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok")]
     assert ("checks", "passed") in seen
     head = sh(repo, "rev-parse", "feat/sp-7/calc-add-power")
     asked = [e for e in entries(tmp_path) if e.get("asked") == "owner yes on merge"][-1]
@@ -758,7 +762,7 @@ def test_the_scheme_runs_setup_once_after_the_branch_and_before_any_role(tmp_pat
     seen = named(to_the_yes(tmp_path, engine))
     assert seen[:3] == [("take task", "ok"), ("branch", "ok"), ("setup", "started")]
     after = seen[seen.index(("setup", "ok")) + 1:]
-    assert after[:2] == [("merge base", "ok"), ("worker", "started")] and ("setup", "started") not in after
+    assert after[:2] == [("worker", "started"), ("worker", "done")] and ("setup", "started") not in after
     assert runs(tmp_path) == 1
     assert [e["via"] for e in entries(tmp_path) if e.get("step") == "setup"] == ["setup"]      # an excursion, no visit of the path
     yes(tmp_path, engine)
@@ -801,7 +805,7 @@ def test_the_scheme_settles_a_setup_found_running_without_a_second_run(tmp_path,
     drive_until(engine, ("setup", "started"))
     engine.command = CommandCheck(state=tmp_path / "commands")     # a new daemon: nothing in memory
     drive_until(engine, ("setup", "ok"))
-    assert runs(tmp_path) == 1 and base.label(lstep(engine)) == ("merge base", "ok")
+    assert runs(tmp_path) == 1 and base.label(lstep(engine)) == ("worker", "started")
 
 
 def decided(tmp_path, journal, **facts):
