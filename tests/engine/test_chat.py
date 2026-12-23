@@ -191,6 +191,62 @@ def test_chat_turn_stoppable(tmp_path, hermes):
     assert chat.stop_turns(engine, TASK) == []          # a settled message is no turn
 
 
+def test_a_stop_that_lands_while_the_turn_starts_still_stops_it(tmp_path, hermes):
+    """The handle is recorded before `agent.start`: a Stop in between reaches a run no state dir holds yet (`gone`). The request is durable, so
+    once the start returns the turn is stopped and the message ends `stopped`, never `replied`."""
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    real = adapter_agent.AdapterAgent(engine.loaded, "hermes", tmp_path / "no-runs")
+    stops, live, begin = [], [], agent.start
+    agent.chat_polls = 50                                       # the run is still going when the start returns
+
+    def stop(handle, force=False):
+        stops.append((handle, len(agent.turns)))
+        if agent.turns and agent.waiting[handle] > 0:           # a run that is going: stopping it ends it
+            live.append(handle)
+            agent.waiting[handle] = 0
+        return real.stop(handle, force)
+
+    def start_after_a_stop(spec, handle=None, env=None, isolate=False):
+        if spec.kind == "chat":
+            inbox.stop_task(engine, TASK)
+        return begin(spec, handle, env, isolate)
+    agent.stop, agent.start = stop, start_after_a_stop
+    found = chat.send(engine, TASK, "long one")
+    assert found["state"] == "failed" and found["error"] == "stopped"
+    assert stops[0] == (agent.turns[0]["handle"], 0)           # asked before the start: the run was not there
+    assert stops[-1] == (agent.turns[0]["handle"], 1)          # and again once it was
+    assert live == [agent.turns[0]["handle"]]                  # that second call stopped the run while it was going
+
+
+def test_stop_after_poll_before_recording_result(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    result = agent.result
+
+    def stop_during_result(handle, **kwargs):
+        found = result(handle, **kwargs)
+        chat.stop_turns(engine, TASK)
+        return found
+
+    agent.result = stop_during_result
+    found = chat.send(engine, TASK, "late stop")
+    assert (found["state"], found["error"], found["reply"]) == ("failed", "stopped", None)
+
+
+def test_a_turn_asked_to_stop_is_not_started_after_a_restart(tmp_path, hermes):
+    """A `sending` message with its handle and a recorded Stop (the daemon restarted between them) is failed `stopped`, its turn never started."""
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    chat.stop_turns(engine, TASK)
+    settled = chat.flush(engine, TASK)
+    assert [(m["id"], m["state"], m["error"]) for m in settled] == [("m1", "failed", "stopped")]
+    assert [e for e in hermes() if e[0] == "TURN"] == [] and agent.turns == []
+
+
 def test_a_failing_run_is_a_failed_message(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     drive(engine, 6)
@@ -549,3 +605,20 @@ def test_the_newer_notice_closes_once_no_chat_turn_waits_on_a_newer_run(tmp_path
     box.append({"id": "m1", "state": "failed", "error": "gone"})
     daemon.close_newer(engine)
     assert inbox.open_ask_of(Journal(REPOSITORY, 0, engine.state).read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS) is None
+
+
+@pytest.mark.parametrize("exception", [inbox.NoSession(), inbox.AnswerError("bad entry")])
+def test_stop_wins_when_chat_target_fails(tmp_path, hermes, monkeypatch, exception):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "hello", "state": "sending", "handle": "turn-1"})
+
+    def target(*args):
+        chat.stop_turns(engine, TASK)
+        raise exception
+
+    monkeypatch.setattr(inbox, "chat_target", target)
+    [found] = chat.flush(engine, TASK)
+    assert (found["state"], found["error"]) == ("failed", "stopped")
+    assert agent.turns == []
