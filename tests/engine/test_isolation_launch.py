@@ -399,7 +399,7 @@ def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, actio
 
 def test_chat_of_a_required_repository_fails_without_an_adapter(tmp_path, monkeypatch):
     world, agent, engine, _ = bounded(tmp_path, "shared")
-    test_run.drive(engine, 6)
+    test_run.drive(engine, 5)
     engine.loaded.values["isolation.require"] = ("all", "test")
     ran = []
     monkeypatch.setattr(chat, "turn", lambda *args, **keys: ran.append(args[5]) or ("hi", None))      # `turn(engine, model, session, folder, text, isolate, handle)`

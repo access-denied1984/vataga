@@ -132,7 +132,7 @@ def test_the_fingerprint_of_a_task_is_todays_tuple(tmp_path):
     world, agent, engine = base.build(tmp_path, SCRIPT)
     found = WORKS_ON["task"].facts(engine, TASK, [])
     assert WORKS_ON["task"].fingerprint(found) == (
-        "open", "ready", found.head, found.pr, found.checks, found.base_ahead, found.conflict, found.base, found.wanted, found.blocked)
+        "open", "ready", found.head, found.remote_head, found.pr, found.checks, found.base_ahead, found.conflict, found.base, found.wanted, found.blocked)
 
 
 def test_the_tracker_queue_finds_the_tasks_in_the_order_of_the_queue(tmp_path):
@@ -220,14 +220,14 @@ def test_two_references_starting_at_once_on_a_free_branch_start_one_role(tmp_pat
 
 def test_a_reference_waits_while_the_round_of_another_runs_its_reviewer(tmp_path, probe):
     world, agent, engine, other = world_of(tmp_path)
-    drive(engine, TASK, 7)                                           # ... worker done, push, reviewer started
+    drive(engine, TASK, 6)                                           # ... worker done, reviewer started
     assert label(run.step(engine, TASK))[0] == "reviewer"
     assert run.step(engine, other).decision == Wait("branch busy: demo#7")
 
 
 def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_changed_again(tmp_path, probe):
-    world, agent, engine, other = world_of(tmp_path, {"worker": [("done", {})] * 3, "reviewer": [("go", {})]})
-    drive(engine, TASK, 13)                                          # worker, push, reviewer, rules, merge base, push base, checks, open PR
+    world, agent, engine, other = world_of(tmp_path, {"worker": [("done", {})] * 3, "reviewer": [("go", {})] * 2})
+    drive(engine, TASK, 12)                                          # worker, reviewer, rules, merge base, push, checks, open PR
     assert run.step(engine, TASK).decision == Wait("owner yes on merge")
     assert label(run.step(engine, other)) == ("worker", "started")   # B runs on the branch while A waits
     head = world.remote[world.branch]
@@ -235,7 +235,7 @@ def test_an_answered_reference_waits_for_the_branch_then_runs_what_the_other_cha
     assert run.step(engine, TASK).decision == Wait("branch busy: demo#x-3")        # A is answered: B still holds the branch
     assert label(run.step(engine, other)) == ("worker", "done")
     assert run.step(engine, other).decision == Wait("owner yes on merge")           # B waits on its ask: released
-    assert label(run.step(engine, TASK)) == ("push", "ok")                          # A takes it and redoes `push`: B's commit is new
+    assert label(run.step(engine, TASK)) == ("reviewer", "started")                 # A takes it and reviews again: B's commit is new
     assert [e["run"] for e in journal_of(engine, TASK).read() if "run" in e][-3:] == ["taken", "released", "taken"]
 
 

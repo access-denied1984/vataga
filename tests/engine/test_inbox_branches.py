@@ -244,6 +244,8 @@ def one_asks_one_runs(tmp_path, **top):
         "interrupts": {}, **top,
     })
     world, agent, engine = build(tmp_path, {"reviewer": [("go", {})]}, running=99, workflow=SchemeFlow(running_b, None, False))
+    world.branched = True       # the scheme has no step `branch`: the local branch is there from the start, and the journal names it
+    journal(tmp_path).append({"step": "branch", "result": "ok", "branch": world.branch, "source": "engine"})
     run.step(engine, TASK)
     assert [token for _node, token in run.unfinished(entries_of(tmp_path))] == [B]
     assert [e["token"] for e in inbox.open_asks(entries_of(tmp_path))] == [A]

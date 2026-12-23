@@ -461,7 +461,7 @@ def test_a_second_run_of_the_answering_role_keeps_the_path_walked_since_the_firs
     world, agent, engine = orchestrated(tmp_path, script)
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "rules")
     walked = replay(engine.loaded.scheme(REPOSITORY, "task"), entries(tmp_path), settings.SettingsLive(engine.loaded, REPOSITORY)).path_nodes()
-    assert "push" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "rules"]
+    assert "worker" in walked and "reviewer" in walked and walked[-3:] == ["orchestrator", LIMIT, "rules"]
 
 
 def members_limit(tmp_path, monkeypatch, members):
@@ -516,14 +516,14 @@ def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
 
 def test_a_push_refused_again_and_again_is_the_orchestrators_twice_and_then_the_owners(tmp_path):
     """`push: refused` goes to the answering role at most twice in a round; `retry` pushes again and never runs the worker."""
-    script = {"worker": [("done", {})], "orchestrator": [("answer", {"option": "retry", "text": "push it again"})] * 3}
+    script = {"worker": [("done", {})], "reviewer": [("go", {})], "orchestrator": [("answer", {"option": "retry", "text": "push it again"})] * 3}
     world, agent, engine = orchestrated(tmp_path, script)
 
     def refusing(folder, expected):
         raise PushRefused("the remote refused the push: hook declined")
     engine.git.push = refusing
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
-    assert [a["asked"] for a in asked(tmp_path)] == ["push: refused"] and roles(agent) == ["worker", "orchestrator", "orchestrator"]
+    assert [a["asked"] for a in asked(tmp_path)] == ["push: refused"] and roles(agent) == ["worker", "reviewer", "orchestrator", "orchestrator"]
 
 
 # ---- the refusal of an answer is shown for the question it answered only (#1438)
