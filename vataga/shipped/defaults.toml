@@ -190,6 +190,8 @@ no_model = {waiting_prefix = "no model is open"}
 via = "bot"                                         # none | bot | hermes: with `bot`, no token_file or no owners (machine layer) means nothing is sent (`GET /health`: telegram: not set up (<key>))
 notify = ["all"]                                    # what the owner is told: "all", a node id (a step's name, an ask's old key text; e.g. "owner yes on merge"), "gave up"
 quiet_hours = []                                    # windows "HH:MM-HH:MM", local time: a question that comes inside one is sent when it ends
+digest = ["filed"]                                  # the notices that go into the digest, by the name of the notice; []: each is sent by itself
+digest_at = ["09:00"]                               # the times the digest is sent, local; "Mon 09:00" is one weekday; nothing to tell, nothing sent
 max_age = 86400                                     # seconds: initData older than this is refused (the page says "reopen the Mini App")
 poll_timeout = 25                                   # seconds: one long poll of the own bot's getUpdates waits for a button tap
 owners = []                                         # nobody is let in until the machine's engine.toml lists user ids
@@ -5185,7 +5187,7 @@ next = "place"
 kind = "xor"
 
 # `cards.confirm`: with `owner` the tasks to be filed are shown first (one line each) and wait for the owner's yes; with `none` they are filed at once and
-# `owner notice: filed` tells the owner so.
+# the notice `filed` tells the owner so (ADR 0022).
 [workflows.finding.nodes."owner yes on tasks"]
 kind = "ask"
 options = ["yes", "no"]
@@ -5193,12 +5195,6 @@ shows = "tasks"                  # the tasks triage proposed, one line each
 
 [workflows.finding.nodes.filing]
 kind = "xor"
-
-[workflows.finding.nodes."owner notice: filed"]
-kind = "ask"
-text = "The tasks of a finding were filed (cards.confirm is none)."
-options = ["noted"]
-shows = "tasks"
 
 [workflows.finding.nodes."outcome refused"]
 kind = "ask"
@@ -5240,7 +5236,7 @@ next = "close finding: placed"
 [workflows.finding.nodes."close finding: placed"]
 kind = "action"
 do = "close finding"
-args = { from = "triage" }
+args = { from = "triage", unless_asked = ["owner yes on tasks", "owner decides place"] }     # filed with nobody asked: the notice `filed`
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
@@ -5462,17 +5458,6 @@ order = 3
 [workflows.finding.edges."filing: refused"]
 from = "filing"
 to = "outcome refused"
-
-# Tasks filed with nobody asked (no yes on them, no owner decision of the place) are told to the owner after the finding is closed.
-[workflows.finding.edges."close finding: placed: notice"]
-from = "close finding: placed"
-to = "owner notice: filed"
-when = "(passed('add tasks: standalone') || passed('add tasks: after epic') || passed('add tasks: attach')) && visits('owner yes on tasks') == 0 && visits('owner decides place') == 0"
-order = 1
-
-[workflows.finding.edges."owner notice: filed: noted"]
-from = "owner notice: filed"
-to = "done"
 
 [workflows.finding.edges."owner decides place: file standalone"]
 from = "owner decides place"

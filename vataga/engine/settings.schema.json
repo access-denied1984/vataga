@@ -992,6 +992,20 @@
             "minLength": 1
           }
         },
+        "digest": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "digest_at": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "max_age": {
           "type": "integer",
           "minimum": 1

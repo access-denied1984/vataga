@@ -17,6 +17,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from ..questions import application as questions
 from ..questions.application import Option, Question
@@ -703,6 +704,31 @@ def see_notice(engine, qid, option, text=None):
             own = {key: asked[key] for key in ("token", "stand") if key in asked}       # closes this notice, no other
             journal.append({"step": asked["asked"], "result": option, "source": "owner", **own})
     return {}
+
+
+def notice_since(state, qid):
+    """When the notice `qid` of a journal 0, this machine's or a replica's, was opened: its `since` (the engine's clock), else the time
+    of its entry; None when `qid` is no open notice."""
+    machine, local = split_machine(qid)
+    repository, name, _ = parse_qid(local)
+    state = state if state is not None else state_root()
+    entries = Journal(repository, name, replica.root_of(state, machine) if machine else state).read()
+    asked = dict(zip(qids_of(f"{repository}#{name}", entries), open_asks(entries))).get(local)
+    return None if asked is None else datetime.fromisoformat(asked.get("since") or asked["at"])
+
+
+def close_told(state, qid, wait):
+    """Close the notice `qid` of this machine's journal 0: the owner was told of it. A replica's is its machine's to close."""
+    machine, local = split_machine(qid)
+    if machine:
+        return
+    repository, name, _ = parse_qid(local)
+    journal = Journal(repository, name, state)
+    with step_lock(journal, wait):
+        entries = journal.read()
+        asked = dict(zip(qids_of(f"{repository}#{name}", entries), open_asks(entries))).get(local)
+        if asked is not None:
+            journal.append(closing_step(asked, "daemon", "sent"))
 
 
 def answer_qid(engine, qid, option, text=None):
