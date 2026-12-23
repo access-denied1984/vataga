@@ -110,12 +110,12 @@ def test_an_answer_for_another_head_or_commit_than_the_question_recorded_is_stal
     qid = open_qid(tmp_path)
     asked = inbox.open_ask(journal(tmp_path).read())
     assert asked["head"] == world.remote[world.branch] and asked["commit"] == world.local
-    world.local = "c-other"                              # a commit by hand in the worktree
-    with pytest.raises(inbox.AnswerError, match="stale: commit changed"):
+    world.local = "c-other"                              # a commit by hand in the worktree: the head of a task is its local commit (ADR 0023)
+    with pytest.raises(inbox.AnswerError, match="stale: head changed"):
         inbox.answer_qid(engine, qid, "yes", None)
     world.local = asked["commit"]
     world.remote[world.branch] = "someone-pushed"
-    with pytest.raises(inbox.AnswerError, match="stale: head changed"):
+    with pytest.raises(inbox.AnswerError, match="stale: remote_head changed"):
         inbox.answer_qid(engine, qid, "yes", None)
     assert not any(e.get("source") == "owner" for e in journal(tmp_path).read())
     world.remote[world.branch] = asked["head"]
@@ -129,7 +129,7 @@ def test_the_stale_answer_is_a_409_on_the_wire(tmp_path):
     server = SimpleNamespace(daemon=SimpleNamespace(engines=lambda: {REPOSITORY: engine}, state=engine.state))
     world.local = "c-other"
     status, body = api.ROUTES[("POST", "/api/answer")](server, {}, {}, json.dumps({"qid": open_qid(tmp_path), "option": "yes"}).encode())
-    assert (status, body) == (409, {"error": "stale: commit changed"})
+    assert (status, body) == (409, {"error": "stale: head changed"})
 
 
 def test_a_started_entry_after_an_asked_closes_the_question(tmp_path):

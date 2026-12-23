@@ -263,6 +263,8 @@ class Ctx:
             return self.git.branch_head(self.branch, "local")
         if not self.begun():
             return self.facts.head
+        if self.works is WORKS_ON["task"] and (found := self.git.branch_head(self.branch, "local")):
+            return found
         pr = self.host.pr_for_branch(self.branch)
         return pr.head if pr else self.host.branch_head(self.branch)
 
@@ -271,6 +273,8 @@ class Ctx:
         now = replace(self.facts, head=head, commit=self.git.commit(self.branch))
         if "change" in self.flow.per_facts():       # the fork of the head the entry records, not of the one the facts were read at
             now = replace(now, fork=works_on_module.fork_of(self.engine, now.base, self.source()[0], head))
+        if "remote_head" in self.flow.per_facts() and self.works is WORKS_ON["task"] and self.branch and not self.local() and self.begun():
+            now = replace(now, remote_head=ports.remote_head_of(self.host, self.host.pr_for_branch(self.branch), self.branch))     # read again: the step may have pushed
         if SETUP in self.flow.per_facts() and not now.no_setup:
             now = replace(now, setup_mark=setup_mark(self.engine, self.works, now))       # read again: the step wrote its marker after the facts were read
         return {fact: recorded_value(fact, now, self.round) for fact in self.flow.per_facts() if fact != "head" and PER[fact].applies(now)}
@@ -1011,6 +1015,9 @@ def git_cleanup(ctx, step):
             return Done(KEPT, where)
         ctx.git.remove(ctx.branch, ctx.works.folder(ctx.engine, ctx.facts))
     elif ctx.subject is not None:
+        if ctx.branch and not ctx.local() and ctx.git.unpushed(ctx.branch):       # ADR 0023, decision 6: only the worktree goes
+            ctx.git.remove(None, ctx.git.worktree_of(ctx.branch) or ctx.facts.folder)
+            return Done("ok", {"kept_branch": ctx.branch}, note=f"the local branch {ctx.branch} is kept: the remote lacks a commit of it")
         ctx.git.remove(ctx.branch, ctx.facts.folder)
     elif ctx.branch or ctx.facts.pr is not None or not has_mention(ctx):      # a reference with neither has its detached worktree at the base; a mention has no worktree
         ctx.git.remove(ctx.branch, ctx.folder_name())
@@ -1559,6 +1566,11 @@ def host_merge_now(ctx, step):
         return merge_one(ctx, step)
 
 
+def unheld(ctx, head):
+    """`(head,)` when the local repository lacks the commit, else nothing: a commit that is not pushed cannot be asked of the code host."""
+    return () if ctx.git.holds(head) else (head,)
+
+
 def run_rules(ctx, step):
     """ADR 0007: the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
     a part of; for an epic, of its members). `ok`, or `changed` with the problems. A parent the tracker cannot read holds the step."""
@@ -1570,7 +1582,7 @@ def run_rules(ctx, step):
     branch = merge_target(ctx, ctx.args["merge"])
     target = targets.ref_of(repository_value(ctx, "remote"), branch, base_from)
     if fetch:
-        ctx.git.fetch(branch, head)
+        ctx.git.fetch(branch, *unheld(ctx, head))
     try:
         numbers = numbers_of_rules(ctx)
     except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker (ADR 0010)
@@ -1643,7 +1655,7 @@ def host_push_merge(ctx, step, pull, target, head, fetch):
     """`merge_via = push`: the merge commit of exactly the target head just read and the approved head, pushed over that head (a lease on it: a target that
     moved anywhere, even to an ancestor of the merge commit, rejects the push). The PR is read right before and after the push."""
     if fetch:
-        ctx.git.fetch(target, head)
+        ctx.git.fetch(target, *unheld(ctx, head))
     base = ctx.git.branch_head(target, "remote")
     if base is None:
         return Aborted(f"the remote has no branch {target}")

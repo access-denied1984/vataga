@@ -209,7 +209,8 @@ def position(log, kind, method):
 def _read_from_cache(scene):
     cw = scene.cw
     merged = position(cw.log, "host", "merge")[0]
-    before = [call for call in cw.log[:merged] if call[1] in ("pr_for_branch", "branch_head")]
+    before = [call for call in cw.log[:merged] if call[1] in ("pr_for_branch", "branch_head")
+              and not (call[0] == "git" and "local" in call[2])]      # the task's own head is read off the local branch (ADR 0023): no request
     assert before == []
 
 

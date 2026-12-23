@@ -43,7 +43,7 @@ next = "reviewer"
 kind = "role"
 role = "reviewer"
 per = ["head"]
-tags = ["pr_review"]
+# no `pr_review` tag: with it the check refuses this order, a push before the review (ADR 0023)
 on_limit = "reviewer: round limit"
 next = "checks gate"
 

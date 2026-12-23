@@ -417,7 +417,7 @@ def test_choice_after_new_head_refused(tmp_path):
     qid = inbox.qid_of(REF, journal(tmp_path).read())
     world.local = "c-other"
     before = journal(tmp_path).read()
-    with pytest.raises(inbox.AnswerError, match="stale: commit changed"):
+    with pytest.raises(inbox.AnswerError, match="stale: head changed"):
         inbox.record_choice(engine, qid, "worker-runs", None)
     assert journal(tmp_path).read() == before
 

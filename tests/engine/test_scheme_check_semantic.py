@@ -478,3 +478,57 @@ def test_scheme_condition_names_scenario_tags():
     t = table()
     t["edges"]["review: go"]["when"] = "'web' in scenario_tags"
     assert run(t) == []
+
+
+def publishing(t=None):
+    """worker -> gate -> review (tagged `pr_review`) -> push (tagged `publishes`) -> done; the gate passes a review that stands."""
+    t = t or table()
+    t["nodes"]["work"]["next"] = "gate"
+    t["nodes"]["gate"] = {"kind": "xor", "next": "review"}
+    t["nodes"]["review"]["tags"] = ["pr_review"]
+    t["nodes"]["push"] = {"kind": "action", "do": "push", "passes": ["ok"], "tags": ["publishes"], "next": "done"}
+    t["edges"]["review: go"]["to"] = "push"
+    t["edges"]["gate: stands"] = {"from": "gate", "to": "push", "when": "stands('review')"}
+    return t
+
+
+def published_unreviewed(t):
+    return [p for p in at(run(t, FakeLive(writers=("worker",))), NODE + "push", "tags") if "review" in p.message]
+
+
+def test_a_push_behind_the_review_or_its_standing_answer_passes():
+    assert not published_unreviewed(publishing())
+
+
+def test_a_path_from_a_writer_to_a_push_without_the_review_is_refused():
+    t = publishing()
+    t["nodes"]["gate"]["next"] = "push"
+    assert published_unreviewed(t)
+
+
+def test_an_edge_guarded_by_something_else_does_not_count_as_the_review():
+    t = publishing()
+    t["edges"]["gate: stands"]["when"] = "closed"
+    assert published_unreviewed(t)
+
+
+def test_an_on_limit_is_a_path_to_the_push():
+    t = publishing()
+    t["nodes"]["work"].update(max_visits=2, on_limit="limit")
+    t["nodes"]["limit"] = {"kind": "ask", "options": ["push", "stop"]}
+    t["edges"]["limit: push"] = {"from": "limit", "to": "push", "when": "result == 'push'"}
+    t["edges"]["limit: stop"] = {"from": "limit", "to": "done"}
+    assert published_unreviewed(t)
+
+
+def test_a_workflow_with_no_review_node_may_push_what_a_role_wrote():
+    t = publishing()
+    del t["nodes"]["review"]["tags"]
+    t["nodes"]["gate"]["next"] = "push"
+    assert not published_unreviewed(t)
+
+
+def test_a_push_of_what_no_role_wrote_needs_no_review():
+    t = publishing()
+    t["nodes"]["gate"]["next"] = "push"
+    assert not at(run(t), NODE + "push", "tags")

@@ -134,6 +134,7 @@ def test_a_commit_message_with_a_forbidden_word_is_not_pushed(tmp_path):
     engine.git.inner.outgoing = lambda folder, expected: ["calc: add power", "fix the Quuxbert case"]
     runs.engine_step(engine)                                           # the worker starts
     assert runs.engine_step(engine).result == "done"                   # its result: nothing is pushed by it
+    runs.drive(engine, 8)                                              # the reviews (a `no_go` first), the rules, `merge base`
     outcome = runs.engine_step(engine)                                 # the step `push`: refused
     assert outcome.decision == Step("push") and outcome.result is None and "commit message" in outcome.note
     assert world.remote.get(world.branch) is None    # the worker's commit was not pushed

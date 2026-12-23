@@ -431,6 +431,13 @@ class GitAdapter:
         branch holds. None when no worktree has the branch. Nothing is fetched."""
         if not self.worktree_of(branch):
             return None
+        return self._lacking(branch, base, base_from)
+
+    def unpushed(self, branch):
+        """Whether the local `branch` has a commit the remote lacks (`commits_ahead`); False without the branch. No worktree is needed, nothing is fetched."""
+        return self._exists(f"refs/heads/{branch}") and self._lacking(branch) > 0
+
+    def _lacking(self, branch, base=None, base_from="remote"):
         remote = f"refs/remotes/{self.remote}/{branch}"
         if self._exists(remote):
             since = [f"^{remote}"]

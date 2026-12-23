@@ -162,6 +162,9 @@ class FakeGit:
     def fork_point(self, base, head): return "fork"
     def clean_merge(self, commit, first, second): return False
     def commit(self, branch): return None
+    def branch_head(self, branch, where): return None
+    def unpushed(self, branch): return False
+    def holds(self, commit): return True
     def text_at(self, rev, path): return None
     def conflict(self, branch): return False
     def commits_ahead(self, branch, base=None, base_from="remote"): return None

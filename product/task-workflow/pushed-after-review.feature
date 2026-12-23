@@ -4,7 +4,7 @@ Feature: A branch is pushed after its review
 
   Rule: Nothing is pushed before the review passed
 
-    @target @task-1429
+    @task-1429
     Scenario: A task the reviewer sends back is pushed once
       Given task 1 is in a real git repository
       And the reviewer sends task 1 back 2 times
@@ -12,19 +12,19 @@ Feature: A branch is pushed after its review
       Then the branch of task 1 was pushed 1 time
       And the checks of task 1 passed on a head that holds the target
 
-    @target @task-1429
+    @task-1429
     Scenario: The branch is not on the remote while the task is reviewed
       Given task 1 is in a real git repository
       When the reviewer of task 1 runs
       Then the remote has no branch of task 1
 
-    @target @task-1429
+    @task-1429
     Scenario: A task worked by its plan is reviewed before it is pushed
       Given task 1 carries a plan of 2 steps
       When the engine steps task 1 until its first push
       Then the reviewer of task 1 was run 1 time
 
-    @target @task-1429
+    @task-1429
     Scenario: A stop keeps the work that was not pushed
       Given the worker of task 1 has committed and nothing was pushed
       When the owner stops task 1 and starts it again on its old branch
