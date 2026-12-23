@@ -3180,6 +3180,11 @@
               },
               "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
             },
+            "history_answer_max": {
+              "type": "integer",
+              "minimum": 100,
+              "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
+            },
             "no_progress_roles": {
               "type": "array",
               "items": {
@@ -3884,6 +3889,11 @@
                   "minLength": 1
                 },
                 "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+              },
+              "history_answer_max": {
+                "type": "integer",
+                "minimum": 100,
+                "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
               },
               "no_progress_roles": {
                 "type": "array",

@@ -851,7 +851,8 @@ def test_masked_stand_records_preserve_answered_role_history(context, tmp_path, 
         {'asked': 'reviewer', 'source': 'engine'},
         {'step': 'reviewer', 'source': 'owner', 'result': 'yes', 'data': {'text': 'Proceed'}},
     ]
-    history = run.history(entries, 'qa')
+    ctx.entries = entries
+    history = run.history(ctx, 'qa')
     assert 'Which option?' in history
     assert 'Proceed' in history
 

@@ -2,6 +2,7 @@
 from vataga import shipped
 import pytest
 
+from tests.engine.test_history import told
 from vataga.engine import interpret, run, scheme_check, settings
 from vataga.engine.ports import Task
 from tests.engine.cases import CHECKED, EARLY, PR, e, facts, through_stands
@@ -53,7 +54,7 @@ def test_a_pass_goes_on_to_the_owner():
 def test_qa_fail_returns_to_worker_with_findings_in_history():
     journal = CHECKED + [e("qa", "fail", "h1", data=FINDINGS)]
     assert decide(qa_facts(**PR), journal) == ("Step", "worker")
-    seen = run.history(journal, "worker")
+    seen = told(journal, "worker")
     assert "- qa: fail" in seen and FINDINGS["findings"][0]["title"] in seen and FINDINGS["findings"][0]["body"] in seen
 
 

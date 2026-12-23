@@ -142,6 +142,7 @@ QUESTIONS = Table({
     "answered_by": Leaf("str", description="`owner`: every question of a task (a role's `ask_owner` or `escalate`, a round limit) is the owner's. The name of a role of `roles.*`: that role answers first; only what it escalates, or a question of a kind in `always_owner`, reaches the owner."),
     "always_owner": Leaf("list", empty=True, description="The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."),
     "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."),
+    "history_answer_max": Leaf("int", minimum=100, description="Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."),
     "no_progress_roles": Leaf("list", empty=True, description="The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."),
     "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
 })
