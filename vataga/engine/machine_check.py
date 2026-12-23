@@ -80,8 +80,14 @@ def _program(command):
         words = shlex.split(command)
     except ValueError:
         return None
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
     for word in words:
-        if not ASSIGNMENT.match(word):
+        start = lexer.instream.tell()
+        lexer.get_token()
+        raw = command[start:lexer.instream.tell()].lstrip()
+        if not ASSIGNMENT.match(raw):
             # a relative path is found from the task's folder, which is not known here
             return word if PLAIN.fullmatch(word) and (os.sep not in word or os.path.isabs(word)) else None
         if word.startswith("PATH=") or any(part in word for part in SPANS):

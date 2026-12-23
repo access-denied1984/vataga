@@ -196,6 +196,15 @@ def test_a_first_word_that_cannot_be_told_is_no_cause(tmp_path, command):
     assert machine_check.checks(repository_with(tmp_path, command), "demo") == []
 
 
+@pytest.mark.parametrize("command", [
+    "'A=1' no-such-program-xyz",
+    "A=1 'B=2' no-such-program-xyz",
+    r"A\=1 no-such-program-xyz",
+])
+def test_a_quoted_assignment_word_does_not_make_its_argument_the_program(tmp_path, command):
+    assert machine_check.checks(repository_with(tmp_path, command), "demo") == []
+
+
 def test_a_check_that_runs_on_the_code_host_needs_no_program_here(tmp_path):
     assert machine_check.checks(repository_with(tmp_path, "no-such-program-xyz", "codehost"), "demo") == []
 
