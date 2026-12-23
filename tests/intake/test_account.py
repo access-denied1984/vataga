@@ -1,4 +1,4 @@
-"""`Account`: the meter of a transport and what a source's refusal and answers make of the account (ADR 0016 decisions 3 and 7)."""
+"""`Account`: the meter of a transport and what a source's refusal and answers make of the account."""
 import pytest
 
 from vataga.engine.writes import context

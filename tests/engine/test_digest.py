@@ -1,4 +1,4 @@
-"""The digest (ADR 0022, decisions 1 and 2): when it is due, what goes into it, and when the notice `filed` closes."""
+"""The digest: when it is due, what goes into it, and when the notice `filed` closes."""
 from datetime import datetime
 
 import pytest

@@ -184,7 +184,7 @@ def _load_stops_naming(scene, first):
     text = str(scene.refused)
     assert first in text, text
     key = re.fullmatch(r"repositories\.(.+)\.enabled_workflows", first)
-    if key:     # the message of the contract (ADR 0008), whole
+    if key:     # the message of the contract, whole
         assert text.endswith(f": repositories.{key[1]}.workflows holds the repository's own workflow tables; "
                              f"the workflows it runs are {first}"), text
 
@@ -194,7 +194,7 @@ def _load_stops(scene, first, second):
     assert scene.refused is not None, "the load did not stop"
     text = str(scene.refused)
     assert first in text and second in text, text
-    if second.startswith('"'):      # a name that is no workflow: the message of the contract (ADR 0008), whole
+    if second.startswith('"'):      # a name that is no workflow: the message of the contract, whole
         assert text.endswith(f": {first} names {second}, which is no workflow"), text
     else:       # the old list and the new one together
         assert text.endswith(f"{first} and {second} are both set; keep enabled_workflows"), text

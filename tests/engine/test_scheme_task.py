@@ -494,7 +494,7 @@ def test_the_conflict_runs_of_a_moved_base_count_up_to_the_conflict_limit(name):
     assert plain(decision) == plain(Ask("base conflict: round limit", CONFLICT_LIMIT))
 
 
-# ---- the worker does its task whole: a `split` it answers anyway files nothing (ADR 0006)
+# ---- the worker does its task whole: a `split` it answers anyway files nothing
 
 from vataga.engine import run
 from tests.engine import test_qa_prompt as prompt

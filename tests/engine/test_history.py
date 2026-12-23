@@ -1,4 +1,4 @@
-"""`run.history`: what the prompt of a role lists of its round (ADR 0003, decision 7); the rules are in `questions.domain.history`."""
+"""`run.history`: what the prompt of a role lists of its round; the rules are in `questions.domain.history`."""
 from types import SimpleNamespace
 
 from vataga import shipped

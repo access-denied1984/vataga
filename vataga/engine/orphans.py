@@ -26,7 +26,7 @@ from . import processes
 
 LOG = logging.getLogger("vataga.orphans")
 GONE_SINCE, LOCK, WATCHER = "gone_since", "lock", "watcher.lock"      # `lock` is the file the daemon holds while it serves
-CORE = "core"           # the empty file of a run's folder that says the core holds its task: the daemon's death stops no such run (ADR 0015 decision 9)
+CORE = "core"           # the empty file of a run's folder that says the core holds its task: the daemon's death stops no such run
 GIVE_UP = 30                                                # seconds after SIGKILL that the watcher waits for a run to be gone
 POLL = 1
 

@@ -1,4 +1,4 @@
-"""The repository itself keeps the import rules of `docs/adr/0002-new-code-by-context.md`; the normal run and CI run this."""
+"""The repository itself keeps the import rules of `docs/adr/0001-a-module-per-context.md`; the normal run and CI run this."""
 from pathlib import Path
 
 import pytest

@@ -1,6 +1,6 @@
 Feature: A step that keeps failing
   The scheme of the workflow says what a failure does. The shipped schemes hold the task, try it again by themselves and
-  ask nobody; the owner is shown one problem for each cause (docs/adr/0021-the-scheme-says-what-a-failure-does.md).
+  ask nobody; the owner is shown one problem for each cause.
 
   Rule: A task whose step keeps failing waits and nobody is asked
 

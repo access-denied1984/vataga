@@ -1,4 +1,4 @@
-"""The state of a run is read by the next release (ADR 0004): one folder of each format, and what a newer format does."""
+"""The state of a run is read by the next release: one folder of each format, and what a newer format does."""
 import json
 import os
 import shutil

@@ -1,4 +1,4 @@
-"""The notice of a long wait for the tracker (ADR 0010, decision 3): `run.active_wait` says which wait of a reference is in force,
+"""The notice of a long wait for the tracker: `run.active_wait` says which wait of a reference is in force,
 `Daemon.watch_rules_waits` opens and closes the notice in journal 0."""
 from datetime import datetime
 from types import SimpleNamespace

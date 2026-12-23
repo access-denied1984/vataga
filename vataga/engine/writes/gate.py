@@ -120,7 +120,7 @@ class _Gate:
         self.repository, self.writer, self.resolve = repository, writer, resolve
 
     def write(self, port, method, inner, *args, **kwargs):
-        with context.calling():     # the gate's own reads and the adapter's are spent as writes (ADR 0016 decision 7)
+        with context.calling():     # the gate's own reads and the adapter's are spent as writes
             return self._write(port, method, inner, *args, **kwargs)
 
     def _write(self, port, method, inner, *args, **kwargs):

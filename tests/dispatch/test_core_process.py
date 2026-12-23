@@ -1,4 +1,4 @@
-"""The core's process: its lock, its unit and its command (`docs/adr/0015-work-is-pulled-under-a-lease.md`, Contract)."""
+"""The core's process: its lock, its unit and its command (Contract)."""
 from pathlib import Path
 
 import pytest

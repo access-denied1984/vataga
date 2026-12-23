@@ -1,4 +1,4 @@
-"""The core: the process that steps the repositories whose settings say `core = "pull"` (`docs/adr/0015-work-is-pulled-under-a-lease.md`).
+"""The core: the process that steps the repositories whose settings say `core = "pull"`.
 
 One per machine (`<state>/core/lock`). It finds the tasks of a pulled repository with a discovery pass, makes a task ready by an event, takes the
 ready tasks into free slots under a lease, steps them on its own pool and applies each outcome in one transaction of its store. Its loop makes no
@@ -62,7 +62,7 @@ def serving(state):
 
 
 def read_queue(engine, now):
-    """The tracker's queue as `works_on.QueueRead`, read from its port directly (no cache, no budget: ADR 0016 comes later); None when no
+    """The tracker's queue as `works_on.QueueRead`, read from its port directly (no cache, no budget); None when no
     workflow of the repository starts from the queue. A read that fails raises: the pass fails and is made again at the next interval."""
     loaded, repository, tracker = engine.loaded, engine.repository, engine.tracker
     if not any(loaded.workflow_value(repository, w, "starts_from") in ("tracker queue", "epics") for w in refs.enabled(loaded, repository)):
@@ -221,7 +221,7 @@ class Core:
                 self.unloaded.pop(repository, None)
                 daemon.close_unloaded(repository, self.state, "core")
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
-                if hasattr(found, "intake"):        # a step reads the cache, a pass fills it (ADR 0016)
+                if hasattr(found, "intake"):        # a step reads the cache, a pass fills it
                     found.intake = self.intake
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 if not isinstance(error, settings.SettingsError) or str(error) != said:     # settings that do not load are logged once
@@ -284,7 +284,7 @@ class Core:
 
     def look_at_settings(self, now):
         """Every `core.watch_interval` seconds: a change of the settings files is a `settings` event of every pulled repository, and a repository the
-        owner took back (no `core = "pull"` any more) is let go: its leases released, its runs' marks removed (ADR 0015 decision 1)."""
+        owner took back (no `core = "pull"` any more) is let go: its leases released, its runs' marks removed."""
         if now < self.next_look:
             return
         self.next_look = now + self.value("core.watch_interval")
@@ -408,8 +408,7 @@ class Core:
 
     def discover(self, engine):
         """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
-        lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once
-        (ADR 0016 decision 4)."""
+        lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once."""
         def find(through):
             found = daemon.find(through, create=True, queue=read_queue(through, self.clock()))
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
@@ -428,7 +427,7 @@ class Core:
                 events.record_event(self.store, kind, repository, reference, {}, now)
 
     def read_what_is_waited_for(self, now):
-        """The facts a step waits for are read at once, a pass of only those keys (ADR 0016 decision 6): on the pool, once per repository at a time."""
+        """The facts a step waits for are read at once, a pass of only those keys: on the pool, once per repository at a time."""
         for repository, future in list(self.reading.items()):
             if not future.done():
                 continue
@@ -480,7 +479,7 @@ class Core:
     # ---- the order
 
     def class_of(self, reference):
-        """0 a finished run or a step to record, 1 another begun task, 2 a task that waits for the owner, 3 a task not begun (ADR 0004 decision 3)."""
+        """0 a finished run or a step to record, 1 another begun task, 2 a task that waits for the owner, 3 a task not begun."""
         repository = reference.rpartition("#")[0]
         engine = self.engine(repository)
         try:
@@ -645,7 +644,7 @@ class Core:
     # ---- the front door: what the daemon's API and commands told
 
     def read_events(self, now):
-        """The events another process wrote since the last look (ADR 0015 decision 2): a `stop` carries the stop or the release of the task on, a
+        """The events another process wrote since the last look: a `stop` carries the stop or the release of the task on, a
         `chat` sends its messages; an `answered` made the task ready, which its step does with the answer, and may also be the owner's stop of
         another branch's agent, which is carried on as a stop is."""
         for number, _at, kind, reference, repository, _body in self.store.events_after(self.cursor):
@@ -816,7 +815,7 @@ class Core:
         self.jobs[key] = self.pool.submit(work, engine)
 
     def run_jobs(self, now):
-        """The timed jobs of each pulled repository (ADR 0015 decision 3), each on the pool: the open writes rechecked every
+        """The timed jobs of each pulled repository, each on the pool: the open writes rechecked every
         `writes.recheck_after` and noticed, the newer runs closed after each pass, and the idle queue watched."""
         for key, future in list(self.jobs.items()):
             if future.done():
@@ -884,7 +883,7 @@ class Core:
     # ---- the code
 
     def look_at_code(self, now):
-        """Every `core.watch_interval` seconds the runtime checkout's `HEAD` (the daemon updates the checkout, ADR 0015 decision 2): when it moved,
+        """Every `core.watch_interval` seconds the runtime checkout's `HEAD` (the daemon updates the checkout): when it moved,
         no new step starts, and once the steps in flight have ended (or `daemon.update_wait` seconds passed) the core exits to start again on the
         new code."""
         if self.started_at is None or self.exit_code is not None:
@@ -919,8 +918,8 @@ class Core:
             events.record_event(self.store, "lease lost", lost.reference.rpartition("#")[0], lost.reference, {}, now)
 
     def watch_runs(self, now):
-        """Every `core.watch_interval` seconds: a held task with fewer running agents than before has a run that ended (ADR 0015 decision 7), and
-        the runs a step in flight has begun since it started are marked as the core's (ADR 0015 decision 9)."""
+        """Every `core.watch_interval` seconds: a held task with fewer running agents than before has a run that ended, and
+        the runs a step in flight has begun since it started are marked as the core's."""
         if now < self.next_watch:
             return
         self.next_watch = now + self.value("core.watch_interval")

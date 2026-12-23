@@ -87,7 +87,7 @@ journalled; `checks: failed` goes to the worker with that tail.
 
 The PR body is the setting `pr_body` (`[repository_defaults]`, a repository may override) filled from the journal of the current
 head: `{summary}` (the last worker's `data.summary`), `{checks}` (command, exit and the last `pr_body_check_lines` lines of the
-tail), `{check_notes}` (the flaky tests and base failures of the checks, `docs/adr/0012-a-test-that-fails-on-the-base-is-not-the-tasks.md`; empty when none), `{review}` (the reviewer's verdict and its findings that are not `must`), `{task_url}`, `{closing}`, `{title}`; a field
+tail), `{check_notes}` (the flaky tests and base failures of the checks; empty when none), `{review}` (the reviewer's verdict and its findings that are not `must`), `{task_url}`, `{closing}`, `{title}`; a field
 with nothing behind it reads `none`. The code host port's `edit_pr(pr, body)` writes it again when the text changed (a new head,
 checks or review); the journal entry `{pr_body: <digest>}` remembers the last text written. The write passes the forbidden-words guard.
 
@@ -249,10 +249,10 @@ order = 1
 The push sends the exact commit the yes was for, with a lease on the remote head it read; a remote that is not an
 ancestor of it is `diverged`, a question. A `merge locally` that is `behind` or `changed` merges the base again (by the edges
 `merge locally: behind` and `merge locally: changed`; `task` and `task local` have no interrupt `redo`: the target is taken in once, see "The target is taken in once" below);
-the interrupt `redo` of `pr comments` and the epics waits for the role that writes code: it merges the base only when the role has not run or its last run handed its work over (not after `failed`, a question or `not committed`, ADR 0019);
+the interrupt `redo` of `pr comments` and the epics waits for the role that writes code: it merges the base only when the role has not run or its last run handed its work over (not after `failed`, a question or `not committed`);
 a crash inside `merge locally` is settled from the `{old, new}` pair its `started` entry recorded, under the integration lock.
 
-**The target is taken in once** (ADR 0018, `task` and `task local`). A target that moves while the task is worked, reviewed or checked changes
+**The target is taken in once** (`task` and `task local`). A target that moves while the task is worked, reviewed or checked changes
 nothing. The order is: `task`: worker, push, reviewer, rules, `merge base`, `push base`, checks; `task local`: worker, reviewer, rules, `merge base`,
 checks. The engine merges the target into the branch once, after the review and the rules and right before the checks, and `push base` publishes the
 merge. A stacked task takes in its blocker's branch the same way, and the target once the blocker is merged. The target is taken in again only when
@@ -271,7 +271,7 @@ and QA run again, the worker and the review do not.
   yes away.
 - A conflict goes to the worker (the interrupt `conflict`, with its limit of five, `conflict: limit`) and then to the review; a worker that ran three times
   is no reason to ask the owner.
-- `push` has the argument `take_in = true` (ADR 0020): it reads the remote branch now (not a head it read earlier) and takes in what it has before it pushes. A branch the
+- `push` has the argument `take_in = true`: it reads the remote branch now (not a head it read earlier) and takes in what it has before it pushes. A branch the
   remote lacks is pushed again; a remote that is ahead moves the worktree forward to it (`taken: true` in the `data`, nothing pushed); a remote and a worktree that
   both have new commits are merged, and the merge is pushed (`changed` where the owner's yes was to another commit). What was taken in is reviewed and checked as any
   new commit. A merge with a conflict stays open in the worktree and goes to the worker as the interrupt `conflict` does (its prompt says somebody else pushed to the

@@ -1,4 +1,4 @@
-"""Which known finding covers a place (docs/adr/0014, decisions 2 and 3)."""
+"""Which known finding covers a place."""
 from vataga.findings.application.intake import covered_by
 from vataga.findings.domain.cover import Known, cover
 from vataga.findings.domain.place import Place, digest_of

@@ -1,4 +1,4 @@
-"""A refusal for the rate met inside a paged read keeps the time it names, so that the account is made busy (ADR 0016 decision 7)."""
+"""A refusal for the rate met inside a paged read keeps the time it names, so that the account is made busy."""
 import json
 
 import pytest
