@@ -132,6 +132,7 @@ class Pending:
     started: bool = False       # the step has just begun and goes on without the engine (an agent)
     wait: dict = field(default_factory=dict)        # more keys of the `waiting` entry
     retry: bool = True          # False: the poll does not try it again, a settings change does
+    retry_at: float | None = None   # the wait is due at this time (seconds): the daemon steps the task again then
 
 
 @dataclass(frozen=True)
@@ -1198,6 +1199,19 @@ def host_failures(ctx, head):
         return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
 
 
+APPEAR_WAIT = 120       # ADR 0018, decision 9: seconds a code host gets to show the checks of a head the engine just pushed
+
+
+def appearing(ctx, head):
+    """The time (seconds) up to which a head the engine pushed may show no checks yet, else None: the head was not pushed by the engine, or
+    the code host had `APPEAR_WAIT` seconds already."""
+    pushed = next((e for e in reversed(flow_module.tagged(ctx.flow, ctx.entries, "publishes", "ok")) if e.get("head") == head and e.get("at")), None)
+    if pushed is None:
+        return None
+    due = datetime.fromisoformat(pushed["at"]).timestamp() + APPEAR_WAIT
+    return due if seconds(ctx.engine.now()) < due else None
+
+
 def host_checks(ctx, step):
     """`checks_from`: the code host's result (`codehost`); the repository's `check` command run in the task's worktree
     (`command`); both: the host first, a failed or pending host result ends the step, else the command decides."""
@@ -1208,6 +1222,8 @@ def host_checks(ctx, step):
         result = ctx.host.checks(head)
         if result == "pending":
             return Pending("checks are pending")
+        if result == "none" and (due := appearing(ctx, head)) is not None:
+            return Pending("the code host shows no checks yet", retry_at=min(due, seconds(ctx.engine.now()) + ctx.loaded.value("daemon.poll_interval")))
         if source == "codehost" or result == "failed":
             return Done(result, host_failures(ctx, head) if result == "failed" else None, head=head)
     command = ctx.loaded.value(f"repositories.{ctx.engine.repository}.check")
@@ -2986,7 +3002,7 @@ def settle(ctx, step, found):
     if found.started:
         return Outcome(Step(step), "started", found.note)
     journal_waiting(ctx, step, found.note, found.wait)
-    return Outcome(Wait(step), None, found.note, retry=found.retry)
+    return Outcome(Wait(step), None, found.note, retry=found.retry, retry_at=found.retry_at)
 
 
 def journal_waiting(ctx, step, note, wait={}):
@@ -3045,7 +3061,7 @@ def only_waited(entries, start):
     return {key: value for key, value in last.items() if key != "at"} == start
 
 
-WAITING_STARTS = ("stands up", "rules")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
+WAITING_STARTS = ("stands up", "rules", "checks")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
 
 
 def run_step(ctx, step):

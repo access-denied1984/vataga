@@ -67,7 +67,7 @@ Feature: The target is taken in once
 
   Rule: A new head waits for its checks
 
-    @target @task-1376
+    @task-1376
     Scenario: A code host that shows no checks yet is asked again
       Given task 1 is in a real git repository
       And the code host shows no checks for a head just pushed
