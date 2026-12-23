@@ -214,6 +214,7 @@ def covering(engine, workflow, ref, place, text_target=None):
     """The findings of this repository at `place` as covers (`Known`): the journals of `workflow` whose place has the key of `place`, other than the
     finding's own. A journal with no place yet gets it when its location is in the file of `place` (`text_target`: that file on the target). Only
     for a finding that ended is the tracker asked whether a task it filed or named is open."""
+    from . import run       # it imports this module
     found = []
     for repository, name in Journal.all(engine.state):
         if repository != engine.repository or name == ref.name():
@@ -249,7 +250,8 @@ def covering(engine, workflow, ref, place, text_target=None):
                     continue
                 if open_task:
                     break
-        found.append(intake.Known(name, opened, open_task, False, digest))
+        stopped = not opened and rounds.stopped_round(entries, run.workflow_of(engine, other).on_end())
+        found.append(intake.Known(name, opened, open_task, stopped, digest))
     return found
 
 

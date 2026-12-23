@@ -85,6 +85,81 @@ def _engine_entered(scene, test):
                    place=place, engine_test=True, again=True)
 
 
+def stop_by_owner(scene, ref):
+    """The owner's stop of a finding: the stop action, then the end of the round it closes."""
+    journal = Journal(REPOSITORY, ref.name(), world_of(scene).engine.state)
+    journal.append({"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"})
+    journal.append({"ended": "stopped by the owner", "source": "engine"})
+
+
+@given(parsers.parse('a finding at "{location}" was entered and the owner stopped it'))
+def _entered_stopped(scene, location):
+    scene.ctx = world_of(scene)
+    stop_by_owner(scene, enter(scene, location))
+
+
+@given(parsers.parse('a finding at "{location}" was entered with no place recorded and the owner stopped it'))
+def _entered_before_places_stopped(scene, location):
+    _entered_before_places(scene, location)
+    engine = world_of(scene).engine
+    ref, _ = next(item for item in findings.of_command(engine, "finding", "") if item)
+    stop_by_owner(scene, ref)
+
+
+@given(parsers.parse('the engine entered the finding of the flaky test "{test}" and the owner stopped it'))
+def _engine_entered_stopped(scene, test):
+    _engine_entered(scene, test)
+    engine = world_of(scene).engine
+    ref, _ = next(item for item in findings.of_command(engine, "finding", "") if item)
+    stop_by_owner(scene, ref)
+
+
+def on_target(scene, change):
+    """Changes the file of `tests/a.py` on the target, as a commit of someone else would."""
+    world = world_of(scene).world
+    path = "tests/a.py"
+    lines = world.rules_base[path].split("\n")
+    world.rules_base[path] = "\n".join(change(lines))
+    world.rules_head = None
+
+
+def test_range(lines, name):
+    first = next(i for i, line in enumerate(lines) if line == f"def {name}():")
+    last = first
+    while last + 1 < len(lines) and lines[last + 1].startswith("    "):
+        last += 1
+    return first, last
+
+
+def changed(lines, name):
+    first, last = test_range(lines, name)
+    lines[last] = "    return 1"
+    return lines
+
+
+def removed(lines, name):
+    first, last = test_range(lines, name)
+    return lines[:first] + [""] * (last - first + 1) + lines[last + 1:]
+
+
+@given(parsers.parse('a line of "{name}" changed on the target since'))
+def _line_changed(scene, name):
+    world_of(scene)
+    on_target(scene, lambda lines: changed(lines, name))
+
+
+@given(parsers.parse('"{name}" was removed on the target since'))
+def _removed(scene, name):
+    world_of(scene)
+    on_target(scene, lambda lines: removed(lines, name))
+
+
+@given(parsers.parse('a line of "{name}" changed and {count:d} lines were added above "{above}" on the target since'))
+def _changed_and_added(scene, name, count, above):
+    world_of(scene)
+    on_target(scene, lambda lines: [""] * count + changed(lines, name))
+
+
 def records(scene):
     """`[(finding, entries of its journal)]` of the findings of the repository."""
     engine = world_of(scene).engine
@@ -103,6 +178,13 @@ def at(scene, location):
 def _covers(scene, location):
     assert [record["location"] for record, _ in records(scene)] == [location], [record["location"] for record, _ in records(scene)]
     assert any("covered" in entry for entry in at(scene, location)[0])
+
+
+@then(parsers.parse('no finding was entered and the finding of the flaky test "{test}" covers it'))
+def _flaky_covers(scene, test):
+    found = records(scene)
+    assert [record["seen"] for record, _ in found] == [f"`{test}` passed when run again"], [record["location"] for record, _ in found]
+    assert any("covered" in entry for entry in found[0][1])
 
 
 @then(parsers.parse('a finding of the flaky test "{test}" was entered'))
