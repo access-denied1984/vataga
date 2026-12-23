@@ -16,6 +16,12 @@ writes the settings repository and never runs git. A file is written only after 
 check `settings.load` runs, for the merge without a repository and for every repository the settings list; an error
 names the key (and the repository) and nothing is written.
 
+## Settings that do not load
+
+A workflow of one repository that does not load stops that repository only: the daemon and the core step the others, and
+the inbox holds one notice `settings do not load` for it, with the problem. The notice closes when the settings load.
+What is wrong outside one repository's workflows stops the load as a whole.
+
 ## Keys
 
 In the API a key is written in TOML dotted-key syntax: segments joined by `.`, a segment quoted unless it is
@@ -127,6 +133,9 @@ the next poll (new steps are held again until it has run).
 A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing during the update), is one inbox
 notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update,
 other than a failed fetch, is tried again when the ref moves or the daemon restarts; the notice closes when the daemon is on the ref again.
+
+Before a new commit is checked out, its own loader reads the machine's settings. When it cannot, the engine stays on the
+commit it runs, and the notice of the refused update names the problem.
 
 ## `queue.take`: which cards make the queue
 

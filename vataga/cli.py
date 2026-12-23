@@ -187,7 +187,7 @@ def reference_of(args):
     from .engine import refs, settings
     repository = args.reference.rpartition("#")[0]
     try:
-        loaded = settings.load(repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True)
         return loaded, refs.parse(loaded, args.reference)
     except (settings.SettingsError, ValueError) as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -275,7 +275,7 @@ def run_engine_answer(args):
     try:
         repository, _, name = args.reference.rpartition("#")
         if repository and name.partition("@")[0] == NOTICES:      # journal 0 is no reference: `#0`, or a notice's id
-            loaded = settings.load(repository, args.config, shipped=shipped.DIR)
+            loaded = settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True)
             engine = engine_run.connect(loaded, repository)
             journal = Journal(repository, NOTICES, engine.state)
             qid = args.reference if "@" in args.reference else inbox.sole_qid(args.reference, journal.read())
@@ -317,7 +317,7 @@ def run_engine_finding(args):
     from .engine import findings, run as engine_run, settings
     from .ports.tracker import TrackerError
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         finding = findings.make(args.location, args.seen, args.why)
         findings.workflow_of(loaded, args.repository)      # refused before anything is connected
         ref, entered = findings.enter(engine_run.connect(loaded, args.repository), finding, by_owner=True)
@@ -386,7 +386,7 @@ def run_engine_runtime(args):
     from datetime import datetime, timedelta, timezone
     from .engine import runtimes, settings
     from .engine.journal import state_root
-    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
     if args.provider not in loaded.names("providers") or loaded.value(f"providers.{args.provider}.kind") != "local":
         print(f"engine: {args.provider!r} is not a local provider of the settings", file=sys.stderr)
         return 2
@@ -550,7 +550,7 @@ def run_engine_adapter(args):
     """`engine adapter check <name> --repository <r>`: every method of the ports the adapter serves, one line each (exit 1 on a failure)."""
     from .engine import adapter_check, settings
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         lines = adapter_check.check(loaded, args.name, args.repository, args.task, args.pr, args.write)
     except adapter_check.Refused as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -584,7 +584,7 @@ def run_engine_webhook(args):
     from .engine import machine_file, settings, webhooks
     from .engine.adapters import github
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         provider = webhooks.provider_of(loaded, args.repository)
         if provider is None:
             print(f"engine: repositories.{args.repository}.code_host is {loaded.repository_value(args.repository, 'code_host')!r}, which has no webhooks",
@@ -956,7 +956,7 @@ def run_engine_lists(args):
                 def engine_of_repository(repository):
                     if repository not in engines:
                         try:
-                            engines[repository] = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR), repository)
+                            engines[repository] = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True), repository)
                         except (settings.SettingsError, TrackerError, OSError, ValueError) as error:
                             print(f"engine: {repository}: {error}", file=sys.stderr)
                             engines[repository] = None
@@ -1001,7 +1001,7 @@ def run_engine_writes(args):
         for name, opened in found.items():
             if not opened:
                 continue
-            engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR), name)
+            engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR, others_stop=True), name)
             done = verify.recheck(engine, engine.state, name, [o.op.id for o in opened], args.evidence,
                                   log=lambda text: print(text, file=sys.stderr))
             for id, proven in done.items():     # said at once: a later repository may fail
@@ -1076,7 +1076,7 @@ def run_engine_command(args):
             return run_engine_chat(args)
         if args.action == "providers":
             from .engine import providers
-            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
             from .engine.journal import state_root
             if args.release:
                 return run_engine_release(args.release, state_root())

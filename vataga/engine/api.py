@@ -310,7 +310,7 @@ def post_answer(server, query, headers, body):
             return relayed
         inbox.refuse_remote(qid)
         repository = inbox.parse_qid(qid)[0]       # not `locate`: journal 0 (notices) is no reference
-        engine = server.daemon.engines().get(repository)
+        engine = server.daemon.answering(repository) if inbox.parse_qid(qid)[1] == journal.NOTICES else server.daemon.engines().get(repository)
         if engine is None:
             raise UnknownRepository(f"unknown repository {repository!r}")
     except UnknownRepository as error:

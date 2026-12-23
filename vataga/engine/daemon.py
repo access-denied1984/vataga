@@ -60,6 +60,7 @@ import shlex
 import subprocess
 import signal
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -110,6 +111,32 @@ LEGACY_EVERY = 5            # seconds between the sweeps of the runs started wit
 STEPS_AT_MOST = 1000        # one tick never loops longer than this (a step that always leads to another)
 STOP_GRACE = 1      # seconds past `daemon.stop_wait` a `serve` has to return before `guard_stop` leaves for it
 SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a task woken by its own event steps before them
+
+
+UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # the notice of a repository whose settings do not load
+
+
+def tell_unloaded(repository, state, error, source):
+    """The one notice, in journal 0 of the repository, of settings that do not load (ADR 0021 decision 7). One the owner has seen is not written
+    again; another reason replaces it."""
+    notices = Journal(repository, 0, state)
+    reason = str(error)
+    entries = notices.read()
+    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
+    if last.get("reason") == reason:
+        return
+    if ask := inbox.open_ask_of(entries, UNLOADED_TOKEN, UNLOADED):
+        notices.append(inbox.closing_step(ask, source, "replaced"))
+    notices.append({"asked": UNLOADED, "token": UNLOADED_TOKEN, "options": {}, "head": None, "reason": reason, "source": source})
+
+
+def close_unloaded(repository, state, source):
+    """The settings of the repository load again."""
+    notices = Journal(repository, 0, state)
+    entries = notices.read()
+    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
+    if "asked" in last:        # also one the owner saw: the same problem later is a new one
+        notices.append(inbox.closing_step(last, source, "loaded"))
 
 
 class AlreadyRunning(Exception):
@@ -315,6 +342,15 @@ def to_finish(engine, entries):
 
 # ---- the daemon's own code
 
+#: run with the code of the commit to be checked out; the argument is the machine file
+LOAD_CHECK = """import inspect, sys
+from vataga import shipped
+from vataga.engine import settings
+extra = {"others_stop": True} if "others_stop" in inspect.signature(settings.load).parameters else {}
+settings.load(None, sys.argv[1], shipped=shipped.DIR, **extra)
+"""
+
+
 class CannotUpdate(Exception):
     """The checkout cannot be brought to the ref (no such ref, dirty, diverged, or git failed); the message says why."""
 
@@ -334,6 +370,7 @@ class Checkout:
 
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder is not None else Path(__file__).resolve().parents[1]
+        self.machine_file = None        # the settings of the machine a commit must load before it is checked out
 
     def git(self, *args):
         remote = args[0] in ("ls-remote", "fetch")         # only these are cut off: a killed local command may leave the checkout half written
@@ -369,6 +406,31 @@ class Checkout:
         """The commit of the branch head or the tag `ref` of `remote`."""
         return self.find(remote, ref)[1]
 
+    def check_settings(self, commit):
+        """CannotUpdate when the code of `commit` cannot load the settings of the machine: its own loader reads them, from an export of the
+        commit (ADR 0021 decision 7). Nothing is checked with no `machine_file`, or for a commit that holds no loader."""
+        if self.machine_file is None:
+            return
+        top = self.git("rev-parse", "--show-toplevel")
+        package = self.folder.resolve().relative_to(Path(top).resolve())
+        if not self.git("ls-tree", "--name-only", "--full-tree", commit, "--", (package / "engine" / "settings.py").as_posix()):
+            return
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "code.tar"
+            self.git("-C", top, "archive", "-o", str(archive), commit)
+            code = Path(folder) / "code"
+            with tarfile.open(archive) as packed:
+                packed.extractall(code, filter="data")
+            try:
+                found = subprocess.run([sys.executable, "-B", "-c", LOAD_CHECK, str(self.machine_file)], cwd=code / package.parent,
+                                       env={**os.environ, "PYTHONPATH": str(code / package.parent)}, capture_output=True, text=True,
+                                       timeout=self.timeout)
+            except subprocess.TimeoutExpired:
+                raise FetchFailed(f"the check of the settings took longer than {self.timeout} s") from None
+        if found.returncode:
+            lines = found.stderr.strip().splitlines()
+            raise CannotUpdate(f"the code at {commit[:12]} cannot load the settings of the machine: {lines[-1] if lines else found.returncode}")
+
     def update_to(self, remote, commit):
         """Fast-forward the checkout to `commit` (fetched from `remote`); whether HEAD moved. CannotUpdate on a checkout that is
         not a git checkout of the daemon's code, a dirty one, a commit it cannot reach or one HEAD is not an ancestor of; HEAD
@@ -381,6 +443,7 @@ class Checkout:
         if before == commit:
             return False
         self.git("fetch", remote, commit)
+        self.check_settings(commit)
         try:
             self.git("merge", "--ff-only", commit)
         except CannotUpdate as error:
@@ -397,6 +460,7 @@ class Checkout:
             raise CannotUpdate("the checkout has uncommitted changes")
         full, commit = self.find(remote, ref)
         self.git("fetch", remote, full)
+        self.check_settings(commit)
         if full.startswith("refs/tags/"):
             self.git("checkout", "--detach", commit)
         else:
@@ -505,7 +569,7 @@ def journal_class(entries, on_end, tags):
 
 class Daemon:
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time,
-                 now=datetime.now, log=print, load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, **kw), checkout=None, funnel_run=funnel.execute,
+                 now=datetime.now, log=print, load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), checkout=None, funnel_run=funnel.execute,
                  notifier=None, stats=None, fleet=None, machine_check=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
         self.pool = pool or ThreadPoolExecutor(max_workers=32)
@@ -520,6 +584,7 @@ class Daemon:
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
         self.commands_ended = {}     # reference -> the handles of its unfinished commands that ended, each told once
         self.cache, self.discovered = {}, count()
+        self.unloaded = {}           # the repositories whose settings did not load at the last try
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
@@ -607,13 +672,18 @@ class Daemon:
             loaded = self.load(None, self.machine_file)
             self.report_renames(loaded.renamed)
             for repository in loaded.names("repositories"):
-                self.report_renames(self.load(repository, self.machine_file).renamed)
+                try:
+                    self.report_renames(self.load(repository, self.machine_file).renamed)
+                except (settings.SettingsError, OSError):
+                    if repository not in self.unloaded:      # one that is stopped already holds no change of the others
+                        raise
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
             return
         telegram = lambda found: {key: value for key, value in found.values.items() if key.startswith("telegram.")}
         changed = telegram(loaded) != telegram(self.loaded)
         self.loaded, self.cache = loaded, {}
+        self.failed_for = None          # an update refused for the old settings is tried again
         for repository, picked_by in list(self.selected.items()):
             if take.selection(self.loaded_of(repository), repository) != picked_by:     # which cards are taken changed: read before the next pick
                 self.polled_at.pop(repository, None)
@@ -627,12 +697,23 @@ class Daemon:
 
     def engine(self, repository):
         if repository not in self.cache:
+            said = None
             try:
-                loaded = self.load(repository, self.machine_file)
+                try:
+                    loaded = self.load(repository, self.machine_file)
+                except settings.SettingsError as error:
+                    said, self.unloaded[repository] = self.unloaded.get(repository), str(error)
+                    if settings.handed_over(self.loaded, repository):
+                        tell_unloaded(repository, self.state, error, "daemon")
+                    raise
+                self.unloaded.pop(repository, None)
+                if settings.handed_over(loaded, repository):
+                    close_unloaded(repository, self.state, "daemon")
                 self.report_renames(loaded.renamed)
                 self.cache[repository] = self.connect(loaded, repository)
             except Exception as error:      # a repository that cannot be reached must not stop the others
-                self.log(f"engine: {repository}: {error}")
+                if not isinstance(error, settings.SettingsError) or str(error) != said:     # settings that do not load are logged once
+                    self.log(f"engine: {repository}: {error}")
                 return None
         return self.cache[repository]
 
@@ -648,6 +729,14 @@ class Daemon:
     def engines(self):
         found = {repository: self.engine(repository) for repository in self.served()}
         return {repository: engine for repository, engine in found.items() if engine is not None}
+
+    def answering(self, repository):
+        """What an answer is recorded through: the repository's engine; for a served one whose settings do not load, enough to close its notice."""
+        if (engine := self.engines().get(repository)) is not None:
+            return engine
+        if repository in self.unloaded and repository in self.served():
+            return SimpleNamespace(repository=repository, state=self.state, loaded=self.loaded)
+        return None
 
     def pulled_rows(self):
         """`{reference: dispatch.application.rows.Row}` of the tasks of the served repositories the core pulls, from the core's store: the API's
@@ -888,6 +977,7 @@ class Daemon:
                 return False                        # past `daemon.update_wait` the send is cut off by the exit
             try:
                 self.checkout.timeout = self.value("daemon.code_git_timeout")
+                self.checkout.machine_file = self.machine_file
                 moved = self.checkout.update_to(self.loaded.repository_value(repository, "remote"), commit)
             except BaseException:
                 if gate is not None:
@@ -919,6 +1009,7 @@ class Daemon:
         restarting = False
         try:
             ref = ref or engine.host.default_branch()
+            self.checkout.machine_file = self.machine_file
             self.checkout.update(remote, ref)
             self.close_refusal(engine, self.moved_to)
             self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
@@ -2404,6 +2495,8 @@ class Daemon:
             return "still open" if body.get("settled") is False else "ok" if status == 200 else "queued" if status == 202 else body["error"][:150]
         repository = qid.rpartition("@")[0].rpartition("#")[0]
         engine = self.engine(repository)
+        if engine is None and qid.rpartition("@")[0].endswith("#0"):
+            engine = self.answering(repository)
         if engine is None:
             raise inbox.AnswerError(f"{repository} is not served")
         try:
@@ -2602,7 +2695,7 @@ def install(machine_file, directory=None):
     file = Path(directory) / UNIT if directory else unit_dir() / UNIT
     file.parent.mkdir(parents=True, exist_ok=True)
     machine_file = Path(machine_file).expanduser().resolve()
-    loaded = settings.load(None, machine_file, shipped=shipped.DIR)
+    loaded = settings.load(None, machine_file, shipped=shipped.DIR, others_stop=True)
     clone_runtime(loaded)
     file.write_text(unit_text(machine_file, loaded, clone=runtime_path(loaded)))
     file.with_name(CORE_UNIT).write_text(core_unit_text(machine_file, loaded, clone=runtime_path(loaded)))

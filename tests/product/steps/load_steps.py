@@ -1,0 +1,78 @@
+"""Steps of the `@task-1421` scenarios of `step-failed.feature`: settings that do not load, at a start and at an update. A real `Daemon` over the
+fake world of `tests/product/update_world.py`."""
+from pytest_bdd import given, then, when
+
+from vataga.engine import api_json
+from tests.product.steps.update_steps import world_of
+from tests.product.update_world import git
+
+#: an edge to a node the shipped workflow `task` does not have
+BROKEN = '[repositories.alpha.workflows.task.edges."broken"]\nfrom = "worker"\nto = "nowhere"\n'
+REFUSAL = "queue.parallel is not what this code takes"
+REFUSING_CODE = {
+    "vataga/shipped/__init__.py": "DIR = None\n",
+    "vataga/engine/__init__.py": "",
+    "vataga/engine/settings.py": f"def load(*args, **kwargs):\n    raise ValueError('{REFUSAL}')\n",
+}
+
+
+def notices(world, daemon):
+    return [one for one in api_json.items(world.state, daemon.engines().get, daemon.facts().get, daemon.loaded) if one["qid"].split("@")[0].endswith("#0")]
+
+
+@given("the workflow of the repository alpha does not load")
+def _alpha_broken(scene):
+    world = world_of(scene, ("alpha", "beta"))
+    world.engine_extra = BROKEN
+    world.write_settings()
+
+
+@when("the engine starts")
+def _starts(scene):
+    world = scene.update
+    scene.daemon = world._daemon()
+    scene.daemon.tick()
+
+
+@then("the tasks of the repository beta are stepped")
+def _beta_stepped(scene):
+    world = scene.update
+    scene.daemon.pool.shutdown(wait=True)
+    stepped = {repository for who, repository, _ in world.steps if who == "daemon"}
+    assert stepped == {"beta"}, world.steps
+
+
+@then("the inbox holds a notice of alpha that names the problem")
+def _notice_of_alpha(scene):
+    found = notices(scene.update, scene.daemon)
+    assert len(found) == 1 and found[0]["qid"].startswith("alpha#0@"), found
+    assert "nowhere" in str(found[0]), found
+
+
+@given("the next commit of the engine refuses the settings of the machine")
+def _refusing_commit(scene):
+    world = world_of(scene, ("alpha",))
+    for name, text in REFUSING_CODE.items():
+        path = world.remote.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    git("add", "vataga", cwd=world.remote.work)
+
+
+@when("the engine is to be updated")
+def _to_be_updated(scene):
+    world = scene.update
+    world.move_code()
+
+
+@then("the engine goes on with the commit it runs")
+def _goes_on(scene):
+    world = scene.update
+    assert world.running.exit_code is None and world.daemon.moved_to is None
+    assert world.remote.head() == world.remote.first
+
+
+@then("the inbox holds a notice that names the problem")
+def _notice_of_update(scene):
+    found = notices(scene.update, scene.update.daemon)
+    assert any(REFUSAL in str(one) for one in found), found
