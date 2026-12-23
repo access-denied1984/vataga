@@ -381,7 +381,7 @@ answers = ["answer"]                # the verdicts that answer the open question
 escalates = ["escalate"]            # the verdicts that pass the open question to the owner, with a reason
 check = "answer"                    # the result check (checks.py): an answer that is not valid is `invalid answer`; a run that answers no question is not checked
 passes = ["answer"]
-rounds = 5                       # answers a task takes before the owner is asked
+rounds = 5                       # runs on one question that gave no valid answer before the owner is asked
 
 [roles.orchestrator.result_schema.answer]
 required = ["reason"]

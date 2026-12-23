@@ -894,7 +894,8 @@ to itself), and on a route from a role node whose condition can hold for a resul
   error of the last result of the role. While the role has not answered, the first
   answer counts: the owner's discards the role's run, the role's makes the owner's stale (`already answered`).
 
-After `roles.orchestrator.rounds` answers the owner is asked. Its results are journalled with `source` set to the role's name; the
+`roles.orchestrator.rounds` bounds the runs on one question that gave no answer and no escalation; a valid answer always reaches the
+asker, however many the role has given. Its results are journalled with `source` set to the role's name; the
 report counts its `answer`s to role questions and asks as `orchestrator_answers`. Approvals (the yes on a merge, a push, a split, a
 published review or reply) are never sent to a role.
 

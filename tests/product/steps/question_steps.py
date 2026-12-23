@@ -18,9 +18,9 @@ def asking(*ids, label=None):
 RUNS = 6
 
 
-def worked(scene):
+def worked(scene, runs=RUNS):
     """The worker commits in every run before it asks: a question of a worker that did no work is no progress, not a question held to its shape."""
-    for run in range(RUNS):
+    for run in range(runs):
         ctx_of(scene).engine.agent.effects[("worker", 1, run)] = lambda world, run=run: world.local.__setitem__(BRANCH, f"local-{run + 2}")
 
 
@@ -172,3 +172,22 @@ def _finding_orchestrator(scene):
 def _not_checked(scene):
     starts = [entry for entry in journal(scene.ctx, scene.finding.name()).read() if entry.get("started") == "orchestrator" and "handle" in entry]
     assert starts and all("check" not in entry for entry in starts)
+
+
+# ---- an answer that was given is not dropped (`step-failed.feature`)
+
+def numbered(run):
+    return f"Answer {run}: take the other way."
+
+
+@given(parsers.parse("the worker of task 1 asks {count:d} questions and then finishes"))
+def _asks_many(scene, count):
+    worked(scene, count)
+    script(scene, "worker", *[asking(BY_HAND, OTHER_WAY)] * count, ("done", {}))
+    script(scene, "orchestrator", *[answer(OTHER_WAY, numbered(run)) for run in range(1, count + 1)])
+
+
+@then(parsers.parse("the worker of task 1 was given {count:d} answers"))
+def _given_answers(scene, count):
+    prompts = [prompt for role, subject, prompt in agent_of(scene).prompts if (role, subject) == ("worker", 1)]
+    assert [run for run in range(1, count + 1) if not any(numbered(run) in prompt for prompt in prompts[run:])] == []

@@ -193,7 +193,7 @@ Feature: A step that keeps failing
 
   Rule: An answer that was given is not dropped
 
-    @target @task-1150
+    @task-1150
     Scenario: The seventh answer of the orchestrator reaches the worker
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks 7 questions and then finishes
