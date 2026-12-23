@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import providers
+from .journal import state_root
 
 MIB = 2 ** 20
 TOKEN = "tracker"
@@ -57,8 +58,8 @@ def disk(loaded, places):
                 probe.flush()
             inodes = os.statvfs(folder)
             free = inodes.f_bavail * inodes.f_frsize // MIB
-        except OSError as error:
-            found.append(Cause(f"disk:{name}", f"{folder} cannot be written: {error.strerror or error}"))
+        except (OSError, TypeError, ValueError) as error:
+            found.append(Cause(f"disk:{name}", f"{folder} cannot be written: {getattr(error, 'strerror', None) or error}"))
             continue
         if least_mib and free < least_mib:
             found.append(Cause(f"disk:{name}", f"{folder} has {free} MiB free (daemon.disk_min_mib is {least_mib})"))
@@ -90,5 +91,10 @@ def checks(loaded, repository):
 
 def causes(loaded, repository, state, now):
     """Every cause that stops `repository` from taking a task now (the tracker's token is told by the poll: `token_cause`)."""
+    state = Path(state) if state is not None else state_root()      # the daemon runs with no state: the default folder
+    try:
+        state.mkdir(parents=True, exist_ok=True)      # not made yet on a first run: the probe needs it
+    except OSError:
+        pass        # `disk` tells it as a folder that cannot be written
     places = [("state", state), ("tmp", tempfile.gettempdir())]
     return limits(loaded, now, state) + disk(loaded, places) + checks(loaded, repository)

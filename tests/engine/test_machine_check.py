@@ -90,6 +90,31 @@ def test_a_disk_with_room_is_no_cause_and_zero_minimums_are_off(tmp_path, monkey
     assert machine_check.disk(load(tmp_path, "[daemon]\ndisk_min_mib = 0\ninodes_min = 0\n"), [("state", tmp_path)]) == []
 
 
+REAL_CAUSES = machine_check.causes      # taken at import: the autouse `machine_ready` fixture stubs it for each test
+
+
+def test_causes_with_no_state_look_at_the_default_state_folder(tmp_path, monkeypatch):
+    """The daemon runs with `state=None` (the default folder under `$XDG_STATE_HOME`): the disk check must still run there."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    seen = []
+    monkeypatch.setattr(machine_check.os, "statvfs",
+                        lambda path: seen.append(str(path)) or SimpleNamespace(f_files=0, f_favail=0, f_bavail=1, f_frsize=4096))
+    found = REAL_CAUSES(load(tmp_path, "[daemon]\ndisk_min_mib = 512\n"), "r", None, NOW)
+    assert "disk:state" in keys(found) and str(tmp_path / "xdg" / "vataga") in seen
+
+
+def test_the_daemon_checks_the_machine_with_no_state_and_logs_no_failure(tmp_path, monkeypatch):
+    from vataga.engine.daemon import Daemon
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(machine_check, "causes", REAL_CAUSES)
+    monkeypatch.setattr(machine_check.os, "statvfs", lambda path: SimpleNamespace(f_files=0, f_favail=0, f_bavail=1, f_frsize=4096))
+    logged = []
+    me = SimpleNamespace(state=None, machine_causes={}, now=lambda: NOW, log=logged.append,
+                         check_machine_with=lambda *args: machine_check.causes(*args))
+    Daemon.check_machine(me, "r", SimpleNamespace(loaded=load(tmp_path, "[daemon]\ndisk_min_mib = 512\n"), state=None))
+    assert logged == [] and "disk:state" in keys(me.machine_causes["r"])
+
+
 # ---- the checks and the hook interpreter
 
 def repository_with(tmp_path, check, how="command"):
