@@ -43,6 +43,7 @@ import re
 import shlex
 import subprocess
 import threading
+import traceback
 import types
 import uuid
 from contextlib import contextmanager
@@ -3562,6 +3563,54 @@ def read(engine, ref, entries=None):
     return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
 
 
+def transient_reason(error):
+    """`rate_limited` or `transient` when `error` (or what it was raised from) is a GitHub failure that waiting cures, else None."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "reason", None) in ("rate_limited", "transient") and hasattr(error, "write"):
+            return error.reason
+        error = error.__cause__ or error.__context__
+    return None
+
+
+def error_place(error):
+    """`<type>:<module>.<function>` of where the engine met `error`: its innermost frame outside the adapters (else every failed git command
+    would be one place), else its innermost one; "" when no frame is the engine's."""
+    root = str(Path(__file__).resolve().parents[1])
+    frames = [(Path(f.f_code.co_filename), f.f_code.co_name) for f, _ in traceback.walk_tb(error.__traceback__)
+              if f.f_code.co_filename.startswith(root)]
+    own = [frame for frame in frames if "adapters" not in frame[0].parts] or frames
+    return f"{type(error).__name__}:{own[-1][0].stem}.{own[-1][1]}" if own else ""
+
+
+def counts_unread(error):
+    """Whether a read of the facts that raised `error` is a failure of the task: a failure of a service (a transient error, a source that
+    takes no requests, a refused token) is none."""
+    from . import machine_check      # it imports modules that import this one
+    return transient_reason(error) is None and getattr(error, "rate_limited_until", None) is None and machine_check.token_cause(error) is None
+
+
+def record_unread(engine, journal, error):
+    """The entry of a read of the facts that failed."""
+    journal.append({"error": failures.FACTS, "reason": repr(error), "source": "engine", **({"engine": engine.commit} if engine.commit else {}),
+                    **({"place": place} if (place := error_place(error)) else {})})
+
+
+def read_counted(engine, ref, journal, entries):
+    """`read`, with what the count of failed reads needs in the journal: a failure of the read is recorded, and so is the first read that
+    works after one. The error of a failed read is raised."""
+    try:
+        facts = read(engine, ref, entries)
+    except Exception as error:
+        if counts_unread(error):
+            record_unread(engine, journal, error)
+        raise
+    if failures.unread(entries):
+        journal.append({"read": failures.FACTS, "source": "engine"})
+    return facts
+
+
 def retries_of(engine, ref, entries):
     """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries` in the scheme of the round of `entries`."""
     flow = round_flow(engine, ref, entries)
@@ -3589,12 +3638,17 @@ def a_run_goes_on(engine, entries):
                .poll(item["handle"]) == RUNNING for item in running_handles(entries))
 
 
+def held_node(engine, entries, flow):
+    """The wait the journal alone holds the task at (`interpret.held_by_journal`), else None: the facts of the task are not read."""
+    facts = Facts(None, None, "", None, "", False, engine_commit=engine.commit, now=engine.now().isoformat())
+    return interpret.held_by_journal(flow.scheme, facts, entries, flow.live)
+
+
 def held_for_repair(engine, journal, entries, flow):
     """The `Outcome` of a task an interrupt holds because of its failures, decided before the facts of the task are read and before a
     started step is recovered; None when nothing holds it or a run of it still goes on. The branch is given back, as at any holding wait."""
     now = engine.now()
-    facts = Facts(None, None, "", None, "", False, engine_commit=engine.commit, now=now.isoformat())
-    node = interpret.held_by_journal(flow.scheme, facts, entries, flow.live)
+    node = held_node(engine, entries, flow)
     if node is None or a_run_goes_on(engine, entries):
         return None
     record_repair(engine, journal, entries, flow)
@@ -3775,7 +3829,16 @@ def step_of(engine, ref):
         if isinstance(workflow, SchemeFlow) and (held := held_for_repair(engine, journal, entries, workflow)) is not None:
             return held
         entries = journal_target(engine, ref, journal, entries)
-        facts = read(engine, ref, entries)
+        try:
+            facts = read_counted(engine, ref, journal, entries)
+        except Exception as error:
+            if not counts_unread(error):
+                raise
+            if isinstance(workflow, SchemeFlow) and (held := held_for_repair(engine, journal, journal.read(), workflow)) is not None:
+                return held
+            due = engine.now().timestamp() + engine.loaded.value("daemon.poll_interval")
+            return Outcome(Wait("facts cannot be read"), None, f"the facts cannot be read: {error!r}", tokens=0, retry_at=due)
+        entries = journal.read()
         ctx = Ctx(engine, ref, journal, entries, facts, workflow)
         try:
             return advance(ctx)

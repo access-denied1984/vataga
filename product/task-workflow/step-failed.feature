@@ -36,21 +36,21 @@ Feature: A step that keeps failing
       Then the inbox holds that ask of task 1 once
       And the step "push" of task 1 was run 3 times
 
-    @target @task-1468
+    @task-1468
     Scenario: A task whose facts cannot be read waits for repair
       Given every read of task 1 is answered with 404
       When the daemon steps task 1 until it waits
       Then the facts of task 1 were read 3 times
       And task 1 waits for repair
 
-    @target @task-1468
+    @task-1468
     Scenario: A task whose facts cannot be read waits for repair in the core too
       Given the core serves the repository
       And every read of task 1 is answered with 404
       When the core steps task 1 until it waits
       Then task 1 waits for repair
 
-    @target @task-1468
+    @task-1468
     Scenario: Failed reads with a good read between them are not counted together
       Given one read of task 1 failed 3 times, and a read worked after each of them
       Then the condition "failures_in_row == 0" holds for task 1

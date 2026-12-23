@@ -443,12 +443,25 @@ class Core:
                 self.log(f"core: {repository}: the read failed: {error}")
         if self.intake is None:
             return
+        self.give_unread(now)
         for repository in sorted(self.pulled):
             engine = self.engine(repository)
             if engine is None or repository in self.reading or repository in self.passing or getattr(engine, "intake", None) is None:
                 continue
             if any(reference.partition("#")[0] == repository for key, reference in self.intake.store.wanted()):
                 self.reading[repository] = self.pool.submit(self.intake.read_waited, engine)
+
+    def give_unread(self, now):
+        """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""
+        while self.intake.unread:
+            reference, error = self.intake.unread.pop(0)
+            repository = reference.rpartition("#")[0]
+            engine = self.engine(repository) if repository in self.pulled else None
+            if engine is None:
+                continue
+            ref = refs.parse(engine.loaded, reference)
+            run.record_unread(engine, Journal(repository, ref.name(), self.state), error)
+            events.record_event(self.store, "read", repository, reference, {}, now)
 
     # ---- the slots
 
