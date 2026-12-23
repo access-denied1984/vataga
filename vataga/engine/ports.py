@@ -184,6 +184,10 @@ class Facts:
     origin_epic: str | None = None  # the epic of the origin task when the reference recorded it; None: not recorded
     branch: str | None = None       # a task's branch: the journal's name, else a fresh restart's new name, else the title's (`works_on.round_of`); None for a reference that is no task
     folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
+    steps_left: int = 0         # steps of the task's plan not done (0 without a plan; ADR 0013)
+    step_tries: int = 0         # worker runs given the current step in this round since its last passed step tests
+    steps_bound: bool = False   # the round's uncounted visits of the worker are below the plan's steps times `steps.tries`
+    steps_tries: int = 0        # the setting `steps.tries` (read for a workflow that names a fact of steps)
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
     def __post_init__(self):

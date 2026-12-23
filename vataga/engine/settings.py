@@ -190,6 +190,11 @@ CARDS = Table({
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
+# `repository_defaults.steps` and `repositories.<r>.steps`: a task worked step by step (docs/adr/0013).
+STEPS = Table({
+    "tries": Leaf("int", minimum=1, description="Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."),
+})
+
 # `repository_defaults.qa` and `repositories.<r>.qa`: the walk of the scenarios by the role `qa` (docs/engine-settings.md, "qa").
 QA = Table({
     "label": Leaf("str", description="The task label that sends a task to the role `qa` once the review and the checks passed. Schemes read it as `setting('qa.label')`."),
@@ -690,6 +695,7 @@ SPEC = Table({
         RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
+        "steps": STEPS,
         "qa": QA,
         "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
@@ -755,6 +761,7 @@ SPEC = Table({
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
+        "steps": STEPS,
         "qa": QA,
         "pr_body": _text(),
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),

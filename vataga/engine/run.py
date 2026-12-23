@@ -40,6 +40,7 @@ import fcntl
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 import threading
 import types
@@ -58,12 +59,12 @@ from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
-from ..plan.domain import SIZES
+from ..plan.domain import SIZES, without_steps
 from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
-from . import outcomes, pin, vocabulary, surfaces, take
+from . import outcomes, pin, plan_steps, vocabulary, surfaces, take
 from .vocabulary import APPROVAL
 from .pin import PinnedJournal
 from . import holds as holds_module
@@ -1364,6 +1365,84 @@ def command_recover(ctx, step, started):
     return check_reruns.begin(ctx, step, info, runner, cleaned) or Done("failed", data, info.get("head"))
 
 
+def step_to_check(ctx):
+    """`(plan, data)` of the step `step tests` checks: the next step of the plan the body holds now, when it is the one the round's latest `step` run
+    was given; else None (no step, another plan, or a step the head does not hold the commits before)."""
+    if ctx.subject is None or not ctx.branch:
+        return None
+    given = plan_steps.stepped(ctx.round)
+    plan, _, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    if not given or plan is None or progress.next is None or (given.get("plan"), given.get("plan_step")) != (plan.key, progress.next.number):
+        return None
+    return plan, progress.next
+
+
+def step_tests_run(ctx, step):
+    """The `Green:` tests of the step the worker was given, run with the repository's rerun command on the commit the worktree holds (ADR 0013,
+    decision 3). Without a rerun command the step is done by its commit."""
+    found = step_to_check(ctx)
+    if found is None:
+        return Done("none", {"reason": "there is no step to check"})
+    plan, current = found
+    folder = workspace(ctx)
+    commit = ctx.git.commit(ctx.branch)
+    data = {"plan_step": current.number, "plan": plan.key, "commit": commit}
+    command = ctx.loaded.value(f"repositories.{ctx.engine.repository}.rerun")
+    if not command:
+        return Done("passed", {**data, "tests": {}, "note": "no rerun command"})
+    if (why := unbound(ctx, folder, commit)) is not None:
+        return Done("changed", {**data, "reason": why})
+    if stop := boundary_wait(ctx, folder):
+        return stop
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # as the check command: what is not in the commit is not there
+    handle = uuid.uuid4().hex
+    ctx.journal.append({"started": step, "handle": handle, "runs": "command", **data, "tests": list(current.green), "folder": folder,
+                        "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **({"cleaned": cleaned} if cleaned else {}),
+                        **isolation_mark(ctx), **marks(ctx, step)})   # known before the process exists
+    command_check(ctx).start(handle, folder, command.replace("{tests}", " ".join(shlex.quote(test) for test in current.green)), **isolated(ctx))
+    return Pending(f"command {handle}", started=True)
+
+
+def step_tests_recover(ctx, step, started):
+    """The tests a started entry names: going (killed after `checks.rerun_timeout`) or ended: `passed` when each id was reported PASSED."""
+    begun = [e for e in started if e.get("handle")]
+    if not begun:
+        return None
+    if stopping_of(ctx.entries):
+        return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
+    info, runner = begun[-1], command_check(ctx)
+    handle = info["handle"]
+    if newer_format(ctx.engine, handle):
+        return newer_wait(ctx, handle)
+    state = runner.poll(handle)
+    if state == "unknown":
+        return None             # the engine died before the process was started: nothing runs under this handle
+    if state != "finished":
+        if runner.age(handle) > repository_value(ctx, "checks.rerun_timeout"):
+            runner.kill(handle)
+        return Pending(f"command {handle} is running")
+    found = runner.result(handle)
+    if found.get("timeout") and runner.stop(handle, force=True) != "gone":
+        return Pending(f"command {handle} is being killed")
+    if found.get("lost"):
+        return lost_run(ctx, step, handle, found["lost"], runner.stop)
+    ran = found.get("exit") is not None and not found.get("timeout")
+    output = runner.output(handle) if ran else found.get("tail") or ""
+    reported = checks.outcomes(output, repository_value(ctx, "checks.outcome_from")) if ran else {}
+    after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
+    tests = {test: reported.get(test, "not reported") for test in info["tests"]}
+    lines = ctx.loaded.value("daemon.output_tail_lines")
+    data = {"plan_step": info["plan_step"], "plan": info["plan"], "commit": info["commit"], "tests": tests,
+            "tail": "\n".join(output.splitlines()[-lines:]),
+            **({"cleaned": {**({"before": info["cleaned"]} if info.get("cleaned") else {}), **({"after": after} if after else {})}}
+               if after or info.get("cleaned") else {}),
+            **({} if ran else {"reason": "the command was killed"})}
+    if (why := unbound(ctx, info["folder"], info["commit"])) is not None:
+        return Done("changed", {**data, "reason": why}, info.get("head"))
+    passed = all(outcome == checks.PASSED for outcome in tests.values())
+    return Done("passed" if passed else "failed", data, info.get("head"))
+
+
 def pr_body(ctx):
     """The PR's body from the settings' template and the journal of the current head."""
     value = lambda key: ctx.loaded.repository_value(ctx.engine.repository, key)
@@ -1793,7 +1872,7 @@ PROMPT = """{brief}
 You are run by the vataga engine, not by a board: where the instructions above speak of boards, cards or
 metadata, the task and the answer below are what count.
 
-{about}
+{about}{step}
 {inputs}{rules}{no_progress}{not_committed}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
@@ -2073,14 +2152,19 @@ def not_committed_part(ctx, role):
             f"Commit what is work (`git add`, `git commit`); remove or ignore the rest. Before you say done, `git status --short` lists nothing.\n")
 
 
-def role_prompt(ctx, role, folder, selection=None):
+def role_prompt(ctx, role, folder, selection=None, given=None):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
     words = {"remote": remote, "base": ctx.facts.base, "base_ref": targets.ref_of(remote, ctx.facts.base, ctx.source()[0])}
     writes = loaded.value(f"roles.{role}.writes_code")
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
     rules = rules_part(ctx, role)
-    return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
+    facts, part = ctx.facts, ""
+    if given:           # the run holds the step, not the task: the card without its plan, and the one step (ADR 0013, decision 6)
+        plan, progress = given
+        facts = replace(facts, task=replace(facts.task, body=without_steps(facts.task.body)))
+        part = "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
+    return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
                          finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
@@ -2378,6 +2462,24 @@ def enter_remainder(ctx, role, data):
         ctx.journal.append({"note": f"a remainder of {role} was not entered: {error}", "source": "engine"})
 
 
+def step_of_run(ctx, step, role):
+    """`(plan, progress)` when the run of `role` about to start is given the next step of its task's plan, else None: the worker's own visit (no
+    excursion, no answer) of a node whose workflow routes the result `step`, on a task whose plan has a step not done. A plan the engine cannot read
+    is noted once per body."""
+    reruns = getattr(ctx.flow, "reruns", None)
+    if role != plan_steps.ROLE or ctx.via or ctx.answers or not isinstance(ctx.subject, ports.Task) or not ctx.branch \
+            or reruns is None or not reruns(step, plan_steps.STEP):
+        return None
+    plan, problems, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    if problems:
+        body = hashlib.sha256((ctx.subject.body or "").encode()).hexdigest()[:12]
+        if not any(entry.get("unread_plan") == body for entry in ctx.entries):
+            ctx.journal.append({"note": f"the plan was not read: {'; '.join(problems)}", "unread_plan": body, "source": "engine"})
+    if plan is None or progress.next is None:
+        return None
+    return plan, progress
+
+
 def role_run(ctx, step):
     role = ctx.flow.role_of_node(step)
     folder = workspace(ctx)
@@ -2389,7 +2491,8 @@ def role_run(ctx, step):
         selection = check_selection(ctx, role, folder)
         if selection is not None and (errors := role_check(ctx, role).refusal(ctx, selection)):       # nothing is started
             return Done(role_check(ctx, role).NONE, {"errors": errors}, ctx.facts.head)
-        prompt = role_prompt(ctx, role, folder, selection)
+        given = step_of_run(ctx, step, role)
+        prompt = role_prompt(ctx, role, folder, selection, given)
         if protect_stand_role(ctx, role):
             prompt = stand_actions.mask(ctx, role)(prompt)
     except inputs.TrackerUnavailable as error:
@@ -2427,6 +2530,7 @@ def role_run(ctx, step):
                                 **({"commit": ctx.git.commit(ctx.branch)} if ctx.branch else {}),
                                 **untouched_start(ctx, role, folder),
                                 **marks(ctx, step),
+                                **({"plan_step": given[1].next.number, "steps": len(given[0].steps), "plan": given[0].key} if given else {}),
                                 **({"snapshot": snapshot} if snapshot else {}),
                                 **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
                                 **({"per": bound} if bound else {}),
@@ -2620,6 +2724,11 @@ def role_recover(ctx, step, started):
             verdict, data = "changed", moved
         if cleaned and isinstance(data, dict):
             data = {**data, "cleaned": cleaned}
+    if "plan_step" in info and verdict == "done":       # the run was given one step: its `done` is the engine's `step` (ADR 0013, decision 2)
+        if data.get("commit") == info.get("commit"):
+            verdict, data = FAILED, {**data, "reason": "the step made no commit"}
+        else:
+            verdict, data = plan_steps.STEP, {**data, "plan_step": info["plan_step"], "steps": info["steps"], "plan": info["plan"]}
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
     if verdict == FAILED:
@@ -2668,7 +2777,7 @@ def came_again(ctx, step):
             continue
         if entry["result"] == NOT_COMMITTED:
             return True
-        if entry["result"] in ctx.loaded.value(f"roles.{ctx.flow.role_of_node(step)}.passes", []):
+        if entry["result"] in (plan_steps.STEP, *ctx.loaded.value(f"roles.{ctx.flow.role_of_node(step)}.passes", [])):
             return False
     return False
 
@@ -2861,6 +2970,7 @@ ACTIONS = {      # the actions a node's `do` names
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "rules": action("git", run_rules, "ok", "changed"),
+    "step tests": action("command", step_tests_run, "none", "changed", "passed", "failed", recover=step_tests_recover),
     "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", "base moved", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
@@ -3160,7 +3270,7 @@ def only_waited(entries, start):
     return {key: value for key, value in last.items() if key != "at"} == start
 
 
-WAITING_STARTS = ("stands up", "rules", "checks", "push")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
+WAITING_STARTS = ("stands up", "rules", "checks", "push", "step tests")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
 
 
 def run_step(ctx, step):

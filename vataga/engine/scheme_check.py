@@ -9,6 +9,7 @@ from . import journal_facts  # noqa: F401  (registers the journal facts)
 from .fact_registry import FACTS
 from .agent import FAILED
 from .replay import ROLE_SETTING, role_of
+from .plan_steps import STEP
 from .vocabulary import OWNER as NO_ROLE
 
 OWNER = "@owner"
@@ -238,6 +239,11 @@ def engine_results(live, role):
     return results + (NOT_COMMITTED,) if live.writes_code(role) else results + (CHANGED,)
 
 
+def _step_results(scheme, node):
+    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan (ADR 0013)."""
+    return (STEP,) if STEP in _named_results(scheme, node) else ()
+
+
 def _check_words(live, role):
     return getattr(live, "check_words", lambda role: ())(role)
 
@@ -255,7 +261,7 @@ def _domain(scheme, live, node):
     if node.kind == "role":
         role = role_of(node, live)
         verdicts = tuple(live.verdicts(role) or ())
-        return verdicts + engine_results(live, role) + _node_words(live, node, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
+        return verdicts + engine_results(live, role) + _step_results(scheme, node) + _node_words(live, node, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
     if node.kind == "action":
         found = _actions().get(_do(node))
         return tuple(sorted(found.results)) if found else ()
@@ -617,7 +623,7 @@ def _check_role(scheme, live, node, path, err):
     if not verdicts:
         err(path, "role", f"the setting {key} names {role!r}, a role with no verdicts")
         return
-    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role) + _node_words(live, node, role)]
+    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role) + _step_results(scheme, node) + _node_words(live, node, role)]
     if missing:
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 
