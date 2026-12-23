@@ -358,8 +358,8 @@ def test_the_shipped_task_workflow_has_per_head_per_change_and_the_push_nodes(ho
     assert {n for n, node in scheme.nodes.items() if "head" in getattr(node, "per")} == {"rules", "checks", "stands up", "stands up again", "qa", "qa again"}
     assert {n for n, node in scheme.nodes.items() if "change" in getattr(node, "per")} == {"push", "reviewer", "owner yes on merge"}      # ADR 0018
     assert {n for n, node in scheme.nodes.items() if "own_commit" in getattr(node, "per")} == {"push"}
-    assert scheme.nodes["push"].args == {"fast_forward": True} and scheme.nodes["push base"].do == "push"
-    assert [e.to for e in scheme.edges_from("push") if e.when == "result == 'moved'"] == ["worker"]
+    assert scheme.nodes["push"].args == {"take_in": True} and scheme.nodes["push base"].do == "push"
+    assert [e.to for e in scheme.edges_from("push") if e.when == "result == 'moved'"] == ["push"]
     assert [e.to for e in scheme.edges_from("push base") if e.when == "result == 'moved' || result == 'changed'"] == ["push"]
 
 
