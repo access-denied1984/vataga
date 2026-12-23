@@ -2,7 +2,7 @@
 a failed check takes nothing for the repository and gives the owner one notice per cause, closed when the cause clears."""
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +10,7 @@ import pytest
 from vataga import shipped
 from vataga.accounts.usage import UsageError, Window, Windows
 from vataga.adapters.github.issues_transport import GitHubError
-from vataga.engine import inbox, machine_check, settings
+from vataga.engine import inbox, machine_check, providers, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import QueueEntry
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  the fixture
@@ -113,6 +113,21 @@ def test_the_daemon_checks_the_machine_with_no_state_and_logs_no_failure(tmp_pat
                          check_machine_with=lambda *args: machine_check.causes(*args))
     Daemon.check_machine(me, "r", SimpleNamespace(loaded=load(tmp_path, "[daemon]\ndisk_min_mib = 512\n"), state=None))
     assert logged == [] and "disk:state" in keys(me.machine_causes["r"])
+
+
+def test_the_daemons_own_clock_checks_a_machine_with_an_earlier_reading(tmp_path, monkeypatch):
+    """The default clock is local with no zone; the recorded readings have one."""
+    from vataga.engine.daemon import Daemon
+    monkeypatch.setattr(machine_check.os, "statvfs", lambda path: SimpleNamespace(f_files=0, f_favail=0, f_bavail=1, f_frsize=4096))
+    monkeypatch.setitem(providers.READERS, "claude", lambda *a, **k: GOOD)
+    monkeypatch.setitem(providers.READERS, "codex", lambda *a, **k: GOOD)
+    providers.record_reading(tmp_path, "claude", GOOD, datetime.now(timezone.utc) - timedelta(days=1))
+    logged = []
+    me = SimpleNamespace(state=tmp_path, machine_causes={}, now=Daemon.__init__.__kwdefaults__["now"], log=logged.append,
+                         check_machine_with=REAL_CAUSES)
+    Daemon.check_machine(me, "r", SimpleNamespace(loaded=load(tmp_path, "[daemon]\ndisk_min_mib = 512\n"), state=None))
+    assert logged == [] and "disk:state" in keys(me.machine_causes["r"])
+    assert [datetime.fromisoformat(line["at"]).utcoffset() for line in providers.readings(tmp_path) if line["provider"] == "claude"] == [timedelta(0)] * 2
 
 
 # ---- the checks and the hook interpreter
