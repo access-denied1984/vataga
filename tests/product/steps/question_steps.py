@@ -81,7 +81,7 @@ def _no_orchestrator(scene):
 @given("the settings hold an edge from the worker to the orchestrator when the worker did not pass and is not asking")
 def _edge(scene):
     settings_steps._layer(scene, f'[workflows.task.edges."{EDGE}"]\nfrom = "worker"\nto = "orchestrator"\n'
-                                 'when = "!passed() && result != \'ask_owner\' && role_answers(\'worker\')"\n')
+                                 'when = "!passed() && result != \'ask_owner\' && role_answers(\'worker\') && visits(\'orchestrator\') < 12"\n')
 
 
 @then("they are refused, and the problem names that edge")
@@ -89,6 +89,21 @@ def _refused(scene):
     assert scene.refused is not None, "the settings were loaded"
     text = str(scene.refused)
     assert EDGE in text and "no question" in text, text
+
+
+UNLIMITED = "worker: round limit: orchestrator"
+
+
+@given("the settings hold an edge from an ask to the orchestrator that reads no visits")
+def _unlimited_edge(scene):
+    settings_steps._layer(scene, f'[workflows.task.edges."{UNLIMITED}"]\nwhen = "role_answers(\'worker: round limit\')"\n')
+
+
+@then('they are refused, and the problem names that edge and "visits"')
+def _refused_unlimited(scene):
+    assert scene.refused is not None, "the settings were loaded"
+    text = " ".join(map(str, [scene.refused, *scene.refused.others]))
+    assert f"workflows.task.edges.{UNLIMITED}" in text and "visits" in text, text
 
 
 # ---- the answering role: what it is given, and what it answers

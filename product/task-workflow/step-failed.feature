@@ -231,7 +231,7 @@ Feature: A step that keeps failing
       When the reviewer of task 1 comes to its round limit again
       Then the orchestrator is started for it
 
-    @target @task-1150
+    @task-1150
     Scenario: An edge that hands a question to the answering role without a limit is refused
       Given the settings hold an edge from an ask to the orchestrator that reads no visits
       When the settings are loaded

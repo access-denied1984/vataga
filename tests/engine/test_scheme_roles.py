@@ -249,7 +249,7 @@ ROUTES = "".join(f'''
 [workflows."probe".edges."{ask}: answering"]
 from = "{ask}"
 to = "worker: answers"
-when = "role_answers('{ask}')"
+when = "role_answers('{ask}') && visits('{ask}') < 2"
 order = 0
 ''' for ask in DECISIONS)
 
@@ -270,7 +270,7 @@ options = ["stop"]
 [workflows."probe".edges."worker: ask"]
 from = "worker"
 to = "worker: answers"
-when = "result == 'ask_owner' && role_answers('worker')"
+when = "result == 'ask_owner' && role_answers('worker') && visits('worker: answers') < 12"
 order = 0
 
 [workflows."probe".edges."worker: answers: retry"]

@@ -237,7 +237,7 @@ order = 2
 [repositories."owner/name".workflows."task local".edges."push target: round limit: orchestrator"]
 from = "push target: round limit"
 to = "orchestrator"
-when = "role_answers('push target: round limit')"
+when = "role_answers('push target: round limit') && visits('push target: round limit') < 2"
 
 [repositories."owner/name".workflows."task local".edges."push target: round limit: owner"]
 from = "push target: round limit"
