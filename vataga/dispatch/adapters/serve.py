@@ -28,8 +28,7 @@ from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
 from vataga.engine import daemon, inbox, processes, queue_tree, refs, run, settings, take, trackers, webhooks, works_on
-from vataga.intake.adapters.store import FactStore
-from vataga.intake.adapters.wrapped import Intake
+from vataga.intake.start import open_intake
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
 from vataga.engine.ports import Epic, QueueEntry
@@ -143,7 +142,7 @@ class Core:
         epochs at once (holding the lock proves no earlier core runs)."""
         base = folder(self.state)
         self.store = Store(base / "core.db", ttl=self.loaded.value("lease.ttl"), keep=self.loaded.value("core.events_keep"))
-        self.intake = Intake(FactStore(base / "core.db"), self.clock, self.log)
+        self.intake = open_intake(base / "core.db", self.clock, self.log)
         now = self.clock()
         self.store.connection().execute("DELETE FROM hung")     # the threads of an earlier epoch died with its process
         self.executor = Executor(self.machine, self.store.take_epoch(self.machine, base / "epoch"))

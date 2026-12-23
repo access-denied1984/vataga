@@ -75,3 +75,25 @@ def test_the_pass_interval_is_the_sources_poll_interval_and_its_webhook_one_when
     for on, seconds in ((False, 20), (True, 700)):
         core = SimpleNamespace(loaded_of=lambda repository, on=on: Settings(on))
         assert serve.Core.pass_interval(core, REPOSITORY) == seconds
+
+
+class Git:
+    def __init__(self, broken):
+        self.broken, self.calls = broken, []
+
+    def fetch(self, *refs):
+        self.calls.append(refs)
+        if not refs and self.broken:
+            raise RuntimeError("remote down")
+
+
+def test_a_failed_git_fetch_does_not_lose_the_pass_and_is_logged(scene):
+    scene.store.add_wanted(Key("git", "fetch", ("refs/heads/a",)), f"{REPOSITORY}#1", 1000.0)
+    scene.engine.git = Git(broken=True)
+    logged = []
+    scene.intake.log = logged.append
+    scene.intake.git_pass(scene.engine)
+    assert scene.engine.git.calls == [(), ("+refs/heads/a:refs/vataga/fetched/refs/heads/a",)]
+    assert scene.store.entry(Key("git", "fetch", ())) is None
+    assert scene.store.entry(Key("git", "fetch", ("refs/heads/a",))) is not None
+    assert any("git" in line and "remote down" in line for line in logged)

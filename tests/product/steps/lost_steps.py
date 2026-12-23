@@ -278,8 +278,9 @@ def check_world(scene, command):
     runner = CommandCheck(state=scene.tmp / "checks")
     scene.update = world = UpdateWorld(scene.tmp, command=runner, pulled=("alpha",) if scene.feature == "core.feature" else (),
                                        repository_extra=f"checks_from = \"command\"\ncheck = {json.dumps(command)}\n")
-    for _ in range(300):
-        world.advance(world.poll_interval + 1)
+    for turn in range(300):
+        if turn % 5 == 0:       # the clock moves on only now and then: a read of the pass is fresh for a poll interval, and the step that waited for it must run within it
+            world.advance(world.poll_interval + 1)
         world.tick()
         for role, _, handle in list(world.agent.starts):
             if world.agent.poll(handle) == RUNNING:

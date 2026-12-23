@@ -105,14 +105,18 @@ class Intake:
         now = self.clock()
         wanted = [(key, reference) for key, reference in self.store.wanted() if key.port == "git" and reference.partition("#")[0] in (engine.repository, "")]
         refs = list(dict.fromkeys(key.args[0] for key, _ in wanted if key.args))
-        engine.git.fetch()
-        keys = [Key("git", "fetch", ())]
+        fetches = [(Key("git", "fetch", ()), ())]
         if refs:
-            engine.git.fetch(*(f"+{ref}:{FETCHED}/{ref}" for ref in refs))
-            keys += [Key("git", "fetch", (ref,)) for ref in refs]
+            fetches.append((Key("git", "fetch", tuple(refs)), tuple(f"+{ref}:{FETCHED}/{ref}" for ref in refs)))
         readied = []
-        for key in keys:
-            readied += apply_read(self.store, GIT, key, True, None, now, {})
+        for key, specs in fetches:
+            try:
+                engine.git.fetch(*specs)
+            except Exception as error:      # a failed fetch does not take the other one, nor the items the pass found, with it
+                self.log(f"intake: git {key.text()}: the fetch failed: {error}")
+                continue
+            for done in ([key] if not specs else [Key("git", "fetch", (ref,)) for ref in refs]):
+                readied += apply_read(self.store, GIT, done, True, None, now, {})
         return readied
 
 
