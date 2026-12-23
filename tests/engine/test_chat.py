@@ -220,7 +220,7 @@ class Over:
 
 def test_while_agent_runs_is_queued_then_flushed(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 7)
+    drive(engine, 6)
     agent.running = 50
     engine_step(engine)                                     # the reviewer starts
     found = chat.send(engine, TASK, "hello")
@@ -235,7 +235,7 @@ def test_while_agent_runs_is_queued_then_flushed(tmp_path, hermes):
 
 def test_next_role_waits_for_pending_chat(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 7)
+    drive(engine, 6)
     agent.running = 50
     engine_step(engine)                                     # the reviewer starts (it will say no_go)
     assert chat.send(engine, TASK, "wait for me")["state"] == "queued"
@@ -252,7 +252,7 @@ def test_next_role_waits_for_pending_chat(tmp_path, hermes):
 
 def test_chat_admitted_during_dispatch_race(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 7)                                        # the reviewer is next
+    drive(engine, 6)                                        # the reviewer is next
     agent.running = 50
     inside, release, task = threading.Event(), threading.Event(), engine.tracker.task
 
@@ -340,7 +340,7 @@ def test_no_session_409(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     with pytest.raises(chat.NoSessionYet, match="no agent session yet"):
         chat.send(engine, TASK, "anyone?")
-    drive(engine, 4)                                        # steps of the engine, no role yet
+    drive(engine, 3)                                        # steps of the engine, no role yet
     with pytest.raises(chat.NoSessionYet):
         chat.send(engine, TASK, "anyone?")
     assert not (tmp_path / "state" / "chat").exists() and hermes() == []
@@ -449,7 +449,7 @@ def recorded(tmp_path):
 
 def test_an_earlier_session_is_chatted_by_its_entry(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 9)                                        # worker, reviewer, and more
+    drive(engine, 8)                                        # worker, reviewer, and more
     (first, earlier), (_, latest) = recorded(tmp_path)[0], recorded(tmp_path)[-1]
     assert earlier != latest
     found = chat.send(engine, TASK, "why?", entry=first)
@@ -486,7 +486,7 @@ def test_an_entry_that_is_no_integer_is_400(tmp_path, hermes, entry):
 
 def test_a_queued_message_keeps_its_entry(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 7)
+    drive(engine, 6)
     [(first, earlier)] = recorded(tmp_path)[:1]
     agent.running = 50
     engine_step(engine)                                     # the reviewer starts
