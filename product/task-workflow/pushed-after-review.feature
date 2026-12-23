@@ -18,6 +18,18 @@ Feature: A branch is pushed after its review
       When the reviewer of task 1 runs
       Then the remote has no branch of task 1
 
+    @target @task-pushed
+    Scenario: A task worked by its plan is reviewed before it is pushed
+      Given task 1 carries a plan of 2 steps
+      When the engine steps task 1 until its first push
+      Then the reviewer of task 1 was run 1 time
+
+    @target @task-pushed
+    Scenario: A stop keeps the work that was not pushed
+      Given the worker of task 1 has committed and nothing was pushed
+      When the owner stops task 1 and starts it again on its old branch
+      Then the worker of task 1 finds its commit
+
   Rule: After a conflict only its resolution is reviewed
 
     @target @task-resolution
@@ -33,7 +45,14 @@ Feature: A branch is pushed after its review
       Given the worker of task 1 resolved a conflict and dropped the line of the target
       When the reviewer says "no_go" to the resolution
       Then the worker of task 1 is run again
+      And the task itself is not reviewed again
       And nothing was pushed
+
+    @target @task-resolution
+    Scenario: The reviewer is told of a file one side deleted
+      Given the target deleted a file that task 1 changed, and the worker kept it
+      When the resolution is reviewed
+      Then the reviewer is told that the target deleted that file
 
     @target @task-resolution
     Scenario: A repository can go to the checks without that review

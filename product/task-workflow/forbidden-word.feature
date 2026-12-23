@@ -34,6 +34,13 @@ Feature: A forbidden word
       And the journal of the finding does not hold "acme"
 
     @target @task-words
+    Scenario: No task is filed when a later one of the same answer holds the word
+      Given a public repository and a list with the word "acme"
+      And the role proposes 2 tasks, the second holds "acme", and then 2 that do not
+      When the engine steps the finding until it ends
+      Then 2 tasks were filed
+
+    @target @task-words
     Scenario: A role that writes the word again and again is no endless loop
       Given a public repository and a list with the word "acme"
       And the role writes "acme" into every comment

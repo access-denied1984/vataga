@@ -7,7 +7,7 @@ Feature: A commit somebody else pushed to the branch of a task
     @target @task-1336
     Scenario: Both sides have new commits
       Given task 1 is in a real git repository, which merges without the owner
-      And the reviewer sends task 1 back 1 time
+      And the checks of task 1 fail 1 time
       And somebody else pushes a commit to the branch of task 1 during run 2 of its worker
       When the engine steps task 1 until it waits
       Then task 1 is merged into the target
@@ -29,7 +29,7 @@ Feature: A commit somebody else pushed to the branch of a task
     @target @task-1336
     Scenario: The worker puts both changes together
       Given task 1 is in a real git repository, which merges without the owner
-      And the reviewer sends task 1 back 1 time
+      And the checks of task 1 fail 1 time
       And somebody else pushes a change of the same line to the branch of task 1 during run 2 of its worker
       When the engine steps task 1 until it waits
       Then task 1 is merged into the target
@@ -39,7 +39,7 @@ Feature: A commit somebody else pushed to the branch of a task
     @task-1336
     Scenario: The owner is asked when the worker cannot
       Given task 1 is in a real git repository, which merges without the owner
-      And the reviewer sends task 1 back 1 time
+      And the checks of task 1 fail 1 time
       And somebody else pushes a change of the same line to the branch of task 1 during run 2 of its worker
       And the worker of task 1 never finishes a merge
       When the engine steps task 1 until it waits

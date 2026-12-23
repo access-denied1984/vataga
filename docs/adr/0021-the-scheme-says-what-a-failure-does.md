@@ -41,6 +41,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 2. **A condition can read a failure:** how many times in a row a step failed, why, how long ago, and on which commit of the
    engine. The daemon and the core count with the same function.
    - A step's count ends with a result of that same step or an answer of the owner. A result of another step does not end it.
+     Failed reads of the facts are counted until a read works.
    - The facts say 0 once something else came after the failure: a result of any step, an answer or an action of the owner.
      An old failure holds nothing.
 3. **A task whose step keeps failing waits for repair, and nobody is asked.** Each shipped workflow has one interrupt for all
@@ -50,7 +51,8 @@ The scheme decides where a result goes, and the owner is what is left over, in c
    - after an hour.
 
    A run that was lost or refused five times is tried again only after six hours: it costs an agent each time. A repository
-   that wants to be asked points the interrupt at an ask; that question holds the task until it is answered.
+   that wants to be asked points the interrupt at an ask; that question goes to the owner and holds the task until it is
+   answered. The answering role is not run for it: it may be what fails.
 4. **Every result has an edge.** The hidden edge goes. The scheme check refuses a node with a result no edge takes, and names
    both. A written edge to `@owner` stays valid: it is how a role's own question reaches him.
    - The shipped workflows get a named ask for each result that has none today. It is a decision: the answering role gets it
@@ -66,8 +68,10 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 6. **A forbidden word is avoided by who writes, and mended by who wrote.**
    - A role whose text or commits go to a `public` repository is given the words of the deny list with its task, and so is the
      reviewer. A setting of the provider can withhold them.
-   - The engine's own check of every outside write stays the last one. When it finds a word, the text goes back to the role
-     that wrote it, with the place and the word. After two such returns the ask goes to the answering role, then to the owner.
+   - The engine checks what a role hands over, its answer and the messages of its commits, when its run ends and before it is
+     recorded. When it finds a word, the role is run again and told the place and the word. After two such returns it is an
+     ask, for the answering role first and then the owner.
+   - The check of every outside write stays the last one. What it finds there no role can mend, such as a title: it is that ask.
    - Missing skills are a need of the machine (ADR 0025). An answering role that cannot start waits for its model like any role.
 7. **A workflow that does not load stops its repository, not the engine.** The others go on, and the owner gets one notice
    that names the problem. The settings of the machine itself are checked before an update restarts the engine: the old
@@ -82,7 +86,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 | Fact | Type | Meaning |
 |---|---|---|
 | `failures_in_row` | int | failures of the step that failed last: raised, refused, or `failed` of a node tagged `retries` |
-| `aborts_in_row` | int | the same for runs that ended for a cause outside the model (ADR 0009), `lost` included |
+| `aborts_in_row` | int | the same for runs that ended `lost`. A refusal of the provider (`limit`, `unavailable`, `auth`) is a failure of a service |
 | `failure_cause` | string | `error`, `refused`, or the failure kind; `""` with no failure |
 | `failure_age` | int | seconds since that failure |
 | `failed_on` | string | the engine's commit it happened on; `""` in an entry made before this ADR |
@@ -90,7 +94,11 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 
 - A failure of a service (GitHub, git's remote, the tracker, a provider) counts in neither: ADR 0024.
 - A conflict is no failure. The abort that leaves a merge open for a role is marked `"conflict": true` and counts in neither:
-  it goes to the worker, bounded by `fired('conflict') >= 5`.
+  in `task`, `task local` and `pr comments` it goes to the role that writes the code, bounded by `fired('conflict') >= 5`.
+  - The epics have no such role. A conflict met again after `retry` leads back to the ask `base conflict`, whose edge to the
+    answering role reads `visits` as every other.
+  - A conflict met by the merge itself (`merge locally`, and `merge` with `merge_via = "push"`) is the result `behind`: the target
+    is taken in at `merge base`, and the conflict is met there.
 - The entries `error` and `aborted` gain `"engine": "<commit>"`; `error` also `"at": "<file>:<line>"` (ADR 0022).
 
 ### Scheme
@@ -120,14 +128,19 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
   another fact beside `failures_in_row`. A run that still goes on, a Stop and an ended round's own end come before it.
 - The entries `started`, `waiting`, `note`, `notice`, `repair`, `released`, `asked` and the daemon's own end no count and leave
   the facts as they are. The `asked` entry of an ask this interrupt leads to is held as a question of the daemon is (`_held`).
-- A failure outside a step is `{"error": "facts", ...}`. A write the ledger holds back stays as it is (`writes.notice_after`).
+- A read of the facts that fails is `{"error": "facts", ...}`; the first one that works after it is `{"read": "facts"}`, which ends the
+  count and the wait. In the core the read is made by the pass (ADR 0016): it gives its failure to each task that waits for
+  the key, and the entry is written there.
+- An ask this interrupt leads to has no edge to the answering role, and `scheme_check` demands none.
 - A task that comes to `wait for repair` gets one entry `{"repair": "<step>", "cause": "<cause>", "key": "<key>", "engine": "<commit>"}`.
   Tasks with one key wait for one cause. For a step that raised the key is the type of the error and the function at its place
   (ADR 0022, decision 4), whatever the step; for any other failure it is the step and the cause. The task waits until its step
-  has a result: a try that fails again is no new wait. The inbox shows the task as a row that asks nothing and offers `retry`,
-  `repin` and `stop`.
-- The notice of decision 7 is `workflow does not load`, token `settings`; it closes when the settings load.
-- For such a scheme `Daemon.fail` and `Core.failed` write no `gave up`. The tries before the interrupt holds are as today.
+  has a result, or its facts are read: a try that fails again is no new wait. The row of the task offers `retry`, `repin` and
+  `stop`, and the problem is shown as ADR 0022 says.
+- A workflow that does not load is a problem of the kind `settings` in the store of ADR 0024, shown at once in every place; it
+  closes when the settings load.
+- For such a scheme `Daemon.fail` and `Core.failed` write no `gave up`; the problem is shown by the same task, so that no
+  release waits in silence. The tries before the interrupt holds are as today.
 - `scheme_check`: a node needs a default edge only when a result is left without an edge; a scheme that runs steps needs an
   interrupt that reads `failures_in_row`. Results no code gives (`no question asked`, `setup: failed` outside its interrupt)
   need none.
@@ -149,13 +162,18 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 - `stands up again` (`failed`, `no scenario`, `no tool`) leads to the asks of `stands up` wherever it stands.
 - `worker: ask_owner`, `reviewer: escalate` and `fixer: ask_owner` get a written edge to `@owner` after the one to the
   answering role.
-- An action that writes outside gains the result `forbidden word`, instead of the ask of the same name. Its edge leads to the role
-  whose text it writes: `from` of the node's `args`, else the role that writes code. It reads `visits` and is bounded by 2.
+- A role's run whose answer or commit messages hold a forbidden word ends as `forbidden word`, beside `invalid question`. Its edge
+  leads back to the same role, is bounded by `visits` and spends no round; the answer is not recorded, only its places.
+  - `<step>: forbidden word` stays an ask, now of the scheme, for what the check of the write finds. An action checks all its
+    texts before its first write, so nothing is written twice. The update of a pull request's body leaves the old body and
+    leads to that ask.
   - `providers.<p>.deny_terms` (bool, shipped `true`): the roles run by that provider are given the words.
   - The journal and the inbox name the place and never the word; the prompt reads it from the list when the role starts.
-  - A deny list that cannot be read is no result of the text: the step is refused, and decision 3 holds the task.
+  - A deny list that cannot be read is a need of the machine (ADR 0025).
+- `add tasks`, `split task` and `members` let a failure of a service through: the marker of each write finds what is there, and the
+  next try goes on. `partial` is left for what the tracker refused.
 - `rewritten` and `dropped` of ADR 0020 and `refused` of ADR 0018 get named asks in the tasks that build them.
-- `push` gains the result `content refused`: the code host answers and does not take the branch for what its commits hold, such
+- `push` gains the results `refused` (#1402, whose edge is a named ask) and `content refused`: the code host answers and does not take the branch for what its commits hold, such
   as a secret. Its edge leads to the worker, who is told the host's answer, and the review follows. It spends a round of the
   worker, so `worker: round limit` bounds it. A refusal the adapter does not recognise stays `refused`.
   - A new commit on top does not help, since the host reads every commit. The worker writes the commits anew that were never
@@ -170,4 +188,4 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 - A workflow of a repository that relied on the hidden edge stops that repository until it names an edge. The recipe `push
   target` in `docs/engine-trackers.md` is changed with it.
 - One end stays outside the scheme, because the scheme cannot be read there: a pin this engine cannot run (#1067).
-- A role's question that needs no decision of the owner is not solved here: #1118 and #1119 take part of them.
+- A conflict that nobody can solve in an epic is asked at most twice of the answering role, then of the owner.

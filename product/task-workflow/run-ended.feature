@@ -79,11 +79,12 @@ Feature: Why a run ended
       When the engine steps task 1 until it waits
       Then the inbox holds no question "worker: round limit" of task 1
 
-    @target @task-wait
-    Scenario: A step refused again and again makes the task wait for repair
+    @target @task-service
+    Scenario: A step refused again and again is a problem of its provider
       Given the worker of task 1 ended with the failure kind "limit" 4 times in a row and ends so again
       When the daemon steps task 1
-      Then task 1 waits for repair
+      Then the condition "aborts_in_row == 0" holds for task 1
+      And the inbox holds no question of task 1
 
     @task-1193
     Scenario: A step that waits for a held model makes no entry

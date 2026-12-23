@@ -42,11 +42,12 @@ own failures; the notice of the filed tasks) and `0017-a-notice-of-a-repository-
 | `repository_defaults.approvals.<action>` | `owner` \| `none` | `owner` | for `push`, `push target`, `post review`, `reply in threads`, `resolve threads` |
 
 - `approvals.<action>` is the `standing` of the action, and passes the ask node of the workflow as well as the gate of the
-  write. Only the value `none` is a standing yes. `merge_without_owner` and `cards.confirm` stay as they are.
-- Two notices, each opened once and never opened again while it stands:
-  - `filed`, token `filed:<finding>`: one for each finding. It closes when it was sent, alone or in a digest.
-  - `waits for repair`, token `repair:<key>`: one for each cause. It names the tasks and the cause, and closes when none waits:
-    the step of each has a result or its round ended. A try that fails again opens nothing.
+  write. Only the value `none` is a standing yes. A `push` waits only in a workflow that has its ask, and `post review` too. The keys
+  belong to the machine and cannot be written by the public listener. `merge_without_owner` and `cards.confirm` stay as they are.
+- `filed` is a notice with the token `filed:<finding>`, one for each finding. It closes when it was sent, alone or in a digest, or
+  by `seen`.
+- `waits for repair` is a problem of the kind `engine` in the store of ADR 0024, key `repair:<key>`: one for each cause. It names the tasks and the cause, and closes when none waits:
+  the step of each has a result or its round ended. A try that fails again opens nothing.
 - `telegram.notify` still says which notices are sent at all.
 - `owner notice: filed` leaves the workflow `finding`; the edge goes to `done`.
 - A finding of a repair that ended is entered again when the failure comes back (`findings.enter` with `again`).
@@ -56,5 +57,6 @@ own failures; the notice of the filed tasks) and `0017-a-notice-of-a-repository-
 
 ## Consequences
 
+- A repair that does not cure the failure files nothing more: its problem stays shown until somebody acts.
 - A repair starts by itself, and its merge waits for the owner only where `merge_without_owner` is false.
 - A repair that is itself broken is told, not repaired.

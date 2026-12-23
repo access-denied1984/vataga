@@ -19,6 +19,11 @@ Feature: What the machine needs
       When the engine starts
       Then no command that installs was run
 
+    @target @task-needs
+    Scenario: The public page cannot write a command that mends
+      When the public listener is sent another command for the need "skills"
+      Then it is refused, and the settings are as before
+
   Rule: What cannot be mended is one problem of the machine
 
     @target @task-needs

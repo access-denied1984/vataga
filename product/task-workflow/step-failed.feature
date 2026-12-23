@@ -38,10 +38,38 @@ Feature: A step that keeps failing
 
     @target @task-wait
     Scenario: A task whose facts cannot be read waits for repair
-      Given the code host refuses every read of task 1
+      Given every read of task 1 is answered with 404
       When the daemon steps task 1 until it waits
       Then the facts of task 1 were read 3 times
       And task 1 waits for repair
+
+    @target @task-wait
+    Scenario: A task whose facts cannot be read waits for repair in the core too
+      Given the core serves the repository
+      And every read of task 1 is answered with 404
+      When the core steps task 1 until it waits
+      Then task 1 waits for repair
+
+    @target @task-wait
+    Scenario: Failed reads with a good read between them are not counted together
+      Given one read of task 1 failed 3 times, and a read worked after each of them
+      Then the condition "failures_in_row == 0" holds for task 1
+
+    @target @task-wait
+    Scenario: An ask the interrupt leads to is the owner's also where the orchestrator answers
+      Given the orchestrator answers the questions of the repository
+      And the settings lead the interrupt "step fails" of the workflow task to an ask
+      And the step "push" of task 1 raises in every run
+      When the daemon steps task 1 until it waits
+      Then the inbox holds that ask of task 1 once
+      And the orchestrator of task 1 was run 0 times
+
+    @target @task-wait
+    Scenario: A conflict of an epic that comes again is asked again
+      Given the epic branch and the target change the same line
+      And the owner answers "retry" to the conflict and nobody mends it
+      When the daemon steps the epic until it waits
+      Then the inbox holds the question "base conflict" of the epic
 
     @target @task-wait
     Scenario: A lost run is not tried again by another commit of the engine

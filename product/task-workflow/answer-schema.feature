@@ -20,6 +20,12 @@ Feature: The form of a role's answer
   Rule: The settings say the form
 
     @target @task-schema
+    Scenario: What a role noticed beside its task is taken
+      Given the worker of task 1 is done and names one thing it noticed
+      When the engine steps task 1 until its review is recorded
+      Then a finding is entered for it
+
+    @target @task-schema
     Scenario: A repository adds a field to the answer of a role
       Given the settings of the repository add the field "risk" to the answer of the reviewer
       When the reviewer of task 1 is started

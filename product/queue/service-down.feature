@@ -34,13 +34,33 @@ Feature: A service that does not answer
         | a read of GitHub               |
         | a push that has no connection  |
 
-    @target @task-service
+    @target @task-routed
     Scenario: A push refused for the content of a branch is a failure of its task
       Given GitHub refuses the push of task 1 for what a file holds
       When the engine steps task 1 until it waits
       Then the queue shows no row for GitHub
       And the worker of task 1 is run again and told the answer of GitHub
       And the inbox holds no question of task 1
+
+    @target @task-service
+    Scenario: Four pushes cut off by one outage are one message
+      Given git has no connection and 4 tasks come to their push
+      When an hour passes
+      Then the owner's phone got 1 message
+      And the inbox holds no notice of a held write
+
+    @target @task-service
+    Scenario: An outage in the middle of filing tasks is no result
+      Given GitHub does not answer after the first of 2 tasks of a finding was filed
+      When GitHub answers again and the engine steps the finding until it ends
+      Then the finding has filed 2 tasks
+      And the inbox holds no question of the finding
+
+    @target @task-service
+    Scenario: A merge the code host does not allow is no outage
+      Given the code host answers 405 to the merge of task 1
+      When the engine steps task 1 until it waits
+      Then the queue shows no row for GitHub
 
   Rule: The settings say where a problem is shown
 
