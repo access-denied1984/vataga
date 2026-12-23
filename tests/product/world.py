@@ -216,6 +216,9 @@ class Git:
     def commit(self, branch): return self.w.local.get(branch, f"local-{branch}")
     def status_outside(self, folder, keep): return adapter.status_outside(folder, keep)
     def clean(self, folder, keep): return adapter.clean(folder, keep)
+    def keep_work(self, folder, branch, message, ref):      # the fake's folder is a repository of its own, on its first branch
+        own = subprocess.run(["git", "-C", folder, "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
+        return adapter.keep_work(folder, own, message, ref)
 
     def integration_lock(self, wait):
         import contextlib
@@ -387,6 +390,7 @@ class Agent:
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
     def result(self, handle): return self.done[handle]
+    def stop(self, handle, force=False): return "gone"
 
 
 REPOSITORY = "demo"
