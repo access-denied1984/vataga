@@ -162,7 +162,7 @@ Feature: An update of the daemon
 
   Rule: After a start the results of finished runs are recorded first, before the queue is read
 
-    @target @task-1123
+    @task-1123
     Scenario: A finished worker is recorded before the queue is read
       Given the worker of task 1 finished while the daemon was gone
       And the tracker answers the queue slowly
@@ -170,7 +170,7 @@ Feature: An update of the daemon
       Then the result of the worker of task 1 is recorded before the queue of the tracker is read
       And no new run was started before the queue was read
 
-    @target @task-1123
+    @task-1123
     Scenario: More finished runs than free slots are all recorded before the queue is read
       Given only two steps may run at a time
       And the workers of tasks 1, 2, 3 and 4 finished while the daemon was gone
@@ -178,7 +178,7 @@ Feature: An update of the daemon
       When a new daemon starts
       Then the results of the workers of tasks 1, 2, 3 and 4 are recorded before the queue of the tracker is read
 
-    @target @task-1123
+    @task-1123
     Scenario: A task with work steps before the tasks that wait for the owner
       Given tasks 3 and 4 wait for the owner and the worker of task 1 has finished
       And only one step may run at a time

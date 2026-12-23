@@ -313,6 +313,134 @@ def test_after_a_restart_a_task_asking_the_owner_goes_after_one_that_can_move(ma
     assert machine.calls[0] == 2
 
 
+
+# ---- a start: the results of finished runs are recorded before the queue is read
+
+def asked_queue(machine):
+    """The tracker's `queue` notes, with the calls so far, when it is read."""
+    reads = []
+    queue = machine.tracker.queue
+    machine.tracker.queue = lambda: reads.append(list(machine.calls)) or queue()
+    return reads
+
+
+def test_a_start_records_the_result_of_a_finished_run_before_the_queue_is_read(machine):
+    machine.tracker.add(1)
+    machine.daemon().tick()                         # the worker of task 1 runs
+    machine.finish(1)                               # and ends while no daemon runs
+    reads = asked_queue(machine)
+    found = machine.daemon()
+    found.record_first()
+    assert [e["step"] for e in machine.journal(1).read() if e.get("result") == "done"] == ["worker"]
+    assert reads == []                              # recorded, and the tracker not asked yet
+    found.tick()
+    assert reads                                    # the poll reads the queue after
+
+
+def test_a_start_records_more_finished_runs_than_free_slots(machine):
+    machine.set("[queue]\nparallel = 3\n")
+    for number in (1, 2, 3):
+        machine.tracker.add(number)
+    machine.daemon().tick()
+    for number in (1, 2, 3):
+        machine.finish(number)
+    machine.set("[queue]\nparallel = 1\n")
+    reads = asked_queue(machine)
+    machine.daemon().record_first()
+    assert [number for number in (1, 2, 3) if any(e.get("result") == "done" for e in machine.journal(number).read())] == [1, 2, 3]
+    assert reads == []
+
+
+def test_a_start_starts_nothing_before_the_queue_is_read(machine):
+    machine.set("[queue]\nparallel = 2\n")
+    for number in (1, 2):
+        machine.tracker.add(number)
+    machine.daemon().tick()
+    machine.finish(1)                               # task 2's worker still runs: its run is no work
+    found = machine.daemon()
+    found.record_first()
+    assert not any(e.get("started") for e in machine.journal(1).read()[-1:])
+    assert all(engine.hold for engine in machine.engines[2:])   # the steps of the start record and begin nothing
+
+
+def test_a_start_waits_for_no_run_that_goes_on(machine):
+    machine.tracker.add(1)
+    machine.daemon().tick()                         # its worker runs
+    found = machine.daemon()
+    found.record_first()                            # nothing is finished: nothing to record, no step
+    assert machine.calls == [1] and found.woken == {"demo#1": "unfinished"}
+
+
+def test_start_record_wait_zero_records_nothing_first(machine):
+    machine.set("[queue]\nparallel = 1\n[daemon]\nstart_record_wait = 0\n")
+    machine.tracker.add(1)
+    machine.daemon().tick()
+    machine.finish(1)
+    machine.daemon().record_first()
+    assert not any(e.get("result") == "done" for e in machine.journal(1).read())
+
+
+def test_a_task_is_known_at_a_start_from_its_journal_and_no_tracker_read(machine):
+    machine.tracker.add(1)
+    machine.daemon().tick()
+    reads = asked_queue(machine)
+    found = machine.daemon()
+    found.add_unfinished()
+    assert list(found.known) == ["demo#1"] and found.woken == {"demo#1": "unfinished"} and reads == []
+
+
+def test_a_task_with_no_started_step_is_not_added_at_a_start(machine):
+    machine.tracker.add(1)
+    machine.journal(1).append({"step": "take task", "result": "ok", "source": "engine"})
+    found = machine.daemon()
+    found.add_unfinished()
+    assert found.known == {}
+
+
+def test_the_classes_of_a_pass(machine):
+    machine.set("[queue]\nparallel = 3\n")
+    for number in (1, 2, 3, 4):
+        machine.tracker.add(number)
+    found = machine.daemon()
+    found.tick()                                    # the workers of tasks 1, 2 and 3 run; task 4 waits for a slot
+    machine.finish(1)
+    machine.finish(2)
+    entries = {n: machine.journal(n).read() for n in (1, 2, 3, 4)}
+    machine.journal(2).append({"step": "worker", "result": "done", "head": "h1", "source": "role"})
+    machine.journal(2).append({"asked": "owner yes on merge", "options": ["yes"], "head": "h1", "source": "engine"})
+    entries[2] = machine.journal(2).read()
+    classes = {n: found.work_class(f"demo#{n}", entries[n]) for n in (1, 2, 3, 4)}
+    assert classes == {1: 0, 2: 2, 3: 1, 4: 3}      # a finished run; the owner is asked; its run goes on; not begun
+
+
+def test_a_task_with_a_finished_run_goes_before_a_task_that_asks_the_owner_and_one_not_begun(machine):
+    machine.set("[queue]\nparallel = 3\n")
+    for number in (1, 2, 3):
+        machine.tracker.add(number)
+    found = machine.daemon()
+    found.tick()
+    machine.finish(3)
+    machine.journal(1).append({"step": "worker", "result": "done", "head": "h1", "source": "role"})
+    machine.journal(1).append({"asked": "owner yes on merge", "options": ["yes"], "head": "h1", "source": "engine"})
+    machine.journal(2).append({"step": "worker", "result": "done", "head": "h1", "source": "role"})
+    place = daemon.rank([], ["demo#1", "demo#2", "demo#3"])
+    found.wake_all(daemon.SWEEPS[1])                # a sweep wakes every task, as a restart does
+    keys = {n: found.sort_key(f"demo#{n}", machine.journal(n).read(), place) for n in (1, 2, 3)}
+    assert sorted(keys, key=keys.get) == [3, 2, 1]
+
+
+def test_queued_chat_messages_wait_for_the_first_poll(machine, monkeypatch):
+    sent = []
+    found = machine.daemon()
+    monkeypatch.setattr(found, "flush_chats", lambda sending_only=False: sent.append(sending_only))
+    found.record_first()
+    assert sent == [True]                           # at the start only the turns that began before
+    found.tick()
+    assert sent == [True, False]                    # the poll was made: the queued ones are sent now
+    found.tick()
+    assert sent == [True, False]
+
+
 # ---- the queue: modes
 
 def test_pause_starts_nothing_new(machine):

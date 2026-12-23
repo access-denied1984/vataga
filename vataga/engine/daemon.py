@@ -64,7 +64,7 @@ import tempfile
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -548,6 +548,8 @@ class Daemon:
         self.refused = None                         # the reason last reported as `NOT_UPDATED`
         self.at_start = True                        # nothing was dispatched yet: with another commit to move to, nothing is
         self.chats_held = False                     # the queued chat messages of the start wait for the update
+        self.chats_queued = False                   # the queued chat messages of the start wait for the first poll
+        self.recording = False                      # `record_first` runs: a chat turn is sent only if it was started before (`sending` with a handle)
         self.unreached = False                      # the update could not read the remote: tried again after the next look
         self.update_asked = None                    # the commit the hub asked to update to: no new step starts until it is done
         self.chat_gate = None                       # held from the update until the process exits: no chat message is sent
@@ -1643,16 +1645,27 @@ class Daemon:
         return [{"name": name, **{key: self.repository_queue(name, key) for key in ("mode", "schedule", "parallel")},
                  "in_use": self.slots_in_use(name)} for name in self.served()]
 
-    def sort_key(self, reference, begun, place, asking=False):
-        """References woken by their own event before those only a sweep (`SWEEPS`) woke; then those not asking the owner (`asking`: an
-        open question in the journal) before those asking; then begun references; then those the owner named in `queue.order`; then by
-        `queue.workflow_order`, each as discovered. A sweep or a restart wakes every task, which with a small `parallel` would otherwise
-        step every task waiting for the owner before a task whose agent has just finished."""
+    def sort_key(self, reference, entries, place):
+        """The class of the task first (`work_class`), then references woken by their own event before those only a sweep (`SWEEPS`) woke,
+        then those the owner named in `queue.order`, then by `queue.workflow_order`, each as discovered. A sweep or a restart wakes every
+        task, which with a small `parallel` would otherwise step every task waiting for the owner before a task whose agent has just
+        finished."""
         order = self.value("queue.workflow_order")
         workflow = self.known[reference].ref.workflow
         named = reference in self.owner_order()
         swept = self.woken.get(reference) in SWEEPS
-        return (swept, asking, not begun, not named, 0 if named else order.index(workflow) if workflow in order else len(order), place[reference])
+        return (self.work_class(reference, entries), swept, not named, 0 if named else order.index(workflow) if workflow in order else len(order),
+                place[reference])
+
+    def work_class(self, reference, entries):
+        """The class of a task in a pass: 0, a begun task with work: a run finished, or a started step has its result to record (or the step to
+        run again); 1, another begun task; 2, a begun task that waits for the owner (an open question); 3, a task not begun."""
+        if not entries:
+            return 3
+        engine = self.engine(self.known[reference].repository)
+        if engine is not None and to_finish(engine, entries):
+            return 0
+        return 2 if inbox.open_ask(entries) is not None else 1
 
     def passed_over(self, known):
         """Whether a reference that has not begun is a card `queue.take` does not pick now: the next pick follows the settings as they are,
@@ -1668,9 +1681,12 @@ class Daemon:
             return True
         return reference not in self.found.get(repository, ()) and (now[0] == take.ORDER or reference in self.by_order)
 
-    def dispatch(self):
-        """Start the steps the queue lets start now; how many were started."""
-        if self.moved_to is None:
+    def dispatch(self, hold=False):
+        """Start the steps the queue lets start now; how many were started. With `hold` a step records results and starts nothing (the
+        steps of `record_first`): it is no dispatch of this commit, and it sends no chat."""
+        if hold:
+            pass
+        elif self.moved_to is None:
             self.at_start = False
             if self.chats_held:
                 self.chats_held = False
@@ -1697,7 +1713,7 @@ class Daemon:
                 entries[reference] = self.journal(engine, known.ref).read()
         place = rank(self.owner_order(), sorted(self.known, key=self.sequence.get))
         started = 0
-        for reference in sorted(entries, key=lambda r: self.sort_key(r, bool(entries[r]), place, inbox.open_ask(entries[r]) is not None)):
+        for reference in sorted(entries, key=lambda r: self.sort_key(r, entries[r], place)):
             known = self.known[reference]
             if known.ended or gave_up(entries[reference]):
                 del self.woken[reference]
@@ -1705,7 +1721,7 @@ class Daemon:
                 continue
             if reference in self.busy:
                 continue
-            allowed = self.may_start(known.repository) and self.moved_to is None and self.update_asked is None
+            allowed = not hold and self.may_start(known.repository) and self.moved_to is None and self.update_asked is None
             if not (allowed or to_finish(self.engine(known.repository), entries[reference])):
                 continue                    # stays woken: starting is held
             if not entries[reference] and self.passed_over(known):
@@ -1873,6 +1889,67 @@ class Daemon:
             self.log(f"{known.ref.text()}: wait {blocked_reason(held)}")
         return bool(held)
 
+    def add_unfinished(self):
+        """Every task whose journal has a step started and not finished is known and woken, from the journals and the facts stored before the
+        restart (`add`): nothing is read from the tracker for it."""
+        for repository, name in Journal.all(self.state):
+            engine = self.engine(repository)
+            if repository not in self.looped() or engine is None:
+                continue
+            try:
+                ref = refs.of_name(self.loaded_of(repository), repository, name)
+            except ValueError:      # a journal of no workflow of the settings: not the daemon's
+                continue
+            if ref.text() in self.known or not self.fleet.here(ref.text()) or not run.runs_something(engine, ref):
+                continue
+            entries = self.journal(engine, ref).read()
+            if run.unfinished(entries):
+                self.add(ref, "unfinished").head = head_in(entries)
+
+    def with_work(self):
+        """The woken tasks with work to record or a step to run again (class 0 of `work_class`)."""
+        found = []
+        for reference in list(self.woken):
+            known, engine = self.known[reference], self.engine(self.known[reference].repository)
+            if engine is not None and not self.held_unmigrated(reference) and not known.ended \
+                    and self.work_class(reference, self.journal(engine, known.ref).read()) == 0:
+                found.append(reference)
+        return found
+
+    def record_first(self):
+        """At a start, before the first poll: the results of the runs that finished while no daemon ran are recorded. The tasks with a step
+        started and unfinished (`add_unfinished`) are dispatched in hold mode (a step records and starts nothing) and harvested, again and
+        again, until none has work left, nothing more can start, or `daemon.start_record_wait` seconds have passed. A chat turn left
+        `sending` with a handle is read; a queued message waits for the poll."""
+        if self.moved_to is None:
+            self.chats_queued = True
+        else:
+            self.chats_held = True
+        self.migrate()
+        self.recording = True
+        try:
+            if self.moved_to is None:
+                self.flush_chats(sending_only=True)
+            before = set(self.known)
+            self.add_unfinished()
+            added = set(self.known) - before
+            deadline = self.clock() + self.value("daemon.start_record_wait")
+            for _ in range(STEPS_AT_MOST):
+                if self.clock() >= deadline:
+                    break
+                self.harvest()
+                if not self.with_work():
+                    break
+                if not self.dispatch(hold=True) and not self.busy:
+                    break               # nothing can go on: no slot is free for the rest
+                if self.busy:
+                    wait(list(self.busy.values()), timeout=0.05, return_when=FIRST_COMPLETED)
+            self.harvest()
+            for reference in added:
+                self.wake(reference, "recorded at start")      # a step of the start only recorded: the task goes on with the poll
+        finally:
+            self.recording = False
+
     def harvest(self):
         for reference, future in list(self.busy.items()):
             if future.done():
@@ -1885,7 +1962,7 @@ class Daemon:
                 except Exception as error:      # the step raised: not an outcome
                     self.known[reference].quiet = False
                     self.failed(reference, error)
-                self.flush_chat(self.known[reference].ref)
+                self.flush_chat(self.known[reference].ref, sending_only=self.recording)
         self.harvest_chats()
 
     def harvest_chats(self):
@@ -1895,8 +1972,9 @@ class Daemon:
                 if future.exception() is not None:
                     self.log(f"engine: {reference}: the chat flush failed: {future.exception()!r}")
 
-    def flush_chat(self, ref):
-        """Send the owner's queued messages of a reference whose role is not running (after its step, at start and after a failed update); in the pool."""
+    def flush_chat(self, ref, sending_only=False):
+        """Send the owner's queued messages of a reference whose role is not running (after its step, at start and after a failed update); in the
+        pool. With `sending_only` only a turn that was started (`sending` with a handle) is read: a queued message waits."""
         reference, engine = ref.text(), self.engine(ref.repository)
         if not self.fleet.here(reference) or engine is None or reference in self.chatting:
             return
@@ -1907,6 +1985,8 @@ class Daemon:
             resuming = chat.resuming(engine, ref)
         except (OSError, ValueError) as error:
             self.log(f"engine: {reference}: the chat outbox is not read: {error}")
+            return
+        if sending_only and not resuming:
             return
         if not resuming and self.free_for(ref.repository) <= 0:      # a turn is a run: the message stays queued until a slot frees
             self.chat_waiting[reference] = ref
@@ -1929,14 +2009,14 @@ class Daemon:
         for ref in list(self.chat_waiting.values()):
             self.flush_chat(ref)
 
-    def flush_chats(self):
+    def flush_chats(self, sending_only=False):
         """At start and after an update that ends without a restart: the messages left unsent (queued, or sending without a reply)
-        are sent now, or when their role ends."""
+        are sent now, or when their role ends. With `sending_only` only the turns started before (`sending` with a handle) are read."""
         for repository, name in chat.outboxes(self.state):
             if repository not in self.looped():
                 continue
             try:
-                self.flush_chat(refs.of_name(self.loaded_of(repository), repository, name))
+                self.flush_chat(refs.of_name(self.loaded_of(repository), repository, name), sending_only)
             except ValueError:      # an outbox of no workflow of the settings
                 continue
 
@@ -2061,6 +2141,12 @@ class Daemon:
         elif asked:
             self.poll(now, asked)
             self.inbox_changed = True
+        if self.chats_queued:               # the queued messages of the start were left for the poll
+            self.chats_queued = False
+            if self.moved_to is None:
+                self.flush_chats()
+            else:
+                self.chats_held = True
         if now >= self.next_safety:
             self.next_safety = now + self.value("daemon.safety_interval")
             self.wake_all(SWEEPS[1])
@@ -2264,10 +2350,7 @@ class Daemon:
             server = None
         self.reconcile_funnel()
         self.look_at_code()
-        if self.moved_to is None:
-            self.flush_chats()
-        else:
-            self.chats_held = True
+        self.record_first()
         self.connect_notifier()
         self.fleet.start(self)
         while not stop.is_set() and self.exit_code is None:

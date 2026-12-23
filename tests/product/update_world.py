@@ -86,8 +86,14 @@ class Clock:
 class RepoTracker(Numbered):
     """One repository's tracker: its single card, its status, no epics."""
 
-    def __init__(self, world, number):
-        self.w, self.number = world, number
+    def __init__(self, world, number, noted=None):
+        self.w, self.number, self.noted = world, number, noted
+
+    def queue(self):
+        """The read of the queue, noted (`noted`) before it answers: a tracker that answers slowly is read late, and the test sees when."""
+        if self.noted is not None:
+            self.noted()
+        return super().queue()
 
     def task(self, number):
         return Task(number, f"task {number}", self.w.states.get(number, "open"), self.w.labels.get(number, "queue"),
@@ -272,6 +278,7 @@ class UpdateWorld:
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
         self.safety_interval = safety_interval
+        self.queue_reads, self.queue_slow = [], 0        # what the world was at each read of a queue; the seconds a read takes (the daemon's clock)
         self.state = self.tmp / "state"
         self.remote = Remote(self.tmp)
         self.remote.clone()
@@ -291,7 +298,7 @@ class UpdateWorld:
         self.loaded = settings.load(None, machine, shipped=shipped.DIR)
         for name in repositories:
             self.engines[name] = run.Engine(
-                settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, self.numbers[name]),
+                settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, self.numbers[name], self.note_queue_read),
                 Host(self.world), Git(self.world, self.tmp), self.agent, state=self.state,
                 choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
             self.engines[name].command = command
@@ -300,7 +307,7 @@ class UpdateWorld:
         self.daemon.leave = self.running.leave
         # as `Daemon.serve` does before its loop: look at the code, flush the chats that are waiting, then tick
         self.daemon.look_at_code()
-        self.daemon.flush_chats()
+        self.daemon.record_first()
         self.running.start()
         if self.pulled:
             self.start_core()
@@ -377,6 +384,13 @@ class UpdateWorld:
 
     def core_steps(self, repository=None):
         return [step for who, found, step in self.steps if who == "core" and repository in (None, found)]
+
+    def note_queue_read(self):
+        """A tracker's queue is read: note how many runs had started and which results the journals held, then take the read's time."""
+        recorded = {name: [(e.get("step"), e.get("result")) for e in Journal(name, str(self.numbers[name]), self.state).read() if e.get("result")]
+                    for name in self.repositories}
+        self.queue_reads.append({"starts": len(self.agent.starts), "recorded": recorded})
+        self.advance(self.queue_slow)
 
     def in_flight(self, reference):
         return reference in self.daemon.busy or any(reference in found.flights for found in self.cores)
@@ -496,7 +510,8 @@ class UpdateWorld:
         self.running = Running(self, self.daemon)
         self.daemon.leave = self.running.leave
         self.daemon.look_at_code()
-        self.daemon.flush_chats()
+        self.daemon.record_first()
+
         self.running.start()
 
     def stop(self):

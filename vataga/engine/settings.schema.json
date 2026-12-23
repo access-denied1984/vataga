@@ -2682,6 +2682,11 @@
           "minimum": 0,
           "description": "Seconds a stopping daemon waits for steps in flight."
         },
+        "start_record_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."
+        },
         "lost_limit": {
           "type": "integer",
           "minimum": 1,
