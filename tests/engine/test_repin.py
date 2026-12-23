@@ -3,6 +3,7 @@ import pytest
 
 from vataga import cli
 from vataga.engine import inbox, pin, repin, run, settings
+from vataga.engine.decisions import Ask
 from vataga.engine.scheme import digest, parse
 from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine.test_replay import FakeLive
@@ -94,3 +95,39 @@ def test_repin_is_offered_only_when_the_pin_differs(tmp_path):
     assert "repin" in inbox.actions_of(engine, inbox.workflow_of(engine, TASK), asked, j.read())
     engine.workflow = SchemeFlow(OLD, FakeLive(), False)
     assert "repin" not in inbox.actions_of(engine, inbox.workflow_of(engine, TASK), asked, j.read())
+
+
+def refused(tmp_path):
+    """A task whose pin is of a registry this engine does not know, with the engine's question about it open."""
+    world, agent, engine = build(tmp_path, {}, workflow=SchemeFlow(NEW, FakeLive(), False))
+    j = journal(tmp_path)
+    j.append({"scheme": {**pin.pin_record(OLD), "registry": pin.REGISTRY + 1}})
+    j.append({"asked": run.PIN_REFUSED, "options": {}, "head": None, "reason": "the pin is of registry 5", "source": "engine"})
+    return engine, j
+
+
+def test_repin_answers_a_refused_pin_question(tmp_path):
+    engine, j = refused(tmp_path)
+    assert [a["asked"] for a in inbox.open_asks(j.read())] == [run.PIN_REFUSED]
+    assert repin.repin(engine, TASK)["differs"] is True
+    assert pin.pin_of(j.read()) == pin.pin_record(NEW)
+    assert pin.refusal(pin.pin_of(j.read())) is None
+
+
+def test_a_task_goes_on_after_the_repin_of_a_refused_pin(tmp_path):
+    engine, j = refused(tmp_path)
+    repin.repin(engine, TASK)
+    flow = SchemeFlow(pin.pinned_scheme("task", pin.pin_of(j.read())), FakeLive(), True)
+    decision = flow.decisions(run.read(engine, TASK, j.read()), j.read())[0]
+    assert isinstance(decision, Ask) and decision.step == "check"
+    j.append({"asked": decision.step, "options": ["yes", "no"], "head": "h1", "source": "engine"})      # what the daemon writes for it
+    assert [a["asked"] for a in inbox.open_asks(j.read())] == ["check"]
+
+
+def test_repin_rewrites_a_refused_pin_of_the_same_scheme(tmp_path):
+    world, agent, engine = build(tmp_path, {}, workflow=SchemeFlow(OLD, FakeLive(), False))
+    j = journal(tmp_path)
+    j.append({"scheme": {**pin.pin_record(OLD), "registry": pin.REGISTRY + 1}})
+    j.append({"asked": run.PIN_REFUSED, "options": {}, "head": None, "reason": "newer registry", "source": "engine"})
+    assert repin.repin(engine, TASK)["differs"] is True
+    assert pin.pin_of(j.read()) == pin.pin_record(OLD) and pin.refusal(pin.pin_of(j.read())) is None

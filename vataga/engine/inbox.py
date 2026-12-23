@@ -300,7 +300,7 @@ def actions_of(engine, workflow, asked, entries=None):
     `entries` are given, the workflow is a scheme's and the settings now hold another structure than the round's pin."""
     wanted = [a for a in engine.loaded.value("inbox.actions", []) if a in OWNER_ACTIONS]
     found = [a for a in wanted if a != RETRY or workflow.retryable(node_of(workflow, asked))]
-    if entries is not None and workflow.repinnable() and pin.differs(pin.pin_of(entries), workflow.scheme):
+    if entries is not None and workflow.repinnable() and pin.stale(pin.pin_of(entries), workflow.scheme):
         found.append(REPIN)
     return found
 
@@ -309,7 +309,7 @@ def task_actions(engine, ref, entries):
     """`(differs, actions)` of the task's page: whether the settings hold another structure than the pin, and the owner's actions (asking
     or not: `repin` whenever the pin differs; `retry` only under a question, where its node is known)."""
     workflow = workflow_of(engine, ref)
-    differs = bool(workflow.repinnable() and pin.differs(pin.pin_of(entries), workflow.scheme))
+    differs = bool(workflow.repinnable() and pin.stale(pin.pin_of(entries), workflow.scheme))
     asks = open_asks(entries)
     if asks:
         return differs, actions_of(engine, workflow, asks[0], entries)
