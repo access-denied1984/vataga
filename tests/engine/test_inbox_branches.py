@@ -9,6 +9,7 @@ import pytest
 
 from vataga import cli
 from vataga.engine import api, api_json, daemon, inbox, notify, report, run
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_flow import SchemeFlow
@@ -96,12 +97,12 @@ def test_an_answer_names_its_question_by_qid(tmp_path):
     engine = asking(tmp_path)
     first, second = qids(tmp_path)
     with pytest.raises(inbox.AnswerError) as several:
-        inbox.answer(engine, TASK, "yes")
+        answer_of(engine, TASK, "yes")
     assert str(several.value) == f"several questions are open: {first}, {second}"
     inbox.answer_qid(engine, first, "yes")
     with pytest.raises(inbox.AnswerError, match="already answered"):
         inbox.answer_qid(engine, first, "yes")
-    inbox.answer(engine, TASK, "yes")           # one left: the reference names it
+    answer_of(engine, TASK, "yes")           # one left: the reference names it
     assert qids(tmp_path) == []
 
 

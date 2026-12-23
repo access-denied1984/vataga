@@ -14,7 +14,7 @@ from . import interpret, processes, settings_view
 from .adapters.command_check import FINISHED, TAIL, UNKNOWN
 from .per import PER, recorded_value
 from .rounds import stopping_of
-from .run import (Aborted, Done, Pending, boundary_wait, command_check, isolated, isolation_mark, lost_run, marks_token,
+from .run import (Aborted, Done, Pending, boundary_wait, command_check, isolated, isolation_mark, lost_run, marks,
                   values_wait, workspace)
 
 
@@ -80,7 +80,7 @@ def run(ctx, node):
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(node.id)      # what its result counts for
              if fact != "head" and not PER[fact].at_end and PER[fact].applies(ctx.facts)}
     ctx.journal.append({"started": node.id, "handle": handle, "runs": "command", "folder": str(folder), "head": ctx.facts.head,
-                        "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks_token(ctx), **({"per": bound} if bound else {})})      # known before the process exists
+                        "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks(ctx, node.id), **({"per": bound} if bound else {})})      # known before the process exists
     try:
         runner.start_argv(handle, folder, argv, env, given, **isolated(ctx))
     except (OSError, ValueError) as error:         # its text may quote a word of the command
