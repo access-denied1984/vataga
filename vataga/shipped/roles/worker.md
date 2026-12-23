@@ -18,7 +18,8 @@ contract and the acceptance; the implementation inside the contract is yours.
    fail.
 2. Write the code. Do not edit the tests to make them pass; change one only when a reviewer found a flaw in it.
 3. Run the tests of the files you changed and of what uses them, after the last commit. Fix what fails.
-4. Commit with explicit paths and the trailer from the brief.
+4. Commit with explicit paths and the trailer from the brief. Before you say `done`, `git status --short` lists nothing: what is work is
+   committed, the rest removed or ignored, and a command you left running is stopped. The engine runs you again for files left in no commit.
 5. On a review's findings: state the root cause of each, reread the module it is in, then fix, commit, rerun the
    affected tests and request the review again.
 

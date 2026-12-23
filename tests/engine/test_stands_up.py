@@ -87,7 +87,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if getattr(outcome.decision, 'name', None) == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if getattr(outcome.decision, 'name', None) == 'reviewer' and outcome.result == 'started':
             break
     else:
@@ -119,7 +119,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if getattr(outcome.decision, 'name', None) == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if getattr(outcome.decision, 'name', None) == 'reviewer' and outcome.result == 'started':
             break
     else:
@@ -287,7 +287,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if outcome.decision.name == 'bring up' and outcome.result == 'ok':
             break
     else:
@@ -498,7 +498,7 @@ next = "reviewer"
             assert str(error) == 'crash after started'
             break
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
             monkeypatch.setattr(stands, 'update', crash)
     else:
         pytest.fail('stand action did not crash')
@@ -543,7 +543,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if getattr(outcome.decision, 'name', None) == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if getattr(outcome.decision, 'name', None) == 'bring up' and outcome.result == 'ok':
             recorded = next(e['data']['check'] for e in journal(engine) if e.get('step') == 'bring up')
             feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'changed')
@@ -690,7 +690,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if outcome.decision.name == 'bring up' and outcome.result == 'ok':
             break
     else:
@@ -821,7 +821,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if outcome.decision.name == 'reviewer' and outcome.result == 'started':
             break
     else:

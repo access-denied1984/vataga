@@ -78,6 +78,10 @@ class SchemeFlow:
             return list(found.options)
         return list(asked.get("options") or ())
 
+    def reruns(self, node, result):
+        """Whether an edge leaves `node` for the engine's own `result` (an edge that is not disabled is in the scheme)."""
+        return any(edge.from_ == node and f"'{result}'" in edge.when for edge in self.scheme.edges)
+
     def retryable(self, node):
         return node in self.scheme.nodes
 

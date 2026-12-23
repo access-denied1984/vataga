@@ -668,6 +668,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -772,6 +773,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
@@ -1374,13 +1376,13 @@ class Settings:
         """The branch and folder templates and `restart_note` hold only their own placeholders. A template needs `{number}` (else tasks collide),
         `branch_restart` needs `{name}`, which holds it, and `restart_note`, a comment, needs none."""
         allowed = {"branch": {"number", "slug"}, "folder": {"number"}, "branch_fallback": {"number"}, "epic_branch_fallback": {"number"},
-                   "branch_restart": {"name", "n"}, "restart_note": {"number", "branch"}}
+                   "branch_restart": {"name", "n"}, "restart_note": {"number", "branch"}, "kept_message": {"step", "handle"}}
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
             if key not in allowed or head not in ("repositories", "repository_defaults"):
                 continue
-            needed = {"branch_restart": "name", "restart_note": None}.get(key, "number")        # a task's first name holds its number
+            needed = {"branch_restart": "name", "restart_note": None, "kept_message": None}.get(key, "number")        # a task's first name holds its number
             found = self.check_fields(path, allowed[key])
             if needed and needed not in found:
                 self.fail(path, f"must contain {{{needed}}}: {self.values[path][0]!r}")

@@ -616,3 +616,110 @@ def test_checkout_commit_without_fetch_waits_when_the_ref_holds_an_older_head(wo
         git.checkout_commit("pull/1/head", new, str(tmp_path / "work" / "review-1"), fetch=False)
     run(repo, "update-ref", f"{git_adapter.FETCHED}/pull/1/head", new)
     assert git.checkout_commit("pull/1/head", new, str(tmp_path / "work" / "review-1"), fetch=False)
+
+
+# ---- keep_work and conflict (ADR 0004 decision 6, ADR 0019)
+
+REF = "refs/vataga/left/h1"
+
+
+def kept_world(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    return git, folder
+
+
+def test_keep_work_commits_changes_and_staged_files_and_puts_new_files_into_the_ref(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "a.txt").write_text("changed\n")
+    (Path(folder) / "staged.py").write_text("s\n")
+    run(folder, "add", "staged.py")
+    (Path(folder) / "sub").mkdir()
+    (Path(folder) / "sub" / "new.log").write_text("n\n")
+    kept = git.keep_work(folder, BRANCH, "wip: kept", REF)
+    assert kept.paths == 2 and kept.left == ("sub/new.log",) and kept.ref == REF and kept.commit == run(folder, "rev-parse", "HEAD")
+    assert run(folder, "show", "--name-only", "--format=", "HEAD").splitlines() == ["a.txt", "staged.py"]
+    assert run(folder, "show", f"{REF}:sub/new.log") == "n"
+    assert (Path(folder) / "sub" / "new.log").exists()        # the engine removes it, after the journal
+    assert "sub/new.log" not in run(folder, "ls-tree", "-r", "--name-only", "HEAD")
+
+
+def test_keep_work_leaves_ignored_files_the_engine_folder_and_a_repository_of_its_own(world):
+    git, folder = kept_world(world)
+    (Path(folder) / ".gitignore").write_text("*.pyc\n")
+    run(folder, "add", ".gitignore")
+    (Path(folder) / "x.pyc").write_text("x")
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    (Path(folder) / "inner").mkdir()
+    run(Path(folder) / "inner", "init", "-q")
+    kept = git.keep_work(folder, BRANCH, "wip", REF)
+    assert kept.left == () and kept.ref is None and kept.paths == 1
+    assert run(folder, "for-each-ref", "refs/vataga") == ""
+
+
+def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "one.txt").write_text("1\n")
+    first = git.keep_work(folder, BRANCH, "wip", REF)
+    assert first.commit is None and first.paths == 0
+    (Path(folder) / "one.txt").unlink()
+    (Path(folder) / "two.txt").write_text("2\n")
+    git.keep_work(folder, BRANCH, "wip", REF)
+    assert run(folder, "ls-tree", "--name-only", REF).splitlines() == ["one.txt", "two.txt"]
+
+
+def test_keep_work_ends_an_open_merge_and_is_none_on_another_branch(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    move_base(repo, "b.txt")
+    run(folder, "fetch", "origin")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "--no-commit", "--no-ff", "origin/master")
+    assert git.conflict(BRANCH)
+    assert git.keep_work(folder, "other", "wip", REF) is None and git.conflict(BRANCH)
+    kept = git.keep_work(folder, BRANCH, "wip", REF)
+    assert kept.commit and not git.conflict(BRANCH) and run(folder, "rev-list", "--merges", "--count", "HEAD") == "1"
+
+
+@pytest.mark.parametrize("what", ["unmerged", "marker", "hook"])
+def test_keep_work_fails_with_nothing_committed(world, what):
+    repo, origin, git = world
+    folder = prepare(git)
+    before = run(folder, "rev-parse", "HEAD")
+    if what == "unmerged":
+        commit(repo, "a.txt", "theirs\n")
+        run(repo, "push", "origin", "master")
+        commit(folder, "a.txt", "ours\n")
+        run(folder, "fetch", "origin")
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "origin/master"], capture_output=True)
+    elif what == "marker":
+        (Path(folder) / "a.txt").write_text("<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n")
+    else:
+        (Path(folder) / "a.txt").write_text("edited\n")
+        hook = Path(run(folder, "rev-parse", "--git-path", "hooks/pre-commit"))
+        hook = hook if hook.is_absolute() else Path(folder) / hook
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+    head = run(folder, "rev-parse", "HEAD")
+    with pytest.raises(ports.KeepFailed) as failed:
+        git.keep_work(folder, BRANCH, "wip", REF)
+    assert failed.value.why and run(folder, "rev-parse", "HEAD") == head and run(folder, "for-each-ref", "refs/vataga") == ""
+    assert before  # the folder was prepared on a commit
+
+
+def test_conflict_is_true_while_a_merge_is_open_resolved_or_not(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    assert not git.conflict(BRANCH)
+    commit(repo, "a.txt", "theirs\n")
+    run(repo, "push", "origin", "master")
+    commit(folder, "a.txt", "ours\n")
+    run(folder, "fetch", "origin")
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "origin/master"], capture_output=True)
+    assert git.conflict(BRANCH)
+    (Path(folder) / "a.txt").write_text("both\n")
+    run(folder, "add", "a.txt")
+    assert git.conflict(BRANCH)
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-edit")
+    assert not git.conflict(BRANCH)
