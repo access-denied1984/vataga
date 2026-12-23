@@ -781,6 +781,8 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
   neither list is answered as any other question.
 - `continue_ids` (shipped `["continue", "resume", "proceed", "retry", "reassign"]`): the option ids that mean going on with the
   task. An id is one of them, or one of them followed by `-` and more (`continue-worker`).
+- `history_answer_max` (shipped `1000`, at least `100`): the characters of one answer of the owner a role's history shows. A longer answer is
+  cut there and names the index of its entry in the task's journal.
 - `no_progress_roles` (shipped `["worker"]`): the roles (a name that is not a role of `roles.*` stops the load) whose question is no
   progress when the run made no commit, the question has no `kind`, and it offers fewer than two options or one that goes on
   (`continue_ids`). That is a result of its own, `no progress`, tested before the shape of the question: the role is run again
@@ -812,7 +814,7 @@ Only a question reaches the answering role: the load stops on an edge into its n
 to itself), and on a route from a role node whose condition can hold for a result that is not in the role's `asks`.
 
 - To a role's question, the role's `answer` goes back to the step that asked, which reads the answer's `data` ("Recorded since you
-  last ran").
+  last handed over").
 - To an ask, the role's `answer` must name one of the ask's options in `data.option`: it is recorded as the ask's result, with the
   role's name as its `source`, and the run goes on by that option's edge.
 - The answering role is given the open question with the ids of its options, and its result is checked by `check = "answer"` (shipped on

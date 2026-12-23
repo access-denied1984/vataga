@@ -19,7 +19,7 @@ names; the threads that need work are listed in the brief, each with its id and 
 3. Run the tests of the files you changed and of what uses them, after the last commit. Fix what fails.
 4. Commit with explicit paths. Before you say `done`, `git status --short` lists nothing: what is work is committed, the rest removed or
    ignored, and a command you left running is stopped. The engine runs you again for files left in no commit.
-5. On a reviewer's findings (the brief lists what the other steps recorded since you last ran): state the root cause
+5. On a reviewer's findings (the brief lists what the other steps recorded since you last handed over): state the root cause
    of each, reread the module it is in, then fix and commit.
 
 ## Result

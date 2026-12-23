@@ -5499,6 +5499,7 @@ answered_by = "owner"              # owner: every question of a task is the owne
 always_owner = ["money", "keys", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
 claims = ["infrastructure"]        # the kinds that are a claim of fact: the answering role runs the failing command again and escalates only with evidence
 continue_ids = ["continue", "resume", "proceed", "retry", "reassign"]   # the option ids that mean going on with the task (a question with no commit and no kind offering fewer than two options, or one of these, is no progress)
+history_answer_max = 1000          # characters of one answer of the owner a role's history shows before it is cut (it names its journal entry)
 no_progress_roles = ["worker"]     # the roles whose question with no work and no decision is no progress, not a question
 
 # The authority of an ask node: `approval` (the owner's alone) or `decision`. An ask a gated action names is an approval without a line here.
