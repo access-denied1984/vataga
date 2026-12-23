@@ -2,7 +2,8 @@
 
 Status: accepted when the owner merges the pull request that adds this file.
 Decision 3 (a split part may name open tasks it depends on) and its contract "Split part" are withdrawn by
-`0006-a-task-is-cut-by-whoever-files-it.md`.
+`0006-a-task-is-cut-by-whoever-files-it.md`. In decision 2 `merge base` merges the base once, after the review
+(`0018-the-target-is-taken-in-once.md`), so `close replaced PR` leads to `worker`.
 
 ## Context
 
@@ -254,7 +255,7 @@ next = "branch"
 kind = "action"
 do = "close replaced PR"
 passes = ["ok", "none"]
-next = "merge base"           # what `branch` led to before
+next = "worker"               # ADR 0018; was "merge base", what `branch` led to before
 # after "open PR": open PR -> review status -> qa gate
 [workflows."task".nodes."review status"]
 kind = "action"
