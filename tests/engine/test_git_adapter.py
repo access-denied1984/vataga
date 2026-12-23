@@ -736,6 +736,74 @@ def test_keep_work_leaves_ignored_files_the_engine_folder_and_a_repository_of_it
     assert run(folder, "for-each-ref", "refs/vataga") == ""
 
 
+def test_discard_restores_tracked_files_removes_untracked_ones_and_counts_them(world):
+    git, folder = kept_world(world)
+    (Path(run(folder, "rev-parse", "--git-common-dir")) / "info").mkdir(exist_ok=True)
+    with (Path(run(folder, "rev-parse", "--git-common-dir")) / "info" / "exclude").open("a") as out:
+        out.write("*.pyc\n.vataga\n")
+    (Path(folder) / "a.txt").write_text("changed\n")
+    (Path(folder) / "staged.py").write_text("s\n")
+    run(folder, "add", "staged.py")
+    (Path(folder) / "sub").mkdir()
+    (Path(folder) / "sub" / "new.log").write_text("n\n")
+    (Path(folder) / "x.pyc").write_text("x")
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    assert git.discard(folder) == 3
+    assert run(folder, "status", "--porcelain", "--untracked-files=all") == ""
+    assert (Path(folder) / "x.pyc").exists() and (Path(folder) / ".vataga" / "result.json").exists() and not (Path(folder) / "sub").exists()
+    assert (Path(folder) / "a.txt").read_text() != "changed\n"
+    assert git.discard(folder) == 0
+
+
+def test_discard_leaves_the_paths_that_were_dirty_before_the_run(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "b.txt").write_text("b\n")
+    run(folder, "add", "b.txt")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b")
+    (Path(folder) / "a.txt").write_text("dirty before\n")
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "b.txt").write_text("run\n")
+    (Path(folder) / "new.py").write_text("n\n")
+    (Path(folder) / "a.txt").write_text("dirty before and the run\n")      # a path dirty before is not the run's to restore
+    assert git.discard(folder, found) == 2
+    assert (Path(folder) / "a.txt").read_text() == "dirty before and the run\n" and (Path(folder) / "old.py").exists()
+    assert (Path(folder) / "b.txt").read_text() == "b\n" and not (Path(folder) / "new.py").exists()
+    assert git.discard(folder, found) == 0
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_discard_leaves_a_repository_of_its_own_and_does_not_count_it(world, staged):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    nested = Path(folder) / "nested"
+    subprocess.run(["git", "init", "-q", str(nested)], check=True)
+    (nested / "f").write_text("f\n")
+    run(nested, "add", "f")
+    run(nested, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "f")
+    if staged:
+        run(folder, "add", "nested")
+    (Path(folder) / "new.py").write_text("n\n")
+    assert git.discard(folder, found) == (2 if staged else 1)      # staged: the run's entry in the index goes
+    assert (nested / "f").exists() and not (Path(folder) / "new.py").exists()
+    assert git.discard(folder, found) == 0
+
+
+def test_discard_takes_a_path_literally_not_as_a_glob(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "b.txt").write_text("one\n")
+    run(folder, "add", "b.txt")
+    run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b")
+    (Path(folder) / "b.txt").write_text("dirty before\n")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "[ab].txt").write_text("run\n")      # untracked: no exact entry, so a glob would reach a.txt and b.txt
+    assert git.discard(folder, found) == 1
+    assert not (Path(folder) / "[ab].txt").exists()
+    assert run(folder, "status", "--porcelain", "--untracked-files=all") == "M b.txt"      # `run` strips the leading space
+
+
 def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world):
     git, folder = kept_world(world)
     (Path(folder) / "one.txt").write_text("1\n")
@@ -745,6 +813,17 @@ def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world
     (Path(folder) / "two.txt").write_text("2\n")
     git.keep_work(folder, BRANCH, "wip", REF)
     assert run(folder, "ls-tree", "--name-only", REF).splitlines() == ["one.txt", "two.txt"]
+
+
+def test_keep_work_takes_the_name_of_a_new_file_literally_not_as_a_pathspec(world):
+    git, folder = kept_world(world)
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    (Path(folder) / "*").write_text("star\n")
+    (Path(folder) / ":notes").write_text("colon\n")
+    kept = git.keep_work(folder, BRANCH, "wip", REF)
+    assert kept.left == ("*", ":notes")
+    assert run(folder, "ls-tree", "-r", "--name-only", REF).splitlines() == ["*", ":notes"]
 
 
 def test_keep_work_ends_an_open_merge_and_is_none_on_another_branch(world):
@@ -801,6 +880,38 @@ def test_conflict_is_true_while_a_merge_is_open_resolved_or_not(world):
     assert git.conflict(BRANCH)
     run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-edit")
     assert not git.conflict(BRANCH)
+
+
+def test_discard_restores_the_source_of_a_rename_the_run_made(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    before = (Path(folder) / "a.txt").read_text()
+    run(folder, "mv", "a.txt", "moved.txt")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "a.txt").read_text() == before and not (Path(folder) / "moved.txt").exists()
+    assert git.status_outside(folder, ".vataga") == ["old.py"]
+
+
+def test_discard_leaves_a_rename_staged_before_the_run(world):
+    git, folder = kept_world(world)
+    run(folder, "mv", "a.txt", "moved.txt")
+    found = git.status_outside(folder, ".vataga")
+    (Path(folder) / "new.py").write_text("n\n")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "moved.txt").exists() and not (Path(folder) / "a.txt").exists()
+
+
+def test_discard_restores_the_source_of_a_rename_git_sees_in_the_worktree(world):
+    git, folder = kept_world(world)
+    (Path(folder) / "old.py").write_text("old\n")
+    found = git.status_outside(folder, ".vataga")
+    before = (Path(folder) / "a.txt").read_text()
+    (Path(folder) / "a.txt").rename(Path(folder) / "moved.txt")
+    run(folder, "add", "-N", "moved.txt")
+    assert git.discard(folder, found) == 1
+    assert (Path(folder) / "a.txt").read_text() == before and not (Path(folder) / "moved.txt").exists()
+    assert git.status_outside(folder, ".vataga") == ["old.py"]
 
 
 # ---- `take_in` (ADR 0020): what the remote branch has is taken in before a push

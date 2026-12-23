@@ -52,3 +52,10 @@ def test_a_result_ends_the_interruption():
 
 def test_the_entries_of_another_branch_do_not_count():
     assert run.resumes(ctx([started(), {**aborted("limit"), "token": "t"}], token=""), "worker") is None
+
+
+def test_a_resumed_lost_run_is_told_of_the_work_the_engine_kept():
+    kept = {"kept": "worker", "handle": "h1", "commit": "0123abc", "paths": 1}
+    other = {"kept": "worker", "handle": "h0", "commit": "fedcba9", "paths": 1}
+    _, prompt = run.resumes(ctx([other, started(), kept, aborted("lost")]), "worker")
+    assert "Kept by the engine since:" in prompt and "0123abc" in prompt and "fedcba9" not in prompt
