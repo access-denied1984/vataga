@@ -252,7 +252,11 @@ def test_the_code_is_followed_when_its_repository_does_not_load(machine, ref):
                 (f'code_ref = "{ref}"\n' if ref else ""))
     found = machine.daemon()
     found.started_at = "old"
-    found.stopped = lambda repository: SimpleNamespace(host=SimpleNamespace(default_branch=lambda: "main"))
     found.checkout = SimpleNamespace(resolve=lambda remote, branch: "new")
+    found.moved_to = "due"
     found.look_at_code()
-    assert found.moved_to == "new"
+    assert found.moved_to == ("new" if ref else None)     # with no ref and no base there is no host to ask: nothing stays due
+    if not ref:
+        found.moved_to = "due"
+        found.update_code()                               # nor is an update made
+        assert found.exit_code is None
