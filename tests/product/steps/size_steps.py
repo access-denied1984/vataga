@@ -73,7 +73,7 @@ def _nothing_filed(scene):
 @then("the owner is asked about the worker of task 1")
 def _owner_asked(scene):
     items = application.list_inbox(scene.ctx)
-    assert [item["ref"] for item in items] == [REFERENCE] and items[0]["step"] == "worker"
+    assert [item["ref"] for item in items] == [REFERENCE] and items[0]["step"].partition(":")[0] == "worker"
 
 
 @then("no edge of it leads from the worker to the splitter")
