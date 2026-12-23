@@ -127,6 +127,7 @@ class Core:
         self.reading = {}           # the read of what a step waits for, by repository, in flight
         self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
         self.failed_pass = set()        # the repositories whose last pass failed: an event does not bring the next one forward
+        self.busy_until = {}            # by repository, when the source that ended its last pass may be asked: no pass starts before
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
         self.next_run_check = 0.0
@@ -307,6 +308,7 @@ class Core:
             self.reaped -= self.watching.pop(reference).keys()
             self.reported.pop(reference, None)
         self.next_pass.pop(repository, None)
+        self.busy_until.pop(repository, None)
         self.migrated.discard(repository)
         self.unmigrated.pop(repository, None)
         self.rounds = {reference for reference in self.rounds if reference.rpartition("#")[0] != repository}
@@ -336,7 +338,7 @@ class Core:
         loaded = self.loaded_of(repository)
         provider = webhooks.provider_of(loaded, repository)
         on = provider is not None and loaded.repository_value(repository, f"webhooks.{provider}")
-        return loaded.source_value(trackers.tracker_name(loaded, repository), "webhook_poll_interval" if on else "poll_interval")
+        return loaded.source_value(trackers.source_name(loaded, repository, "tracker"), "webhook_poll_interval" if on else "poll_interval")
 
     def run_passes(self, now):
         """A discovery pass of each pulled repository on its interval, on the pool: `find` through the ports directly. A finished pass makes
@@ -353,6 +355,11 @@ class Core:
                 self.log(f"core: {repository}: the pass failed: {error}")
                 self.failed_pass.add(repository)
                 continue
+            if self.intake is not None and (until := self.intake.retry_at.pop(repository, None)) is not None:
+                self.next_pass[repository] = self.busy_until[repository] = until       # a busy source: the pass comes again then
+            if items is None:
+                self.ready_after_read(repository, readied, now)
+                continue
             self.failed_pass.discard(repository)
             self.job_due.pop(("close newer", repository), None)        # after each pass
             self.ready_after_read(repository, readied, now)
@@ -367,14 +374,17 @@ class Core:
             engine = self.engine(repository)
             if engine is None:
                 continue
-            if now < self.next_pass.get(repository, 0.0) and not self.brought_forward(repository, engine):
+            if now < self.next_pass.get(repository, 0.0) and not self.brought_forward(repository, engine, now):
                 continue
             self.next_pass[repository] = now + self.pass_interval(repository)
             self.passing[repository] = self.pool.submit(self.discover, engine)
 
-    def brought_forward(self, repository, engine):
-        """An event marked a list of the repository stale: its pass comes at once, unless the last one failed (it waits its interval)."""
-        return repository not in self.failed_pass and getattr(engine, "intake", None) is not None and self.intake.lists_marked(engine)
+    def brought_forward(self, repository, engine, now):
+        """An event marked a list of the repository stale: its pass comes at once, unless the last one failed (it waits its interval)
+        or a busy source ended it (it waits for the source). The marked list of a busy source brings none either."""
+        if repository in self.failed_pass or now < self.busy_until.get(repository, 0.0):
+            return False
+        return getattr(engine, "intake", None) is not None and self.intake.lists_marked(engine)
 
     def discover(self, engine):
         """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
@@ -385,7 +395,10 @@ class Core:
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
             return (*find(engine), [])
-        (items, titles), readied = self.intake.source_pass(engine, find)
+        found, readied = self.intake.source_pass(engine, find)
+        if found is None:       # a busy source ended the pass: what it did not read is no answer, and it comes again when the source may be asked
+            return None, None, readied
+        items, titles = found
         return items, titles, [*readied, *self.intake.git_pass(engine)]
 
     def ready_after_read(self, repository, readied, now):
@@ -633,7 +646,7 @@ class Core:
             loaded = self.loaded_of(repository)
             found = [str(reference) for reference in params.get("refs") or () if str(reference).rpartition("#")[0] == repository]
             scopes = [f"issue:{reference.rpartition('#')[2]}" for reference in found] + (["repo"] if params.get("repository") == repository else [])
-            sources = [trackers.tracker_name(loaded, repository), trackers.host_name(loaded, repository)]
+            sources = [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")]
             readers = record_hook(self.intake.store, sources, scopes)
             known = {reference for reference, *_ in self.store.refs(repository)}
             woken = [reference for reference in dict.fromkeys([*found, *readers]) if reference in known]

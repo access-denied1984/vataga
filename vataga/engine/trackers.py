@@ -79,6 +79,17 @@ def host_name(settings, repository):
     return settings.repository_value(repository, "code_host") or BUILT_IN
 
 
+def source_name(settings, repository, port):
+    """The adapter that serves the `port` ("tracker" or "host") of `repository`, the source its reads are cached and budgeted under (ADR 0016): a
+    `process:<plugin>` is named by its plugin."""
+    if port == "host":
+        return host_name(settings, repository).removeprefix(f"{PROCESS}:")
+    name = tracker_name(settings, repository)
+    if name == PROCESS:
+        return (settings.repository_value(repository, "tracker") or "").partition(":")[2] or PROCESS
+    return name
+
+
 def connect_host(settings, repository):
     """The code host of `repository`: one of `HOSTS`, or the adapter `process:<name>` (bridge.py), whichever tracker serves its tasks."""
     name = host_name(settings, repository)

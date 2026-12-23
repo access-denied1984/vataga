@@ -7,12 +7,15 @@ from typing import Callable
 from vataga.engine import trackers
 from vataga.engine.writes import context
 from vataga.engine.adapters.git import FETCHED
-from vataga.intake.adapters.cached import Cached, answered_by
+from vataga.intake.adapters.account import Account
+from vataga.intake.adapters.cached import Cached
 from vataga.intake.application.passes import apply_read, marked, plan_pass
+from vataga.intake.domain.budget import Budget, RateLimited, account_of
 from vataga.intake.domain.cache import Key
 from vataga.intake.adapters.store import FactStore
 
 GIT = "git"
+GITHUB_HOST = "api.github.com"
 
 
 @dataclass
@@ -21,16 +24,47 @@ class Intake:
     clock: Callable[[], float] = time.time
     log: Callable[[str], None] = lambda text: None
     failed: dict = dataclasses.field(default_factory=dict)      # Key -> when its read last failed: it is not read again before the poll interval
+    retry_at: dict = dataclasses.field(default_factory=dict)    # repository -> when its last pass, ended by a busy source, may come again
 
     def sources(self, engine) -> dict[str, str]:
         """The source (adapter name) of each port of the engine's repository."""
-        return {"tracker": trackers.tracker_name(engine.loaded, engine.repository), "host": trackers.host_name(engine.loaded, engine.repository), "git": GIT}
+        return {**{kind: trackers.source_name(engine.loaded, engine.repository, kind) for kind in ("tracker", "host")}, "git": GIT}
+
+    # ---- the accounts
+
+    def account(self, engine, kind: str) -> Account:
+        """The account the requests of the `kind` port of `engine`'s repository are spent from (ADR 0016 decision 3): all the repositories one
+        account serves share its budget, which is `sources.<adapter>.budget`."""
+        source, loaded = self.sources(engine)[kind], engine.loaded
+        name = self.account_name(engine, kind, source)
+        reserve = (lambda: loaded.value("daemon.rate_reserve", 0)) if source == "github" else (lambda: 0)
+        return Account(self.store, name, budget=lambda: budget_of(loaded, source), rate_reserve=reserve, clock=self.clock,
+                       metered=hasattr(getattr(engine, kind), "set_meter"), log=self.log)
+
+    def account_name(self, engine, kind: str, source: str) -> str:
+        loaded, repository = engine.loaded, engine.repository
+        if source == GIT:
+            return account_of(GIT, "", repository)
+        token_file = loaded.value(f"repositories.{repository}.token_file")
+        if source == "github":
+            return account_of(source, GITHUB_HOST, token_file if token_file and trackers.tracker_name(loaded, repository) in ("", "github") else "gh")
+        if source == "forgejo":
+            return account_of(source, (loaded.value(f"repositories.{repository}.host_url") or "").rstrip("/"), token_file or "")
+        return account_of(source, "", loaded.value(f"adapters.{source}.settings", {}).get("account") or repository)
+
+    def meter(self, engine) -> None:
+        """Every transport of `engine` that counts its own requests spends them from its account (`Metered`)."""
+        for kind in ("tracker", "host"):
+            port = getattr(engine, kind)
+            if hasattr(port, "set_meter"):
+                port.set_meter(self.account(engine, kind))
 
     def wrap(self, engine, ref=None):
         """`engine` with the ports of a step of `ref`: a read before the step's first write is the cache's, and the step is its reader."""
         found = {}
+        self.meter(engine)
         for kind, source in self.sources(engine).items():
-            found[kind] = Cached(getattr(engine, kind), source, f"{source}:{engine.repository}", wrote=context.sent, kind=kind, store=self.store,
+            found[kind] = Cached(getattr(engine, kind), source, self.account(engine, kind), wrote=context.sent, kind=kind, store=self.store,
                                  now=self.clock, max_age=engine.loaded.source_value(source, "max_age"),
                                  poll_interval=engine.loaded.source_value(source, "poll_interval"),
                                  reference=ref.text() if ref is not None else None)
@@ -41,10 +75,11 @@ class Intake:
     def through(self, engine, readied: list) -> dict[str, Cached]:
         """The tracker and the host of `engine` as a pass reads them: the cache, and the source for what it lacks, once."""
         found = {}
+        self.meter(engine)
         for kind, source in self.sources(engine).items():
             if kind == "git":
                 continue
-            found[kind] = Cached(getattr(engine, kind), source, f"{source}:{engine.repository}", wrote=lambda: False, kind=kind, store=self.store,
+            found[kind] = Cached(getattr(engine, kind), source, self.account(engine, kind), wrote=lambda: False, kind=kind, store=self.store,
                                  now=self.clock, max_age=engine.loaded.source_value(source, "max_age"),
                                  poll_interval=engine.loaded.source_value(source, "poll_interval"), through=True, readied=readied)
         return found
@@ -52,19 +87,34 @@ class Intake:
     def source_pass(self, engine, discover):
         """A pass of the tracker and the code host of `engine`'s repository (ADR 0016 decision 4): its lists are read whole, each filling the single
         reads it answers; `discover(engine)` then reads what the workflows start from through the cache, each thing once; then every stale entry a
-        task waits for is read once. `(what discover found, [(reference, "changed" | "read")])`."""
+        task waits for is read once. `(what discover found, [(reference, "changed" | "read")])`. A source that is busy or full ends its part of the
+        pass: its lists are not read. Only a discovery that needs it ends there, `found` None (what was not read is no answer) with `retry_at` of
+        the repository the time the pass may come again; one that did without it is a pass like any other (ADR 0016 decision 7)."""
         readied: list = []
         through, started = self.through(engine, readied), self.clock()
+        self.retry_at.pop(engine.repository, None)
+        limited: dict[str, float] = {}      # port -> until when its source takes no request
         for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]:
             entry = self.store.entry(Key(kind, method, tuple(args)))
-            if entry is None or max(entry.read_at, entry.listed_at or 0.0) < started:        # what a list read of this pass answered is read once
+            if kind in limited or (entry is not None and max(entry.read_at, entry.listed_at or 0.0) >= started):        # what a list read of this pass answered is read once
+                continue
+            try:
                 through[kind].read_list(method, args)
-        found = discover(dataclasses.replace(engine, tracker=through["tracker"], host=through["host"], intake=None))
+            except RateLimited as busy:
+                limited[kind] = busy.until
+        try:
+            found = discover(dataclasses.replace(engine, tracker=through["tracker"], host=through["host"], intake=None))
+        except RateLimited as busy:
+            self.retry_at[engine.repository] = max(busy.until, *limited.values(), 0.0)
+            found = None
         return found, merge(readied + self.read_wanted(engine))
 
     def lists_marked(self, engine) -> bool:
-        """Whether an event marked a list of the repository's pass stale (a new task, a new pull request)."""
-        return marked(self.store, [Key(kind, method, tuple(args)) for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]])
+        """Whether an event marked a list of the repository's pass stale (a new task, a new pull request). A list of a source that is busy or full
+        waits for its source: it brings no pass."""
+        found = [Key(kind, method, tuple(args)) for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]]
+        free = {kind for kind in {key.port for key in found} if not self.account(engine, kind).room("read")}
+        return marked(self.store, [key for key in found if key.port in free])
 
     def plugin_lists(self, engine) -> list[tuple[str, str, tuple]]:
         found = []
@@ -74,27 +124,31 @@ class Intake:
         return found
 
     def read_wanted(self, engine) -> list[tuple[str, str]]:
-        """Each stale entry a task of the repository waits for, read once."""
+        """Each stale entry a task of the repository waits for, read once. A source that is busy or full is left for later: the others are read."""
         sources = self.sources(engine)
         readied, now = [], self.clock()
         mine = lambda key, reference: key.port in ("tracker", "host") and reference.partition("#")[0] in (engine.repository, "")
+        self.meter(engine)
         for kind in ("tracker", "host"):
-            source, port = sources[kind], getattr(engine, kind)
+            source = sources[kind]
             keys = plan_pass(self.store, source, [], now, max_age=engine.loaded.source_value(source, "max_age"),
                              poll_interval=engine.loaded.source_value(source, "poll_interval"),
                              belongs=lambda key, reference, kind=kind: key.port == kind and mine(key, reference))
             poll = engine.loaded.source_value(source, "poll_interval")
+            port = Cached(getattr(engine, kind), source, self.account(engine, kind), wrote=lambda: False, kind=kind, store=self.store, now=self.clock,
+                          max_age=engine.loaded.source_value(source, "max_age"), poll_interval=poll, through=True, readied=readied)
             for key in keys:
                 if now < self.failed.get(key, -poll) + poll:
                     continue
                 try:
-                    value = getattr(port, key.method)(*key.args)
+                    port.read_list(key.method, key.args)
+                except RateLimited:     # the account takes no request now: what is wanted of it waits, the other source is read
+                    break
                 except Exception as error:      # one failing read does not hold back the others, nor is it tried again at every tick
                     self.failed[key] = now
                     self.log(f"intake: {key.text()}: the read failed: {error}")
                     continue
                 self.failed.pop(key, None)
-                readied += apply_read(self.store, source, key, value, None, self.clock(), answered_by(port, key, value))
         return readied
 
     def read_waited(self, engine) -> list[tuple[str, str]]:
@@ -152,3 +206,11 @@ def lists_of(engine) -> list[tuple[str, str, tuple]]:
             if starts in names and (kind, method, ()) not in found:
                 found.append((kind, method, ()))
     return found
+
+
+def budget_of(loaded, source: str) -> Budget | None:
+    """`sources.<source>.budget`, None when no `requests` is set: no limit but the refusals of the source."""
+    requests = loaded.source_value(source, "budget.requests")
+    if requests is None:
+        return None
+    return Budget(requests, loaded.source_value(source, "budget.window") or 3600, loaded.source_value(source, "budget.writes_reserve") or 0)
