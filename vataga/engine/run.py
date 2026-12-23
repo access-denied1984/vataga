@@ -53,7 +53,7 @@ from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
 from ..questions import application as questions
-from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -2585,7 +2585,7 @@ def role_run(ctx, step):
         return Pending(str(error), wait={"waiting_for": "tracker_read"})
     except inputs.InputUnavailable as error:
         return Pending(str(error))
-    except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
+    except (LiveCheckError, includes.IncludeError) as error:        # nothing is started: the role would run without a part of what it needs
         return Done("failed", {"reason": str(error), "failure": CLIENT})
     if stop := values_wait(ctx, env):
         return stop
