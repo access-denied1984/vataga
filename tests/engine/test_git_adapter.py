@@ -595,3 +595,24 @@ def test_clean_keeps_ignored_files_the_kept_paths_and_tracked_edits(world):
     assert git.clean(str(repo), [".vataga"]) == ["stray"]
     assert (repo / ".venv" / "bin" / "python").exists() and (repo / ".vataga" / "log").exists()
     assert (repo / "a.txt").read_text() == "edited\n"
+
+
+def test_checkout_commit_without_fetch_waits_when_the_ref_is_missing(world, tmp_path):
+    repo, origin, git = world
+    sha = fake_pull(repo, origin)
+    with pytest.raises(ports.NotFetched):
+        git.checkout_commit("pull/1/head", sha, str(tmp_path / "work" / "review-1"), fetch=False)
+
+
+def test_checkout_commit_without_fetch_waits_when_the_ref_holds_an_older_head(world, tmp_path):
+    repo, origin, git = world
+    old = fake_pull(repo, origin)
+    run(repo, "update-ref", f"{git_adapter.FETCHED}/pull/1/head", old)
+    run(repo, "checkout", "-q", "--detach", "master")
+    commit(repo, "newer.txt")
+    new = run(repo, "rev-parse", "HEAD")
+    run(repo, "checkout", "-q", "master")
+    with pytest.raises(ports.NotFetched):
+        git.checkout_commit("pull/1/head", new, str(tmp_path / "work" / "review-1"), fetch=False)
+    run(repo, "update-ref", f"{git_adapter.FETCHED}/pull/1/head", new)
+    assert git.checkout_commit("pull/1/head", new, str(tmp_path / "work" / "review-1"), fetch=False)

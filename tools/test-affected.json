@@ -190,7 +190,8 @@
           "tests/test_*.py",
           "tests/live/test_*.py",
           "tests/questions/test_*.py",
-          "tests/findings/test_*.py"
+          "tests/findings/test_*.py",
+          "tests/intake/test_*.py"
         ],
         "cmd": [
           "python3",
@@ -336,6 +337,7 @@
     {"glob": "tests/live/*", "suites": ["core"]},
     {"glob": "tests/questions/*", "suites": ["core"]},
     {"glob": "tests/findings/*", "suites": ["core"]},
+    {"glob": "tests/intake/*", "suites": ["core"]},
     {"glob": "tests/product/*", "suites": ["product"]},
     {"glob": "tests/product/world.py", "suites": ["engine"]},
     {"glob": "stories/*", "suites": ["stories"]},
