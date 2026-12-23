@@ -2,7 +2,7 @@
 import copy
 from types import SimpleNamespace
 
-from vataga.engine import daemon, flow as flow_module, pin, run, scheme_check
+from vataga.engine import daemon, flow as flow_module, inbox, pin, run, scheme_check
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Facts, Task
@@ -142,16 +142,44 @@ def test_a_scheme_zero_journal_is_decided_on_the_current_scheme_and_pinned_at_it
     assert [("scheme" in e, "asked" in e) for e in entries[-2:]] == [(True, False), (False, True)]
 
 
-def test_a_pin_the_engine_cannot_serve_waits_with_one_notice(tmp_path):
+def refused_pin_journal(tmp_path):
     record = pin.pin_record(scheme())
     record["registry"] = pin.REGISTRY + 1
     journal = Journal(REPOSITORY, TASK.name(), tmp_path)
     journal.append({"scheme": record})
+    return journal
+
+
+def changed_scheme():
+    return scheme(nodes={**TABLE["nodes"], "extra": {"kind": "end", "reason": "extra"}})
+
+
+def test_a_pin_the_engine_cannot_serve_waits_with_one_question(tmp_path):
+    journal = refused_pin_journal(tmp_path)
     engine = engine_of(scheme(), tmp_path)
     for _ in range(2):
         found = run.flow_of(engine, TASK, journal.read())
         assert found.decision == Wait("pin refused") and "registry" in found.note
-    assert sum("notice" in e for e in journal.read()) == 1
+    asks = inbox.open_asks(journal.read())
+    assert [a["asked"] for a in asks] == ["pin refused"] and "registry" in asks[0]["reason"]
+
+
+def test_a_refused_pin_question_offers_repin_when_the_settings_differ(tmp_path):
+    journal = refused_pin_journal(tmp_path)
+    engine = engine_of(changed_scheme(), tmp_path)
+    run.flow_of(engine, TASK, journal.read())
+    entries = journal.read()
+    assert "repin" in inbox.options_of(engine, TASK, inbox.open_asks(entries)[0], entries)
+
+
+def test_a_refused_pin_is_served_again_after_the_repin(tmp_path):
+    journal = refused_pin_journal(tmp_path)
+    current = changed_scheme()
+    engine = engine_of(current, tmp_path)
+    run.flow_of(engine, TASK, journal.read())
+    journal.append({"action": "repin", "source": "owner", "scheme": {"hash": "x"}})
+    journal.append({"scheme": pin.pin_record(current)})
+    assert isinstance(run.flow_of(engine, TASK, journal.read()), SchemeFlow)
 
 
 def test_the_daemon_wakes_when_a_live_fact_a_condition_names_changes(tmp_path, monkeypatch):

@@ -177,10 +177,24 @@ def workflow_of(engine, ref):
     return flow_of_settings(engine.loaded, ref.workflow, engine.repository)
 
 
+PIN_REFUSED = pin.REFUSED
+
+
+def _asks_pin_refused(entries):
+    """Whether the question `pin refused` is open: asked, with no step or start after it."""
+    for entry in reversed(entries):
+        if "step" in entry or "started" in entry:
+            return False
+        if entry.get("asked") == PIN_REFUSED:
+            return True
+    return False
+
+
 def flow_of(engine, ref, entries, journal=None):
     """The `Flow` that decides the round of `entries`: an injected one as `workflow_of`; a scheme flow on the scheme the round's pin holds,
-    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one notice
-    (none in a `ReadOnly` replica journal: the notice is its machine's to write)."""
+    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one question to
+    the owner (`pin refused`, with the reason; the owner may `repin` to the settings' structure). None is written in a `ReadOnly` replica
+    journal: the question is its machine's to write."""
     flow = workflow_of(engine, ref)
     if not isinstance(flow, SchemeFlow) or engine.workflow is not None:
         return flow
@@ -189,9 +203,9 @@ def flow_of(engine, ref, entries, journal=None):
         return flow
     if (why := pin.refusal(found)) is not None:
         journal = journal or Journal(engine.repository, ref.name(), engine.state)
-        if not isinstance(journal, ReadOnly):       # a replica is another machine's: the notice is that machine's to write
-            note_once(journal, "pin refused", None)
-        return Outcome(Wait("pin refused"), None, why)
+        if not isinstance(journal, ReadOnly) and not _asks_pin_refused(journal.read()):    # a replica is another machine's: the question is that machine's to write
+            journal.append({"asked": PIN_REFUSED, "options": {}, "head": None, "reason": why, "source": "engine"})
+        return Outcome(Wait(PIN_REFUSED), None, why)
     return SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
 
 
