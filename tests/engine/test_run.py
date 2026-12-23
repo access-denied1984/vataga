@@ -25,6 +25,7 @@ from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr, PushRefused, RemoteMoved, StaleHead, Task
 from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
+from vataga.engine.works_on import WORKS_ON
 from tests.engine import schemes
 
 REPOSITORY = "demo"
@@ -638,7 +639,7 @@ def test_merge_without_owner_passes_the_owner_step_by_itself_with_no_inbox_entry
     entries = journal(tmp_path).read()
     owner = [{k: v for k, v in e.items() if k != "at"} for e in entries if e.get("step") == "owner yes on merge"]
     assert owner == [{"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "setting",
-                      "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "remote_head": world.local}}]
+                      "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "resolution": "", "remote_head": world.local}}]
     assert not any("asked" in e for e in entries)
 
 
@@ -1816,3 +1817,13 @@ def test_a_resolution_a_role_writes_into_its_data_is_dropped(tmp_path):
     drive(engine, 4)
     [entry] = [e for e in journal(tmp_path).read() if e.get("step") == "worker" and "result" in e]
     assert entry["result"] == "done" and "resolution" not in entry["data"]
+
+
+def test_a_review_given_a_plan_step_still_shows_the_resolution(tmp_path):
+    world, agent, engine = build(tmp_path, SCRIPT)
+    ctx = run.Ctx(engine, TASK, journal(tmp_path), [], WORKS_ON["task"].facts(engine, TASK, []))
+    step = SimpleNamespace(number=1, goal="add the power", files=(), green=("test_power",))
+    given = (SimpleNamespace(steps=(step,), key="k"), SimpleNamespace(next=step, done=()))
+    shown = "\n## The resolution of a merge conflict\nCONFLICT (content): f.py\n+of both\n"
+    prompt = run.role_prompt(ctx, "reviewer", "/f", given=given, resolved=shown)
+    assert shown in prompt and "step 1 of 1" in prompt

@@ -2297,7 +2297,7 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
     if given:           # the run holds the step, not the task: the card without its plan, and the one step
         plan, progress = given
         facts = replace(facts, task=replace(facts.task, body=without_steps(facts.task.body)))
-        part = "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
+        part = resolved + "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
                          finish=answer_schema.text(answer_schema.of(loaded, role, answer_check.asked(ctx)))

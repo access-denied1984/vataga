@@ -126,8 +126,8 @@ PER = {      # fact -> its registry entry
 
 
 def entry_value(entry, fact):
-    """The value of `fact` an entry recorded (`head` has its own key)."""
-    return entry.get("head") if fact == "head" else (entry.get("per") or {}).get(fact)
+    """The value of `fact` an entry recorded (`head` has its own key). An entry without `resolution` was written before resolutions were recorded: it had none."""
+    return entry.get("head") if fact == "head" else (entry.get("per") or {}).get(fact, "" if fact == "resolution" else None)
 
 
 def recorded_value(fact, facts, journal):

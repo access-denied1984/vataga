@@ -269,8 +269,9 @@ def _checked_heads(scene, count):
 
 @then("the last review of task 1 is of a head that holds the target")
 def _reviewed_with_target(scene):
-    reviews = ("reviewer", "conflict review")       # a resolution of a conflict has its own review
-    last = [entry for entry in journal(scene.ctx).read() if entry.get("step") in reviews and "result" in entry][-1]
+    # a head that is a resolution of a conflict has its own review; with none, only the task's review counts
+    resolved = any("resolution" in (entry.get("data") or {}) for entry in journal(scene.ctx).read())
+    last = results(scene, "conflict review" if resolved else "reviewer")[-1]
     assert last["result"] == "go" and holds_target(scene, last["head"])
 
 

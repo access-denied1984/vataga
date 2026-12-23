@@ -165,3 +165,9 @@ def test_a_head_the_base_holds_keeps_the_resolution_recorded_last():
     entries = [{"step": "push", "result": "ok", "per": {"resolution": f"{OWN}..{RESOLVED}"}}]
     assert per.PER["resolution"](facts(RESOLVED, RESOLVED), entries) == f"{OWN}..{RESOLVED}"
     assert per.PER["resolution"](facts(OWN, OWN), [{"step": "push", "result": "ok", "per": {"resolution": ""}}]) == ""
+
+
+def test_an_entry_written_before_resolutions_were_recorded_counts_for_none():
+    entry = {"per": {"change": f"{FORK}..{OWN}"}}
+    assert per.entry_value(entry, "resolution") == per.PER["resolution"](facts(OWN, FORK), [])
+    assert per.entry_value(entry, "remote_head") is None
