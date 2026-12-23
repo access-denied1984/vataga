@@ -1636,7 +1636,7 @@ class Daemon:
         """What stops the repository from taking a task, as the machine is now (`machine_check.causes`); a check that fails itself stops nothing."""
         try:
             self.machine_causes[repository] = list(self.check_machine_with(engine.loaded, repository, engine.state if engine.state is not None else self.state,
-                                                                           self.now()))
+                                                                           self.now().astimezone(timezone.utc)))     # the readings have a zone
         except Exception as error:
             self.machine_causes[repository] = []
             self.log(f"engine: {repository}: the machine was not checked: {error}")
