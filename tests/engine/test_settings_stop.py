@@ -428,3 +428,26 @@ def test_the_leftover_scrub_keeps_the_runs_of_a_stopped_repository(machine):
     assert found.engine("alpha") is None
     found.scrub_leftovers()
     assert agents.scrubbed == ["old"]
+
+@pytest.mark.parametrize("kind", ["daemon", "core"])
+def test_reload_rejects_non_workflow_error_even_if_repository_was_unloaded(machine, kind, monkeypatch):
+    machine.set(BROKEN)
+    found = running(machine, kind)
+    assert found.engine("alpha") is None
+    old = found.loaded
+    original = found.load
+
+    def load(repository, *args, **kwargs):
+        if repository == "alpha":
+            raise settings.SettingsError("unrelated settings error")
+        return original(repository, *args, **kwargs)
+
+    monkeypatch.setattr(found, "load", load)
+    read_again(found)
+    assert found.loaded is old
+    if kind == "core":
+        found.shutdown()
+
+
+def test_repository_load_results_select_only_those_that_can_be_stepped():
+    assert daemon.steppable_engines({"alpha": None, "beta": "engine"}) == {"beta": "engine"}

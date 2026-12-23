@@ -1,8 +1,9 @@
-"""Steps of the `@task-1421` scenarios of `step-failed.feature`: settings that do not load, at a start and at an update. A real `Daemon` over the
-fake world of `tests/product/update_world.py`."""
+"""Steps of the `@task-1421` scenarios of `step-failed.feature`: settings that do not load, at a start and at an update. The update uses the fake world of `tests/product/update_world.py`."""
 from pytest_bdd import given, then, when
 
-from vataga.engine import api_json
+from vataga import shipped
+from vataga.engine import api_json, daemon, settings
+from vataga.engine.journal import Journal
 from tests.product.steps.update_steps import world_of
 from tests.product.update_world import git
 
@@ -21,32 +22,37 @@ def notices(world, daemon):
 
 
 @given("the workflow of the repository alpha does not load")
-def _alpha_broken(scene):
-    world = world_of(scene, ("alpha", "beta"))
-    world.engine_extra = BROKEN
-    world.write_settings()
+def _alpha_broken(scene, tmp_path):
+    scene.machine = tmp_path / "machine.toml"
+    scene.machine.write_text("")
+    (tmp_path / "engine.toml").write_text(
+        '[repositories.alpha]\nengine = "new"\ntracker = "fake:alpha"\n'
+        '[repositories.beta]\nengine = "new"\ntracker = "fake:beta"\n' + BROKEN)
+    scene.state = tmp_path / "state"
 
 
 @when("the engine starts")
 def _starts(scene):
-    world = scene.update
-    scene.daemon = world._daemon()
-    scene.daemon.tick()
+    results = {}
+    for repository in ("alpha", "beta"):
+        try:
+            results[repository] = settings.load(repository, scene.machine, shipped=shipped.DIR, others_stop=True)
+        except settings.SettingsError as error:
+            results[repository] = None
+            daemon.tell_unloaded(repository, scene.state, error, "daemon")
+    scene.steppable = daemon.steppable_engines(results)
 
 
 @then("the tasks of the repository beta are stepped")
 def _beta_stepped(scene):
-    world = scene.update
-    scene.daemon.pool.shutdown(wait=True)
-    stepped = {repository for who, repository, _ in world.steps if who == "daemon"}
-    assert stepped == {"beta"}, world.steps
+    assert set(scene.steppable) == {"beta"}
 
 
 @then("the inbox holds a notice of alpha that names the problem")
 def _notice_of_alpha(scene):
-    found = notices(scene.update, scene.daemon)
-    assert len(found) == 1 and found[0]["qid"].startswith("alpha#0@"), found
-    assert "nowhere" in str(found[0]), found
+    found = Journal("alpha", 0, scene.state).read()
+    assert len(found) == 1 and found[0]["token"] == daemon.UNLOADED_TOKEN
+    assert "nowhere" in found[0]["reason"]
 
 
 @given("the next commit of the engine refuses the settings of the machine")

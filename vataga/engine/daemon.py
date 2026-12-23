@@ -116,6 +116,11 @@ SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a tas
 UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # the notice of a repository whose settings do not load
 
 
+def steppable_engines(results):
+    """Keep repositories whose engines loaded successfully."""
+    return {name: engine for name, engine in results.items() if engine is not None}
+
+
 def tell_unloaded(repository, state, error, source):
     """The one notice, in journal 0 of the repository, of settings that do not load. One the owner has seen is not written
     again; another reason replaces it."""
@@ -681,7 +686,7 @@ class Daemon:
                 try:
                     self.report_renames(self.load(repository, self.machine_file).renamed)
                 except settings.SettingsError as error:     # broken workflows stop their repository, which `engine` tells
-                    if repository not in self.unloaded and not settings.of_workflows(error, repository):
+                    if not settings.of_workflows(error, repository):
                         raise
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
@@ -738,7 +743,7 @@ class Daemon:
 
     def engines(self):
         found = {repository: self.engine(repository) for repository in self.served()}
-        return {repository: engine for repository, engine in found.items() if engine is not None}
+        return steppable_engines(found)
 
     def answering(self, repository):
         """For a served repository with no engine because its settings do not load: enough to close its notice. None for any other."""
@@ -767,7 +772,7 @@ class Daemon:
     def looped_engines(self):
         """`engines` of the repositories of `looped`."""
         found = {repository: self.engine(repository) for repository in self.looped()}
-        return {repository: engine for repository, engine in found.items() if engine is not None}
+        return steppable_engines(found)
 
     def value(self, key):
         return self.loaded.value(key)
