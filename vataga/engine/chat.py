@@ -242,6 +242,22 @@ def resuming(engine, ref):
     return any(message["state"] == SENDING and message["handle"] for message in fold(outbox(engine, ref).read()).values())
 
 
+def newer_turns(engine, ref):
+    """The handles of the open turns of reference `ref` that a newer release started: they count as running, and are read once it is installed."""
+    from . import run           # run imports this module's neighbours
+    return [m["handle"] for m in fold(outbox(engine, ref).read()).values()
+            if m["state"] == SENDING and m["handle"] and run.newer_format(engine, m["handle"])]
+
+
+def wait_on_newer(engine, ref):
+    """Whether a turn of `ref` waits on a newer release: then the notice names it and nothing is sent or polled."""
+    from . import run
+    found = newer_turns(engine, ref)
+    for handle in found:
+        run.note_newer(engine, handle)
+    return bool(found)
+
+
 def flush(engine, ref):
     """Send the queued (and the unfinished `sending`) messages of reference `ref`, oldest first, while no role of it runs.
 
@@ -253,7 +269,7 @@ def flush(engine, ref):
     with flushing(box):
         while True:
             todo = [m for m in fold(box.read()).values() if m["state"] in OPEN]
-            if not todo or running(engine, ref):
+            if not todo or running(engine, ref) or wait_on_newer(engine, ref):
                 return settled
             message = todo[0]
             with ExitStack() as hold:       # the send gate is held while the turn is recorded and started, not while it runs

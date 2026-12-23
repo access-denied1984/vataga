@@ -453,6 +453,9 @@ def close_newer(engine):
                 pass
         if run.newer_handles(engine, ref, entries):
             return
+    for repository, name in chat.outboxes(engine.state):
+        if repository == engine.repository and chat.newer_turns(engine, SimpleNamespace(name=lambda: name)):
+            return
     notices.append({"step": "daemon", "result": "taken over", "source": "daemon"})
     if earlier:
         notices.append(earlier)
@@ -821,7 +824,8 @@ class Daemon:
         """Whether a run of the reference was started by a newer release: it counts as running, yet its task is stepped, to say so."""
         known = self.known[reference]
         engine = self.engine(known.repository)
-        return engine is not None and bool(run.newer_handles(engine, known.ref, self.journal(engine, known.ref).read()))
+        return engine is not None and (bool(run.newer_handles(engine, known.ref, self.journal(engine, known.ref).read()))
+                                       or bool(chat.newer_turns(engine, known.ref)))
 
     def steps_ended(self):
         """Whether no step is in flight: the code may be replaced. A run (an agent, a command or a chat turn that outlives its step)
@@ -1907,8 +1911,8 @@ class Daemon:
         if not self.fleet.here(reference) or engine is None or reference in self.chatting:
             return
         try:
-            if not chat.pending(engine, ref) or chat.running(engine, ref):
-                self.chat_waiting.pop(reference, None)
+            if not chat.pending(engine, ref) or chat.running(engine, ref) or chat.wait_on_newer(engine, ref):
+                self.chat_waiting.pop(reference, None)      # a turn of a newer release is read by that release: no flush to spin on
                 return
             resuming = chat.resuming(engine, ref)
         except (OSError, ValueError) as error:

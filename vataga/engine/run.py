@@ -1111,14 +1111,19 @@ def newer_handles(engine, ref, entries):
 
 def newer_run(ctx, handle):
     """One open notice of the repository, in its journal 0, names every run a newer release started."""
+    note_newer(ctx.engine, handle)
+
+
+def note_newer(engine, handle):
+    """`newer_run` for a caller with no step context (a chat turn)."""
     from . import inbox         # the inbox imports this module
     with _NEWER_LOCK:
-        journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
+        journal = Journal(engine.repository, 0, engine.state)
         ask = inbox.open_ask_of(journal.read())
         named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
         if handle in named:
             return
-        named = [*(one for one in named if newer_format(ctx.engine, one)), handle]
+        named = [*(one for one in named if newer_format(engine, one)), handle]
         journal.append({"asked": NEWER_RUNS, "options": {}, "head": None, "handles": named, "source": "daemon",
                         "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
 
@@ -3085,10 +3090,12 @@ def setup_mark(engine, works, facts):
 
 
 def wait_for_chat(engine, ref):
-    """A role is about to start: the owner's messages admitted before it are sent first (with the session the last role recorded)."""
+    """A role is about to start: the owner's messages admitted before it are sent first (with the session the last role recorded).
+    The handle of a turn a newer release started when the role must not start (that turn is still open), else None."""
     from . import chat          # chat imports inbox, which imports this module
     if chat.pending(engine, ref):
         chat.flush(engine, ref)
+    return next(iter(chat.newer_turns(engine, ref)), None)
 
 
 # ---- who uses a branch (C9)
@@ -3307,7 +3314,10 @@ def advance_step(ctx):
         if (busy := take_branch(ctx)) is not None:
             return replace(busy, tokens=tokens)
         if kind_of(ctx, decision.name) == "role":
-            wait_for_chat(engine, ref)
+            if (turn := wait_for_chat(engine, ref)) is not None:
+                release_branch(ctx)
+                return Outcome(Wait(f"a newer release started the chat turn {turn}"), None, f"a newer release started the chat turn {turn}",
+                               tokens=tokens)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
