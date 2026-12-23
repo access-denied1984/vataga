@@ -267,7 +267,8 @@ def engine_of(args):
 
 
 def run_engine_answer(args):
-    """`engine answer <reference> <option> [text]`: the owner's answer to the question of the reference, then one step."""
+    """`engine answer <reference> [option] [text] [--words T]`: the owner's answer to the question of the reference, then one step.
+    An option is an id of the role's question or an option of the engine; `--words` (or `text`) is the owner's own answer."""
     from .engine import inbox, run as engine_run, settings
     from .engine.journal import NOTICES, Journal
     from .ports.tracker import TrackerError
@@ -280,21 +281,24 @@ def run_engine_answer(args):
             qid = args.reference if "@" in args.reference else inbox.sole_qid(args.reference, journal.read())
             if qid is None:
                 raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
-            found = inbox.apply_answer(engine, qid, {"option": args.option, "text": args.text})
+            found = inbox.apply_answer(engine, qid, {"option": args.option, "text": args.words or args.text})
             print({True: "settled", False: "still open", None: f"answered {args.reference}"}[found.get("settled")])
             return 0
         engine, ref = engine_of(args)
         if engine is None:
             return 2
         from .engine import daemon
+        qid = inbox.sole_qid(ref.text(), inbox.journal_of(engine, ref).read())
+        if qid is None:
+            raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
+        asked = next((i for i in inbox.items_of(engine, ref, inbox.journal_of(engine, ref).read()) if i.qid == qid), None)
+        if asked is None:
+            raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
+        inbox.apply_answer(engine, qid, inbox.resolve_answer(asked, args.option, args.words or args.text))
         if daemon.running(engine.state):        # the daemon moves the task on, under its queue
-            qid = inbox.sole_qid(ref.text(), inbox.journal_of(engine, ref).read())
-            if qid is None:
-                raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
-            inbox.answer_qid(engine, qid, args.option, args.text)
             print(f"answered {args.reference}: the daemon moves it on")
         else:
-            print(engine_run.render(inbox.answer(engine, ref, args.option, args.text)))
+            print(engine_run.render(engine_run.step(engine, ref)))
     except inbox.AnswerError as error:
         print(f"engine: {error}", file=sys.stderr)
         return 2
@@ -926,9 +930,7 @@ def run_engine_lists(args):
             elif args.action == "queue":
                 lines = daemon.render_queue(found.loaded, tasks(asked["tasks"]), asked)
             elif args.action == "inbox":
-                lines = inbox.render([inbox.Item(i["ref"], i["id"], i["title"], i["step"], i["options"], i["pr"], i["output"] or "", i["head"],
-                                                 i["workflow"], i["number"], branch=i["branch"] or "", qid=i["qid"],
-                                                 machine=i.get("machine", "")) for i in asked]) or ["the inbox is empty"]
+                lines = inbox.render([inbox.item_of_api(i) for i in asked]) or ["the inbox is empty"]
             else:
                 lines = json.dumps(asked, indent=2).splitlines()
         else:
@@ -1175,8 +1177,9 @@ def run(argv=None):
     eng_actions.add_parser("report", help="the week's merges, ends, rounds and owner answers").add_argument("--week", default=None, help="YYYY-Www (default: this week)")
     eng_answer = eng_actions.add_parser("answer", help="answer a task's question, then run one step of it; or a notice (`<repository>#0`)")
     eng_answer.add_argument("reference", metavar="REPOSITORY#TASK")
-    eng_answer.add_argument("option")
+    eng_answer.add_argument("option", nargs="?", default=None, help="an id of the role's question, or an option of the engine")
     eng_answer.add_argument("text", nargs="?", default=None, help="a text for the worker or the record")
+    eng_answer.add_argument("--words", default=None, help="the owner's own words as the answer (no option needed)")
     eng_repin = eng_actions.add_parser("repin", help="move a task that is asking to the scheme the settings hold now")
     eng_repin.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_stop = eng_actions.add_parser("stop", help="stop a task's running agent or check (or every running one with --all)")
