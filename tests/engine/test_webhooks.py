@@ -22,6 +22,7 @@ from vataga.engine.journal import Journal
 from vataga.engine.ports import Facts, Pr
 from vataga.engine.refs import Ref
 from vataga.engine.run import Outcome
+from tests.engine.older_scheme import pin_older
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github" / "hooks"
@@ -462,6 +463,7 @@ def merge_raises(machine, error):
 def test_with_a_webhook_on_a_failed_step_is_tried_again_after_the_poll_interval_until_it_gave_up(machine):  # noqa: F811
     machine.set(WEBHOOK_ON)
     machine.tracker.add(1)
+    pin_older(machine.journal(1), machine.daemon().loaded, REPOSITORY)
     merge_raises(machine, OSError("down"))
     found = machine.daemon()
     found.tick()

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine.older_scheme import pin_older
 from vataga import cli
 from vataga.engine import api, daemon, inbox, run
 from vataga.engine.journal import Journal
@@ -225,6 +226,7 @@ def test_daemon_fail_after_answer_writes_nothing(tmp_path, monkeypatch):
 def test_daemon_fail_asks_when_no_answer_came(tmp_path, monkeypatch):
     machine, found, engine, ref = failed_machine(tmp_path, monkeypatch)
     old = inbox.qid_of(ref, machine.journal(1).read())
+    pin_older(machine.journal(1), found.loaded, dfakes.REPOSITORY)          # a newer scheme holds the task and asks nothing
     found.fail(ref, "merge", "the head moved")
     assert inbox.open_ask(machine.journal(1).read())["asked"] == "merge: gave up"
     with pytest.raises(inbox.AnswerError, match="already answered"):

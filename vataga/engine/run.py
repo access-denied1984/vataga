@@ -52,6 +52,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..dispatch.application import failures
 from ..questions import application as questions
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
@@ -3596,11 +3597,23 @@ def held_for_repair(engine, journal, entries, flow):
     node = interpret.held_by_journal(flow.scheme, facts, entries, flow.live)
     if node is None or a_run_goes_on(engine, entries):
         return None
+    record_repair(engine, journal, entries, flow)
     taken = next((e for e in reversed(entries) if e.get("run") in (TAKEN, RELEASED)), None)
     if taken and taken["run"] == TAKEN:
         journal.append({"branch": taken["branch"], "run": RELEASED, "source": "engine"})
     due = now.timestamp() + node.recheck if node.recheck else None
     return Outcome(Wait(node.id), None, "a step keeps failing: the task is tried again later", retry_at=due)
+
+
+def record_repair(engine, journal, entries, flow):
+    """The one entry `repair` of a task that comes to wait for repair: its step, the cause and the key it shares with others."""
+    retries = lambda step: "retries" in flow.tags(step)
+    found = failures.last(entries, retries)
+    if found is None or failures.waiting(entries, retries) is not None:
+        return
+    entry, step, cause = found
+    journal.append({"repair": step, "cause": cause, "key": failures.key(entry, step, cause), **({"engine": engine.commit} if engine.commit else {}),
+                    "source": "engine"})
 
 
 def setup_command(engine):

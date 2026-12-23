@@ -537,6 +537,12 @@ leads to a wait and reads only `failures_in_row`, `aborts_in_row`, `failure_caus
 and `engine_commit` is decided from the journal, before the facts of the task are read and before a started step is recovered;
 a run that still goes on and the owner's Stop come first.
 
+A task that comes to wait writes one journal entry `repair` with its step, cause and key. For a step that raised, the key is the type
+of the error and the function of the engine that met it (frames of the adapters passed over); for any other failure it is the step and
+the cause. A try that fails again writes no new entry. The inbox holds one notice for each key (token `repair:<key>`, in journal 0 of
+one of the repositories) that names the waiting tasks. A task that joins the cause replaces it, so a notice the owner has seen comes
+back only for a task it did not name. It closes when the step of each task has a result, or its round ended.
+
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
 

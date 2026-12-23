@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from vataga.engine import interpret, pin, scheme as schemes
+from vataga.dispatch.domain import failures
+from vataga.engine import daemon, interpret, pin, scheme as schemes
 from vataga.engine.agent import RUNNING
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Facts
@@ -104,5 +105,52 @@ def test_the_core_asks_nothing_of_a_task_its_scheme_holds(tmp_path):
                 break
         assert raised_three_times()
         assert [entry["asked"] for entry in journal.read() if "asked" in entry] == []
+
+        def told():
+            return [e for e in Journal("alpha", 0, world.state).read() if str(e.get("token", "")).startswith("repair:")]
+        for _ in range(100):
+            world.advance(11)
+            world.tick()
+            world.wait_until(lambda: all(f.future.done() for f in list(world.core.flights.values())), what="the steps to end")
+            if told():
+                break
+        [notice] = told()
+        [repair] = [entry for entry in journal.read() if "repair" in entry]
+        assert (repair["repair"], repair["cause"]) == ("push", "error")
+        assert repair["key"].startswith("RuntimeError:") and notice["token"] == f"repair:{repair['key']}"
     finally:
         world.stop()
+
+
+REPAIR = {"repair": "push", "cause": "error", "key": "k", "source": "engine"}
+
+
+@pytest.mark.parametrize("after, waits", [
+    (raised(1), True),                                                  # a try that fails again
+    ([{"step": "merge base", "result": "ok"}], True),
+    ([{"step": "push", "result": "failed"}], True),                     # of a node tagged `retries`
+    ([{"step": "push", "result": "ok"}], False),
+    ([{"read": "push"}], False),
+    ([{"action": "retry", "source": "owner"}], False),
+    ([{"stopping": [], "source": "engine"}], False),
+    ([{"ended": "done", "source": "engine"}], False),
+])
+def test_until_when_a_task_waits_for_repair(after, waits):
+    assert (failures.waiting([REPAIR, *after], lambda step: True) is not None) == waits
+
+
+@pytest.mark.parametrize("entry, cause, key", [
+    ({"error": "push", "place": "OSError:run.push"}, "error", "OSError:run.push"),
+    ({"error": "push"}, "error", "push:error"),                         # recorded with no place
+    ({"aborted": "worker", "cause": "lost"}, "lost", "worker:lost"),
+])
+def test_the_key_of_a_cause(entry, cause, key):
+    assert failures.key(entry, entry.get("error") or entry["aborted"], cause) == key
+
+
+def test_the_place_of_an_error_is_the_function_of_the_engine_that_met_it():
+    try:
+        pin.pin_record(None)
+    except AttributeError as error:
+        assert daemon.error_place(error) == "AttributeError:pin.pin_record"
+    assert daemon.error_place(ValueError()) == ""
