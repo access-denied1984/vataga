@@ -700,15 +700,15 @@ class Hub:
     def possible_steps(body, entries):
         """The steps the next worker run of the task may be given (None: the whole task). The hub may hold no branch of the task, so
         it cannot tell whether a recorded passed step is still in it: with one recorded, every step of the plan is possible, and the
-        whole task too once all are recorded."""
+        whole task is always possible for answers and excursions."""
         from .. import plan_steps
         plan = plan_of(body or "")[0]
         if plan is None:
             return [None]
         passed = {number for number, _ in plan_steps.passed_of(entries, plan.key)}
         if not passed:
-            return [plan.steps[0]]
-        return [*plan.steps, *([None] if passed >= {step.number for step in plan.steps} else [])]
+            return [plan.steps[0], None]
+        return [*plan.steps, None]
 
     def journal_entries(self, ref, reference):
         """The entries of the journal of the machine that last ran the task: the lease's machine while a lease holds, else the

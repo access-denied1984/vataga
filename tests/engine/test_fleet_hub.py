@@ -609,6 +609,6 @@ def test_after_every_step_passed_the_whole_task_counts_too(machine, caps):
     assert isinstance(found.fleet.place(found, REF, False, 1), Hold)
 
 
-def test_with_no_passed_step_only_the_first_step_counts(machine):
+def test_with_no_passed_step_whole_task_counts_for_answers_and_excursions(machine):
     found, engine, ref = sized(machine, ["s", "m"], caps=NO_SONNET)
-    assert found.fleet.place(found, REF, False, 1) == Elsewhere("beta")
+    assert isinstance(found.fleet.place(found, REF, False, 1), Hold)
