@@ -4,7 +4,7 @@ Feature: The kind of a question
 
   Rule: A question of a kind the owner decides goes to the owner
 
-    @target @task-1119
+    @task-1119
     Scenario Outline: A question of a kind of the owner is not given to the orchestrator
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "may I?" of the kind "<kind>" with the options "go-on" and "stop-here"
@@ -18,19 +18,19 @@ Feature: The kind of a question
         | keys    |
         | product |
 
-    @target @task-1119
+    @task-1119
     Scenario: The settings shipped name money, keys and product as the owner's
       When the shipped settings are loaded
       Then questions.always_owner is "money", "keys" and "product"
 
   Rule: A question of the kind `infrastructure` is a claim and goes to the answering role first
 
-    @target @task-1119
+    @task-1119
     Scenario: The settings shipped name infrastructure as a claim
       When the shipped settings are loaded
       Then questions.claims is "infrastructure"
 
-    @target @task-1119
+    @task-1119
     Scenario: A question marked infrastructure is given to the orchestrator with its kind as a claim
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "which interpreter?" of the kind "infrastructure" with the options "fix-the-launch" and "waive-the-tests"
@@ -41,7 +41,7 @@ Feature: The kind of a question
 
   Rule: A claim is escalated only with the evidence of a command run again
 
-    @target @task-1119
+    @task-1119
     Scenario: An escalation of an infrastructure claim without evidence is run again
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "which interpreter?" of the kind "infrastructure" with the options "fix-the-launch" and "waive-the-tests"
@@ -52,7 +52,7 @@ Feature: The kind of a question
       And the inbox holds the question "which interpreter?" of task 1
       And the output shown with it holds the command "pytest -x" and its exit 2
 
-    @target @task-1119
+    @task-1119
     Scenario: A question with no kind is escalated without evidence
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks "who?" with the options "by-hand" and "other-way", recommending the first
