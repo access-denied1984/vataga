@@ -1,9 +1,8 @@
 """Steps of the `@task-1421` scenarios of `step-failed.feature`: settings that do not load, at a start and at an update. The update uses the fake world of `tests/product/update_world.py`."""
 from pytest_bdd import given, then, when
 
-from vataga import shipped
-from vataga.engine import api_json, daemon, settings
-from vataga.engine.journal import Journal
+from vataga.engine import api_json, daemon, refs
+from tests.engine.test_daemon import Held, Machine
 from tests.product.steps.update_steps import world_of
 from tests.product.update_world import git
 
@@ -32,27 +31,26 @@ def _alpha_broken(scene, tmp_path):
 
 
 @when("the engine starts")
-def _starts(scene):
-    results = {}
-    for repository in ("alpha", "beta"):
-        try:
-            results[repository] = settings.load(repository, scene.machine, shipped=shipped.DIR, others_stop=True)
-        except settings.SettingsError as error:
-            results[repository] = None
-            daemon.tell_unloaded(repository, scene.state, error, "daemon")
-    scene.steppable = daemon.steppable_engines(results)
+def _starts(scene, tmp_path):
+    folder = tmp_path / "world"
+    folder.mkdir()
+    world, scene.pool = Machine(folder), Held()
+    scene.started = daemon.Daemon(scene.machine, state=scene.state, connect=world.connect, step=world.step, pool=scene.pool, log=lambda _: None)
+    for number, repository in enumerate(("alpha", "beta"), 1):
+        scene.started.add(refs.Ref(repository, "task", str(number), ""), "test")
+    scene.started.dispatch()
 
 
 @then("the tasks of the repository beta are stepped")
 def _beta_stepped(scene):
-    assert set(scene.steppable) == {"beta"}
+    assert [args[1].text() for _, _, args in scene.pool.waiting] == ["beta#2"]
 
 
 @then("the inbox holds a notice of alpha that names the problem")
 def _notice_of_alpha(scene):
-    found = Journal("alpha", 0, scene.state).read()
-    assert len(found) == 1 and found[0]["token"] == daemon.UNLOADED_TOKEN
-    assert "nowhere" in found[0]["reason"]
+    found = scene.started
+    items = api_json.items(scene.state, found.engines().get, found.facts().get, found.loaded)
+    assert any(one["qid"].startswith("alpha#0") and "nowhere" in str(one) for one in items), items
 
 
 @given("the next commit of the engine refuses the settings of the machine")

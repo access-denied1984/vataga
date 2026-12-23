@@ -116,9 +116,9 @@ SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a tas
 UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # the notice of a repository whose settings do not load
 
 
-def steppable_engines(results):
-    """Keep repositories whose engines loaded successfully."""
-    return {name: engine for name, engine in results.items() if engine is not None}
+def without_host(repository, state, loaded):
+    """What the journal 0 of a repository whose settings do not load is written through."""
+    return SimpleNamespace(repository=repository, state=state, loaded=loaded, host=None)
 
 
 def tell_unloaded(repository, state, error, source):
@@ -743,7 +743,7 @@ class Daemon:
 
     def engines(self):
         found = {repository: self.engine(repository) for repository in self.served()}
-        return steppable_engines(found)
+        return {repository: engine for repository, engine in found.items() if engine is not None}
 
     def answering(self, repository):
         """For a served repository with no engine because its settings do not load: enough to close its notice. None for any other."""
@@ -753,7 +753,7 @@ class Daemon:
         """For a repository whose settings do not load: what its journal 0 is written through (there is no host). None for any other."""
         if repository not in self.unloaded:
             return None
-        return SimpleNamespace(repository=repository, state=self.state, loaded=self.loaded, host=None)
+        return without_host(repository, self.state, self.loaded)
 
     def engine_of_step(self, reference):
         """The engine a step of `reference` is recorded through."""
@@ -772,7 +772,7 @@ class Daemon:
     def looped_engines(self):
         """`engines` of the repositories of `looped`."""
         found = {repository: self.engine(repository) for repository in self.looped()}
-        return steppable_engines(found)
+        return {repository: engine for repository, engine in found.items() if engine is not None}
 
     def value(self, key):
         return self.loaded.value(key)

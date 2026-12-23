@@ -275,8 +275,16 @@ def run_engine_answer(args):
     try:
         repository, _, name = args.reference.rpartition("#")
         if repository and name.partition("@")[0] == NOTICES:      # journal 0 is no reference: `#0`, or a notice's id
-            loaded = settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True)
-            engine = engine_run.connect(loaded, repository)
+            try:
+                engine = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True), repository)
+            except settings.SettingsError as error:
+                if not settings.of_workflows(error, repository):
+                    raise
+                # its workflows do not load: the notice that says so is still answered
+                from .engine import daemon
+                loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
+                settings.require_handed_over(loaded, repository)
+                engine = daemon.without_host(repository, None, loaded)
             journal = Journal(repository, NOTICES, engine.state)
             qid = args.reference if "@" in args.reference else inbox.sole_qid(args.reference, journal.read())
             if qid is None:

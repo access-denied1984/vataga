@@ -449,10 +449,6 @@ def test_reload_rejects_non_workflow_error_even_if_repository_was_unloaded(machi
         found.shutdown()
 
 
-def test_repository_load_results_select_only_those_that_can_be_stepped():
-    assert daemon.steppable_engines({"alpha": None, "beta": "engine"}) == {"beta": "engine"}
-
-
 def test_dispatch_steps_healthy_repository_when_another_workflow_does_not_load(machine, tmp_path):
     from tests.engine.test_daemon import Machine, Held
 
@@ -467,3 +463,25 @@ def test_dispatch_steps_healthy_repository_when_another_workflow_does_not_load(m
     found.add(refs.Ref('beta', 'task', '2', ''), 'test')
     assert found.dispatch() == 1
     assert [args[1].text() for _, _, args in pool.waiting] == ['beta#2']
+
+
+def answer_of_the_notice(machine, tmp_path, monkeypatch):
+    """`engine answer alpha#0 seen` over an open notice of alpha; the exit code."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    daemon.tell_unloaded("alpha", None, settings.SettingsError("nowhere"), "daemon")
+    return cli.run_engine_answer(SimpleNamespace(reference="alpha#0", config=machine.file, option="seen", text=None, words=None))
+
+
+@pytest.mark.parametrize("break_", [of_the_machine, of_the_repository])
+def test_the_cli_answers_the_notice_of_a_repository_that_does_not_load(machine, tmp_path, monkeypatch, break_):
+    break_(machine)
+    assert answer_of_the_notice(machine, tmp_path, monkeypatch) == 0
+    entries = Journal("alpha", 0).read()
+    assert len(entries) == 2 and entries[-1]["source"] == "owner", entries
+
+
+def test_the_cli_does_not_answer_over_another_settings_error(machine, tmp_path, monkeypatch, capsys):
+    machine.set(BROKEN + '[queue]\nparallel = "many"\n')
+    assert answer_of_the_notice(machine, tmp_path, monkeypatch) == 1
+    assert "queue.parallel" in capsys.readouterr().err
+    assert len(Journal("alpha", 0).read()) == 1
