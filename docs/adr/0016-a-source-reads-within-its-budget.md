@@ -4,7 +4,6 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 `0015-work-is-pulled-under-a-lease.md`: what the core knows of the outside world, and how it learns it. It applies to
 the repositories the core serves. In decisions 4 to 6 `0018-the-target-is-taken-in-once.md` adds the answer "no checks"
 and how old the target may be when it is taken in and at a merge.
-Decision 4 was made more exact on 23 December 2026 (#1449): a restart that keeps the branch reads it before the round begins.
 The notice of decision 7 and `sources.notice_after` are replaced by `0024-a-service-that-does-not-answer-is-one-problem.md`.
 
 ## Context
@@ -81,9 +80,6 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      `branches.begun_since_restart(entries, flow.on_end())` is false (`branches.py:112`), so neither `pr_for_branch`
      nor `branch_head` is asked (`ports.py:413-414`); `Facts.branch` still holds the name the step `branch` will take.
      A 404 of `branch_head` is the answer `None` and is cached as one.
-     A restart that keeps the branch is the exception: the journal names a branch that is there, so it is read before the
-     round begins, and `taking` sees whether its PR is open (`0005-a-branch-is-named-once.md`, decision 6). A restart on a
-     fresh branch and a task never begun read nothing.
    - The git remote's pass is one `git fetch` of the repository: its branches, and every refspec a step wants (a PR's
      `pull/<N>/head`), each fetched into a local ref of its own, `refs/vataga/fetched/<refspec>`. A step fetches nothing
      before its first write, except a target older than `TARGET_AGE` (below):
