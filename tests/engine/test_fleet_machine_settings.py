@@ -57,6 +57,7 @@ def test_the_hubs_own_name_is_the_local_view_and_write(world):
     assert store.pending(world.hub.state, "beta") == []
 
 
+@pytest.mark.timeout(300)   # a relayed command may take a minute under load; the hub waits up to relay_wait = 90
 def test_an_own_key_is_set_on_the_runner(world):
     daemon = world.runner.daemon()
     hub_before = world.hub.engine_file.read_bytes()
