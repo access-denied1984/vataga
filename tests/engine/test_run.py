@@ -1506,7 +1506,11 @@ def test_result_file_ignored(tmp_path):
 
 def test_writing_role_not_checked(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    agent.effects["worker"] = lambda folder, world: (Path(folder) / "code.py").write_text("x\n")
+    def commits(folder, world):
+        (Path(folder) / "code.py").write_text("x\n")
+        subprocess.run(["git", "-C", str(folder), "add", "code.py"], check=True)
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "code"], check=True)
+    agent.effects["worker"] = commits
     drive(engine, 6)
     entry = [e for e in journal(tmp_path).read() if e.get("step") == "worker"][-1]
     assert entry["result"] == "done" and "paths" not in entry["data"]

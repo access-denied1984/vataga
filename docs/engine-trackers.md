@@ -250,6 +250,7 @@ The push sends the exact commit the yes was for, with a lease on the remote head
 ancestor of it is `diverged`, a question. A `merge locally` that is `behind` or `changed` merges the base again (by the edges
 `merge locally: behind` and `merge locally: changed`; when the base is seen ahead, the shipped interrupt `redo` merges it first, so a
 moved target is merged twice, the second time with nothing to add);
+the interrupt `redo` of `task`, `task local` and `pr comments` waits for the role that writes code: it merges the base only when the role has not run or its last run handed its work over (not after `failed`, a question or `not committed`, ADR 0019);
 a crash inside `merge locally` is settled from the `{old, new}` pair its `started` entry recorded, under the integration lock.
 
 **Epic branches.** With `epic_branch = true` (shipped `false`), a task whose epic is in the queue is started from and delivered
