@@ -74,7 +74,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
+from . import (api, api_json, branches, bridge, chat, events, failures as failures_, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
 from .agent import FAILED, FINISHED, RUNNING
@@ -187,31 +187,14 @@ def take_wakes(state):
 
 # ---- the rules the daemon applies
 
-def cause_of(entry):
-    """Why a run ended for a cause outside the model, from its `aborted` entry: a failure kind or "lost"; None for any other refusal.
-    An entry of a lost run made before `cause` existed names only `lost`."""
-    return entry.get("cause") or ("lost" if entry.get("lost") else None)
+cause_of = failures_.cause_of
 
 
-def failures(entries, step):
-    """How many times in a row `step` has failed at the end of the journal: refused (`aborted`), raised (`error`) or a
-    `failed` result. Any other result, or an answer of the owner, starts the count again. A run that ended for a cause outside the model
-    (an `aborted` entry with a `cause`) is not counted."""
-    found = 0
-    for entry in reversed(entries):
-        if entry.get("source") == "owner":
-            break
-        if entry.get("aborted") == step and entry.get("spends") is False:
-            continue            # the closing of an old start that never ran: no failure round, the count goes on
-        if entry.get("aborted") == step and cause_of(entry):
-            continue
-        if entry.get("error") == step and entry.get("transient"):
-            continue            # a rate limit, a 5xx or a timeout of GitHub: waited out, never a failure that asks the owner
-        if entry.get("aborted") == step or entry.get("error") == step or (entry.get("step") == step and entry.get("result") == FAILED):
-            found += 1
-        elif "step" in entry:
-            break
-    return found
+def failures(entries, step, retries=lambda step: True):
+    """How many times in a row `step` has failed at the end of the journal: refused (`aborted`), raised (`error`) or a `failed` result. A result
+    of the step or an entry of the owner starts the count again; a run that ended for a cause outside the model is not counted
+    (`failures.in_row`)."""
+    return failures_.in_row(entries, step, failures_.FAILED_CAUSES, retries)
 
 
 def hold_closes(loaded, key):
@@ -245,19 +228,9 @@ def transient_reason(error):
 
 
 def again_in_a_row(entries, step):
-    """How many runs of `step` in a row ended for a cause outside the model (`aborted` with a `cause`) at the end of the journal. A refusal
-    or a result of the step, or an answer of the owner, starts the count again; a run refused to resume its session is not counted."""
-    found = 0
-    for entry in reversed(entries):
-        if entry.get("source") == "owner":
-            break
-        if entry.get("aborted") == step:
-            if not cause_of(entry):
-                break
-            found += 0 if entry.get("stage") else 1
-        elif entry.get("step") == step and "result" in entry:
-            break
-    return found
+    """How many runs of `step` in a row ended for a cause outside the model at the end of the journal (`failures.in_row`: a refusal of the
+    provider and a run refused to resume its session are not counted)."""
+    return failures_.in_row(entries, step, failures_.RUN_CAUSES, lambda step: False)
 
 
 def just_again(entries, step):
@@ -630,7 +603,8 @@ class Daemon:
             try:
                 loaded = self.load(repository, self.machine_file)
                 self.report_renames(loaded.renamed)
-                self.cache[repository] = self.connect(loaded, repository)
+                self.cache[repository] = found = self.connect(loaded, repository)
+                found.commit = self.started_at or ""
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 self.log(f"engine: {repository}: {error}")
                 return None
@@ -2186,7 +2160,7 @@ class Daemon:
             node, token = getattr(error, "start", None) or begun[-1]
             waits = transient_reason(error)
             journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
-                            **({"transient": True} if waits else {})})
+                            **({"transient": True} if waits else {}), **({"engine": self.started_at} if self.started_at else {})})
             if waits:
                 self.wait_out(reference, node, waits, journal)
             else:
@@ -2221,7 +2195,7 @@ class Daemon:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
                 entries = journal.read()
                 lost = just_again(entries, step)
-                found = again_in_a_row(entries, step) if lost else failures(entries, step)
+                found = again_in_a_row(entries, step) if lost else failures(entries, step, run.retries_of(engine, known.ref))
                 if found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
                     head = head_in(entries)
                     journal.append({"asked": f"{step}: {GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})

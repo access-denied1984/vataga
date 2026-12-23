@@ -1,5 +1,7 @@
 """The journal facts a condition may read (spec §6): derived from the replay of the round alone, registered with `kind = "journal"`."""
-from . import rounds, vocabulary
+from datetime import datetime
+
+from . import failures, rounds, vocabulary
 from .per import entry_value, new_work
 from .agent import FAILED
 from .fact_registry import Fact, fact, register
@@ -105,6 +107,32 @@ def _role_answers(r, node):
     return not (isinstance(kind, str) and kind in (r.live.setting("questions.always_owner") or ()))
 
 
+def _retries(r):
+    return lambda node: node in r.scheme.nodes and "retries" in r.scheme.nodes[node].tags
+
+
+def _in_row(r, causes):
+    """The failures with one of `causes` of the step that failed last; 0 once something else came after its failure."""
+    found = failures.last(r.entries, _retries(r))
+    return failures.in_row(r.entries, found[1], causes, _retries(r)) if found else 0
+
+
+def _failure_cause(r):
+    found = failures.last(r.entries, _retries(r))
+    return found[2] if found else ""
+
+
+def _failure_age(r, facts):
+    found = failures.last(r.entries, _retries(r))
+    at = found[0].get("at") if found else None
+    return max(0, int((datetime.fromisoformat(facts.now) - datetime.fromisoformat(at)).total_seconds())) if at and facts.now else 0
+
+
+def _failed_on(r):
+    found = failures.last(r.entries, _retries(r))
+    return found[0].get("engine", "") if found else ""
+
+
 def _journal(name, type, read, args=(), **fields):
     register(Fact(name=name, type=type, args=args, kind="journal", read=read, **fields))
 
@@ -130,4 +158,10 @@ _journal("came_from", "bool", _came_from, ("node", "node"))      # the visit bef
 _journal("limit_reached", "bool", _limit_reached, ("node",))      # the node has used its visits: the return edge to it would take its `on_limit`
 _journal("role_answers", "bool", _role_answers, ("node",))      # the question of the node's latest result is the answering role's (`questions.answered_by`, `questions.always_owner`)
 _journal("setting", "string", lambda r, key: r.live.setting(key), ("setting",), nullable=True)
+_journal("failures_in_row", "int", lambda r: _in_row(r, failures.ALL_BUT_LOST))      # ADR 0021: raised, refused or `failed` of a `retries` node
+_journal("aborts_in_row", "int", lambda r: _in_row(r, (failures.LOST,)))      # the same for runs that ended `lost`
+_journal("failure_cause", "string", _failure_cause)      # `error`, `refused` or the failure kind; "" with no failure
+_journal("failure_age", "int", _failure_age, with_facts=True)      # seconds since that failure
+_journal("failed_on", "string", _failed_on)      # the engine's commit it happened on; "" when not recorded
+_journal("words_in_row", "int", lambda r, node: failures.words_in_row(r.entries, node), ("node",))
 _journal("waiting", "bool", None)      # bound by the interpreter (task 13)

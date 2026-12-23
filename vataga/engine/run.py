@@ -99,6 +99,7 @@ class Engine:
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
     writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
+    commit: str = ""           # the commit of the code the serving process runs (the fact `engine_commit`); "" outside a daemon or a core
     intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
 
     def __post_init__(self):
@@ -150,6 +151,7 @@ class Aborted:
     until: str | None = None    # when that hold ends (ISO time); None: until the owner lets it go, or only for the step
     session: str | None = None  # the session of the refused run, which the run that starts again may resume (ADR 0009, decision 8)
     stage: str | None = None    # "resume": the client refused the session to resume; nothing is held and the step starts afresh
+    conflict: bool = False      # a merge left open for a role: no failure (ADR 0021)
 
 
 @dataclass(frozen=True)
@@ -786,7 +788,7 @@ def git_merge_base(ctx, step):
     with context.at_most(TARGET_AGE):
         merged = ctx.git.merge_base(folder, ctx.facts.base, *ctx.source())
     if merged == "conflict":        # left in the folder for the role that the settings route it to
-        return Aborted("the base conflicts: the merge is left unfinished in the worktree")
+        return Aborted("the base conflicts: the merge is left unfinished in the worktree", conflict=True)
     data = changed(ctx, folder, remote)
     return Done("ok", {**data, **clean_merge_of(ctx, before, data["commit"])})
 
@@ -939,7 +941,7 @@ def git_push(ctx, step):
         last = last_pushed(ctx)
         found, remote = ctx.git.take_in(folder, ctx.branch, last)
         if found == "conflict":     # left open in the folder for the role the settings route it to
-            return Aborted(f"the commits somebody else pushed to {ctx.branch} conflict: the merge is left unfinished in the worktree")
+            return Aborted(f"the commits somebody else pushed to {ctx.branch} conflict: the merge is left unfinished in the worktree", conflict=True)
         commit = ctx.git.commit(ctx.branch)
         if found in ("rewritten", "dropped"):
             side = "the remote branch was written anew without" if found == "rewritten" else "the worktree took out"
@@ -1102,8 +1104,8 @@ def merge_under_lock(ctx, step, target, head):
         return Pending(f"{checkout} is not on {target} or has changes")
     if plan.outcome == "behind":
         return Done("behind", {"target": target, "old": plan.old}, head=head)
-    if plan.outcome == "conflict":
-        return Aborted(f"{head[:12]} conflicts with {target}: nothing was merged")
+    if plan.outcome == "conflict":      # nothing was merged: the target is taken in at `merge base`, and the conflict is met there
+        return Done("behind", {"target": target, "old": plan.old}, head=head)
     ctx.journal.append({"started": step, "target": target, "old": plan.old, "new": plan.new, "checkout": checkout, "head": head,
                         "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
     return settled_merge(ctx, target, head, plan.old, plan.new, git.apply_merge(target, plan.old, plan.new, checkout))
@@ -1650,8 +1652,8 @@ def host_push_merge(ctx, step, pull, target, head, fetch):
     if repository_value(ctx, "require_up_to_date") and not ctx.git.contains(base, head, False):
         return Done("behind", {"target": target, "old": base}, head=head)
     new = ctx.git.build_merge(base, head, merge_text(ctx))
-    if new is None:
-        return Aborted(f"{head[:12]} conflicts with {target}: nothing was merged")
+    if new is None:      # as in `merge_under_lock`: the conflict is met at `merge base`
+        return Done("behind", {"target": target, "old": base}, head=head)
     now = ctx.host.pr(ctx.facts.pr)
     if now.state != "open":
         return Done("closed", head=now.head)
@@ -1937,6 +1939,12 @@ DETACHED = "(none: a detached checkout of the PR's head)"
 WORKS = "Commit your work in the folder; do not push it and do not touch the tracker."
 READS = ("Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD). "
          "You may run commands that change no Git state (a test, the check command); do not commit, add, reset or check anything out.")
+
+
+def marks_engine(ctx):
+    """`{"engine": <commit>}` of the serving process, on an entry that may be a failure (the fact `failed_on`); nothing when it has no commit."""
+    commit = getattr(getattr(ctx, "engine", None), "commit", "")
+    return {"engine": commit} if commit else {}
 
 
 def marks_token(ctx):
@@ -3286,6 +3294,8 @@ def record(ctx, step, done):
         entry["usage"] = done.usage
     if done.model:
         entry["model"] = done.model
+    if done.result == FAILED:
+        entry.update(marks_engine(ctx))
     if masked:
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     if last.get("runs") == "agent" and (provider := str(last.get("model", "")).partition(":")[0]) and runtimes.managed(ctx.loaded, provider):
@@ -3327,7 +3337,8 @@ def settle(ctx, step, found):
         ctx.journal.append({"aborted": step, **({"cause": found.cause} if found.cause else {}), **loss,
                             **({"handle": found.handle} if found.handle else {}), **({"held": found.held, "until": found.until} if found.held else {}),
                             **({"session": found.session} if found.session else {}), **({"stage": found.stage} if found.stage else {}),
-                            "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
+                            "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}),
+                            **({"conflict": True} if found.conflict else {}), **marks_engine(ctx), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
@@ -3371,7 +3382,7 @@ def journal_waiting(ctx, step, note, wait={}):
 
 def refuse(ctx, step, error):
     """A write was refused for a forbidden word (guard.py): nothing was written; the step is recorded aborted and the owner asked."""
-    ctx.journal.append({"aborted": step, "reason": str(error), "source": "engine", **marks_token(ctx)})
+    ctx.journal.append({"aborted": step, "reason": str(error), "source": "engine", **marks_engine(ctx), **marks_token(ctx)})
     ctx.journal.append({"asked": f"{step}: {guard.ASK}", "options": {}, "head": ctx.facts.head, "reason": str(error),
                         "source": guard.SOURCE, **marks_token(ctx)})
     return Outcome(Step(step), None, str(error))
@@ -3503,12 +3514,18 @@ def recover(ctx):
 def read(engine, ref, entries=None):
     """The facts of reference `ref` now, read as the registry entry its workflow works on says (`entries`: its journal, when it has been read)."""
     works = works_on_of(engine, ref)
-    facts = works.facts(engine, ref, entries or [])
+    facts = replace(works.facts(engine, ref, entries or []), engine_commit=engine.commit, now=engine.now().isoformat())
     flow = workflow_of(engine, ref)
     used = flow.reads("no_setup")
     if not used or not setup_command(engine):
         return facts
     return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
+
+
+def retries_of(engine, ref):
+    """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries`."""
+    flow = workflow_of(engine, ref)
+    return lambda step: "retries" in flow.tags(step)
 
 
 def setup_command(engine):

@@ -179,11 +179,10 @@ def test_a_conflict_writes_nothing_and_merge_base_then_conflicts_in_the_tasks_wo
     before = sh(repo, "rev-parse", "master")
     real, engine.git = engine.git, Stale(engine.git)
     outcome = base.engine_step(engine)
-    assert outcome.decision == Step("merge locally") and outcome.result is None       # aborted: no entry of the step
+    assert outcome.decision == Step("merge locally") and outcome.result == "behind"       # the target is taken in at `merge base` (ADR 0021)
     assert sh(repo, "rev-parse", "master") == before and merges(repo) == []
-    assert any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
+    assert not any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
     engine.git = real
-    assert base.engine_step(engine).decision == Step("merge locally")      # still nothing written
     assert git.merge_base(folder, "master", "local", False) == "conflict" and git.conflict(BRANCH)      # the merge of the base conflicts in the task's worktree, as today
 
 
