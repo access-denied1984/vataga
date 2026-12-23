@@ -53,6 +53,22 @@ def test_a_failed_read_does_not_stop_the_other_wanted_keys(scene):
     assert scene.store.entry(Key("host", "pr", (2,))) is not None
 
 
+def test_a_failed_read_is_given_to_the_task_that_waits_for_it(scene):
+    scene.intake.read_wanted(scene.engine)
+    assert [(reference, key, str(error)) for reference, key, error in scene.intake.unread] == [(f"{REPOSITORY}#1", Key("host", "pr", (1,)), "down")]
+
+
+def test_a_transient_failure_of_the_source_is_given_to_no_task(scene, monkeypatch):
+    class Unanswered(RuntimeError):
+        reason, write = "transient", False
+
+    def down(number):
+        raise Unanswered("502")
+    monkeypatch.setattr(scene.host, "pr", down)
+    scene.intake.read_wanted(scene.engine)
+    assert not scene.intake.unread
+
+
 def test_a_failed_key_is_not_read_again_before_the_poll_interval(scene):
     scene.intake.read_wanted(scene.engine)
     scene.clock[0] += 30

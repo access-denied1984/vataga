@@ -454,13 +454,14 @@ class Core:
     def give_unread(self, now):
         """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""
         while self.intake.unread:
-            reference, error = self.intake.unread.pop(0)
+            reference, key, error = self.intake.unread.pop(0)
+            self.intake.store.drop_wanted(key)      # the task asks again if its step still wants it
             repository = reference.rpartition("#")[0]
             engine = self.engine(repository) if repository in self.pulled else None
             if engine is None:
                 continue
             ref = refs.parse(engine.loaded, reference)
-            run.record_unread(engine, Journal(repository, ref.name(), self.state), error)
+            run.record_unread(engine, ref, Journal(repository, ref.name(), self.state), error)
             events.record_event(self.store, "read", repository, reference, {}, now)
 
     # ---- the slots
@@ -613,10 +614,10 @@ class Core:
         if node is None:
             return run.Outcome(Wait("none"), None, "the step raised before it began", retry=True)
         name, token = node
-        transient = daemon.transient_reason(error)
+        transient = run.transient_reason(error)
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
                         **({"transient": True} if transient else {}), **({"engine": self.started_at} if self.started_at else {}),
-                        **({"place": place} if (place := daemon.error_place(error)) else {})})
+                        **({"place": place} if (place := run.error_place(error)) else {})})
         if transient:
             retry_at = daemon.transient_retry_at(journal.read(), name, transient, now, self.value("daemon.poll_interval"), github.STATS.reset)
             return run.Outcome(Step(name), None, repr(error), retry_at=retry_at)

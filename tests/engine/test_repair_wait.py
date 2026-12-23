@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from vataga.dispatch.domain import failures
-from vataga.engine import daemon, interpret, pin, scheme as schemes
+from vataga.engine import daemon, interpret, pin, run, scheme as schemes
 from vataga.engine.agent import RUNNING
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Facts
@@ -152,5 +152,5 @@ def test_the_place_of_an_error_is_the_function_of_the_engine_that_met_it():
     try:
         pin.pin_record(None)
     except AttributeError as error:
-        assert daemon.error_place(error) == "AttributeError:pin.pin_record"
-    assert daemon.error_place(ValueError()) == ""
+        assert run.error_place(error) == "AttributeError:pin.pin_record"
+    assert run.error_place(ValueError()) == ""

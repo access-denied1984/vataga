@@ -13,7 +13,7 @@ HOW = {"raises": "error", "is refused": "aborted", "is lost": "aborted", "meets 
 
 
 class Unanswered(Exception):
-    """A transient error of the code host, as `daemon.transient_reason` knows one."""
+    """A transient error of the code host, as `run.transient_reason` knows one."""
     reason, write = "transient", False
 
 

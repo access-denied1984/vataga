@@ -1,11 +1,14 @@
 """A read of the facts that fails is counted like a step that raised (ADR 0021, decision 8)."""
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from vataga.dispatch.adapters import serve
 from vataga.dispatch.application import failures
-from vataga.engine import run
-from vataga.engine.journal import Journal
+from vataga.engine import refs, run
+from vataga.engine.journal import Journal, ReadOnly
+from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (a fixture)
 from tests.product.world import build
 
 
@@ -64,3 +67,57 @@ def test_reads_that_work_leave_no_entry(tmp_path, monkeypatch):
     broken.clear()
     run.step(engine, ref)
     assert not any("read" in entry for entry in entries_of(engine))
+
+
+def test_a_replica_journal_is_not_written_and_the_error_of_the_read_is_kept(tmp_path, monkeypatch):
+    engine, ref, _broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    replica = ReadOnly(engine.repository, "1", engine.state)
+    with pytest.raises(LookupError):
+        run.read_counted(engine, ref, replica, [])
+    assert replica.read() == []
+
+
+def test_the_failed_read_the_core_gives_to_a_task_not_begun_leaves_the_workflow_first(tmp_path, monkeypatch):
+    engine, ref, _broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    monkeypatch.setattr(serve.events, "record_event", lambda *args: None)
+    dropped, key = [], object()
+    core = SimpleNamespace(intake=SimpleNamespace(unread=[(ref.text(), key, LookupError("404"))], store=SimpleNamespace(drop_wanted=dropped.append)),
+                           pulled={ref.repository},
+                           engine=lambda repository: engine, state=engine.state, store=None)
+    serve.Core.give_unread(core, 0.0)
+    entries = entries_of(engine)
+    assert refs.recorded(entries) == ref.workflow and failures.unread(entries), entries
+    assert dropped == [key]
+
+
+def polled_with_task_2_unreadable(machine, monkeypatch, woken=None):
+    """A daemon that knows tasks 1 (begun) and 2 (not begun), after a poll in which task 2 cannot be read."""
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    d = machine.daemon()
+    d.tick()
+    answered = machine.tracker.task
+
+    def task(number):
+        if number == 2:
+            raise LookupError("404")
+        return answered(number)
+    monkeypatch.setattr(machine.tracker, "task", task)
+    d.woken.clear()
+    if woken:
+        d.woken[f"{REPOSITORY}#2"] = woken
+    machine.time += 10 ** 6
+    d.read_known(REPOSITORY, d.engine(REPOSITORY), {}, set())
+    return d
+
+
+def test_the_daemons_poll_records_a_failed_read_and_goes_on(machine, monkeypatch):
+    d = polled_with_task_2_unreadable(machine, monkeypatch)
+    entries = machine.journal(2).read()
+    assert refs.recorded(entries) == "task" and failures.unread(entries), entries
+    assert d.known[f"{REPOSITORY}#2"].retry and f"{REPOSITORY}#2" not in d.woken
+
+
+def test_a_failed_read_of_the_poll_keeps_the_owners_answer_woken(machine, monkeypatch):
+    d = polled_with_task_2_unreadable(machine, monkeypatch, woken="inbox answer")
+    assert d.woken[f"{REPOSITORY}#2"] == "inbox answer"

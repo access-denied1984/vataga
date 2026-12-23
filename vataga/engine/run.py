@@ -3585,14 +3585,21 @@ def error_place(error):
 
 
 def counts_unread(error):
-    """Whether a read of the facts that raised `error` is a failure of the task: a failure of a service (a transient error, a source that
-    takes no requests, a refused token) is none."""
+    """Whether a read of the facts that raised `error` is a failure of the task (`failures.counts_unread`)."""
     from . import machine_check      # it imports modules that import this one
-    return transient_reason(error) is None and getattr(error, "rate_limited_until", None) is None and machine_check.token_cause(error) is None
+    return failures.counts_unread(transient_reason(error), getattr(error, "rate_limited_until", None), machine_check.token_cause(error))
 
 
-def record_unread(engine, journal, error):
-    """The entry of a read of the facts that failed."""
+def first_entry(ref):
+    """The entry the journal of `ref` begins with: the workflow that began it."""
+    return {"workflow": ref.workflow, "source": "engine"}
+
+
+def record_unread(engine, ref, journal, error):
+    """The entry of a read of the facts that failed; none in a replica, whose machine writes its own."""
+    if isinstance(journal, ReadOnly):
+        return
+    journal.first = journal.first or first_entry(ref)      # the read may fail before anything began the journal
     journal.append({"error": failures.FACTS, "reason": repr(error), "source": "engine", **({"engine": engine.commit} if engine.commit else {}),
                     **({"place": place} if (place := error_place(error)) else {})})
 
@@ -3604,9 +3611,9 @@ def read_counted(engine, ref, journal, entries):
         facts = read(engine, ref, entries)
     except Exception as error:
         if counts_unread(error):
-            record_unread(engine, journal, error)
+            record_unread(engine, ref, journal, error)
         raise
-    if failures.unread(entries):
+    if failures.unread(entries) and not isinstance(journal, ReadOnly):
         journal.append({"read": failures.FACTS, "source": "engine"})
     return facts
 
@@ -3814,7 +3821,7 @@ def step(engine, ref):
 
 
 def step_of(engine, ref):
-    journal = Journal(engine.repository, ref.name(), engine.state, first={"workflow": ref.workflow, "source": "engine"})
+    journal = Journal(engine.repository, ref.name(), engine.state, first=first_entry(ref))
     with locked(journal.path.with_suffix(".lock")) as free:
         if not free:
             return Outcome(Wait("busy"), None, "another step of this reference is running", tokens=0)     # 0: not counted
@@ -3831,6 +3838,8 @@ def step_of(engine, ref):
         entries = journal_target(engine, ref, journal, entries)
         try:
             facts = read_counted(engine, ref, journal, entries)
+        except (gate.WriteHeld, gate.WriteRefused):
+            raise
         except Exception as error:
             if not counts_unread(error):
                 raise

@@ -254,9 +254,6 @@ def transient_in_a_row(entries, step):
     return found
 
 
-transient_reason = run.transient_reason
-
-
 def transient_retry_at(entries, step, reason, now, poll, reset):
     """When a step that met a transient GitHub error is tried again: a rate limit after GitHub's `reset`, anything else after a backoff that
     doubles with each error in a row, from `poll` up to an hour."""
@@ -509,9 +506,6 @@ def close_newer(engine):
         if repository == engine.repository and chat.newer_in(engine, chat.outbox_named(engine, name)):
             return
     notices.append(inbox.closing_step(ask, "daemon", "taken over"))
-
-
-error_place = run.error_place
 
 
 class RepairNotices:
@@ -1411,7 +1405,8 @@ class Daemon:
                     raise
                 self.log(f"engine: {reference}: the facts cannot be read: {error!r}")
                 known.read_at = self.clock()
-                self.woken.pop(reference, None)         # not read again at once
+                if self.woken.get(reference) != "inbox answer":      # the owner's answer is stepped at once
+                    self.woken.pop(reference, None)     # not read again at once
                 self.retry_later(known)
                 continue
             if moved:
@@ -2376,10 +2371,10 @@ class Daemon:
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
             node, token = getattr(error, "start", None) or begun[-1]
-            waits = transient_reason(error)
+            waits = run.transient_reason(error)
             journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
                             **({"transient": True} if waits else {}), **({"engine": self.started_at} if self.started_at else {}),
-                            **({"place": place} if (place := error_place(error)) else {})})
+                            **({"place": place} if (place := run.error_place(error)) else {})})
             if waits:
                 self.wait_out(reference, node, waits, journal)
             else:
@@ -2870,7 +2865,7 @@ def step_of(engine, ref, entries, facts=None, journal=None):
     if isinstance(flow, run.Outcome):
         return f"waits: {flow.decision.step}"
     if facts is None and isinstance(flow, run.SchemeFlow) and (node := run.held_node(engine, entries, flow)) is not None:
-        return f"waits: {node.id}"      # its facts may be the thing that cannot be read
+        return f"waits: {node.id}"      # a caller without facts: a held task's may be the ones that cannot be read
     facts = facts or run.read(engine, ref, entries)
     decision = flow.decisions(facts, entries)[0]
     if isinstance(decision, Step):

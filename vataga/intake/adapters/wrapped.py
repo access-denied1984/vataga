@@ -25,7 +25,7 @@ class Intake:
     log: Callable[[str], None] = lambda text: None
     failed: dict = dataclasses.field(default_factory=dict)      # Key -> when its read last failed: it is not read again before the poll interval
     retry_at: dict = dataclasses.field(default_factory=dict)    # repository -> when its last pass, ended by a busy source, may come again
-    unread: list = dataclasses.field(default_factory=list)      # `(reference, error)`: a task waits for what could not be read; the core takes them
+    unread: list = dataclasses.field(default_factory=list)      # `(reference, key, error)`: a task waits for what could not be read; the core takes them
 
     def sources(self, engine) -> dict[str, str]:
         """The source (adapter name) of each port of the engine's repository."""
@@ -148,8 +148,8 @@ class Intake:
                 except Exception as error:      # one failing read does not hold back the others, nor is it tried again at every tick
                     self.failed[key] = now
                     self.log(f"intake: {key.text()}: the read failed: {error}")
-                    if run.counts_unread(error):       # the tasks that wait for it are told, and ask again if they still want it
-                        self.unread += [(reference, error) for reference in self.store.drop_wanted(key) if reference]
+                    if run.counts_unread(error):       # the core tells the tasks that wait for it
+                        self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference]
                     continue
                 self.failed.pop(key, None)
         return readied
