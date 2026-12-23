@@ -1792,7 +1792,8 @@ MERGE = ("The worktree holds an unfinished merge of the base with conflicts: res
          "abort the merge. ")
 DETACHED = "(none: a detached checkout of the PR's head)"
 WORKS = "Commit your work in the folder; do not push it and do not touch the tracker."
-READS = "Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD)."
+READS = ("Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD). "
+         "You may run commands that change no Git state (a test, the check command); do not commit, add, reset or check anything out.")
 
 
 def marks_token(ctx):

@@ -319,7 +319,7 @@ tier_min = "standard"
 writes_code = false
 verdicts = ["answer", "escalate", "investigate", "drop"]   # the last two are for a finding (`[workflows.finding]`): look into it with an outcome, or drop it
 skills = []
-inputs = ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
+inputs = ["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]   # the last three are about a finding and say nothing for a task
 asks = []
 answers = ["answer"]                # the verdicts that answer the open question (check `answer`)
 escalates = ["escalate"]            # the verdicts that pass the open question to the owner, with a reason
@@ -5449,7 +5449,8 @@ question_kind = "product"          # the kind a role marks a question about a wr
 
 [repository_defaults.questions]
 answered_by = "owner"              # owner: every question of a task is the owner's | the name of a role (say `orchestrator`, see [roles.orchestrator]): that role answers first
-always_owner = ["money", "keys", "infrastructure", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
+always_owner = ["money", "keys", "product"]   # the kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says
+claims = ["infrastructure"]        # the kinds that are a claim of fact: the answering role runs the failing command again and escalates only with evidence
 continue_ids = ["continue", "resume", "proceed", "retry", "reassign"]   # the option ids that mean going on with the task (a question with no commit and no kind offering fewer than two options, or one of these, is no progress)
 history_answer_max = 1000          # characters of one answer of the owner a role's history shows before it is cut (it names its journal entry)
 no_progress_roles = ["worker"]     # the roles whose question with no work and no decision is no progress, not a question

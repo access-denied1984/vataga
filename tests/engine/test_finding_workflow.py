@@ -372,7 +372,7 @@ def test_the_roles_have_the_verdicts_the_scheme_routes():
     loaded = settings.load(None, machine_file=base.no_skills_machine(), shipped=shipped.DIR)
     assert {"investigate", "drop"} <= set(loaded.value("roles.orchestrator.verdicts"))
     assert loaded.value("roles.triage.verdicts") == ["confirmed", "disproved", "escalate"]
-    assert loaded.value("roles.orchestrator.inputs") == ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]
+    assert loaded.value("roles.orchestrator.inputs") == ["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]
 
 
 def test_no_engine_module_names_a_role_or_node_of_the_scheme_outside_a_registry():

@@ -175,3 +175,8 @@ def question_problems(data, limits: Limits) -> list[str]:
 def scheme_question(asker: str, text: str, options: list[str]) -> Question:
     """The question of an ask of a scheme: the options are the node's own."""
     return Question(asker, text or asker, tuple(Option(option, option) for option in options), scheme=True)
+
+
+def is_claim(kind: str, claims) -> bool:
+    """Whether a question of `kind` is a claim of fact (a kind `questions.claims` lists): the answering role checks it with evidence. No kind is none."""
+    return bool(kind) and kind in claims
