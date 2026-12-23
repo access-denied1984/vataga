@@ -34,21 +34,17 @@ Feature: The digest
       When the time of the digest comes
       Then the owner's phone got no message
 
-  Rule: One cause that stops several tasks is told at once
+  Rule: One cause that stops tasks is one problem
 
-    @target @task-digest
-    Scenario: Three tasks that wait for one cause give one notice
+    @target @task-repairs
+    Scenario: Three tasks that wait for one cause are one row and one message
       Given 3 tasks wait for repair because the step "push" raised the same error
-      When the owner is notified
-      Then the owner's phone got 1 message at once, and it names the 3 tasks and the error
+      When an hour passes
+      Then the queue shows 1 row for that error, and it says that 3 tasks wait
+      And the inbox holds 1 notice of that error
+      And the owner's phone got 1 message
 
-    @target @task-digest
-    Scenario: A task that waits alone is told in the digest
-      Given task 1 waits for repair
-      Then the owner's phone got no message before the time of the digest
-      And the digest names task 1
-
-    @target @task-digest
+    @target @task-repairs
     Scenario: A try that fails again tells nothing new
       Given 3 tasks wait for repair because the step "push" raised the same error
       And the owner was told of it
@@ -71,7 +67,8 @@ Feature: The digest
 
     @target @task-repairs
     Scenario: Without a repository for repairs nothing is entered
-      Given a task waits for repair because the step "push" raised in the engine's code
+      Given the settings name no repository for repairs
+      And a task waits for repair because the step "push" raised in the engine's code
       Then no repository has a new finding
 
     @target @task-repairs

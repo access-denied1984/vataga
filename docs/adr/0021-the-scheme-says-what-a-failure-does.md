@@ -164,9 +164,9 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 ## Consequences
 
 - A task the tracker closed while it waits for repair ends at its next try.
-- A task can stand for hours and the phone stays silent. The inbox and the digest show it, with the cause (ADR 0022).
+- A task can stand for up to an hour before the phone says so. The queue shows it at once, with the cause; the inbox and the phone follow (ADR 0022).
 - A repair reaches the waiting tasks when the engine runs it, not when its task is closed.
-- A failure that no engine change cures is tried once an hour until somebody looks at the digest.
+- A failure that no engine change cures is tried once an hour until somebody acts on the notice.
 - A workflow of a repository that relied on the hidden edge stops that repository until it names an edge. The recipe `push
   target` in `docs/engine-trackers.md` is changed with it.
 - One end stays outside the scheme, because the scheme cannot be read there: a pin this engine cannot run (#1067).
