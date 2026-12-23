@@ -2601,6 +2601,16 @@
           "type": "integer",
           "minimum": 0
         },
+        "disk_min_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "MiB free the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."
+        },
+        "inodes_min": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Free inodes the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."
+        },
         "rate_reserve": {
           "type": "integer",
           "minimum": 0
