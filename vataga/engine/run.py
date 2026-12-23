@@ -626,9 +626,32 @@ def run_comment_task(ctx, node):
     return Done("ok", {"tasks": [number], "comment": comment})
 
 
+def note_filed(ctx, role, tasks, unless_asked):
+    """The notice `filed:<finding>` in journal 0: the tasks of the finding were filed with nobody asked (ADR 0022). It asks nothing of
+    the finding, which ends; the notice closes when the owner was told, or by `seen`. `unless_asked`: the steps at which the owner
+    saw the tasks or chose their place. Written once."""
+    from . import inbox         # the inbox imports this module
+    nodes, steps = ctx.flow.scheme.nodes, [entry for entry in ctx.entries if "step" in entry]
+    added = any(entry.get("result") == "ok" and entry["step"] in nodes and nodes[entry["step"]].do == "add tasks" for entry in steps)
+    if not added or any(entry["step"] in unless_asked for entry in steps):
+        return
+    token = f"filed:{ctx.ref.name()}"
+    given = role_data(ctx, role).get("tasks")
+    titles = [item.get("title", "") if isinstance(item, dict) else str(item) for item in given] if isinstance(given, list) else []
+    reason = "\n".join(f"#{number} {titles[at] if at < len(titles) else ''}".rstrip() for at, number in enumerate(tasks))
+    journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
+    with inbox.step_lock(journal, ctx.loaded.value("inbox.answer_wait")):
+        if any(entry.get("token") == token and entry.get("reason") == reason for entry in journal.read() if "asked" in entry):
+            return
+        journal.append({"asked": f"filed: {ctx.ref.name()}: {findings_module.record_of(ctx.entries).seen}", "token": token, "options": {},
+                        "head": None, "reason": reason, "since": ctx.engine.now().isoformat(), "source": "engine"})
+
+
 def run_close_finding(ctx, node):
     """Closes the finding with the `reason` of the verdict of the role `args.from` and the tasks it ended in (the last `tasks` the engine recorded).
-    A finding that came as a tracker issue gets a comment with them and is closed; the journal holds them for every other source."""
+    A finding that came as a tracker issue gets a comment with them and is closed; the journal holds them for every other source.
+    With `args.unless_asked` (the steps at which the owner is asked about the tasks) tasks filed with none of them passed are a notice
+    (`note_filed`)."""
     role = ctx.args.get("from")
     if not role:
         return Aborted("close finding: the node's args name no role in `from`")
@@ -640,6 +663,8 @@ def run_close_finding(ctx, node):
         [text] = own_paths(ctx, "\n".join([reason, *(f"Task: #{number}" for number in tasks)]))
         ctx.tracker.comment(issue, text)
         ctx.tracker.close(issue, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
+    if tasks and isinstance(unless := ctx.args.get("unless_asked"), list):     # a scheme pinned by an earlier release has its own ask
+        note_filed(ctx, role, tasks, unless)
     return Done("ok", data)
 
 
