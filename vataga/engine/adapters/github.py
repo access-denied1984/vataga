@@ -716,6 +716,16 @@ class GitHubCodeHost:
             return "pending"
         return "passed"
 
+    def failed_checks(self, head):
+        """What failed on the commit `head`: `[{name, url, says}]`, one of a check run (`says`: the messages it annotated as failures) or of a commit status."""
+        base = f"/repos/{self.repo}"
+        found = [{"name": row.get("name"), "url": row.get("html_url"),
+                  "says": [note.get("message") for note in self.http.get(f"{base}/check-runs/{row['id']}/annotations", {"per_page": 100})
+                           if note.get("annotation_level") == "failure"]}
+                 for row in self.http.get(f"{base}/commits/{head}/check-runs", {"per_page": 100})["check_runs"] if row.get("conclusion") in FAILED]
+        return found + [{"name": row.get("context"), "url": row.get("target_url"), "says": [row.get("description")]}
+                        for row in self.http.get(f"{base}/commits/{head}/status").get("statuses") or [] if row.get("state") in ("failure", "error")]
+
     def branch_head(self, branch):
         try:
             row = self.http.get(f"/repos/{self.repo}/branches/{urllib.parse.quote(branch, safe='/')}")

@@ -218,7 +218,7 @@ def matches(found, works_on, known):
     if pr is not None and pr.branch in found.branches:
         return True
     head = getattr(facts, "head", None) or (pr.head if pr is not None else None)
-    if head and head in found.heads:
+    if head and head in found.heads or known.head and known.head in found.heads:        # as last read, or pushed since
         return True
     target = getattr(facts, "target", "") or getattr(facts, "base", "")
     return bool(target) and target in found.targets

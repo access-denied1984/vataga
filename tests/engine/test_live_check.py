@@ -133,13 +133,13 @@ def test_live_check_env_reaches_process(tmp_path):
     adapter = shell_agent.agent(tmp_path / "agents")
     work = tmp_path / "work"
     work.mkdir()
-    handle = shell_agent.start(adapter, work, f'printf %s "$LC_TOKEN" > {out}', env={"LC_TOKEN": "abc"})
+    handle = shell_agent.start(adapter, work, f'printf %s "$LC_TOKEN" > {out}', env={"LC_TOKEN": "the live token"})
     for _ in range(100):
         if adapter.poll(handle) == "finished":
             break
         time.sleep(0.05)
-    assert out.read_text() == "abc"
-    assert "abc" not in (tmp_path / "agents" / handle / "agent.json").read_text()
+    assert out.read_text() == "the live token"
+    assert "the live token" not in (tmp_path / "agents" / handle / "agent.json").read_text()
 
 
 def test_routed_agent_passes_env_and_an_adapter_without_env_refuses(tmp_path, monkeypatch):

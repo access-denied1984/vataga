@@ -369,7 +369,7 @@ with a valid signature (GitHub: `X-Hub-Signature-256`; Forgejo: `X-Forgejo-Signa
 | `issue_dependencies` | the references of the blocked task; its blockers are read again; a task with no node: the sources are asked |
 | `issue_comment` | the task's references, the PR's when it is a PR's comment; the sources are asked (a new mention) |
 | `pull_request`, `pull_request_sync`, `pull_request_review`, `pull_request_review_comment`, `pull_request_review_thread` | the references whose PR number or PR branch it is |
-| `check_run`, `check_suite`, `status` | the references whose head is the SHA |
+| `check_run`, `check_suite`, `status` | the references whose head is the SHA: the head last read, or the one their journal names (a push since) |
 | `push` | the references whose target is the branch |
 | any other | one poll of that repository |
 
