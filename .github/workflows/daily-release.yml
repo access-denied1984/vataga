@@ -3,7 +3,8 @@ name: daily release
 # `release`, which the daemon runs (daemon.code_ref). A red `develop` is not released: the job fails, and GitHub tells of it.
 on:
   schedule:
-    - cron: "0 3 * * *"
+    # Not at the start of an hour: GitHub delays or drops scheduled runs then. The first one, due at 03:00, had not come an hour later.
+    - cron: "23 3 * * *"
   workflow_dispatch:
 permissions:
   contents: write
