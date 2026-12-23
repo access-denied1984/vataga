@@ -114,3 +114,21 @@ def test_a_rate_refusal_of_the_source_after_a_change_leaves_the_write_open():
     with pytest.raises(Refused):
         engine.tracker.split(3, [{"title": "a", "body": "b"}])
     assert writer.settled == []
+
+
+def test_a_rate_refusal_of_the_read_before_the_write_settles_it_as_untouched():
+    writer = Writer()
+    engine, calls = wrapped(writer)
+    reads = []
+
+    def last_event(number):
+        reads.append(number)
+        if len(reads) > 1:
+            raise RateLimited("github", 50.0)
+        return "event-1"
+
+    engine.tracker.inner.last_event = last_event
+    with pytest.raises(RateLimited):
+        engine.tracker.close(3, "completed")
+    assert writer.settled == [(writer.ops[0][0].id, "failed", None)]
+    assert len(reads) == 2 and not [c for c in calls if c[0] == "close"]
