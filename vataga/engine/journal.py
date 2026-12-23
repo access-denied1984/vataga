@@ -33,9 +33,9 @@ class Journal:
     def all(root=None, notices=False):
         """`[(repository, name)]` of every journal under `root`: the repository's name may hold a slash, `name` is the file stem
         (`<prefix><id>`, see refs.py). Journal 0 of a repository is the daemon's own notices: listed only with `notices`."""
-        base = (Path(root) if root is not None else state_root()) / "journal"
-        found = [(str(file.parent.relative_to(base)), file.stem) for file in base.rglob("*.jsonl")
-                 if notices or file.stem != NOTICES]
+        base = str((Path(root) if root is not None else state_root()) / "journal")
+        found = [(os.path.relpath(folder, base).replace(os.sep, "/"), name[:-6]) for folder, _, names in os.walk(base) for name in names
+                 if name.endswith(".jsonl") and (notices or name[:-6] != NOTICES)]
         return sorted(found, key=lambda pair: (pair[0], (0, int(pair[1])) if re.fullmatch(r"\d+", pair[1]) else (1, pair[1])))
 
     def append(self, entry, only_new=False):

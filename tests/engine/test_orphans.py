@@ -245,3 +245,22 @@ def test_a_run_the_core_marked_is_no_candidate_of_the_watcher(tmp_path):
                                                       "started": processes.process_start(os.getpid())}))
     (tmp_path / "cores" / orphans.CORE).touch()
     assert [found["home"].name for found in orphans.candidates([tmp_path])] == ["daemons"]
+
+
+def test_the_watcher_reads_the_settings_again_only_when_the_machine_file_changed(tmp_path, monkeypatch):
+    machine_file = tmp_path / "machine.toml"
+    machine_file.write_text("")
+    loads, waits = [], []
+    real = settings.load
+    monkeypatch.setattr(settings, "load", lambda *a, **kw: (loads.append(1), real(*a, **kw))[1])
+    monkeypatch.setattr(orphans, "look", lambda *a, **kw: None)
+
+    class Stop(threading.Event):
+        def wait(self, interval):
+            waits.append(1)
+            if len(waits) == 3:
+                machine_file.write_text("[daemon]\norphan_grace = 5\n")
+                os.utime(machine_file, ns=(time.time_ns() + 10 ** 9,) * 2)
+            return len(waits) >= 5
+    orphans.watch(machine_file, tmp_path / "state", interval=0, roots=[], stop=Stop())
+    assert len(waits) == 5 and len(loads) == 2      # the first look, and the one after the file changed
