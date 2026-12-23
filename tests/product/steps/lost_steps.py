@@ -26,9 +26,10 @@ from tests.product.update_world import UpdateWorld
 
 REFERENCE = "alpha#1"
 NODE = "run it"
+RUN_LIFE = 3600      # seconds the sleeping process of a real run lives: a left one must not end by itself while a check looks for it
 COMMAND_NODE = ('[workflows.task.nodes."close replaced PR"]\nnext = "run it"\n'
-                '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "300"]\nrepeat = "safe"\n'
-                'passes = ["ok"]\nnext = "worker"\n')
+                '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "%d"]\nrepeat = "safe"\n'
+                'passes = ["ok"]\nnext = "worker"\n') % RUN_LIFE
 
 
 @pytest.fixture(autouse=True)
@@ -100,7 +101,7 @@ def real_worker(world, handle, env=None):
     with live-check values."""
     agent = shell_agent.agent(world.tmp / "agents")
     folder = next(e["folder"] for e in entries(world) if e.get("handle") == handle)
-    shell_agent.start(agent, folder, "sleep 300; :", handle=handle, env=env)
+    shell_agent.start(agent, folder, f"sleep {RUN_LIFE}; :", handle=handle, env=env)
     world.agent.real[handle] = agent
     info = json.loads((agent.state / handle / "agent.json").read_text())
     wait_for(lambda: len(descendants(info["pid"])) >= 2, "the processes of the worker")
