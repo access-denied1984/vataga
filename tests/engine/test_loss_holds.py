@@ -78,13 +78,6 @@ def test_a_machine_that_may_not_run_the_repository_is_not_affected(local):
     assert local.secure("delta").done and loss.incidents(local.state) == {}
 
 
-def test_the_fallback_all_reaches_every_required_repository(tmp_path):
-    found = Loss(tmp_path, extra='[isolation]\nrequire = "all"\n')
-    assert loss.affected(found.state, found.loaded, "delta", "alpha") == []
-    found.server.loaded = load(tmp_path / "fb", hub_text(tmp_path, 'machines = ["beta", "gamma"]\n').replace("poll_wait = 1", 'poll_wait = 1\nfallback = "all"'))
-    assert loss.affected(found.state, found.server.loaded, "delta", "alpha") == [APP]
-
-
 def test_leases_and_claims_reach_a_repository_whatever_the_settings_say(local):
     store.grant(local.state, "owner/gone#1", "delta", LEASE_TERM)
     report(local.state, "delta", begun=[("owner/also-gone#2", 0)])

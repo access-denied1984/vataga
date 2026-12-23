@@ -202,15 +202,13 @@ def test_shared_finishes_step_then_holds(world, ticking):
     assert world.machine.calls == [1] and daemon.fleet_waits[reference] == "hub unreachable"
 
 
-def test_exclusive_goes_on_cut_off(tmp_path, monkeypatch, hub, ticking):
+def test_exclusive_holds_cut_off_too(tmp_path, monkeypatch, hub, ticking):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     found = World(tmp_path, hub, BASE.replace('["alpha", "beta"]', '["beta"]'))
     daemon = found.daemon()
     reference = lease(found, daemon)
-    assert daemon.fleet.place(daemon, reference, True, 1) == Here()
-    daemon.tick()
-    found.pool.release()
-    assert found.machine.calls == [1]
+    daemon.fleet.sent = ticking.at - daemon.value("hub.lease_ttl") - 1
+    assert daemon.fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
 
 
 def test_keys_written_on_new_sha_and_daemon_reloads(world, hub):

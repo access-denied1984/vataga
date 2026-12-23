@@ -81,14 +81,12 @@ def _layer(loaded, repository):
 
 def affected(state, loaded, machine: str, hub_name: str) -> list[str]:
     """Every repository the loss of `machine` may reach that needs the isolation boundary. Conservative: a repository whose
-    settings cannot be read, or that is no longer configured, counts as isolation-required; the fallback `all` counts
-    every required repository; leases and recorded claims count whatever the settings say now."""
+    settings cannot be read, or that is no longer configured, counts as isolation-required; leases and recorded claims count whatever the settings say now."""
     configured = set(loaded.names("repositories"))
     found, candidates = set(), set()
-    fallback_all = loaded.value("hub.fallback") == "all"
     for repository in configured:
         layer = _layer(loaded, repository)
-        if layer is None or isolation.required(layer, repository) and (fallback_all or machine in placement.may(layer, hub_name, repository)):
+        if layer is None or isolation.required(layer, repository) and machine in placement.may(layer, hub_name, repository):
             found.add(repository)
     for reference, lease in store.leases(state).items():
         if lease.machine == machine:

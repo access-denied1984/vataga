@@ -90,14 +90,6 @@ def test_an_answer_closes_the_ask_and_it_stays_closed_in_the_episode(world):
         inbox.ANSWERERS["fleet"](daemon, f"fleet:{ask['id']}", "wait", None)
 
 
-def test_wait_setting_asks_nothing_but_the_task_is_held(world):
-    world.set(config(world.root, 'on_lost = "wait"\n'))
-    daemon = started(world)
-    lose(world, daemon)
-    assert asks.open(world.state) == []
-    assert daemon.fleet.offline_holds()[REF] == f"beta offline since {SEEN}"
-
-
 def test_the_ask_is_in_the_inbox_and_answered_through_the_api(world, request):
     daemon = started(world)
     lose(world, daemon)

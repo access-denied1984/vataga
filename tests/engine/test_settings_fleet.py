@@ -14,7 +14,7 @@ def load(tmp_path, text="", repository=None):
 
 def test_h1_keys_shipped_values(tmp_path):
     loaded = load(tmp_path)
-    expected = {"machine.name": "", "hub.url": "", "hub.port": 0, "hub.token_file": "hub-token", "hub.poll_wait": 25, "hub.retry_wait": 5, "hub.lease_ttl": 120, "hub.on_lost": "ask", "hub.fallback": "own", "hub.follow": False, "hub.join_code_ttl": 600, "hub.update_requires_checks": True, "hub.result_keep": 200, "hub.relay_wait": 20}
+    expected = {"machine.name": "", "hub.url": "", "hub.port": 0, "hub.token_file": "hub-token", "hub.poll_wait": 25, "hub.retry_wait": 5, "hub.lease_ttl": 120, "hub.follow": False, "hub.join_code_ttl": 600, "hub.update_requires_checks": True, "hub.result_keep": 200, "hub.relay_wait": 20}
     for key, value in expected.items():
         assert loaded.value(key) == value
     for key in ("repositories.owner/app.machines", "repositories.owner/app.prefer", "repositories.owner/app.on", "repositories.owner/app.workflows.w.machines", "roles.worker.machines", "providers.p.account"):

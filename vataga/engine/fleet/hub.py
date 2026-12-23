@@ -271,7 +271,7 @@ class Hub:
     # a lost machine
 
     def lost_leases(self):
-        """`(lease, machine)` of each lease of a joined runner that is offline (C9); it is held, whatever `hub.on_lost` says."""
+        """`(lease, machine)` of each lease of a joined runner that is offline (C9); it is held until it is back or the owner answers."""
         machines = store.machines(self.state)
         return [(lease, machines[lease.machine]) for lease in store.leases(self.state).values()
                 if lease.machine != self.name and lease.releasing is None and lease.machine in machines
@@ -286,8 +286,8 @@ class Hub:
             return {}
 
     def ask_lost(self, daemon):
-        """One `lost` ask for each lease and episode (the episode is when the machine was last seen, which a hub restart keeps) while
-        `hub.on_lost` is `ask`; an ask whose machine is back is closed with `back`, one whose lease is gone with `gone`."""
+        """One `lost` ask for each lease and episode (the episode is when the machine was last seen, which a hub restart keeps);
+        an ask whose machine is back is closed with `back`, one whose lease is gone with `gone`."""
         leases, machines = store.leases(self.state), store.machines(self.state)
         changed = False
         for row in asks.open(self.state):
@@ -299,13 +299,12 @@ class Hub:
                     changed |= asks.close(self.state, row["id"], "back")
             else:
                 changed |= asks.close(self.state, row["id"], "gone")
-        if self.loaded.value("hub.on_lost") == "ask":
-            for lease, machine in self.lost_leases():
-                before = {row["id"] for row in asks.open(self.state)}
-                id = asks.ensure(self.state, "lost", lease.reference, [machine.name], {"id": lease.id, "seq": lease.seq},
-                                 machine.last_seen or machine.joined_at, self.lost_options(daemon, lease, machines),
-                                 (machine.ahead.get(lease.reference) or {}).get("count", 0))
-                changed |= id not in before and any(row["id"] == id for row in asks.open(self.state))
+        for lease, machine in self.lost_leases():
+            before = {row["id"] for row in asks.open(self.state)}
+            id = asks.ensure(self.state, "lost", lease.reference, [machine.name], {"id": lease.id, "seq": lease.seq},
+                             machine.last_seen or machine.joined_at, self.lost_options(daemon, lease, machines),
+                             (machine.ahead.get(lease.reference) or {}).get("count", 0))
+            changed |= id not in before and any(row["id"] == id for row in asks.open(self.state))
         if changed:
             daemon.inbox_changed = True
 

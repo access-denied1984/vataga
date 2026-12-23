@@ -71,7 +71,7 @@ Feature: A task is stepped under a lease
       Then the writer refuses the push as superseded
       And the remote branch of task 1 is as alpha left it
 
-    @target @task-1297
+    @task-1297
     Scenario: The settings that asked about a lost machine are refused
       Given the machine's settings set hub.on_lost = "ask"
       When the settings are loaded
@@ -112,7 +112,7 @@ Feature: A task is stepped under a lease
       When the hub answers again
       Then beta renews the lease of task 1 and steps it
 
-    @target @task-1297
+    @task-1297
     Scenario: A runner does not look for work by itself
       Given the machine's settings set hub.fallback = "all"
       When the settings are loaded

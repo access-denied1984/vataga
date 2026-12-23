@@ -411,8 +411,6 @@ SPEC = Table({
         "retry_wait": Leaf("int", minimum=1, own=True),
         "request_timeout": Leaf("int", minimum=1, own=True),
         "lease_ttl": Leaf("int", minimum=10),
-        "on_lost": Leaf("str", enum=("ask", "wait")),
-        "fallback": Leaf("str", enum=("own", "none", "all"), own=True),
         "follow": Leaf("bool", own=True),
         "join_code_ttl": Leaf("int", minimum=60),
         "update_requires_checks": Leaf("bool"),
@@ -1049,6 +1047,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
             raise SettingsError(f"{file}: {here} is gone: whether a skill is available is the client's own listing (`describe`), not a folder; remove it", here, toml_key(found))
         elif key == "chat_send" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: a chat message is a turn of the adapter's own run; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif path == "hub" and key in ("on_lost", "fallback"):
+            raise SettingsError(f"{file}: {here} is gone: a lease that expires returns its task", here, toml_key(found))
         elif moved(here):
             raise SettingsError(f"{file}: {here} moved to {moved(here)}", here, toml_key(found))
         elif here.endswith("findings.queue_at_once"):

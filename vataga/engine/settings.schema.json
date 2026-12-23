@@ -131,23 +131,6 @@
           "type": "integer",
           "minimum": 10
         },
-        "on_lost": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "ask",
-            "wait"
-          ]
-        },
-        "fallback": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "own",
-            "none",
-            "all"
-          ]
-        },
         "follow": {
           "type": "boolean"
         },

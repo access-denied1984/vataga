@@ -57,19 +57,11 @@ run are not covered.
 
 ## When the hub is gone
 
-A runner is cut off when no poll succeeded for `hub.lease_ttl`, or none has succeeded since its start (the first failed poll starts the fallback, without waiting `hub.lease_ttl`), or the hub refused it. It then goes on by `hub.fallback`, a setting of its own machine:
-
-| `hub.fallback` | New tasks | Tasks leased to it |
-|---|---|---|
-| `own` (shipped) | of the repositories whose `machines` is exactly this runner | go on in those repositories; in a shared one the running step ends and the next waits |
-| `all` | of every repository it serves; a task may then run twice when the hub is alive behind a broken network | all go on |
-| `none` | none | as with `own` |
-
-The repositories' `machines` are read from the fleet keys last received, so the mode holds across a restart. Nothing is taken on the fallback before the first poll since the start has finished: its answer may bring a lease or a release. `repositories.<r>.on` and a workflow's `machines` do not narrow what a cut-off runner takes.
+A runner is cut off when no poll succeeded for `hub.lease_ttl`, or none has succeeded since its start, or the hub refused it. It then takes no new task and starts no step: the running step ends, its runs go on, and the next step waits for the hub. A settings file that still sets `hub.fallback` or `hub.on_lost` is refused.
 
 Writes pass the gate as always: a repository whose writer is this machine writes (see "One writer per repository"), another one waits with `writer unreachable`.
 
-On reconnect the poll reports what the runner has begun (`begun_offsets`). The hub adopts those claims and names its leases in each poll answer (`leases`); a task taken on the fallback goes on once its lease is there, and until then it waits (`no lease`, and its writes are held). A lease named there that is newer than the one the runner holds (a task whose round ended and was taken anew while cut off) replaces it, and the task is woken; a step begun under the replaced one has its writes held and is tried again. One the hub cannot adopt, because another machine holds it, stays waiting. A `release` from the hub is applied before any further step of that task, and a released task is not taken on the fallback again.
+On reconnect the poll reports what the runner has begun (`begun_offsets`). The hub adopts those claims and names its leases in each poll answer (`leases`); a task begun here goes on once its lease is there, and until then it waits (`no lease`, and its writes are held). A lease named there that is newer than the one the runner holds (a task whose round ended and was taken anew while cut off) replaces it, and the task is woken; a step begun under the replaced one has its writes held and is tried again. One the hub cannot adopt, because another machine holds it, stays waiting. A `release` from the hub is applied before any further step of that task.
 
 ## Answers to a question on another machine
 

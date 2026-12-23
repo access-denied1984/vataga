@@ -447,16 +447,8 @@ class Runner:
     # the port
 
     def discovers(self, repository):
-        """Cut off, the runner takes new tasks by `hub.fallback`: `own` of the repositories only it may run, `all` of every
-        one, `none` of none."""
-        daemon = self.daemon
-        if daemon is None or not self.heard or not self.cut_off(daemon.loaded):
-            return False
-        mode = daemon.loaded.value("hub.fallback")
-        if mode != "own":
-            return mode == "all"
-        loaded = self.layer_of(repository)
-        return loaded is not None and list(loaded.value(f"repositories.{repository}.machines") or []) == [self.name]
+        """A runner does not look for work by itself: the hub leases it its tasks."""
+        return False
 
     def notifies(self): return False
     def here(self, reference): return True
@@ -467,25 +459,11 @@ class Runner:
         self.daemon = daemon
         if reference in self.releasing:
             return Hold("released")
-        repository = reference.rpartition("#")[0]
-        # Before the first poll ends nothing is taken on the fallback: the answer may bring a lease or a release.
         if reference not in self.leases:
-            if self.discovers(repository) and not self.released(daemon, reference):
-                return Here()
             return Hold("no lease")
         if self.cut_off(daemon.loaded):
-            loaded = self.layer_of(repository)
-            if loaded is None or self.shared(loaded, repository) \
-                    and not (self.heard and daemon.loaded.value("hub.fallback") == "all"):
-                return Hold("hub unreachable")
+            return Hold("hub unreachable")
         return Here()
-
-    def layer_of(self, repository):
-        """The settings of a repository with the fleet keys last received; None when they cannot be read."""
-        try:
-            return self.daemon.load(repository, self.daemon.machine_file)
-        except Exception:
-            return None
 
     def released(self, daemon, reference):
         """Whether the hub took the task away and has not started it here again: the journal ends with the release."""
@@ -506,11 +484,6 @@ class Runner:
         if self.revoked or self.sent is None:
             return True
         return clock.elapsed() - self.sent > loaded.value("hub.lease_ttl")
-
-    def shared(self, loaded, repository):
-        """More than this machine may run the repository: the hub may move its tasks once the machine is cut off."""
-        names = loaded.value(f"repositories.{repository}.machines")
-        return bool(names) and bool(set(names) - {self.name})
 
     # what lives across restarts
 
@@ -627,8 +600,6 @@ class Runner:
         for id, (kind, args) in list(self.waiting.items()):
             self.run_command(daemon, id, kind, args)
         cut = self.cut_off(daemon.loaded)
-        if not cut:
-            daemon.found.clear()        # found on the fallback: from here the hub says what this machine takes
         if cut != self.cut:
             self.cut = cut
             self.log("fleet: cut off from the hub" if cut else "fleet: the hub answers again")
@@ -697,7 +668,7 @@ class Runner:
 
     def take_leases(self, daemon, leases):
         """Store the hub's lease of a task where this machine holds none, or an older one: the hub adopts the claim of a
-        task begun on the fallback, or taken anew under the lease of an ended round, and sends no `start`."""
+        task begun here, or taken anew under the lease of an ended round, and sends no `start`."""
         rows = {reference: {"id": row["id"], "seq": row["seq"], "term": row["term"]} for reference, row in leases.items()
                 if reference not in self.releasing and isinstance(row, dict)
                 and isinstance(row.get("id"), str) and type(row.get("seq")) is int
