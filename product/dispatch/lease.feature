@@ -46,7 +46,7 @@ Feature: A task is stepped under a lease
 
   Rule: A lease that expires returns its task
 
-    @target @task-1297
+    @task-1297
     Scenario: A machine gone with a task gives it back when its lease expires
       Given the hub alpha and the runner beta are on for the repository
       And beta holds the lease of task 1 and pushed its branch
@@ -55,7 +55,7 @@ Feature: A task is stepped under a lease
       And alpha takes task 1 and continues it from its pushed branch
       And the inbox holds no question of task 1
 
-    @target @task-1297
+    @task-1297
     Scenario: A machine that comes back after its lease was given away stops its runs of the task
       Given beta held the lease of task 1 and its worker runs on beta
       And alpha took task 1 after the lease expired
@@ -64,7 +64,7 @@ Feature: A task is stepped under a lease
       And the worker of task 1 on beta is stopped
       And beta writes nothing in the journal of task 1
 
-    @target @task-1297
+    @task-1297
     Scenario: A write of a lease that was given away is refused
       Given alpha took task 1 after the lease of beta expired
       When beta's step of task 1 pushes its branch
@@ -79,7 +79,7 @@ Feature: A task is stepped under a lease
 
   Rule: The hub and a runner take a lease the same way
 
-    @target @task-1297
+    @task-1297
     Scenario: A repository a runner is on for is pulled and its tasks are leased to the runner
       Given the hub alpha and the runner beta are on for the repository app
       And the settings of app say core = "pull"
@@ -97,7 +97,7 @@ Feature: A task is stepped under a lease
 
   Rule: A runner without the hub starts no step after its lease
 
-    @target @task-1297
+    @task-1297
     Scenario: A runner that cannot reach the hub finishes its step and starts no other
       Given beta holds the lease of task 1 and a step of task 1 is in flight
       When the hub cannot be reached
@@ -105,7 +105,7 @@ Feature: A task is stepped under a lease
       And beta starts no step of task 1 after the lease's until
       And the worker of task 1 on beta still runs
 
-    @target @task-1297
+    @task-1297
     Scenario: A runner whose hub answers again goes on with its lease
       Given beta could not reach the hub for longer than the lease's ttl
       And nobody took task 1 meanwhile

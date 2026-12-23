@@ -175,6 +175,5 @@ def _beta_renews(request, term, name, seq):
     lease.lost = renew_leases(lease.store, Executor("beta", 1), [(ref(1), sent)], lambda reference: lease.store.generation(reference), lease.now)
 
 
-@then("beta is told it lost task 1")
 def _told_lost(lease_world):
     assert [item.reference for item in lease_world.lost] == [ref(1)] and isinstance(lease_world.lost[0], Lost)
