@@ -9,7 +9,7 @@ fixes it (the `test` key below).
 
 ## What you are given
 - The finding: where it is, what was seen and why it looks wrong, and where it came from (a role's result, a review, a user).
-- What was recorded in the finding's journal (listed above as "Recorded since you last ran"): the orchestrator's `outcome` and `reason`.
+- What was recorded in the finding's journal (listed above as "Recorded since you last handed over"): the orchestrator's `outcome` and `reason`.
 - The code of the worktree and its Git history.
 
 ## Work
@@ -21,7 +21,7 @@ fixes it (the `test` key below).
 3. Decide what the fix is. One task per behaviour change, cut by the size of a task: one mechanism with one result, its code and the
    examples that check it in one pull request. A finding that needs two independent changes becomes two tasks.
 4. Say why: the finding is fixed by the tasks, or it is a known limit, or the cost outweighs the harm. Where the tasks go (standalone, after
-   an epic, in an epic) was decided by the orchestrator before you ran (its entry in "Recorded since you last ran"); you do not choose it.
+   an epic, in an epic) was decided by the orchestrator before you ran (its entry in "Recorded since you last handed over"); you do not choose it.
 
 ## The verdicts
 ### `confirmed`

@@ -2,10 +2,11 @@
 from dataclasses import asdict
 
 from ..domain.answer import answer_problems, owner_note
+from ..domain.history import History, history
 from ..domain.progress import NO_PROGRESS, Progress, goes_on, no_progress
 from ..domain.question import Limits, Option, Question, question_of as _question_of, question_problems, raw_options, scheme_question
 
-__all__ = ["NO_PROGRESS", "Progress", "answer_problems", "goes_on", "no_progress", "owner_note", "Limits", "Option", "Question", "check_question", "limits_of", "question_of", "raw_options", "scheme_question"]
+__all__ = ["History", "history_of", "NO_PROGRESS", "Progress", "answer_problems", "goes_on", "no_progress", "owner_note", "Limits", "Option", "Question", "check_question", "limits_of", "question_of", "raw_options", "scheme_question"]
 
 
 def limits_of(loaded) -> Limits:
@@ -31,3 +32,11 @@ def check_question(data, loaded) -> list[str]:
 
 def question_of(asker: str, data, loaded) -> Question | None:
     return _question_of(asker, data, limits_of(loaded))
+
+
+def history_of(round_entries, role: str, loaded, repository: str | None = None) -> History:
+    """What the prompt of `role` tells of its round, under the loaded settings (`roles.<role>.passes`, and the repository's
+    `questions.history_answer_max`, the shipped one without a repository)."""
+    key = "questions.history_answer_max"
+    answer_max = loaded.repository_value(repository, key) if repository else loaded.value(f"repository_defaults.{key}")
+    return history(round_entries, role, loaded.value(f"roles.{role}.passes", []), answer_max)
