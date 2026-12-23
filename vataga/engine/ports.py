@@ -366,6 +366,7 @@ class Git(Protocol):
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch
     def merge_base(self, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # merged | conflict (the conflict is left in the folder for an agent)
     def clean_merge(self, commit: str, first: str, second: str) -> bool: ...   # `commit` has exactly these parents in this order, and the tree of `git merge-tree --write-tree first second`
+    def resolution(self, of: str, base_commit: str, commit: str) -> tuple[str, str, str]: ...   # (the tree git merges `of` and `base_commit` into by itself, its conflict messages, `git diff tree commit`)
     def unpushed(self, branch: str) -> bool: ...     # the local `branch` has a commit the remote lacks (False without the branch); no worktree needed, no fetch
     def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushRefused when the remote refuses over the expected head, PushUnknown
     def remove(self, branch: str | None, folder: str) -> None: ...    # removes the worktree of `branch` (else at `folder`) and the local branch; a detached worktree has `branch` None

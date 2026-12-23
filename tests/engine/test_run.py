@@ -25,6 +25,7 @@ from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr, PushRefused, RemoteMoved, StaleHead, Task
 from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
+from vataga.engine.works_on import WORKS_ON
 from tests.engine import schemes
 
 REPOSITORY = "demo"
@@ -605,6 +606,31 @@ def test_a_base_conflict_is_resolved_by_the_worker_in_the_worktree_and_then_merg
     assert any(e.get("aborted") == "merge base" for e in journal(tmp_path).read())
 
 
+def test_a_workflow_that_reviews_no_resolution_records_none_and_reviews_the_resolved_task_again(tmp_path):
+    shipped_flow = shipped_task()       # a scheme pinned before resolutions, or a repository's own: no node lists `resolution`
+    nodes = {key: replace(node, per=tuple(f for f in node.per if f != "resolution")) for key, node in shipped_flow.scheme.nodes.items()}
+    without = SchemeFlow(replace(shipped_flow.scheme, nodes=nodes), shipped_flow.live, False)
+    world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]}, workflow=without)
+    engine.git.fork_point = lambda base, head: "target" if head == "c2" else "fork"      # `c2`, the resolution, holds the target
+    drive(engine, 8)
+    world.merge_conflict = True
+    seen = [label(o) for o in drive(engine, 8)]
+    assert seen.index(("reviewer", "go")) < seen.index(("push", "ok"))
+    assert not any("resolution" in (e.get("data") or {}) for e in journal(tmp_path).read())
+
+
+RESOLVING = {"started": "worker", "merging": True, "commit": "c1"}
+
+
+@pytest.mark.parametrize("after, open_still", [
+    ([{"step": "rules", "result": "changed"}], False),        # what the worker fixes next is a new change
+    ([{"step": "rules", "result": "ok"}, {"step": "conflict review", "result": "no_go"}], True),     # the fix of the resolution is a part of it
+])
+def test_a_resolution_is_closed_when_the_rules_check_sends_it_back(after, open_still):
+    ctx = SimpleNamespace(entries=[RESOLVING, {"step": "worker", "result": "done"}, *after], flow=shipped_task())
+    assert run.open_resolution(ctx) == (RESOLVING if open_still else None)
+
+
 def test_an_ordinary_worker_is_not_told_about_a_merge(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     drive(engine, 4)
@@ -639,7 +665,7 @@ def test_merge_without_owner_passes_the_owner_step_by_itself_with_no_inbox_entry
     entries = journal(tmp_path).read()
     owner = [{k: v for k, v in e.items() if k != "at"} for e in entries if e.get("step") == "owner yes on merge"]
     assert owner == [{"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "setting",
-                      "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "remote_head": world.local}}]
+                      "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "resolution": "", "remote_head": world.local}}]
     assert not any("asked" in e for e in entries)
 
 
@@ -1811,3 +1837,21 @@ def test_a_conflict_with_what_somebody_else_pushed_is_resolved_by_the_worker_who
     assert label(engine_step(engine)) == ("worker", "started")
     assert "merge of the commits somebody else pushed to the branch" in agent.started[-1]["prompt"]
     assert "somebody else" not in agent.started[0]["prompt"]
+
+
+def test_a_resolution_a_role_writes_into_its_data_is_dropped(tmp_path):
+    made = {"commit": "c1", "of": "c0", "base_commit": "b", "fork": "f"}
+    world, agent, engine = build(tmp_path, {**SCRIPT, "worker": [("done", {"resolution": made})]}, workflow=flow(*PUSHING))
+    drive(engine, 4)
+    [entry] = [e for e in journal(tmp_path).read() if e.get("step") == "worker" and "result" in e]
+    assert entry["result"] == "done" and "resolution" not in entry["data"]
+
+
+def test_a_review_given_a_plan_step_still_shows_the_resolution(tmp_path):
+    world, agent, engine = build(tmp_path, SCRIPT)
+    ctx = run.Ctx(engine, TASK, journal(tmp_path), [], WORKS_ON["task"].facts(engine, TASK, []))
+    step = SimpleNamespace(number=1, goal="add the power", files=(), green=("test_power",))
+    given = (SimpleNamespace(steps=(step,), key="k"), SimpleNamespace(next=step, done=()))
+    shown = "\n## The resolution of a merge conflict\nCONFLICT (content): f.py\n+of both\n"
+    prompt = run.role_prompt(ctx, "reviewer", "/f", given=given, resolved=shown)
+    assert shown in prompt and "step 1 of 1" in prompt

@@ -18,6 +18,9 @@ from vataga.engine.refs import Ref
 from tests.engine.numbered import Numbered
 
 
+TARGET = "target-1"      # the commit of a target that moved over the lines of a task
+
+
 @dataclass
 class World:
     """Tasks 1 and 2 of one epic 9; 2 is blocked by 1. `prs` {branch: Pr}, `prepared` the bases worktrees started from, `worktrees` {folder: the
@@ -65,6 +68,18 @@ class World:
     merges: dict = field(default_factory=dict)      # {merge commit `merge_base` made: the commit it was made on}
     task_bodies: dict = field(default_factory=dict)  # {number: the body the tracker shows}; "body" when absent
     task_labels: dict = field(default_factory=dict)  # {number: the labels the tracker shows}; none when absent
+    target: str | None = None   # `TARGET` once `move_target` ran: merging it into a head that lacks it conflicts
+    behind: set = field(default_factory=set)        # the heads made before the target moved: they lack it
+    unresolved: dict = field(default_factory=dict)  # {branch: the head its conflicting merge was left open on}
+    resolution: tuple = ("tree", "", "")            # what git says of a resolved conflict: (tree of its own merge, messages, difference)
+
+    def move_target(self):
+        """Somebody else delivers into the target, over the lines of the tasks: every head there is now lacks it."""
+        self.behind |= {*self.made.values(), *self.local.values(), *self.remote.values()}
+        self.target = self.remote["main"] = TARGET
+
+    def holds_target(self, head):
+        return head not in self.behind
 
 
 class Tracker(Numbered):
@@ -224,14 +239,15 @@ class Git:
 
     def folder(self, number, n=1): return str(self.tmp / f"sp-{number}") + (f"-r{n}" if n > 1 else "")
     def exists(self, branch): return branch in self.w.remote
-    def conflict(self, branch): return False
+    def conflict(self, branch): return branch in self.w.unresolved and self.w.unresolved[branch] == self.commit(branch)     # open until a commit ends it
     def remove(self, branch, folder):
         self.w.removed.append((branch, folder))
         self.w.worktrees.pop(str(folder), None)
         if branch is None:      # a detached worktree is gone with its folder
             shutil.rmtree(folder, ignore_errors=True)
     def outgoing(self, folder, expected_remote_head): return []
-    def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0)
+    def base_ahead(self, branch, base=None, *_): return self.w.ahead.get((branch, base), 0) or int(not self.w.holds_target(self.commit(branch)))
+    def resolution(self, of, base_commit, commit): return self.w.resolution
     def commit(self, branch): return self.w.local.get(branch) or self.w.made.get(branch) or self.w.remote.get(branch) or f"local-{branch}"
     def status_outside(self, folder, keep): return adapter.status_outside(folder, keep)
     def clean(self, folder, keep): return adapter.clean(folder, keep)
@@ -280,6 +296,9 @@ class Git:
             changed = subprocess.run(["git", "-C", folder, "status", "--porcelain", "--untracked-files=no"], check=True, capture_output=True, text=True).stdout
             assert not changed, f"merge base over a dirty worktree: {changed}"
         branch = self.w.worktrees.get(str(folder))
+        if branch and not self.w.holds_target(self.commit(branch)):
+            self.w.unresolved[branch] = self.commit(branch)
+            return "conflict"
         if self.w.ahead.get((branch, base)):        # a base that has nothing new makes no commit
             made = f"merge-{len(self.w.merges) + 1}"
             self.w.merges[made] = self.commit(branch)
@@ -323,6 +342,8 @@ class Git:
 
     def worktree_of(self, branch): return next((folder for folder, made in self.w.worktrees.items() if made == branch), None)
     def contains(self, ancestor, head, fetch=False):
+        if ancestor == self.w.target:
+            return self.w.holds_target(head)
         return ancestor == head or self.w.ancestry is None or (ancestor, head) in self.w.ancestry
     def sync_branch(self, folder, branch, fetch): return "current"
     def take_in(self, folder, branch, last): return "current", self.w.remote.get(branch)
@@ -339,7 +360,7 @@ class Git:
     def clean_merge(self, commit, first, second): return self.w.merges.get(commit) == first
     def fork_point(self, base, head):
         self.w.fork_bases.append(base)
-        return "fork"
+        return self.w.target if self.w.target and self.w.holds_target(head) else "fork"
     def text_at(self, rev, path): return self.files(rev).get(path)
 
     def changed_paths(self, base, head, renames=True):
