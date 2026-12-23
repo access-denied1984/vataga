@@ -35,19 +35,27 @@ def connect(settings, repository, host=None):
                       settings.repository_value(repository, "folder"))
 
 
-def status_outside(folder, keep):
-    """The paths `git status --porcelain --untracked-files=all` lists in `folder` outside the directory `keep` (tracked changes too)."""
+def status_entries(folder, keep):
+    """`(path, source)` of each entry `git status --porcelain --untracked-files=all` lists in `folder` outside the directory `keep`; `source` is the path a
+    rename moved it from, else None."""
     out = subprocess.run(["git", "-C", str(folder), "status", "--porcelain", "-z", "--untracked-files=all"],
                          check=True, capture_output=True, text=True).stdout
-    entries, paths = out.split("\0"), []
+    entries, found = out.split("\0"), []
     while entries:
         entry = entries.pop(0)
         if len(entry) < 4:
             continue
-        if entry[0] in "RC":        # a rename or copy is followed by the path it came from
-            entries.pop(0)
-        paths.append(entry[3:])
-    return [path for path in paths if path != keep.rstrip("/") and not path.startswith(keep.rstrip("/") + "/")]
+        source = None
+        if "R" in entry[:2] or "C" in entry[:2]:        # a rename or copy is followed by the path it came from
+            came_from = entries.pop(0)
+            source = came_from if "R" in entry[:2] else None
+        found.append((entry[3:], source))
+    return [(path, source) for path, source in found if path != keep.rstrip("/") and not path.startswith(keep.rstrip("/") + "/")]
+
+
+def status_outside(folder, keep):
+    """The paths `git status --porcelain --untracked-files=all` lists in `folder` outside the directory `keep` (tracked changes too)."""
+    return [path for path, _ in status_entries(folder, keep)]
 
 
 def under(path, keep):
@@ -86,6 +94,34 @@ def markers(diff):
     return any(line.startswith(("+<<<<<<<", "+>>>>>>>")) for line in diff.splitlines())
 
 
+def discard(folder, found=(), keep=".vataga"):
+    """The module-level `GitAdapter.discard`: see the port."""
+    entries = [(path, source) for path, source in status_entries(folder, keep)
+               if path not in found and not path.endswith("/")]      # `dir/`: an untracked repository of its own, which stays (as `git clean` leaves it)
+    paths = [path for path, _ in entries]
+    if not paths:
+        return 0
+    if not found:
+        subprocess.run(["git", "-C", str(folder), "reset", "-q", "--hard"], check=True, capture_output=True, text=True)      # also ends an open merge
+        clean(folder, [keep])
+        return len(paths)
+    sources = [source for _, source in entries if source is not None and source not in found]      # a rename took them away
+    for path in paths + sources:      # the paths that were dirty before the run stay as they are
+        held = subprocess.run(["git", "-C", str(folder), "cat-file", "-e", f"HEAD:{path}"], capture_output=True).returncode == 0
+        if held:
+            subprocess.run(["git", "--literal-pathspecs", "-C", str(folder), "checkout", "-q", "HEAD", "--", path], check=True, capture_output=True, text=True)
+        else:
+            subprocess.run(["git", "--literal-pathspecs", "-C", str(folder), "rm", "-qrf", "--cached", "--ignore-unmatch", "--", path], check=True, capture_output=True, text=True)
+            target = Path(folder) / path
+            if target.is_symlink() or not target.is_dir():      # a repository the run staged leaves the index; its folder stays
+                target.unlink(missing_ok=True)
+            for parent in Path(path).parents:
+                if str(parent) == "." or not (Path(folder) / parent).is_dir() or any((Path(folder) / parent).iterdir()):
+                    break
+                (Path(folder) / parent).rmdir()
+    return len(paths)
+
+
 def keep_work(folder, branch, message, ref):
     """The module-level `GitAdapter.keep_work`: see the port."""
     def git(*args, env=None, check=True):
@@ -107,7 +143,7 @@ def keep_work(folder, branch, message, ref):
         try:
             if parent:
                 git("read-tree", parent, env=env)
-            added = git("add", "--", *new, env=env, check=False)
+            added = git("--literal-pathspecs", "add", "--", *new, env=env, check=False)
             if added.returncode:
                 raise KeepFailed(f"git cannot read a file: {added.stderr.strip()[-200:]}")
             tree = git("write-tree", env=env).stdout.strip()
@@ -379,6 +415,9 @@ class GitAdapter:
 
     def keep_work(self, folder, branch, message, ref):
         return keep_work(folder, branch, message, ref)
+
+    def discard(self, folder, found=()):
+        return discard(folder, found)
 
     def base_ahead(self, branch, base=None, base_from="remote", fetch=True):
         if not self._exists(f"refs/heads/{branch}"):      # no branch yet: nothing to be behind

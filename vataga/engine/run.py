@@ -2370,7 +2370,9 @@ def resumes(ctx, step):
     if adapter(began["model"]) != adapter(ctx.model):
         return None
     detail = last.get("reason") or kind
-    return last["session"], ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
+    prompt = ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
+    kept = [line for e in entries if e.get("handle") == last["handle"] and (line := kept_line(e))]     # the session does not know what the engine moved since
+    return last["session"], "\n".join([prompt, *(["Kept by the engine since:", *kept] if kept else [])])
 
 
 def step_refusal(refused, model):
@@ -2729,6 +2731,14 @@ def role_recover(ctx, step, started):
         why = lost(info["handle"]) if state == FINISHED and lost is not None else None
         if why and isinstance(found := lost_run(ctx, step, info["handle"], why, ctx.agent.stop), Pending):
             return found                    # what is left of it is stopped first
+        if why and info.get("folder"):      # the work it left is settled once nothing of it runs
+            try:
+                values = live_check_env(ctx, role)
+            except LiveCheckError:
+                values = None
+            if not scrub_folder(ctx, info["handle"], values):
+                return Pending(f"agent {info['handle']} is being scrubbed")
+            settle_lost(ctx, step, role, info)
         return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
@@ -2740,8 +2750,10 @@ def role_recover(ctx, step, started):
     why = orphaned or (lost(info["handle"]) if lost is not None else None)
     if why:     # before the scrub, which waits for every process of the run to end
         found = lost_run(ctx, step, info["handle"], why, ctx.agent.stop)
-        if isinstance(found, Aborted) and not scrub_folder(ctx, info["handle"], values):
-            return Pending(f"agent {info['handle']} is being scrubbed")
+        if isinstance(found, Aborted):
+            if not scrub_folder(ctx, info["handle"], values):
+                return Pending(f"agent {info['handle']} is being scrubbed")
+            settle_lost(ctx, step, role, info)
         return found
     home = getattr(ctx.agent, "home", None)
     if values is None or (home is not None and not processes.hidden_unchanged(home(info["handle"]), values)):
@@ -2850,22 +2862,48 @@ def take_work(ctx, step, role, info, said):
     reruns = getattr(ctx.flow, "reruns", None)
     if reruns is not None and reruns(step, NOT_COMMITTED) and not info.get("via") and not came_again(ctx, step):
         return NOT_COMMITTED, {"paths": paths, "said": said}
-    handle, repository = info["handle"], ctx.engine.repository
-    message = ctx.loaded.repository_value(repository, "kept_message").format(step=step, handle=handle)
+    reason = keep_left(ctx, step, folder, info["handle"])
+    return (FAILED, {"reason": f"the engine could not commit what the run left: {reason}"}) if reason else None
+
+
+def keep_left(ctx, step, folder, handle):
+    """What the run `handle` of `step` left in `folder` kept by the engine (ADR 0004, decision 6; ADR 0019, decision 3): the changes committed on the branch, the new files
+    in a local ref, the entry `kept` journalled, and only then those files removed from the folder, so that a daemon that dies in between loses nothing. The reason when it
+    could not (journalled too, and the files stay), else None. Nothing is journalled for a run that left nothing."""
+    message = ctx.loaded.repository_value(ctx.engine.repository, "kept_message").format(step=step, handle=handle)
     try:
         kept = ctx.git.keep_work(folder, ctx.branch, message, f"refs/vataga/left/{handle}")
     except KeepFailed as error:
         ctx.journal.append({"kept": step, "handle": handle, "failed": error.why, "source": "engine", **marks_token(ctx)})
-        return FAILED, {"reason": f"the engine could not commit what the run left: {error.why}"}
+        return error.why
     if kept is None:
         reason = f"the worktree is not on the branch {ctx.branch}: what the run left is in no commit"
         ctx.journal.append({"kept": step, "handle": handle, "failed": reason, "source": "engine", **marks_token(ctx)})
-        return FAILED, {"reason": reason}
-    ctx.journal.append({"kept": step, "handle": handle, **({"commit": kept.commit, "paths": kept.paths} if kept.commit else {}),
-                        **({"left": list(kept.left), "ref": kept.ref} if kept.left else {}), "source": "engine", **marks_token(ctx)})
+        return reason
+    if kept.commit or kept.left:
+        ctx.journal.append({"kept": step, "handle": handle, **({"commit": kept.commit, "paths": kept.paths} if kept.commit else {}),
+                            **({"left": list(kept.left), "ref": kept.ref} if kept.left else {}), "source": "engine", **marks_token(ctx)})
     for path in kept.left:      # only now, so that a daemon that dies in between loses nothing
         remove_file(folder, path)
     return None
+
+
+def settle_lost(ctx, step, role, info):
+    """The work a lost run of `step` left, once nothing of it runs any more (ADR 0004, decision 6): a role that writes code has it kept on the task's branch; any other role has what it
+    changed discarded, so that it cannot stop `merge base` later, and the journal names how many paths. A git failure of either is journalled and the step goes on over
+    the worktree as it is. Nothing for a worktree that is gone."""
+    folder = info.get("folder")
+    if not folder or not Path(folder).is_dir():
+        return
+    try:
+        if ctx.loaded.value(f"roles.{role}.writes_code"):
+            if ctx.branch is not None:
+                keep_left(ctx, step, folder, info["handle"])
+        elif discarded := ctx.git.discard(folder, info.get("dirty", [])):
+            ctx.journal.append({"kept": step, "handle": info["handle"], "discarded": discarded, "source": "engine", **marks_token(ctx)})
+    except subprocess.CalledProcessError as error:      # such as an index.lock the lost run left
+        ctx.journal.append({"kept": step, "handle": info["handle"], "failed": f"git failed: {(error.stderr or str(error)).strip().split(chr(10) * 2)[0]}",
+                            "source": "engine", **marks_token(ctx)})
 
 
 def remove_file(folder, path):

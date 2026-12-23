@@ -76,6 +76,9 @@ def last_handle(world, repository, number, role):
 
 @given("task 1 is in work and its worker runs")
 def _task_1_worker_runs(scene):
+    if scene.feature == "lost-run.feature":      # the engine's fake world: no daemon thread and no real process
+        from tests.product.steps.kept_lost_steps import runs
+        return runs(scene, "worker")
     world = world_of(scene, ("alpha",))
     drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"),
           "task 1's worker to run with its step harvested")
@@ -371,8 +374,11 @@ def _worker_of_a_newer_release(scene):
 
 @when("the daemon steps task 1 until it waits")
 def _steps_until_waiting(scene):
+    if scene.feature == "lost-run.feature":
+        from tests.product.steps.kept_lost_steps import steps
+        return steps(scene)
     world = scene.update
-    if not getattr(scene, "newer_release", False):      # the same words in the lost-run examples: a run that was lost
+    if not getattr(scene, "newer_release", False):      # the same words in the daemon-death examples: a run that was lost
         from tests.product.steps.lost_steps import steps_until_it_waits
         return steps_until_it_waits(world)
     journal = world.daemon.journal(world.engine("alpha"), world.ref("alpha", 1))
