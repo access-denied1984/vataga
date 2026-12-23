@@ -161,7 +161,7 @@ def test_a_bare_text_that_is_also_another_step_does_not_stand_for_the_then():
 
 def test_a_listed_role_that_failed_keeps_failed_and_its_reason(tmp_path):
     entry = reviewer_result(tmp_path, True, {"reason": "agent exited with code 1"}, verdict="failed")
-    assert (entry["result"], entry["data"]) == ("failed", {"reason": "agent exited with code 1"})
+    assert (entry["result"], entry["data"]) == ("failed", {"reason": "agent exited with code 1", "failure": "client"})
 
 
 def hiding(tmp_path, value):
