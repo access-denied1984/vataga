@@ -13,7 +13,7 @@ from tests.engine import test_live_check as live
 from tests.engine import test_run as base
 
 SECRET = "s3cr3t-zq7"
-WITHHELD = {"reason": "the live-check values changed before the result was read; the output is withheld"}
+WITHHELD = {"reason": "the live-check values changed before the result was read; the output is withheld", "failure": "client"}
 
 
 def process_agent(tmp_path):

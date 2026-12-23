@@ -78,7 +78,8 @@ class _Locked:
         self.lock.close()
 
 
-def _key_of(loaded, kind, scope, model):
+def key_of(loaded, kind, scope, model):
+    """The key a run of `model` that ended as `kind` (with the adapter's `scope`) holds, None when it holds nothing."""
     closes = loaded.value(f"run_failures.{kind}.closes")
     if closes == "nothing":
         return None
@@ -93,7 +94,7 @@ def hold(state, loaded, model, failure, handle, now_, started=None):
     kind = failure.get("kind") if failure.get("kind") in FAILURE_KINDS else "client"
     setting = lambda name: loaded.value(f"run_failures.{kind}.{name}")
     lasts = setting("lasts")
-    key = _key_of(loaded, kind, failure.get("scope"), model)
+    key = key_of(loaded, kind, failure.get("scope"), model)
     if key is None or lasts == "step":
         return None
     reset = failure.get("retry_after")
