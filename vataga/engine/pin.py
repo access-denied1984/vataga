@@ -8,7 +8,7 @@ from .fact_registry import fact
 from .rounds import last_ended
 from .scheme import Scheme, body, digest, from_body
 
-REGISTRY = 3        # bumped when a fact, an action or a node kind is added: a pin of a higher number is not run by this engine
+REGISTRY = 4        # bumped when a fact, an action or a node kind is added: a pin of a higher number is not run by this engine
 EDGE_ONLY = ("result", "data")      # names an edge guard reads that are no fact
 
 

@@ -233,3 +233,15 @@ def test_a_return_on_a_result_that_follows_a_real_move_needs_no_limit():
     assert [p for p in run(t) if "cycle" in p.message] == []
     t["edges"]["gate: base moved"]["when"] = "result == 'moved'"
     assert [p for p in run(t) if "cycle" in p.message]
+
+
+@pytest.mark.parametrize("result", ["behind", "changed"])
+def test_a_return_of_a_merge_on_a_move_of_the_target_needs_no_limit(result):
+    """ADR 0018: `behind` and `changed` of a merge follow a move of the target the merge saw; the same results of another action are loops."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "merge", "passes": ["ok"], "next": "review"}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: moved"] = {"from": "gate", "to": "work", "when": f"result == '{result}'"}
+    assert [p for p in run(t) if "cycle" in p.message] == []
+    t["nodes"]["gate"]["do"] = "checks"
+    assert [p for p in run(t) if "cycle" in p.message]
