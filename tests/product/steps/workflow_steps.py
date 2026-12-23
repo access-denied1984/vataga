@@ -35,7 +35,11 @@ def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None
 def ctx_of(scene):
     """The daemon of the scene, made on first use: a step that scripts a role or sets a setting comes before the one that steps the task."""
     if scene.ctx is None:
-        scene.ctx = serve(scene.tmp)
+        if isinstance(getattr(scene, "plan", None), SimpleNamespace):      # the plan of the rules' world (`rules_steps`) already says what the files are
+            from tests.product.steps.rules_steps import world_of
+            scene.ctx = world_of(scene)
+        else:
+            scene.ctx = serve(scene.tmp)
     return scene.ctx
 
 

@@ -312,7 +312,7 @@ def run_engine_finding(args):
         loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
         finding = findings.make(args.location, args.seen, args.why)
         findings.workflow_of(loaded, args.repository)      # refused before anything is connected
-        ref, entered = findings.enter(engine_run.connect(loaded, args.repository), finding)
+        ref, entered = findings.enter(engine_run.connect(loaded, args.repository), finding, by_owner=True)
     except ValueError as error:
         print(f"engine: {error}", file=sys.stderr)
         return 2

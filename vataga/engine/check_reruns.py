@@ -12,6 +12,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from ..findings.application import place_of_test
 from . import checks, findings, targets
 from .run import (Aborted, Done, Pending, boundary_wait, command_check, command_data, isolated, isolation_mark, lost_run, marks_token,
                   repository_value)
@@ -199,7 +200,9 @@ def enter_findings(ctx, classes, blocker):
         items += [(test, f"`{test}` fails without the change of a task") for test in classes["base"]]
     for test, seen in items:
         try:
+            place = place_of_test(test, repository_value(ctx, "checks.test_place_from"))
             findings.enter(ctx.engine, findings.make(f"{test.split('::')[0]}:1", seen,
-                                                     "a check that fails without a change sends every task back to its worker"), again=True)
+                                                     "a check that fails without a change sends every task back to its worker"),
+                           place=place, workflow=ctx.flow.name, engine_test=True, again=True)
         except ValueError as error:
             ctx.journal.append({"note": f"the finding of {test} was not entered: {error}", "source": "engine"})
