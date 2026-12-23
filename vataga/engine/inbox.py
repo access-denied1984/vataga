@@ -1,4 +1,4 @@
-"""The owner's inbox: `engine inbox`, `engine answer <reference> <option> [text]`, `engine chat <reference>`.
+"""The owner's inbox: `engine inbox`, `engine answer <reference> [option] [text] [--words T]`, `engine chat <reference>`.
 
 No second store: an entry is an `asked` entry of a reference's journal (written by run.py) with no step or start of its token recorded after
 it; the branches of a fork each have their own, named by its qid.
@@ -47,6 +47,10 @@ class BadOption(AnswerError):
     def __init__(self, message, options):
         super().__init__(message)
         self.options = options
+
+
+class UnknownOption(BadOption):
+    """The id the owner gave is no option of the question nor of the engine; `options` are both lists, the role's first."""
 
 
 @dataclass(frozen=True)
@@ -384,6 +388,37 @@ def items_of(engine, ref, entries, read=None):
     return items
 
 
+def item_of_api(row):
+    """The `Item` of a row of the daemon's `GET /api/inbox` (`api_json.item`), as `items_of` builds it from a journal."""
+    asked = row.get("question")
+    question = Question("", asked["text"], tuple(Option(o["id"], o["label"], o.get("detail") or "", bool(o.get("recommended"))) for o in asked["options"]),
+                        done=tuple(asked.get("done") or ()), not_done=tuple(asked.get("not_done") or ())) if asked else None
+    return Item(row["ref"], row["id"], row["title"], row["step"], row["options"], row["pr"], row["output"] or "", row["head"], row["workflow"],
+                row["number"], question=question, recommended=row.get("recommended"), kind=row.get("kind", "question"), reason=row.get("reason"),
+                branch=row.get("branch") or "", qid=row["qid"], machine=row.get("machine", ""), answer_text=bool(row.get("answer_text")))
+
+
+def resolve_answer(item, option, words):
+    """The `apply_answer` args of the owner's `option` (an id of the role's question, or an option of the engine) and `words` (their own
+    text) to `item`. `UnknownOption` when the id is none of them, or a question gets neither an id nor words."""
+    if item.question is None:       # an ask that is no question: `apply_answer` holds the option to its own list
+        return {"option": option, "text": words}
+    ids = [o.id for o in item.question.options]
+    if option in ids:
+        return {"choice": option, "text": words}
+    if option is not None and option in item.options:
+        return {"option": option, "text": words}
+    if option is None and words:
+        return {"choice": None, "text": words}
+    everything = ids + [o for o in item.options if o not in ids]
+
+    def quoted(names):
+        return ', '.join(f'"{n}"' for n in names) or 'none'
+    wrong = f"{option!r} is not an option" if option is not None else "an answer needs an option or words"
+    raise UnknownOption(f"{wrong} of the question (options of the role: {quoted(ids)}; options of the engine: {quoted(item.options)})",
+                        everything)
+
+
 def find(engine, ref, read=None):
     """The inbox entry of the latest question of reference `ref`, or None when nothing is asked of the owner."""
     return next(reversed(items_of(engine, ref, journal_of(engine, ref).read(), read)), None)
@@ -495,13 +530,19 @@ def listing(state, engine_of, read=None):
     return items + _fleet_items(state) + _replica_items(state, engine_of, read)
 
 
+def _option_lines(item):
+    """The question of a role and the two lists of what answers it: the role's options (the recommended one marked), the engine's."""
+    role = [o.id + (" (recommended)" if o.recommended else "") for o in item.question.options]
+    return [f"  asks: {item.question.text}", f"  options of the role: {', '.join(role) or 'none'}", f"  options of the engine: {', '.join(item.options) or 'none'}"]
+
+
 def render(items):
     lines = []
     asked = Counter(item.reference for item in items if item.qid and not item.machine)
     for item in items:
         # journal 0 has no page of its own: with several notices the command takes the id
         target = item.qid if item.id == NOTICES and asked[item.reference] > 1 else item.reference
-        lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", f"  options: {', '.join(item.options) or 'none'}",
+        lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", *(_option_lines(item) if item.question else [f"  options: {', '.join(item.options) or 'none'}"]),
                   *([f"  not a question: {item.reason}"] if item.reason else []),
                   f"  pr: {item.pr or 'none'}", f"  last output: {item.output or 'none'}",
                   *([f"  from: {item.author}", f"  text: {item.text}", f"  url: {item.url}"] if item.text else []),
@@ -744,15 +785,6 @@ def restart_task(engine, ref, keep_branch=False):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
         journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
     daemon.wake(engine.state, ref.text(), engine.loaded)
-
-
-def answer(engine, ref, option, text=None):
-    """Answer the one open question of reference `ref` (through `answer_qid`) and run one step; its `Outcome`."""
-    qid = sole_qid(ref.text(), journal_of(engine, ref).read())
-    if qid is None:
-        raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
-    answer_qid(engine, qid, option, text)
-    return run.step(engine, ref)
 
 
 def _of(asked):

@@ -13,6 +13,7 @@ import pytest
 
 from tests.engine.test_history import told
 from vataga.engine import api_json, inbox, run, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.ports import read_facts
 
@@ -84,7 +85,7 @@ def test_an_entry_shows_the_pr_link(tmp_path):
 def test_one_more_round_sends_the_workflow_back_to_the_worker_at_once(tmp_path):
     world, agent, engine = at_round_limit(tmp_path)
     assert isinstance(next_decision(tmp_path, engine), Ask)
-    outcome = inbox.answer(engine, TASK, "one more round")
+    outcome = answer_of(engine, TASK, "one more round")
     assert label(outcome) == ("worker", "started")                  # one `step` ran right away
     entry = [e for e in journal(tmp_path).read() if e.get("source") == "owner"][0]
     assert (entry["step"], entry["result"], entry["source"]) == ("reviewer: round limit", "one more round", "owner")     # the ask node is the step
@@ -96,7 +97,7 @@ def test_an_unknown_option_is_an_error_that_lists_the_options(tmp_path):
     world, agent, engine = at_round_limit(tmp_path)
     before = journal(tmp_path).read()
     with pytest.raises(inbox.AnswerError) as error:
-        inbox.answer(engine, TASK, "give up")
+        answer_of(engine, TASK, "give up")
     assert "one more round, accept, stop, retry" in str(error.value) and "give up" in str(error.value)
     assert journal(tmp_path).read() == before
 
@@ -104,13 +105,13 @@ def test_an_unknown_option_is_an_error_that_lists_the_options(tmp_path):
 def test_an_answer_with_nothing_asked_is_an_error(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     with pytest.raises(inbox.AnswerError) as error:
-        inbox.answer(engine, TASK, "yes")
+        answer_of(engine, TASK, "yes")
     assert "nothing" in str(error.value)
 
 
 def test_yes_on_the_merge_question_merges_on_the_same_head(tmp_path):
     world, agent, engine = at_merge_question(tmp_path)
-    outcome = inbox.answer(engine, TASK, "yes")
+    outcome = answer_of(engine, TASK, "yes")
     assert label(outcome) == ("merge", "ok") and world.merged
     owner = [e for e in journal(tmp_path).read() if e.get("source") == "owner"][0]
     assert owner["step"] == "owner yes on merge" and owner["result"] == "yes" and owner["head"] == world.remote[world.branch]
@@ -121,8 +122,8 @@ def test_a_worker_that_failed_in_every_round_asks_the_owner_and_an_answer_is_the
     item = inbox.find(engine, TASK)
     assert item.step == "worker: round limit" and item.options == ["one more round", "stop", "retry"] and "failed" in item.output
     with pytest.raises(inbox.BadOption):                # the scheme's worker has no result `done` for the owner to give
-        inbox.answer(engine, TASK, "done", "I fixed it by hand")
-    outcome = inbox.answer(engine, TASK, "retry", "I fixed it by hand")
+        answer_of(engine, TASK, "done", "I fixed it by hand")
+    outcome = answer_of(engine, TASK, "retry", "I fixed it by hand")
     entry = [e for e in journal(tmp_path).read() if e.get("source") == "owner"][0]
     assert (entry["step"], entry["result"], entry["data"]) == ("worker: round limit", "retry", {"text": "I fixed it by hand"})
     assert label(outcome) == ("worker", "started")
@@ -131,7 +132,7 @@ def test_a_worker_that_failed_in_every_round_asks_the_owner_and_an_answer_is_the
 def test_no_with_a_text_goes_back_to_the_worker_who_is_told_the_text(tmp_path):
     world, agent, engine = at_merge_question(tmp_path)
     agent.script["worker"] = [("done", {})]
-    outcome = inbox.answer(engine, TASK, "no", "rename the flag first")
+    outcome = answer_of(engine, TASK, "no", "rename the flag first")
     assert label(outcome) == ("worker", "started") and not world.merged
     assert "rename the flag first" in agent.started[-1]["prompt"]
     assert inbox.find(engine, TASK) is None
@@ -139,7 +140,7 @@ def test_no_with_a_text_goes_back_to_the_worker_who_is_told_the_text(tmp_path):
 
 def test_stop_on_the_merge_question_ends_the_task_and_cleans_up(tmp_path):
     world, agent, engine = at_merge_question(tmp_path)
-    outcome = inbox.answer(engine, TASK, "stop")
+    outcome = answer_of(engine, TASK, "stop")
     assert outcome.decision == End("owner yes on merge: stop") and not world.merged and world.cleanups == 1
 
 
@@ -154,7 +155,7 @@ def failed_worker(tmp_path):
 def test_retry_runs_the_asked_step_again(tmp_path):
     world, agent, engine = failed_worker(tmp_path)
     assert inbox.find(engine, TASK).step == "worker: round limit"
-    outcome = inbox.answer(engine, TASK, "retry")
+    outcome = answer_of(engine, TASK, "retry")
     assert label(outcome) == ("worker", "started") and len(agent.started) == 4
     assert inbox.find(engine, TASK) is None
 
@@ -162,13 +163,13 @@ def test_retry_runs_the_asked_step_again(tmp_path):
 def test_retry_on_a_round_limit_runs_the_routed_step_again_with_fresh_rounds(tmp_path):
     world, agent, engine = at_round_limit(tmp_path)
     agent.script["reviewer"].append(("go", {}))
-    assert label(inbox.answer(engine, TASK, "retry"))[0] == "reviewer"     # the scheme runs the node that hit the limit again
+    assert label(answer_of(engine, TASK, "retry"))[0] == "reviewer"     # the scheme runs the node that hit the limit again
     assert inbox.find(engine, TASK) is None
 
 
 def test_stop_ends_any_ask_and_cleans_up(tmp_path):
     world, agent, engine = failed_worker(tmp_path)
-    outcome = inbox.answer(engine, TASK, "stop")
+    outcome = answer_of(engine, TASK, "stop")
     assert isinstance(outcome.decision, End) and world.cleanups == 1
     assert next_decision(tmp_path, engine) == outcome.decision
 
@@ -180,7 +181,7 @@ def test_the_actions_every_entry_gets_are_a_setting(tmp_path):
     engine.loaded.values["inbox.actions"] = (["stop"], "machine")
     assert inbox.find(engine, TASK).options == ["one more round", "stop"]
     with pytest.raises(inbox.AnswerError):
-        inbox.answer(engine, TASK, "retry")
+        answer_of(engine, TASK, "retry")
 
 
 def test_a_closed_since_the_question_is_not_in_the_inbox(tmp_path):
