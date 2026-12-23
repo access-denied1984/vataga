@@ -20,7 +20,7 @@ Feature: Review per head
 
   Rule: A review holds for a clean merge of the target into its head
 
-    @target @task-base-once
+    @target @task-1378
     Scenario: A stacked task is not reviewed again when its blocker is merged
       Given task 2 is stacked on task 1 in a real git repository and waits for its checks
       When the pull request of task 1 is merged into the target
@@ -30,7 +30,7 @@ Feature: Review per head
       Then task 2 is merged into the target
       And the reviewer of task 2 was run 1 time
 
-    @task-base-once
+    @task-1378
     Scenario Outline: A merge of the target that is not clean is reviewed
       Given task 1 is in a real git repository
       And <what makes it so>
@@ -46,7 +46,7 @@ Feature: Review per head
 
   Rule: The work of a blocker that is not merged goes to the review of the task that holds it
 
-    @target @task-base-once
+    @target @task-1378
     Scenario: The pull request of the blocker is closed without a merge
       Given task 2 is stacked on task 1 in a real git repository and waits for its checks
       When the pull request of task 1 is closed without a merge
@@ -56,7 +56,7 @@ Feature: Review per head
       Then task 2 is merged into the target
       And the reviewer of task 2 was run 2 times
 
-    @task-base-once
+    @task-1378
     Scenario: The branch of the blocker is written anew
       Given task 2 is stacked on task 1 in a real git repository and waits for its checks
       When somebody else writes the branch of task 1 anew, without its commit
@@ -67,7 +67,7 @@ Feature: Review per head
 
   Rule: The owner's answer to a merge holds while the review holds
 
-    @target @task-base-once
+    @target @task-1378
     Scenario: One yes is enough when the target moves
       Given task 1 is in a real git repository
       And task 1 waits for the owner's yes on its merge
@@ -78,7 +78,7 @@ Feature: Review per head
       And the owner was asked for the merge of task 1 1 time
       And the checks of task 1 passed on 2 heads
 
-    @task-base-once
+    @task-1378
     Scenario: A new commit is asked about again
       Given task 1 is in a real git repository
       And task 1 waits for the owner's yes on its merge
@@ -94,7 +94,7 @@ Feature: Review per head
 
   Rule: The reviewer reads the head of the branch
 
-    @target @task-base-once
+    @target @task-1378
     Scenario: A commit pushed while the checks run
       Given task 1 is in a real git repository, which merges without the owner
       And task 1 waits for its checks

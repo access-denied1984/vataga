@@ -81,7 +81,7 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      A 404 of `branch_head` is the answer `None` and is cached as one.
    - The git remote's pass is one `git fetch` of the repository: its branches, and every refspec a step wants (a PR's
      `pull/<N>/head`), each fetched into a local ref of its own, `refs/vataga/fetched/<refspec>`. A step fetches nothing
-     before its first write:
+     before its first write, except a target older than `TARGET_AGE` (below):
      - every git port method that takes `fetch` (`branches`, `sync_branch`, `worktree` and `prepare` through it,
        `checkout_detached`, `base_ahead`, `merge_base`, `contains`; `vataga/engine/adapters/git.py:98,132,152,190,203,
        219,249,401`) is called with `fetch=False`, whatever the caller passed (`run.py:613,620`, `merge_one`,
@@ -89,7 +89,7 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      - `checkout_commit` (`git.py:170-182`), which fetches its ref every time (`:176`), gains `fetch: bool = True`; with
        `False` it checks the commit against `refs/vataga/fetched/<fetch_ref>` instead of `FETCH_HEAD`;
      - the `merge_base` that takes the target into a task's branch wants a fetch at most 15 seconds old (`TARGET_AGE`,
-       ADR 0018); with an older one it raises `NeedsFacts([Key("git", "fetch", ())])`;
+       ADR 0018); with an older one the step fetches itself, the one fetch before its first write;
      - a step's own `git.fetch(*refs)` (`run.py:1019,1269,1341,1516`, `works_on.py:308`) is answered by the git
        source: done when a pass that began after the step wanted those refs has fetched them, else `NeedsFacts([Key("git",
        "fetch", refs)])`, and the refs join the next pass;
@@ -128,7 +128,7 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
      before its write, `merge`'s check of the head, `github.py:379-391`, `:633-649`). The merge carries the PR's head it
      expects (`sha`), so a merge decided on a cached PR head that moved is refused by the host (`StaleHead`). The target's
      head `merge_one` reads for `require_up_to_date` (`run.py:1312`) is an entry at most 15 seconds old (`TARGET_AGE`,
-     ADR 0018); an older one is stale and is read at the source first. A target that moves after that is not seen by this
+     ADR 0018); an older one is read at the source by the step itself. A target that moves after that is not seen by this
      check (the host's own branch protection still applies).
    - After the step's first write, every read of the step is the check after its own write: it goes to the source, is
      spent from the budget and refreshes the cache, and never raises `NeedsFacts`. The first write is the first one the

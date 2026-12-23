@@ -129,7 +129,9 @@ APPEAR_WAIT = 120                    # decision 9: seconds after the engine's la
 TARGET_AGE = 15                      # decision 10
 ```
 
-- A call inside `with writes.context.at_most(TARGET_AGE)` takes an older entry of `Cached` for stale. `merge_one` reads the
+- A call inside `with writes.context.at_most(TARGET_AGE)` that finds an older entry of `Cached` reads the source itself, as
+  after the step's first write, and refreshes the entry. It never raises `NeedsFacts` for age: the way back to the step can
+  take longer than 15 seconds. The read that ends the wait of `APPEAR_WAIT` is made so too. `merge_one` reads the
   target's head so; `git_merge_base` calls `merge_base` so, and its entry is the last fetch, `Key("git", "fetch", ())`.
 - `sync_branch` is stopped by a changed tracked file, not by untracked ones (`.vataga/`), unless one is in the way.
 - `push` says `not shown` when the pull request still shows an old head after `APPEAR_WAIT`. No edge leads from it.
@@ -142,7 +144,7 @@ TARGET_AGE = 15                      # decision 10
 
 ### Tasks
 
-`checks-appear` and `push-refused` first, then `base-once`; `core-reads` follows #1294. `base-once` also waits for ADR 0019:
+#1376 and #1377 first, then #1378; #1379 follows #1294. #1378 also waits for ADR 0019:
 a target merged after the review must not meet files the worker left uncommitted. It updates `docs/engine-trackers.md`.
 
 ## Consequences
