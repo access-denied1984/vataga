@@ -22,7 +22,7 @@ from vataga.engine.adapters.git import clean, status_outside
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
-from vataga.engine.ports import Pr, RemoteMoved, StaleHead, Task
+from vataga.engine.ports import Pr, PushRefused, RemoteMoved, StaleHead, Task
 from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine import schemes
@@ -1735,6 +1735,28 @@ def test_the_head_the_engine_pushed_last_is_the_mark_of_take_in(tmp_path):
     world.local = "c5"
     assert label(engine_step(engine)) == ("push", "ok")
     assert world.take_ins == [None, "c1"]
+
+
+def refusing(folder, expected):
+    raise PushRefused("the remote refused the push: hook declined")
+
+
+def test_a_push_that_takes_in_and_is_refused_is_refused_and_a_question(tmp_path):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    engine.git.push = refusing
+    assert label(engine_step(engine)) == ("push", "refused")
+    assert "hook declined" in journal(tmp_path).read()[-1]["data"]["reason"]
+    assert isinstance(engine_step(engine).decision, Ask)
+
+
+def test_a_refused_push_without_take_in_is_moved(tmp_path):
+    chain = flow(*PUSHING, per={"commit": ("push",)})
+    chain = with_node(chain, replace(chain.scheme.nodes["push"], args={}))
+    world, agent, engine = build(tmp_path, SCRIPT, workflow=chain)
+    drive(engine, 4)
+    engine.git.push = refusing
+    assert label(engine_step(engine)) == ("push", "moved")
 
 
 def test_a_conflict_with_what_somebody_else_pushed_is_resolved_by_the_worker_who_is_told_so(tmp_path):

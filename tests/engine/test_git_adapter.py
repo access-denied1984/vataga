@@ -232,6 +232,32 @@ def test_a_hook_that_declines_refuses_the_lease_push(world):
     assert caught.value.write == "none"
 
 
+def test_a_push_the_remote_refuses_while_its_branch_did_not_move_is_refused_not_moved(world):
+    repo, origin, git = world
+    folder, first = published(world)
+    commit(folder, "more.txt")
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho no-more-pushes >&2\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(ports.PushRefused, match="pre-receive hook declined") as caught:
+        git.push(folder, first)
+    assert caught.value.write == "none" and run(origin, "rev-parse", BRANCH) == first
+
+
+def test_a_branch_that_moves_after_the_read_of_a_push_is_moved(world, monkeypatch):
+    folder, first = published(world)
+    commit(folder, "more.txt")
+    real = git_adapter.run_git
+
+    def late(cwd, *args):
+        if args[0] == "push":
+            by_somebody_else(world)          # between the `ls-remote` of the push and the push itself
+        return real(cwd, *args)
+    monkeypatch.setattr(git_adapter, "run_git", late)
+    with pytest.raises(ports.RemoteMoved):
+        world[2].push(folder, first)
+
+
 def test_a_lost_connection_during_the_push_leaves_the_write_unknown(world):
     repo, origin, git = world
     folder = prepare(git)

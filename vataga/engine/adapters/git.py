@@ -464,7 +464,7 @@ class GitAdapter:
         try:     # no force of any kind: git itself refuses a push that is not a fast-forward
             run_git(folder, "push", self.remote, f"HEAD:refs/heads/{branch}")
         except subprocess.CalledProcessError as error:
-            raise RemoteMoved(f"{branch}: the push was refused: {rejection(branch, error)[-200:]}") from error
+            raise self._rejected(folder, branch, expected_remote_head, rejection(branch, error)) from error
         return True
 
     # ---- delivery into a target branch: every write to a target runs under the integration lock
@@ -633,13 +633,16 @@ class GitAdapter:
             text = rejection(name, error)
             if "protected branch" in text or "GH006" in text or "hook declined" in text:
                 raise PushRefused(f"{name}: the remote refuses direct pushes: {text[-200:]}") from error
-            found = subprocess.run(["git", "-C", str(self.repo), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
-            if found.returncode == 0:
-                seen = found.stdout.split()[0] if found.stdout.split() else None
-                if seen == (expected or None):     # the ref is what the push expected: the remote refused for a reason of its own
-                    raise PushRefused(f"{name}: the remote refused the push: {text[-200:]}") from error
-            raise RemoteMoved(f"{name}: the push was refused: {text[-200:]}") from error
+            raise self._rejected(self.repo, name, expected, text) from error
         return True
+
+    def _rejected(self, cwd, name, expected, text):
+        """What a push of `name` over `expected` that the server rejected with `text` raises: PushRefused when the remote branch still holds `expected`
+        (the remote refused for a reason of its own), RemoteMoved when it holds another head or cannot be read."""
+        found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
+        if found.returncode == 0 and (found.stdout.split() or [None])[0] == (expected or None):
+            return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
+        return RemoteMoved(f"{name}: the push was refused: {text[-200:]}")
 
     def remove(self, branch, folder):
         """Remove the worktree of `branch` (else at `folder`) and the local `branch`; a detached worktree has `branch` None."""
