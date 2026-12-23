@@ -28,7 +28,7 @@ class PrWorkflowTest(unittest.TestCase):
         self.assertFalse(trigger["pull_request"], "no filter of any kind: every PR runs")
         # the engine reads the checks of a task's branch before it opens the pull request; `develop` is what a release is made of
         self.assertEqual({"branches": ["master", "develop", "feat/**"]}, trigger["push"])
-        self.assertIn("workflow_dispatch", trigger, "a release runs it on master, whose results every branch starts from")
+        self.assertIn("workflow_dispatch", trigger, "any branch can be checked by hand")
         self.assertEqual({"contents": "read"}, flow["permissions"])
         self.assertEqual({"tests", "lowest-python"}, set(flow["jobs"]), "the stories are the suite `stories` of `tests`")
         job = flow["jobs"]["tests"]
@@ -52,22 +52,35 @@ class PrWorkflowTest(unittest.TestCase):
 
     def test_the_results_of_test_affected_are_carried_between_runs(self):
         job = load("pr.yml")["jobs"]["tests"]
-        restore, save = step_using(job, "actions/cache/restore"), step_using(job, "actions/cache/save")
+        develop, restore = steps_using(job, "actions/cache/restore")
+        save = step_using(job, "actions/cache/save")
         kept = {".git/test-affected-results", ".git/test-affected-files", ".git/test-affected-maps", ".git/test-affected-inputs",
                 ".git/test-affected-units", ".git/test-affected-times"}
+        self.assertEqual(kept, set(develop["with"]["path"].split()))
         self.assertEqual(kept, set(restore["with"]["path"].split()))
         self.assertEqual(kept, set(save["with"]["path"].split()))
-        self.assertEqual(restore["with"]["key"], save["with"]["key"])
-        self.assertIn("github.sha", restore["with"]["key"])
+        # GitHub looks at a branch's own caches before those of the default branch, and one step restores one cache: a name only
+        # `develop` writes is what lets a branch that has results of its own read the newest of `develop` too
+        own, base = (step["with"]["restore-keys"].strip() for step in (restore, develop))
+        self.assertFalse(own.startswith(base) or base.startswith(own))
+        self.assertEqual("${{ github.ref == 'refs/heads/develop' && 'test-affected-develop' || 'test-affected' }}-${{ runner.os }}-${{ github.sha }}",
+                         save["with"]["key"])
+        self.assertEqual("test-affected-develop-${{ runner.os }}-${{ github.sha }}", develop["with"]["key"])
+        self.assertEqual("test-affected-${{ runner.os }}-${{ github.sha }}", restore["with"]["key"])
+        self.assertTrue(develop["with"]["key"].startswith(base))
         self.assertTrue(restore["with"]["key"].startswith(restore["with"]["restore-keys"].strip()))
         self.assertIn("always()", save["if"], "a red run keeps the results of its green suites")
         names = [s.get("uses", s.get("run")) for s in job["steps"]]
-        self.assertLess(names.index(restore["uses"]), names.index("tools/test-affected --all || tools/test-affected --all --retry-red"))
+        self.assertLess(job["steps"].index(restore), names.index("tools/test-affected --all || tools/test-affected --all --retry-red"))
         self.assertGreater(names.index(save["uses"]), names.index("tools/test-affected --all || tools/test-affected --all --retry-red"))
 
 
+def steps_using(job, action):
+    return [s for s in job["steps"] if s.get("uses", "").startswith(action + "@")]
+
+
 def step_using(job, action):
-    found = [s for s in job["steps"] if s.get("uses", "").startswith(action + "@")]
+    found = steps_using(job, action)
     assert len(found) == 1, f"one step of {action}, found {len(found)}"
     return found[0]
 
@@ -240,7 +253,7 @@ class DailyReleaseTest(unittest.TestCase):
         self.assertEqual(checked, self.head("master"))
         self.assertEqual(checked, self.head("release^2"))
         # a push made with the workflow's own token starts no other workflow
-        self.assertEqual(["workflow run pages.yml --ref master", "workflow run pr.yml --ref master"], (self.root / "calls").read_text().splitlines())
+        self.assertEqual(["workflow run pages.yml --ref master"], (self.root / "calls").read_text().splitlines())
 
     def test_a_cancelled_run_says_nothing(self):
         checked = self.commit("checked")
