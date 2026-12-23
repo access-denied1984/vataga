@@ -89,7 +89,7 @@ def test_the_task_entry_reads_todays_facts_plus_title_and_url(tmp_path):
     world, agent, engine = base.build(tmp_path, SCRIPT)
     found = WORKS_ON["task"].facts(engine, TASK, BEGUN)      # a task that has not begun has no branch to read (ADR 0016)
     today = ports.read_facts(engine.tracker, engine.host, NUMBER, world.branch, None, engine.git, True, True, True)
-    assert found == replace(today, title="calc: add power", url="https://t/7", branch=world.branch, folder=engine.git.folder(NUMBER))
+    assert found == replace(today, title="calc: add power", url="https://t/7", branch=world.branch, folder=engine.git.folder(NUMBER), steps_tries=2)
     assert WORKS_ON["task"].branch(engine, found) == world.branch
 
 

@@ -60,6 +60,7 @@ class World:
     threads: dict = field(default_factory=dict)     # {PR number: the Thread values of its review threads}
     made: dict = field(default_factory=dict)        # {branch: the commit its worktree made since the last push}; without one the worktree holds the pushed head
     merges: dict = field(default_factory=dict)      # {merge commit `merge_base` made: the commit it was made on}
+    task_bodies: dict = field(default_factory=dict)  # {number: the body the tracker shows}; "body" when absent
 
 
 class Tracker(Numbered):
@@ -71,7 +72,7 @@ class Tracker(Numbered):
     def __init__(self, w): self.w = w
 
     def task(self, number):
-        return Task(number, self.w.titles.get(number, f"task {number}"), self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", "body")
+        return Task(number, self.w.titles.get(number, f"task {number}"), self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", self.w.task_bodies.get(number, "body"))
 
     def queue_candidates(self):
         parts = [self.task(n) for n in self.w.states if n >= 100

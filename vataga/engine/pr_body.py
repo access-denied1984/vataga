@@ -1,6 +1,6 @@
 """The body of the engine's PR: the setting `pr_body` filled from the journal of the current head.
 
-Fields: `{summary}` (the last worker result's `data.summary`), `{checks}` (the checks result of the head: the command, its
+Fields: `{summary}` (the last worker result's `data.summary`; of a task worked step by step, the round's steps' and the last one's), `{checks}` (the checks result of the head: the command, its
 exit and the last `pr_body_check_lines` lines of `data.tail`), `{review}` (the reviewer's verdict on the head, or on its change, and its
 findings that do not block), `{check_notes}` (the flaky tests and the base failures of the checks of the head, `docs/adr/0012`; empty when
 there are none), `{task_url}`, `{closing}` and `{title}`. A field with nothing to say reads `none`.
@@ -9,6 +9,7 @@ import hashlib
 import re
 
 from .flow import tagged
+from .rounds import last_ended
 
 NONE = "none"
 FIELDS = ("summary", "checks", "check_notes", "review", "task_url", "closing", "title")
@@ -22,9 +23,20 @@ def last(flow, entries, tag, head=None, change=None):
     return found[-1] if found else {}
 
 
+def _summary(entry):
+    text = (entry.get("data") or {}).get("summary")
+    return text.strip() if isinstance(text, str) else ""
+
+
 def summary_of(flow, entries):
-    text = (last(flow, entries, "pr_summary").get("data") or {}).get("summary")
-    return text.strip() if isinstance(text, str) and text.strip() else NONE
+    """The summary of the last worker result; of a task worked step by step, those of the round's `step` results and of its last `done`, in order."""
+    found = tagged(flow, entries[last_ended(entries) + 1:], "pr_summary")
+    steps = [entry for entry in found if entry.get("result") == "step"]
+    if not steps:
+        return _summary(last(flow, entries, "pr_summary")) or NONE
+    done = next((entry for entry in reversed(found) if entry.get("result") == "done"), None)
+    said = [_summary(entry) for entry in found if entry in steps or entry is done]
+    return "\n\n".join(text for text in said if text) or NONE
 
 
 def checks_of(flow, entries, head, lines):

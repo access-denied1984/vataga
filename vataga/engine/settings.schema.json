@@ -3376,6 +3376,17 @@
             }
           }
         },
+        "steps": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tries": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
+            }
+          }
+        },
         "qa": {
           "type": "object",
           "additionalProperties": false,
@@ -4159,6 +4170,17 @@
                     "description": "The allowed outcomes that wait for the owner's yes."
                   }
                 }
+              }
+            }
+          },
+          "steps": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "tries": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
               }
             }
           },
