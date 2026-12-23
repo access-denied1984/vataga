@@ -27,10 +27,11 @@ from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
-from vataga.engine import daemon, inbox, processes, queue_tree, refs, run, settings, take, webhooks, works_on
+from vataga.engine import chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, webhooks, works_on
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
 from vataga.engine.ports import Epic, QueueEntry
+from vataga.engine.writes import held, ledger, verify
 
 LOCK_HELD = 3           # the exit of `vataga engine core` when another core holds the lock
 HUNG = "step hung"      # the kind of the notice of a step past `core.step_timeout`
@@ -111,7 +112,7 @@ class Core:
     the tests' to set."""
 
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time, log=print,
-                 load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, **kw), machine=None):
+                 load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, **kw), machine=None, checkout=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
         self.clock, self.log, self.load = clock, log, load
         self.loaded = load(None, self.machine_file)
@@ -128,6 +129,13 @@ class Core:
         self.pulled = set(self.pulled_in(self.loaded))
         self.turns, self.guard = ThreadPoolExecutor(max_workers=1, thread_name_prefix="core-turn"), threading.Lock()
         self.exit_code, self.pooled = None, None        # `pooled`: the repository whose journal 0 holds the notice that every thread is hung
+        runtime = daemon.runtime_path(self.loaded)
+        self.checkout = checkout or daemon.Checkout(runtime / "vataga" if runtime else None)
+        self.started_at, self.moved_to, self.moved_at, self.next_head, self.chat_gate = self.checkout.head(), None, None, 0.0, None   # the commit the code runs at
+        self.cursor, self.rounds, self.chat_wait, self.chatting = 0, set(), {}, {}      # the last event of the front door read; tasks whose stop or release goes on; chats to flush
+        self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
+        self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
+        self.next_safety = self.clock() + self.value("daemon.safety_interval")
 
     # ---- the start
 
@@ -142,6 +150,7 @@ class Core:
         now = self.clock()
         self.store.connection().execute("DELETE FROM hung")     # the threads of an earlier epoch died with its process
         self.executor = Executor(self.machine, self.store.take_epoch(self.machine, base / "epoch"))
+        self.migrate()      # before any step, and before the store is made again from the journals
         if self.store.meta("restored") is None:
             count = restore(self.store, self.journals(self.pulled), bool(self.loaded.value("hub.port")), now)
             self.log(f"core: the store is made again from the journals: {count} tasks ready")
@@ -153,6 +162,8 @@ class Core:
         for lease in self.store.leases():
             if lease.executor == self.executor:
                 self.look_at_runs(lease.reference, now, 1)      # a run it held may have ended while no core ran
+        self.cursor = self.store.last_event()
+        self.look_for_unfinished(self.pulled)
         self.log(f"core started: epoch {self.executor.epoch}, repositories {', '.join(sorted(self.pulled)) or 'none'}")
 
     def watch_all(self):
@@ -208,10 +219,17 @@ class Core:
         """The part of a turn that may call outside (a poll of an agent, a connection): `serve` runs it on the `turns` thread."""
         now = self.clock()
         self.look_at_settings(now)
+        self.migrate()
+        self.read_events(now)
         self.harvest(now)
+        self.finish_rounds()
+        self.look_at_code(now)
         self.watch_runs(now)
         self.run_passes(now)
+        self.run_jobs(now)
+        self.sweep(now)
         self.renew(now)
+        self.flush_chats(now)
         self.dispatch(now)
 
     async def serve(self, stop):
@@ -259,6 +277,7 @@ class Core:
         added = self.pulled - before
         if added:
             restore(self.store, self.journals(added), bool(loaded.value("hub.port")), now)
+            self.look_for_unfinished(added)
             self.watch_all()
         for repository in sorted(self.pulled - added):
             events.record_event(self.store, "settings", repository, None, {}, now)
@@ -276,6 +295,10 @@ class Core:
             self.reaped -= self.watching.pop(reference).keys()
             self.reported.pop(reference, None)
         self.next_pass.pop(repository, None)
+        self.migrated.discard(repository)
+        self.unmigrated.pop(repository, None)
+        self.rounds = {reference for reference in self.rounds if reference.rpartition("#")[0] != repository}
+        self.chat_wait = {reference: ref for reference, ref in self.chat_wait.items() if ref.repository != repository}
         self.log(f"core: {repository} is the daemon's again")
 
     # ---- the marks
@@ -313,14 +336,15 @@ class Core:
             if repository not in self.pulled:
                 continue
             try:
-                items = future.result()
+                items, titles = future.result()
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
                 continue
+            self.job_due.pop(("close newer", repository), None)        # after each pass
             changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
             for ref, version in items:
                 self.versions[ref.text()] = version
-            for reference in events.found(self.store, repository, changed, now):
+            for reference in events.found(self.store, repository, changed, now, titles):
                 self.log(f"core: {reference}: found")
         for repository in sorted(self.pulled):
             if repository in self.passing or now < self.next_pass.get(repository, 0.0):
@@ -332,9 +356,9 @@ class Core:
             self.passing[repository] = self.pool.submit(self.discover, engine)
 
     def discover(self, engine):
-        """What the sources of the repository find: `[(Ref, version)]` (a thread of the pool)."""
+        """What the sources of the repository find: `([(Ref, version)], {reference: title})` (a thread of the pool)."""
         found = daemon.find(engine, create=True, queue=read_queue(engine, self.clock()))
-        return [(ref, version) for ref, version in found]
+        return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
 
     # ---- the slots
 
@@ -394,14 +418,18 @@ class Core:
     def rank(self, items):
         return order(items, self.class_of, self.sort_key)
 
+    def unheld_rank(self, items):
+        """`rank` of the ready tasks whose journal is migrated: a task whose journal is not stays ready, and waits."""
+        return self.rank([item for item in items if not self.held_unmigrated(item.reference)])
+
     # ---- the steps
 
     def dispatch(self, now):
         """Take the ready tasks into the free slots, under a lease each, and step them on the pool."""
-        if self.exit_code is not None or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
+        if self.exit_code is not None or self.moved_to is not None or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled if self.may_start(repository)}
-        for lease in take_ready(self.store, self.executor, free, now, rank=self.rank):
+        for lease in take_ready(self.store, self.executor, free, now, rank=self.unheld_rank):
             self.start_step(lease, now)
 
     def start_step(self, lease, now):
@@ -416,6 +444,7 @@ class Core:
             self.release(lease, now)
             return
         self.log(f"core: {reference}: step")
+        self.moving(repository)
         self.mark(reference, engine, ref)
         self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(self.step, engine, ref), now)
 
@@ -446,6 +475,9 @@ class Core:
                 self.flying[reference] = running
             else:
                 self.flying.pop(reference, None)
+            if run.stopping_of(entries) or run.open_releases(entries):
+                self.rounds.add(reference)
+            self.chat_wait[reference] = flight.ref        # after each step the messages of the task are sent
             self.watch(reference, entries)
             self.mark(reference, flight.engine, flight.ref)
             events.settle(self.store, flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
@@ -520,6 +552,249 @@ class Core:
         if begun:
             return begun[-1][0]
         return next((e["step"] for e in reversed(entries) if e.get("step")), "queued")
+
+    # ---- the front door: what the daemon's API and commands told
+
+    def read_events(self, now):
+        """The events another process wrote since the last look (ADR 0015 decision 2): a `stop` carries the stop or the release of the task on, a
+        `chat` sends its messages; an `answered` made the task ready, which its step does with the answer, and may also be the owner's stop of
+        another branch's agent, which is carried on as a stop is."""
+        for number, _at, kind, reference, repository, _body in self.store.events_after(self.cursor):
+            self.cursor = max(self.cursor, number)
+            if repository not in self.pulled or reference is None:
+                continue
+            if kind in ("stop", "answered"):
+                self.rounds.add(reference)
+            elif kind == "chat":
+                ref = self.parsed(reference)
+                if ref is not None:
+                    self.chat_wait[reference] = ref
+
+    def parsed(self, reference):
+        """The `Ref` of a reference of a pulled repository, None when its settings do not name it."""
+        try:
+            return refs.parse(self.loaded_of(reference.rpartition("#")[0]), reference)
+        except ValueError as error:
+            self.log(f"core: {reference} is dropped: {error}")
+            return None
+
+    def look_for_unfinished(self, repositories):
+        """At the start, and when a repository is pulled: the stops and the releases an earlier core left unfinished, and the messages left unsent
+        (queued, or sending without a reply), are carried on."""
+        for reference, repository, _workflow, ended in self.store.refs():
+            if repository not in repositories or ended or (ref := self.parsed(reference)) is None:
+                continue
+            try:
+                entries = Journal(repository, ref.name(), self.state).read()
+            except OSError:
+                continue
+            if run.stopping_of(entries) or run.open_releases(entries):
+                self.rounds.add(reference)
+        for repository, name in chat.outboxes(self.state):
+            if repository in repositories:
+                try:
+                    ref = refs.of_name(self.loaded_of(repository), repository, name)
+                except ValueError:      # an outbox of no workflow of the settings
+                    continue
+                self.chat_wait[ref.text()] = ref
+
+    def finish_rounds(self):
+        """Each task whose stop or release goes on: its processes are signalled until gone, then the entry that ends the round is written and the
+        task is ready for the step that goes on (`stopping`). A task whose step is in flight is left to it."""
+        for reference in sorted(self.rounds - self.flights.keys()):
+            ref, engine = self.parsed(reference), self.engine(reference.rpartition("#")[0])
+            if ref is None or engine is None or ref.repository not in self.pulled:
+                self.rounds.discard(reference)
+                continue
+            try:
+                entries = Journal(ref.repository, ref.name(), self.state).read()
+            except OSError:
+                continue
+            if run.stopping_of(entries) is None and not run.open_releases(entries):
+                self.rounds.discard(reference)
+                continue
+            written = stopping.finish_stops(engine, [ref], self.log, self.clock) + stopping.release_rounds(engine, [ref], self.log, self.clock)
+            if written:
+                self.flying.pop(reference, None)
+                events.run_ended(self.store, reference, self.clock())
+
+    def flush_chats(self, now):
+        """The messages the owner wrote to the tasks that wait (`chat` events, a step that ended, the start): each is sent on the pool under the
+        slot check, once the role of the task is not running."""
+        for reference, future in list(self.chatting.items()):
+            if future.done():
+                del self.chatting[reference]
+                if future.exception() is not None:
+                    self.log(f"core: {reference}: the chat flush failed: {future.exception()!r}")
+        if self.moved_to is None and self.exit_code is None:
+            for ref in list(self.chat_wait.values()):
+                self.flush_chat(ref)
+
+    def flush_chat(self, ref):
+        reference, engine = ref.text(), self.engine(ref.repository)
+        if engine is None or ref.repository not in self.pulled or reference in self.chatting:
+            return
+        try:
+            if not chat.pending(engine, ref) or chat.running(engine, ref):
+                self.chat_wait.pop(reference, None)
+                return
+            resuming = chat.resuming(engine, ref)
+        except (OSError, ValueError) as error:
+            self.log(f"core: {reference}: the chat outbox is not read: {error}")
+            return
+        if not resuming and self.free_for(ref.repository) <= 0:     # a turn is a run: the message stays queued until a slot frees
+            return
+        self.chat_wait.pop(reference, None)
+        self.chatting[reference] = self.pool.submit(chat.flush, engine, ref)
+
+    # ---- the duties of the loop
+
+    def migrate(self):
+        """The journals of each pulled repository are migrated before a task of it is stepped (once; a journal that failed is tried again at each
+        turn, and its task, or with no one journal to blame the whole repository, is held)."""
+        for repository in sorted(self.pulled - self.migrated):
+            engine = self.engine(repository)
+            if engine is None:
+                continue
+            before = self.unmigrated.get(repository) or {}
+            try:
+                changed, failed = migrations.run(engine, only=set(before) or None), {}
+            except migrations.Unmigrated as error:
+                changed, failed = error.changed, {reference: str(why) for reference, why in error.failed.items()}
+                for reference, why in failed.items():
+                    if before.get(reference) != why:        # logged once while the reason stays
+                        self.log(f"core: {reference}: the journal is not migrated: {why}")
+            except Exception as error:
+                self.log(f"core: {repository}: the journals are not migrated: {error}")
+                self.unmigrated.setdefault(repository, None)
+                continue
+            for reference in changed:
+                self.log(f"core: {reference}: journal migrated")
+            if failed:
+                self.unmigrated[repository] = failed
+            else:
+                self.unmigrated.pop(repository, None)
+                self.migrated.add(repository)
+
+    def held_unmigrated(self, reference):
+        """Whether the task waits for the migration of its journal."""
+        failed = self.unmigrated.get(reference.rpartition("#")[0], False)
+        return failed is None or (failed is not False and reference in failed)
+
+    def sweep(self, now):
+        """Every `daemon.safety_interval` seconds: the begun tasks of each pulled repository are ready, whatever changed."""
+        if now < self.next_safety:
+            return
+        self.next_safety = now + self.value("daemon.safety_interval")
+        for repository in sorted(self.pulled):
+            for reference in events.sweep(self.store, repository, lambda reference: self.begun(reference), now):
+                self.log(f"core: {reference}: ready by the safety sweep")
+
+    def begun(self, reference):
+        ref = self.parsed(reference)
+        try:
+            return ref is not None and bool(Journal(ref.repository, ref.name(), self.state).read())
+        except OSError:
+            return False
+
+    def start_job(self, kind, repository, now, every, work):
+        """`work(engine)` on the pool, at most one of the kind for the repository at a time, again after `every` seconds."""
+        key = (kind, repository)
+        if key in self.jobs or now < self.job_due.get(key, 0.0) or (engine := self.engine(repository)) is None:
+            return
+        self.job_due[key] = now + every
+        self.jobs[key] = self.pool.submit(work, engine)
+
+    def run_jobs(self, now):
+        """The timed jobs of each pulled repository (ADR 0015 decision 3), each on the pool: the open writes rechecked every
+        `writes.recheck_after` and noticed, the newer runs closed after each pass, and the idle queue watched."""
+        for key, future in list(self.jobs.items()):
+            if future.done():
+                del self.jobs[key]
+                if future.exception() is not None:
+                    self.log(f"core: {key[1]}: {key[0]} failed: {future.exception()!r}")
+        watch = self.value("core.watch_interval")
+        for repository in sorted(self.pulled):
+            self.start_job("recheck writes", repository, now, self.value("writes.recheck_after"), lambda engine, now=now: self.recheck_writes(engine, now))
+            self.start_job("notice writes", repository, now, watch, lambda engine: self.notice_writes(engine))
+            self.start_job("close newer", repository, now, self.value("daemon.poll_interval"), lambda engine: daemon.close_newer(engine))
+            self.watch_idle(repository, now)
+
+    def recheck_writes(self, engine, now):
+        """The writes of the repository open longer than `writes.recheck_after`: those a read proves are settled (`writes/verify.py`)."""
+        after = self.value("writes.recheck_after")
+        try:
+            old = [found.op.id for found in ledger.open_ops(self.state, engine.repository)
+                   if verify.verifiable(found.op) and now - datetime.fromisoformat(found.at).timestamp() > after]
+            if old:
+                verify.recheck(engine, self.state, engine.repository, old, log=self.log)
+        except (ledger.LedgerError, OSError) as error:
+            self.log(f"core: {engine.repository}: the open writes were not rechecked: {error}")
+
+    def notice_writes(self, engine):
+        """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""
+        try:
+            held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock())
+        except (ledger.LedgerError, OSError) as error:
+            self.log(f"core: {engine.repository}: the notices of the open writes were not written: {error}")
+
+    def watch_idle(self, repository, now):
+        """A free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox notice in the
+        repository's journal 0, closed when a step of the repository starts (`moving`)."""
+        limit = self.value("daemon.idle_notice")
+        if limit <= 0 or self.moved_to is not None or not self.may_start(repository) or self.free_for(repository) <= 0:
+            return
+        if sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
+            return      # every thread is hung: its own notice says why no step starts
+        engine = self.engine(repository)
+        if engine is None or now - self.started.setdefault(repository, now) < limit or repository in self.idle_open:
+            return
+        notices = Journal(repository, 0, self.state)
+        if (ask := inbox.open_ask_of(notices.read())) and ask["asked"].startswith(daemon.IDLE):
+            self.idle_open.add(repository)      # a notice of an earlier core is still open
+            return
+        if not any(item.repository == repository and item.due <= now and not self.held_unmigrated(item.reference) for item in self.store.ready()):
+            return
+        seconds = int(now - self.started[repository])
+        notices.append({"asked": f"{daemon.IDLE}: nothing has started for {seconds} seconds", "options": {}, "head": None,
+                        "reason": f"a slot is free and a task could start, but none has started for {seconds} seconds (daemon.idle_notice is {limit})",
+                        "source": "core"})
+        self.idle_open.add(repository)
+        self.log(f"core: {repository}: {daemon.IDLE}: nothing has started for {seconds} seconds")
+
+    def moving(self, repository):
+        """A step of the repository started: the idle clock begins again, and an open idle notice is closed."""
+        self.started[repository] = self.clock()
+        if repository in self.idle_open:
+            self.idle_open.discard(repository)
+            notices = Journal(repository, 0, self.state)
+            if (ask := inbox.open_ask_of(notices.read())) and ask["asked"].startswith(daemon.IDLE):
+                notices.append({"step": "core", "result": "moving", "source": "core"})
+
+    # ---- the code
+
+    def look_at_code(self, now):
+        """Every `core.watch_interval` seconds the runtime checkout's `HEAD` (the daemon updates the checkout, ADR 0015 decision 2): when it moved,
+        no new step starts, and once the steps in flight have ended (or `daemon.update_wait` seconds passed) the core exits to start again on the
+        new code."""
+        if self.started_at is None or self.exit_code is not None:
+            return
+        if now >= self.next_head:
+            self.next_head = now + self.value("core.watch_interval")
+            head = self.checkout.head()
+            if head is not None and head != self.started_at and head != self.moved_to:
+                self.log(f"core: the code moved to {head[:12]}: no new step starts; restarting when the steps in flight end")
+                self.moved_to, self.moved_at = head, self.moved_at if self.moved_at is not None else now
+        if self.moved_to is None:
+            return
+        if self.flights and now - self.moved_at < self.value("daemon.update_wait"):
+            return
+        gate = chat.hold_sends(self.state)          # a send the API or the hub's relay is starting
+        if gate is None and now - self.moved_at < self.value("daemon.update_wait"):
+            return
+        self.chat_gate = gate
+        self.exit_code = daemon.RESTART_CODE
+        self.log(f"core: exiting with {daemon.RESTART_CODE} to start again on the code at {self.moved_to[:12]}")
 
     # ---- the leases and the runs
 

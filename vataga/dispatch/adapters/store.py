@@ -157,6 +157,14 @@ class Store:
         rows = self.connection().execute(f"SELECT id, at, kind, reference, repository, body FROM events {'WHERE ' + where if where else ''} ORDER BY id", args)
         return [(id, at, kind, reference, repository, json.loads(body)) for id, at, kind, reference, repository, body in rows]
 
+    def events_after(self, last: int) -> list[tuple[int, float, str, str | None, str | None, dict]]:
+        """The events kept whose id is above `last`, oldest first (what another process wrote since the executor looked)."""
+        rows = self.connection().execute("SELECT id, at, kind, reference, repository, body FROM events WHERE id > ? ORDER BY id", (last,))
+        return [(id, at, kind, reference, repository, json.loads(body)) for id, at, kind, reference, repository, body in rows]
+
+    def last_event(self) -> int:
+        return self.connection().execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+
     def refs(self, repository: str | None = None) -> list[tuple[str, str, str, bool]]:
         """`(reference, repository, workflow, ended)` of every reference known, of a `repository` when given."""
         where, args = ("WHERE repository = ?", (repository,)) if repository is not None else ("", ())

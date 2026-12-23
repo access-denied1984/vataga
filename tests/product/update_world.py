@@ -267,10 +267,11 @@ class UpdateWorld:
     """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=5, repository_extra="", engine_extra="",
-                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None):
+                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
+        self.safety_interval = safety_interval
         self.state = self.tmp / "state"
         self.remote = Remote(self.tmp)
         self.remote.clone()
@@ -313,7 +314,7 @@ class UpdateWorld:
                       + ('core = "pull"\n' if name in self.pulled else "") + self.repository_extra for name in names)
             + f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\n'
               f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {self.update_wait}\n'
-              f'poll_interval = {self.poll_interval}\nsafety_interval = 100000000\n'
+              f'poll_interval = {self.poll_interval}\nsafety_interval = {self.safety_interval}\n'
               + "[queue]\n" + "".join(f"{key} = {value}\n" for key, value in self.queue.items()) + self.engine_extra)
 
     def pull(self, *names):
