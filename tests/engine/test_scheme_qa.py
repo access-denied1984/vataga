@@ -5,14 +5,14 @@ import pytest
 from tests.engine.test_history import told
 from vataga.engine import interpret, run, scheme_check, settings
 from vataga.engine.ports import Task
-from tests.engine.cases import CHECKED, EARLY, PR, e, facts, through_stands
+from tests.engine.cases import PR, e, facts, through_stands
+from tests.engine.order_cases import CHECKED, LOCAL, change, counts, reviewed, worked
 
 LOADED = settings.load(None, machine_text="", shipped=shipped.DIR)
 LIVE = settings.SettingsLive(LOADED, "")
 LABELLED = Task(1, "a task", "open", None, labels=("qa",))
 OTHER = Task(1, "a task", "open", None, labels=("bug",))
 FINDINGS = {"findings": [{"title": "t", "body": "b", "scenario": "s", "step": "a step"}]}
-LOCAL = EARLY[:3] + [e("worker", "done", "h1"), e("reviewer", "go", "h1"), e("checks", "passed", "h1")]
 
 
 def decide(found, journal, workflow="task"):
@@ -60,8 +60,8 @@ def test_qa_fail_returns_to_worker_with_findings_in_history():
 
 def test_new_head_reruns_qa():
     journal = CHECKED + [e("qa", "pass", "h1")]
-    again = journal + [e("worker", "done", "h2"), e("push", "ok", "h2"), e("reviewer", "go", "h2"), e("checks", "passed", "h2")]
-    assert decide(qa_facts(head="h2", **PR), journal) == ("Step", "reviewer")
+    again = journal + worked("h2") + [reviewed("h2"), e("checks", "passed", "h2")]
+    assert decide(qa_facts(head="h2", **PR), journal) == ("Step", "push")       # the change moved: the walk is taken from the push on
     assert decide(qa_facts(head="h2", **PR), again) == ("Step", "qa")
 
 

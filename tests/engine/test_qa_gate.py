@@ -4,10 +4,10 @@ import pytest
 from vataga import shipped
 from vataga.engine import interpret, settings
 from vataga.engine.ports import Task
-from tests.engine.cases import CHECKED, EARLY, PR, e, facts, through_stands
+from tests.engine.cases import PR, facts, through_stands
+from tests.engine.order_cases import CHECKED, LOCAL
 
 LOADED = settings.load(None, shipped=shipped.DIR, machine_text='[repositories."o/r".qa]\nlabel = "needs walk"\n')
-LOCAL = EARLY[:3] + [e("worker", "done", "h1"), e("reviewer", "go", "h1"), e("checks", "passed", "h1")]
 
 
 def decide(repository, label, journal, workflow, **kw):

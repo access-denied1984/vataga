@@ -62,6 +62,16 @@ def _stale(r, node, facts):
     return False
 
 
+def _stands(r, node, facts):
+    """Whether the latest entry of `node` (also one the path was cut back past) is a pass that no `per` value has changed under: an answer that holds for the work as it is now."""
+    entry = (r.history(node) or [None])[-1]
+    if entry is None:
+        return False
+    spec = r.scheme.nodes[node]
+    passes = spec.passes if spec.passes is not None else r.live.passes(role_of(spec, r.live))
+    return entry.get("result") in passes and not _stale(r, node, facts)
+
+
 def _unseen(r, facts):
     """Whether a comment needs work that the snapshot of the round's last run of a role does not hold (an excursion's run included)."""
     return bool(new_work(facts.needs_work, [e for e in r.entries if isinstance(e, dict)]))
@@ -101,6 +111,7 @@ def _journal(name, type, read, args=(), **fields):
 
 _journal("result", "string", _result, ("node",))
 _journal("stale", "bool", _stale, ("node",), with_facts=True)      # the node's latest visit counted for a `per` value that changed since
+_journal("stands", "bool", _stands, ("node",), with_facts=True)      # the node's latest visit passed and counts for the `per` values now, though the path was cut back past it
 _journal("unseen", "bool", _unseen, with_facts=True)      # a comment needing work that no run of a role in this round was shown
 _journal("passed", "bool", lambda r, node: r.passed(node), ("node",))      # `passed()` without an argument: the interpreter binds the edge's `from` node
 _journal("after_abort", "bool", _after_abort, ("node",))      # the node's visit on the path followed an `aborted` of it

@@ -718,6 +718,7 @@ def step_until(cw, done, limit=60):
     for _ in range(limit):
         if done():
             return
+        cw.clock[0] += 60
         if waits_for_facts(step_of(cw)):
             cw.readied += cw.intake.read_wanted(cw.engine)
     pytest.fail("the step never got there")
