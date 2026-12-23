@@ -619,6 +619,8 @@ SPEC = Table({
         "quiet_poll_interval": Leaf("int", minimum=1),  # seconds before a task whose facts did not change is read again (poll_interval while they change)
         "http_cache_entries": Leaf("int", minimum=1),   # GitHub answers kept with their ETag for conditional reads (the least recently used one is dropped)
         "idle_notice": Leaf("int", minimum=0),          # seconds a repository with free slots and startable tasks may start nothing before the inbox says the queue stands still (0 = never)
+        "disk_min_mib": Leaf("int", minimum=0, description="MiB free the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."),
+        "inodes_min": Leaf("int", minimum=0, description="Free inodes the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."),
         "rate_reserve": Leaf("int", minimum=0),         # GitHub requests left under which the poll stops reading until the reset time (writes go on)
         "token_lifetime": Leaf("int", minimum=1),       # seconds the code host login token is kept before `gh auth token` is asked again
         "queue_refresh": Leaf("int", minimum=1),        # seconds between two full rebuilds of the queue tree (the epics' snapshots come from it)
