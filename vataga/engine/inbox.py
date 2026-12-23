@@ -699,23 +699,29 @@ def answer_qid(engine, qid, option, text=None):
     under_question(engine, qid, lambda ref, entries, asked: record(engine, ref, option, text, asked))
 
 
+def write_choice(engine, ref, entries, asked, option_id, text):
+    """Write the owner's choice on the role's question `asked` into the journal of `ref` as a retry of the role's step with the choice
+    as data (`option_id` None: the text alone)."""
+    question = asked_question(engine.loaded, entries, asked)
+    if question is None:
+        raise AnswerError(f"{asked['asked']!r} holds no question with options")
+    chosen = next((o for o in question.options if o.id == option_id), None) if option_id is not None else None
+    if option_id is not None and chosen is None:
+        ids = [o.id for o in question.options]
+        raise BadOption(f"{option_id!r} is not an option of the question (options: {', '.join(ids)})", ids)
+    if chosen is None and not text:
+        raise AnswerError("an answer needs an option or a text")
+    data = {**({"option": chosen.id, "label": chosen.label} if chosen else {}), **({"text": text} if text else {})}
+    step = node_of(asking_flow(engine, ref, entries), asked)
+    journal_of(engine, ref).append({"step": step, "result": RETRY, "action": RETRY, "head": asked.get("head"), "source": "owner", "data": data,
+                                    **_of(asked)})
+
+
 def record_choice(engine, qid, option_id, text):
     """The answer to a role's structured question (the `answer_qid` path): the option `option_id`, or the owner's own `text`, goes to the
     role as a retry of its step with the choice as data. `BadOption` when `option_id` is none of the question's options."""
     def write(ref, entries, asked):
-        question = asked_question(engine.loaded, entries, asked)
-        if question is None:
-            raise AnswerError(f"{asked['asked']!r} holds no question with options")
-        chosen = next((o for o in question.options if o.id == option_id), None) if option_id is not None else None
-        if option_id is not None and chosen is None:
-            ids = [o.id for o in question.options]
-            raise BadOption(f"{option_id!r} is not an option of the question (options: {', '.join(ids)})", ids)
-        if chosen is None and not text:
-            raise AnswerError("an answer needs an option or a text")
-        data = {**({"option": chosen.id, "label": chosen.label} if chosen else {}), **({"text": text} if text else {})}
-        step = node_of(asking_flow(engine, ref, entries), asked)
-        journal_of(engine, ref).append({"step": step, "result": RETRY, "action": RETRY, "head": asked.get("head"), "source": "owner", "data": data,
-                                        **_of(asked)})
+        write_choice(engine, ref, entries, asked, option_id, text)
     under_question(engine, qid, write)
 
 
@@ -802,7 +808,11 @@ def record(engine, ref, option, text=None, asked=None):
         raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
     options = options_of(engine, ref, asked)
     if option not in options:
-        raise BadOption(f"{option!r} is not an option of {asked['asked']!r} (options: {', '.join(options) or 'none'})", options)
+        question = asked_question(engine.loaded, journal.read(), asked)
+        if question is not None and any(o.id == option for o in question.options):      # an option the role offered
+            return write_choice(engine, ref, journal.read(), asked, option, text)
+        shown = [o.id for o in question.options] + options if question is not None else options
+        raise BadOption(f"{option!r} is not an option of {asked['asked']!r} (options: {', '.join(shown) or 'none'})", shown)
     data = {"text": text} if text else None
     entries = journal.read()
     if option == STOP and option not in own_options(workflow_of(engine, ref), asked) \
