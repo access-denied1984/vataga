@@ -451,3 +451,19 @@ def test_reload_rejects_non_workflow_error_even_if_repository_was_unloaded(machi
 
 def test_repository_load_results_select_only_those_that_can_be_stepped():
     assert daemon.steppable_engines({"alpha": None, "beta": "engine"}) == {"beta": "engine"}
+
+
+def test_dispatch_steps_healthy_repository_when_another_workflow_does_not_load(machine, tmp_path):
+    from tests.engine.test_daemon import Machine, Held
+
+    world_dir = tmp_path / 'world'
+    world_dir.mkdir()
+    world = Machine(world_dir)
+    machine.set(BROKEN)
+    pool = Held()
+    found = daemon.Daemon(machine.file, state=machine.state, connect=world.connect, step=world.step,
+                          pool=pool, log=machine.logs.append)
+    found.add(refs.Ref('alpha', 'task', '1', ''), 'test')
+    found.add(refs.Ref('beta', 'task', '2', ''), 'test')
+    assert found.dispatch() == 1
+    assert [args[1].text() for _, _, args in pool.waiting] == ['beta#2']
