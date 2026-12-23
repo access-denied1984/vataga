@@ -182,6 +182,41 @@ def test_a_refused_pin_is_served_again_after_the_repin(tmp_path):
     assert isinstance(run.flow_of(engine, TASK, journal.read()), SchemeFlow)
 
 
+def newer_registry_same_scheme(tmp_path):
+    """A refused pin (a higher registry) whose scheme body is the one the settings hold, with the engine's question asked."""
+    j = refused_pin_journal(tmp_path)
+    engine = engine_of(scheme(), tmp_path)
+    run.flow_of(engine, TASK, j.read())
+    return engine, j
+
+
+def test_a_refused_pin_of_the_same_scheme_is_repinned(tmp_path):
+    engine, j = newer_registry_same_scheme(tmp_path)
+    asked = inbox.open_asks(j.read())[0]
+    assert "repin" in inbox.actions_of(engine, inbox.workflow_of(engine, TASK), asked, j.read())
+
+
+def test_a_refused_pin_question_shows_its_reason(tmp_path):
+    engine, j = newer_registry_same_scheme(tmp_path)
+    asked = inbox.open_asks(j.read())[0]
+    assert asked["shows"] == asked["reason"] and "registry" in asked["shows"]      # `items_of` shows an ask's `shows` as its output
+
+
+def test_a_refused_pin_is_asked_again_after_the_owner_stopped(tmp_path):
+    engine, j = newer_registry_same_scheme(tmp_path)
+    j.append({"action": inbox.STOP, "source": "owner"})
+    assert inbox.open_asks(j.read()) == []
+    run.flow_of(engine, TASK, j.read())
+    assert [a["asked"] for a in inbox.open_asks(j.read())] == [run.PIN_REFUSED]
+
+
+def test_a_refused_pin_is_asked_again_when_another_question_replaced_it(tmp_path):
+    engine, j = newer_registry_same_scheme(tmp_path)
+    j.append({"asked": "check", "options": ["yes", "no"], "head": "h1", "source": "engine"})
+    run.flow_of(engine, TASK, j.read())
+    assert [a["asked"] for a in inbox.open_asks(j.read())] == [run.PIN_REFUSED]
+
+
 def test_the_daemon_wakes_when_a_live_fact_a_condition_names_changes(tmp_path, monkeypatch):
     named = SchemeFlow(scheme(), None, False)
     plain = SchemeFlow(parse("task", {"start": "owner", "nodes": {"owner": {"kind": "ask", "options": ["yes"]}}}), None, False)

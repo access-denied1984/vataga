@@ -38,6 +38,12 @@ def differs(pin: dict | None, scheme: Scheme) -> bool:
     return pin is not None and pin["body"] != body(scheme)
 
 
+def stale(pin: dict | None, scheme: Scheme) -> bool:
+    """Whether the owner's `repin` has something to do: the settings hold another structure than the pin, or this engine cannot serve the
+    pin (a newer registry holds the same structure and still needs a new record)."""
+    return pin is not None and (differs(pin, scheme) or refusal(pin) is not None)
+
+
 def refusal(pin: dict) -> str | None:
     """A one-line reason this engine cannot run the pin: a higher registry, or a fact or an action it lacks."""
     if pin["registry"] > REGISTRY:

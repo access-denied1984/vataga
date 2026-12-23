@@ -181,13 +181,10 @@ PIN_REFUSED = pin.REFUSED
 
 
 def _asks_pin_refused(entries):
-    """Whether the question `pin refused` is open: asked, with no step or start after it."""
-    for entry in reversed(entries):
-        if "step" in entry or "started" in entry:
-            return False
-        if entry.get("asked") == PIN_REFUSED:
-            return True
-    return False
+    """Whether the question `pin refused` is open now, as the inbox counts it: not closed by a step, a start or the owner's stop, and not
+    replaced by a later question of the same token."""
+    from . import inbox
+    return any(entry.get("asked") == PIN_REFUSED for entry in inbox.open_asks(entries))
 
 
 def flow_of(engine, ref, entries, journal=None):
@@ -204,7 +201,7 @@ def flow_of(engine, ref, entries, journal=None):
     if (why := pin.refusal(found)) is not None:
         journal = journal or Journal(engine.repository, ref.name(), engine.state)
         if not isinstance(journal, ReadOnly) and not _asks_pin_refused(journal.read()):    # a replica is another machine's: the question is that machine's to write
-            journal.append({"asked": PIN_REFUSED, "options": {}, "head": None, "reason": why, "source": "engine"})
+            journal.append({"asked": PIN_REFUSED, "options": {}, "head": None, "reason": why, "shows": why, "source": "engine"})
         return Outcome(Wait(PIN_REFUSED), None, why)
     return SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
 
