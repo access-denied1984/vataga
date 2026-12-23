@@ -5,7 +5,7 @@ from pytest_bdd import given, parsers, then
 
 from vataga.engine import interpret, run
 from vataga.engine.journal import Journal
-from tests.product.steps.core_steps import drive_core
+from tests.product.steps.core_steps import quiet
 from tests.product.update_world import UpdateWorld
 from tests.product.world import build
 
@@ -75,7 +75,12 @@ def _fails_in_the_core(scene, monkeypatch, step, fails):
             if fails != "is lost":
                 world.agent.finish(handle)
         return sum(entry.get(key) == step for entry in journal.read()) >= 3
-    drive_core(world, failed, f"{step} to fail 3 times", timeout=30)
+    for _ in range(100):
+        world.advance(2)
+        world.tick()
+        quiet(world)
+        if failed():
+            break
     assert sum(entry.get(key) == step for entry in journal.read()) == 3
     scene.failed = engine
 
