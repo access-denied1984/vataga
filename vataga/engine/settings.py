@@ -1000,7 +1000,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
                 renamed.append((file, here))
             key, here, found = "enabled_workflows", join(path, "enabled_workflows"), (*at, "enabled_workflows")
         if key == "workflows" and isinstance(value, list) and len(at) == 2 and at[0] == "repositories":
-            raise SettingsError(f"{file}: {here} is a list; the workflows a repository runs are listed in repositories.{at[1]}.enabled_workflows", here, toml_key(found))
+            raise SettingsError((f"{file}: repositories.{at[1]}.workflows holds the repository's own workflow tables; "
+                                f"the workflows it runs are repositories.{at[1]}.enabled_workflows"), here, toml_key(found))
         if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
             raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
@@ -1374,7 +1375,7 @@ class Settings:
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
             if key not in allowed or head not in ("repositories", "repository_defaults") or ".workflows." in path:
-                continue        # a key of a workflow's own table is that workflow's (`folder` ends with {id}), not the repository's template
+                continue        # repositories.<r>.workflows.<w>.folder is a workflow's folder (it ends with {id}), not the task-folder template
             needed = {"branch_restart": "name", "restart_note": None}.get(key, "number")        # a task's first name holds its number
             found = self.check_fields(path, allowed[key])
             if needed and needed not in found:
@@ -1477,12 +1478,12 @@ class Settings:
             known = refs.workflow_names(self, repository)
             for name in self.values.get(path, ([], None))[0]:
                 if name not in known:
-                    self.fail(path, f'lists "{name}", which is no workflow of the settings or of the workflows of {repository}')
+                    self.fail(path, f'names "{name}", which is no workflow')
         path = "repository_defaults.enabled_workflows"
         known = {name for repository in ["", *repositories] for name in refs.workflow_names(self, repository)}
         for name in self.values.get(path, ([], None))[0]:
             if name not in known:
-                self.fail(path, f'lists "{name}", which is no workflow of the settings or of any repository')
+                self.fail(path, f'names "{name}", which is no workflow')
 
     def check_enabled(self, repository):
         """Among a repository's enabled workflows at most one works on epics, at most one finds its references in each source, and its task and epic workflows read

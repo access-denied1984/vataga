@@ -181,7 +181,12 @@ def _load(scene, repository):
 @then(parsers.re(r'the load stops naming (?P<first>[\w./]+)$'))
 def _load_stops_naming(scene, first):
     assert scene.refused is not None, "the load did not stop"
-    assert first in str(scene.refused), str(scene.refused)
+    text = str(scene.refused)
+    assert first in text, text
+    key = re.fullmatch(r"repositories\.(.+)\.enabled_workflows", first)
+    if key:     # the message of the contract (ADR 0008), whole
+        assert text.endswith(f": repositories.{key[1]}.workflows holds the repository's own workflow tables; "
+                             f"the workflows it runs are {first}"), text
 
 
 @then(parsers.parse('the load stops naming {first} and {second}'))
@@ -189,6 +194,7 @@ def _load_stops(scene, first, second):
     assert scene.refused is not None, "the load did not stop"
     text = str(scene.refused)
     assert first in text and second in text, text
+    assert text.endswith(f": {first} names {second}, which is no workflow"), text      # the message of the contract (ADR 0008), whole
 
 
 @when(parsers.cfparse('the daemon polls repository "{repository}"'))
