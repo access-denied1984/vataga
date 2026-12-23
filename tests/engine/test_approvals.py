@@ -5,8 +5,8 @@ from vataga import shipped
 from vataga.engine import run, scheme, settings, settings_view
 from vataga.engine.decisions import End
 from vataga.engine.scheme_flow import SchemeFlow
+from tests.engine.gate_context import HEAD_A, asked, gate_ctx
 from tests.engine.test_pr_comments import Flow, answers
-from tests.engine.test_run_actions import HEAD_A, asked, gate_ctx
 
 WRITES = [("push", "owner yes on push"), ("push target", "owner yes on push target"), ("post review", "owner yes on review"),
           ("reply in threads", "owner yes on reply"), ("resolve threads", "owner yes on resolve")]

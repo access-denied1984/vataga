@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import run
-from tests.engine.test_run_actions import gate_ctx, said_yes
+from tests.engine.gate_context import gate_ctx, said_yes
 
 
 @given(parsers.parse('the approval of "{write}" is set to "{approval}"'))
