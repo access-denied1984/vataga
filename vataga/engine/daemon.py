@@ -648,7 +648,8 @@ class Daemon:
         self.funnel_run = funnel_run
         self.stats = stats or github.STATS     # the GitHub requests of this process (see adapters/github.py)
         self.loaded = load(None, self.machine_file)
-        self.report_renames(self.loaded.renamed)        # the first load too: the old key is logged once, before the first tick
+        self.unread_said = set()        # the `(file, key)` of `Settings.unread_limits` already logged
+        self.report_old_keys(self.loaded)        # the first load too: the old key is logged once, before the first tick
         self.fleet = fleet or fleet_.connect(self.loaded, state, machine_file)
         self.fleet_waits = {}
         bridge.LOG = log
@@ -732,10 +733,14 @@ class Daemon:
         """The modification time of every settings file that counts."""
         return settings_signature(self.machine_file, self.loaded)
 
-    def report_renames(self, renamed):
-        """Log every old key a load read as the new one, once per load."""
-        for file, old in renamed:
+    def report_old_keys(self, loaded):
+        """Log every old key a load read as the new one, once per load, and once every failure limit a file still sets."""
+        for file, old in loaded.renamed:
             self.log(f"engine: {file}: {old} is read as repository_defaults.enabled_workflows; rename it")
+        for file, key in loaded.unread_limits():
+            if (file, key) not in self.unread_said:
+                self.unread_said.add((file, key))
+                self.log(f"engine: {file}: {key} is set, but new rounds do not read it: a task whose step keeps failing waits for repair")
 
     def reload(self, force=False):
         """Read the settings again when a file changed (`force`: whatever the files' times say, as after the API's own edit)."""
@@ -745,10 +750,10 @@ class Daemon:
         self.seen = found
         try:
             loaded = self.load(None, self.machine_file)
-            self.report_renames(loaded.renamed)
+            self.report_old_keys(loaded)
             for repository in loaded.names("repositories"):
                 try:
-                    self.report_renames(self.load(repository, self.machine_file).renamed)
+                    self.report_old_keys(self.load(repository, self.machine_file))
                 except settings.SettingsError as error:     # broken workflows stop their repository, which `engine` tells
                     if not settings.of_workflows(error, repository):
                         raise
@@ -784,7 +789,7 @@ class Daemon:
                 self.unloaded.pop(repository, None)
                 if settings.handed_over(loaded, repository):
                     close_unloaded(repository, self.state, "daemon")
-                self.report_renames(loaded.renamed)
+                self.report_old_keys(loaded)
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 found.commit = self.started_at or ""
             except Exception as error:      # a repository that cannot be reached must not stop the others

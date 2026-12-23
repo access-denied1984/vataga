@@ -1355,6 +1355,11 @@ class Settings:
     def is_scheme(self, repository, workflow):
         return self.derived(("is_scheme", repository, workflow), lambda: self.scheme_table(repository, workflow) is not None)
 
+    def unread_limits(self):
+        """`(file, key)` of each failure limit a file sets: a new round does not read it (its scheme says what a failure does)."""
+        return [(self.files[layer], key) for key in ("daemon.failures", "daemon.lost_limit")
+                for layer, _ in self.history.get(key, ()) if layer != SHIPPED]
+
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
 

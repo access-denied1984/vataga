@@ -3747,3 +3747,16 @@ def test_a_new_daemon_tells_of_a_task_that_already_waits_and_not_twice(machine):
     machine.daemon().tick()
     machine.daemon().tick()
     assert len([e for e in machine.journal(0).read() if e.get("token") == "repair:push:refused"]) == 1
+
+
+@pytest.mark.parametrize("text, named", [("", []), ("[daemon]\nfailures = 10\n", ["daemon.failures"]),
+                                         ("[daemon]\nlost_limit = 10\nfailures = 10\n", ["daemon.failures", "daemon.lost_limit"])])
+def test_the_load_says_once_that_new_rounds_do_not_read_a_set_failure_limit(tmp_path, text, named):
+    machine, lines = Machine(tmp_path, text), []
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=Inline(), log=lines.append)
+    found.engine(REPOSITORY)        # the repository's own load reads the same file
+    found.reload(force=True)
+    found.engine(REPOSITORY)
+    said = [line for line in lines if "new rounds do not read" in line]
+    assert [line.split(": ")[2].split()[0] for line in said] == named
+    assert all(str(machine.engine_file) in line for line in said)

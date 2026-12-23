@@ -545,6 +545,7 @@ back only for a task it did not name. It closes when the step of each task has a
 
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
+New rounds of the shipped workflows do not read the two settings; the daemon's log says so once where a file sets them.
 
 ## `agents.<a>.program` and the adapter run settings
 

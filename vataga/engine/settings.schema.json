@@ -3422,7 +3422,7 @@
             "notice_lines": {
               "type": "integer",
               "minimum": 1,
-              "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
+              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
             },
             "outcomes": {
               "type": "object",
@@ -4289,7 +4289,7 @@
               "notice_lines": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
+                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
               },
               "outcomes": {
                 "type": "object",
