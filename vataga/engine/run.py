@@ -3609,6 +3609,8 @@ def read_counted(engine, ref, journal, entries):
     works after one. The error of a failed read is raised."""
     try:
         facts = read(engine, ref, entries)
+    except (gate.WriteHeld, gate.WriteRefused):
+        raise
     except Exception as error:
         if counts_unread(error):
             record_unread(engine, ref, journal, error)

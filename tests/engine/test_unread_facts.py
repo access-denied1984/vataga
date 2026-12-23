@@ -8,6 +8,7 @@ from vataga.dispatch.adapters import serve
 from vataga.dispatch.application import failures
 from vataga.engine import refs, run
 from vataga.engine.journal import Journal, ReadOnly
+from vataga.engine.writes import gate
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (a fixture)
 from tests.product.world import build
 
@@ -121,3 +122,13 @@ def test_the_daemons_poll_records_a_failed_read_and_goes_on(machine, monkeypatch
 def test_a_failed_read_of_the_poll_keeps_the_owners_answer_woken(machine, monkeypatch):
     d = polled_with_task_2_unreadable(machine, monkeypatch, woken="inbox answer")
     assert d.woken[f"{REPOSITORY}#2"] == "inbox answer"
+
+
+@pytest.mark.parametrize("error", [gate.WriteHeld("held", ()), gate.WriteRefused("refused")])
+def test_write_gate_exceptions_are_not_recorded_as_failed_reads(tmp_path, monkeypatch, error):
+    engine, ref, _broken = world_of(tmp_path, monkeypatch, error)
+    journal = Journal(engine.repository, ref.name(), engine.state)
+    monkeypatch.setattr(run, "read", lambda *args: (_ for _ in ()).throw(error))
+    with pytest.raises(type(error)):
+        run.read_counted(engine, ref, journal, [])
+    assert not any(entry.get("error") == "facts" for entry in journal.read())
