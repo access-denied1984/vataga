@@ -3590,8 +3590,10 @@ def test_what_cannot_be_told_is_charged_to_the_step_whose_recover_raised(machine
         run.recover(SimpleNamespace(entries=journal.read(), token=""))
 
     machine.behaviour = recovering
-    machine.daemon().tick()
-    assert [e["error"] for e in machine.journal(1).read() if "error" in e] == ["worker"]
+    found = machine.daemon(checkout=SimpleNamespace(head=lambda: "c1", folder=None))
+    found.tick()
+    [error] = [e for e in machine.journal(1).read() if "error" in e]
+    assert error["error"] == "worker" and error["engine"] == found.started_at == "c1"
 
 
 class StopFlow:
