@@ -7,9 +7,10 @@ from . import scheme_check
 from .fact_registry import fact
 from .rounds import last_ended
 from .scheme import Scheme, body, digest, from_body
+from .vocabulary import PIN_REFUSED
 
 REGISTRY = 4        # bumped when a fact, an action or a node kind is added: a pin of a higher number is not run by this engine
-REFUSED = "pin refused"      # the question the engine asks when it cannot serve the pin: the owner repins, or the settings change
+REFUSED = PIN_REFUSED
 EDGE_ONLY = ("result", "data")      # names an edge guard reads that are no fact
 
 
