@@ -36,7 +36,7 @@ branch, and the review and the checks run again. In the journals of `vataga`, 16
    `conflict: worker limit` goes: it asked the owner at once when the worker had run three times, for whatever reason, and
    about half of the delivered tasks reach that.
 6. **A commit somebody else pushed on top is taken in and reviewed.** `push` moves the worktree forward to it. When both
-   sides have new commits, the task goes to the worker as today and asks the owner at the worker's round limit (#1336).
+   sides have new commits, `0020-a-branch-somebody-else-pushed-to.md` decides.
 7. **Merges get no queue.** They run one at a time on a machine, as today, but the checks can still run twice: when
    another task or pull request lands while they run.
    - On 22 December, the busiest day, the target moved 40 times, half of them by tasks of the engine. Played through with
@@ -66,7 +66,7 @@ branch, and the review and the checks run again. In the journals of `vataga`, 16
 next = "worker"                      # was "merge base"
 [workflows."task".nodes.push]
 per = ["change", "own_commit"]       # was ["commit"]
-args = { fast_forward = true }       # decision 6
+args = { fast_forward = true }       # decision 6; `take_in` once ADR 0020 is built
 [workflows."task".nodes.reviewer]    # both workflows
 per = ["change"]                     # was ["head"]
 [workflows."task".nodes.rules]       # both workflows
