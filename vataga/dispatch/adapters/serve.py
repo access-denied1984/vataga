@@ -34,6 +34,7 @@ from vataga.engine.adapters import github
 from vataga.engine.agent import FAILED
 from vataga.engine.writes import context
 from vataga.engine.decisions import Ask, Step, Wait
+from vataga.engine.fleet import channel
 from vataga.engine.journal import Journal, state_root
 from vataga.engine.ports import Epic, QueueEntry
 from vataga.engine.writes import held, ledger, verify
@@ -657,6 +658,8 @@ class Core:
         if ref is None:
             self.release(lease, now)
             return
+        if hub.is_hub(self.loaded):
+            hub.adopt_journal(self.state, repository, ref.name())
         self.log(f"core: {reference}: step")
         self.moving(repository)
         self.mark(reference, engine, ref)
@@ -813,10 +816,17 @@ class Core:
                 continue
             if kind in ("stop", "answered"):
                 self.rounds.add(reference)
+                self.wake_holder(kind, reference)
             elif kind == "chat":
                 ref = self.parsed(reference)
                 if ref is not None:
                     self.chat_wait[reference] = ref
+
+    def wake_holder(self, kind, reference):
+        """A hub tells the runner that holds the lease of the task of what happened to it."""
+        lease = self.store.lease(reference)
+        if lease is not None and lease.executor.machine != self.machine and hub.is_hub(self.loaded):
+            channel.tell_wake(self.state if self.state is not None else state_root(), lease.executor.machine, reference, kind)
 
     def read_changes(self, now):
         """The `changed` events the adapter programs sent (C4) are events of the core like a delivery: what a task they name read is stale, the task

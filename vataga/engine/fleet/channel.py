@@ -179,6 +179,7 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
         signal.clear()
         commands = store.pending(state, machine.name)
     from . import reconcile       # reconcile imports loss, which imports this module
+    from ...dispatch.adapters import hub as hub_leases       # which imports this module
     hubs = [one for one in store.machines(state).values() if one.hub]
     row = term_row(state)
     elsewhere = known.providers_elsewhere(state, loaded)
@@ -187,6 +188,8 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
     newest = ledger.ingest(state, machine.name, body.get("readings"), loaded.value("report.readings_keep"))
     leases = {reference: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}
               for reference, lease in store.leases(state).items() if lease.machine == machine.name and lease.releasing is None}
+    acked = replica.append(state, machine.name, body.get("journal"))
+    hub_leases.heard(state, loaded, body.get("journal"), acked)
     return {"term": None if row is None else [row["number"], row["name"]],
             "hub_url": (row or {}).get("hub_url") or loaded.value("hub.listen_url"),
             "hub_commit": hubs[0].commit if hubs else "",
@@ -195,5 +198,5 @@ def answer(state, loaded, machine, body, now, held_until) -> dict:
             "writers": writers.table(state), "leases": leases,
             "unprotected": {"asks": reconcile.asks(state, loaded, machine.name)},
             "tokens": {one.name: one.token_sha256 for one in store.machines(state).values()},    # hashes only: a promoted runner rebuilds the rows
-            "acks": {"journal": replica.append(state, machine.name, body.get("journal")), "readings": newest},
+            "acks": {"journal": acked, "readings": newest},
             "ledger": {"latest": ledger.latest(state, loaded), "running": ledger.running(state, loaded), "at": now.isoformat()}}

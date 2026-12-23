@@ -489,6 +489,9 @@ class Hub:
     # what it decides with
 
     def holder(self, reference):
+        if settings.pulled(self.loaded, reference.rpartition("#")[0]):
+            from ...dispatch.adapters import hub as leasing       # which imports this package
+            return leasing.holder(self.state, self.loaded, reference)
         lease = store.leases(self.state).get(reference)
         return None if lease is None else lease.machine
 

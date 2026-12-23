@@ -2,14 +2,20 @@
 
 A grant's generation is the hub's term and a number that rises outside the store, and each grant raises the fence of its task in this machine's write
 ledger, and at the repository's writer when that is another machine. The ledger's fence is what a store made again knows of a lease it lost.
+
+A runner's journals reach the hub as replicas: an entry of the owner there makes the task ready at the hub, and the hub, when it takes such a task
+itself, continues the replica.
 """
+import json
+
+from vataga.dispatch.adapters import front
 from vataga.dispatch.adapters.store import NO_GENERATION, Store
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.application.ready import report_done
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, kept_for
 from vataga.engine import settings
-from vataga.engine.fleet import channel, placement, store as fleet_store, writers
-from vataga.engine.journal import state_root
+from vataga.engine.fleet import channel, placement, replica, store as fleet_store, writers
+from vataga.engine.journal import NOTICES, Journal, state_root
 from vataga.engine.writes import ledger as write_ledger
 
 
@@ -127,3 +133,58 @@ def held_at(state, loaded, machine: str, reference: str, generation: Generation)
         return lease is not None and lease.executor.machine == machine and lease.generation == generation
     finally:
         store.close()
+
+
+def holder(state, loaded, reference: str) -> str | None:
+    """The machine that holds the lease of a task of a pulled repository; None when none does."""
+    if not front.core_file(state).exists():
+        return None
+    store = _opened(state if state is not None else state_root(), loaded)
+    try:
+        lease = store.lease(reference)
+        return None if lease is None else lease.executor.machine
+    finally:
+        store.close()
+
+
+def _of_owner(line: str) -> bool:
+    try:
+        found = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(found, dict) and found.get("source") == "owner"
+
+
+def heard(state, loaded, batch, acks: dict) -> None:
+    """The journal lines a runner's poll brought: a task of a pulled repository that the owner said something on is ready (`answered`), so that an
+    executor takes it. Lines the replica did not take (`acks` is its size after the append) say nothing yet."""
+    for item in batch if isinstance(batch, list) else []:
+        if not isinstance(item, dict) or item.get("name") == NOTICES:
+            continue
+        reference = f"{item.get('repository')}#{item.get('name')}"
+        lines = item.get("lines")
+        if reference not in acks or acks[reference] != item["offset"] + sum(len(line.encode("utf-8")) for line in lines):
+            continue
+        if any(_of_owner(line) for line in lines):
+            front.tell(state, loaded, "answered", reference)
+
+
+def adopt_journal(state, repository: str, name: str) -> None:
+    """Before the hub's own executor steps a task: the longest replica that continues this machine's journal of it (or all of it, when there is
+    none) is appended here, so the answers the owner gave on the other machine are not asked again."""
+    state = state if state is not None else state_root()
+    path = Journal(repository, name, state).path
+    own = path.read_bytes() if path.is_file() else b""
+    found = own
+    for machine, root in replica.roots(state):
+        other = Journal(repository, name, root).path
+        if not machine or not other.is_file():
+            continue
+        content = other.read_bytes()
+        content = content[:content.rfind(b"\n") + 1]        # a line cut short is not an entry
+        if content.startswith(own) and len(content) > len(found):
+            found = content
+    if len(found) > len(own):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("ab") as file:
+            file.write(found[len(own):])

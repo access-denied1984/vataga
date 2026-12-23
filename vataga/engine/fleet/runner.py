@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from ...dispatch.adapters import front
 from .. import branches, events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
 from ..agents import NAMES
 from ..journal import Journal
@@ -78,6 +79,9 @@ def handle_start(daemon, args):
 
 def handle_wake(daemon, args):
     reference = args.get("reference")
+    kind = "stop" if args.get("why") == "stop" else "answered"
+    if isinstance(reference, str) and front.tell(daemon.state, daemon.loaded, kind, reference):      # the core's task
+        return "ok", {}
     if reference not in daemon.known:
         return "unknown", {}
     daemon.wake(reference, str(args.get("why") or "hub"))
