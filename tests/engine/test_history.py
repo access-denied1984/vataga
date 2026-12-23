@@ -39,3 +39,9 @@ def test_a_long_answer_is_cut_at_the_setting():
     long = {**ANSWER, "data": {"text": "a" * 1500}}
     text = told([long])
     assert "a" * 1000 in text and "a" * 1001 not in text and "(journal entry 0)" in text
+
+
+def test_handover_before_role_rename_is_respected():
+    old = {**HANDED, "role": "old-worker", "step": "old-worker"}
+    entries = [REVIEW, old, {"role_renamed": {"old-worker": "worker"}}, ANSWER]
+    assert told(entries) == "Decisions of the owner in this round:\n- worker: go on use the cache\n"

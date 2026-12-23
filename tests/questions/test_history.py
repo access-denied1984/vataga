@@ -65,3 +65,8 @@ def test_an_answer_of_the_owner_to_any_role_is_told_to_every_role():
 def test_an_answer_at_the_limit_is_not_cut():
     exact = {**OWNER, "data": {"text": "a" * 100}}
     assert "journal entry" not in told([exact], answer_max=100).owner_answers[0]
+
+
+def test_owner_selected_answer_takes_precedence_over_triggering_result():
+    entry = {**OWNER, "answer": "keep", "result": "ask_owner"}
+    assert told([entry]).owner_answers == ("- worker: keep Keep the card to Claude and Codex",)

@@ -1750,7 +1750,9 @@ def history(ctx, role):
     """What the prompt of `role` tells of its round (ADR 0003, decision 7): the owner's answers of the round, then what was recorded since
     the role last handed over its work. The entries of earlier rounds are not told."""
     start = last_ended(ctx.entries) + 1
-    told = questions.history_of(list(enumerate(ctx.entries))[start:], role, ctx.loaded, ctx.engine.repository)
+    renamed = entries_module.renames(ctx.entries)
+    resolve_role = lambda entry: entries_module.role_of(entry, [role], renamed)
+    told = questions.history_of(list(enumerate(ctx.entries))[start:], role, ctx.loaded, ctx.engine.repository, resolve_role)
     out = ""
     for heading, lines in (("Decisions of the owner in this round:", told.owner_answers), ("Recorded since you last handed over:", told.since_hand_over)):
         out += heading + "\n" + "\n".join(lines) + "\n" if lines else ""

@@ -34,9 +34,9 @@ def question_of(asker: str, data, loaded) -> Question | None:
     return _question_of(asker, data, limits_of(loaded))
 
 
-def history_of(round_entries, role: str, loaded, repository: str | None = None) -> History:
+def history_of(round_entries, role: str, loaded, repository: str | None = None, resolve_role=None) -> History:
     """What the prompt of `role` tells of its round, under the loaded settings (`roles.<role>.passes`, and the repository's
     `questions.history_answer_max`, the shipped one without a repository)."""
     key = "questions.history_answer_max"
     answer_max = loaded.repository_value(repository, key) if repository else loaded.value(f"repository_defaults.{key}")
-    return history(round_entries, role, loaded.value(f"roles.{role}.passes", []), answer_max)
+    return history(round_entries, role, loaded.value(f"roles.{role}.passes", []), answer_max, resolve_role)
