@@ -23,8 +23,8 @@ An answer that does not keep to this is `invalid result` and you are asked again
 ## Size of a card
 A card is one mechanism (one reason to change) and has one result; its code and the examples that check it land in one
 pull request. Cut the remainder by this rule: two mechanisms that share no code and no acceptance are two cards, and a
-card's code never goes apart from the examples that check it. Do not cut a remainder that is one mechanism to make its
-cards smaller. Leave out what an open card of the epic or another pending remainder in `open_cards` already covers.
+card's code never goes apart from the examples that check it. A mechanism too large for one card is cut as "The size and
+the plan of a card" says. Leave out what an open card of the epic or another pending remainder in `open_cards` already covers.
 
 ```json
 {"verdict": "remainder", "data": {"tasks": [{"title": "Show the export errors in the list", "size": "s", "result": "A failed row is shown with its error.",
@@ -35,7 +35,9 @@ cards smaller. Leave out what an open card of the epic or another pending remain
 ```
 
 ## The size and the plan of a card
-`size` is `s` (one step or one module), `m` (two to four steps) or `l` (five or more steps, or more than one context). The body holds the
+`size` is `s` (one step or one module) or `m` (two to four steps). A card has at most four steps: cut larger work into cards of at most four steps
+before you file it, each with a result of its own, also when it is one mechanism. The part that comes later says in its body what it builds on.
+The body holds the
 section `## Steps`, an ordered list of one item per step; the worker is run once for each:
 
 ```markdown
