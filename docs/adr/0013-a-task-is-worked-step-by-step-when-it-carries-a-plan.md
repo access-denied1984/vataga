@@ -4,7 +4,8 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 `0001-a-design-is-a-pull-request.md` (the `Tasks` table) and decision 4 of `0006-a-task-is-cut-by-whoever-files-it.md`
 (whoever files a task also writes its plan and its size), and decision 1 of ADR 0006 ("the worker does the task it is
 given, whole": a planned task is given to it one step at a time).
-A step's `done` with files in no commit is `not committed` before decision 2 looks at it (`0019-done-means-committed.md`).
+A step's `done` with files in no commit is `not committed` before decision 2 looks at it, and the run after it is no try of the step
+(`0019-done-means-committed.md`).
 
 ## Context
 
@@ -42,8 +43,8 @@ A step's `done` with files in no commit is `not committed` before decision 2 loo
    action **`step tests`**. Its `passed` goes back to `worker` while a step is left, and to `push` after the last one; its
    `failed` goes back to `worker` for the same step while the step has tries left (`steps.tries`, shipped 2). These two
    edges back to `worker` are **uncounted**: the visit they make is on the path, but does not count toward the node's
-   limit. The loop has a hard bound: at most `N × steps.tries` uncounted visits of `worker` per round (N the plan's steps);
-   past it, `step tests: next step` and `step tests: again` do not hold and the counted `step tests: failed` (or, for a
+   limit. The loop has a hard bound: at most `N × steps.tries` uncounted visits of `worker` per round (N the plan's steps),
+   the runs after a `not committed` aside; past it, `step tests: next step` and `step tests: again` do not hold and the counted `step tests: failed` (or, for a
    `passed`, the counted `step tests: bound`) is taken, so a step whose commit keeps vanishing still ends at the round
    limit. When the step's tries are spent, `step tests: failed` goes back to `worker` as a counted return (`limit_of =
    "worker"`), like `worker: failed`. So a planned task spends a round only on a step that failed its tries, on a review's
@@ -132,8 +133,9 @@ The section, as the filers write it:
   cost of `git.contains`), all from `plan.progress(plan, passed_entries, contains)`:
   - `steps_left: int`: steps of the plan not done (0 without a plan);
   - `step_tries: int`: worker runs given the current step in this round since its last `passed` (a worker `failed`
-    counts, a lost run does not);
-  - `steps_bound: bool`: the round's uncounted visits of `worker` are below `N × steps.tries`;
+    counts, a lost run and the run after a `not committed` do not);
+  - `steps_bound: bool`: the round's uncounted visits of `worker`, the runs after a `not committed` aside, are below
+    `N × steps.tries`;
   - `steps_tries: int`: the setting.
 - `plan.progress(plan: Plan, passed: list[tuple[int, str]], holds: Callable[[str], bool]) -> Progress` with
   `Progress(done: tuple[int, ...], next: Step | None)`: `passed` is `(step, commit)` of the journal's `step tests`

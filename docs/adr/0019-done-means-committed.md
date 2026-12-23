@@ -1,60 +1,52 @@
 # 19. Done means committed
 
-Status: accepted when the owner merges the pull request that adds this file. It gives `Git.keep_work` of
-`0004-work-survives-the-daemon.md` a second use, and comes before decision 2 of
-`0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md` when a step's run says `done`.
-`0011-a-run-that-did-no-work-is-no-question.md` stays as it is: it judges a run that asks, this one a run that says `done`.
+Status: accepted when the owner merges the pull request that adds this file. It changes how the work of a run is kept
+(`Git.keep_work`, `kept_message`, the entry `kept`) in `0004-work-survives-the-daemon.md`, and what counts as a try of a
+step in `0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md`.
 
 ## Context
 
-- **A role can say `done` with its work in no commit.** Every step after it reads commits. The engine does not look at
+- **A role can say `done` with its work in no commit.** Every step after it reads commits, and the engine does not look at
   the files that are left (`run.role_recover`).
-- **The work can be lost.** Shown on real git, in today's order of steps and in that of ADR 0018. The worker fixes what a
-  review found and does not commit it. The next review reads the old head and says `go`, the task is merged, and
-  `cleanup` deletes the worktree with the fix (`GitAdapter.remove`, `worktree remove --force`).
-- **The owner is asked instead.** On 22 December the worker of #1280 said `done` with "nothing is committed" in its
-  summary. The target had moved, git refused three times to merge it over the files, and the owner got
-  `merge base: gave up`.
-- **It is rare, and the worker knows.** Of 759 `done` on the owner's machine from 16 to 22 December, at least 4 left work
-  in no commit (#1122, #1259, #1280, #1294). All four summaries said so. The next run of the worker committed it in 1 to 5
-  minutes in #1122, #1259 and #1294.
-- **"No new commit" is no sign of it.** At least 337 of those 759 made none, because the work was in the branch already.
-- **An empty branch is another matter.** In #1059, #1097 and #1207 the work was on the target already, and the worker was
-  right. The owner decided on 22 December to leave that as it is (#1335): it reaches him as `open PR: gave up`.
+- **The work can be lost.** Shown on real git: the worker fixes what a review found and does not commit it. The next review
+  reads the old head and says `go`, the task is merged, and `cleanup` deletes the worktree with the fix.
+- **The owner is asked instead.** When the target moves, git refuses to merge it over the files, and after three tries the
+  owner gets `merge base: gave up`. In #1280 the worker had said `done`, in #1043 and #1173 `failed`, in #764 `ask_owner`.
+- **It is rare, and the worker knows.** Of 751 `done` in two repositories from 16 to 22 December, at least 4 left work in
+  no commit (#1122, #1259, #1280, #1294). All four summaries said so.
+- **"No new commit" is no sign of it.** 336 of those 751 made none, because the work was in the branch already. An empty
+  branch stays as the owner decided on 22 December (#1335).
 
 ## Decision
 
 1. **A `done` counts only when everything is in a commit.** When a role that writes code hands its work over (a verdict of
-   `roles.<r>.passes`), the engine lists the files of its worktree that are in no commit: changed, deleted, staged and
-   new ones.
-   - Ignored files and `.vataga/` do not count.
-   - A new file that a tool made counts. The engine cannot tell it from work, the role can.
-   - Nothing else is asked for. A run with no new commit, or a branch with no change, is `done` as today.
-2. **The role is run again once.** The result is `not committed` instead of `done`. The next run is told the files and
-   what the run before said. It commits what belongs to the task and removes the rest.
-   - It is a new session. The files are in the folder, so the role needs no memory of the run before. Going on in the
-     same session is #1098.
-   - It spends no round. More than half of the `done` (426 of 731 outside conflicts) come when the worker has used its
-     rounds already, since a review's `no_go` is bound by the rounds of the reviewer. A counted run would ask the owner.
-3. **After that the engine commits the files itself** and takes the `done`. It does so when:
-   - the role leaves files again before a `done` of it was taken;
-   - the run was one for a conflict: such a run has no way back, and this also finishes a merge the role resolved and did
-     not commit;
-   - the scheme has no edge for the result: a round begun before this rule, a workflow of a repository's own.
-
-   So no work is lost and nobody is asked. The review reads the commit and is told that the engine made it.
-4. **When the engine cannot commit either** (a git hook refuses, the worktree is on another branch), the run is `failed`
-   with the reason. It counts as any failed run, and the files stay where they are.
-5. **A conflict that is left unresolved stays with the interrupt `conflict`**, as today. The engine never commits conflict
-   markers.
-6. **It holds for every role with `writes_code`**: the worker in `task` and `task local`, the fixer in `pr comments`. The
-   epic workflows run no such role. There is no setting to turn it off.
-7. **It does not depend on the order of steps.** Today the interrupt `redo` could merge the target before the role is run
-   again, so it waits for that run. Where ADR 0018 removes `redo`, this condition goes with it.
+   `roles.<r>.passes`), the engine lists the files that are in no commit: changed, deleted, staged and new ones.
+   - Ignored files and `.vataga/` do not count. A new file a tool made does: only the role can tell it from work.
+   - What the run left running is stopped first, so that nothing writes after the look.
+   - A run with no new commit is `done` as today.
+2. **The role is run again once.** The result is `not committed` instead of `done`. The next run is told the files and what
+   the run before said. It is a new session: the files are in the folder. It spends no round, because 420 of 718 `done`
+   outside conflicts came when the worker had used its rounds already, and a counted run would ask the owner.
+   In a planned task it is no try of the step either (ADR 0013).
+3. **After that the engine takes the `done` and puts the files away itself.**
+   - Changes of tracked files and what the role staged with `git add` are committed on the branch.
+   - Other new files never get into the branch: the repository may be public, and the push comes before the review. They go
+     into a local ref, `refs/vataga/left/<handle>`, and out of the worktree. The engine never pushes that ref.
+   - The review and the next run of the role are told the commit, the names of the new files and the ref. When the change
+     needs such a file, the review says `no_go` and the role commits it.
+   - It is done at once, with no second run, after a run for a conflict (it has no way back) and in a scheme with no edge
+     for the result (a round begun before this rule, a workflow of a repository's own).
+4. **When the engine cannot commit** (a git hook refuses, a conflict marker is left, the worktree is on another branch), the
+   run is `failed` with the reason. It counts as any failed run, and the files stay where they are.
+5. **A merge is a conflict until it is in a commit.** Today it stops being one when the role stages the files, also with the
+   markers in them. The interrupt `conflict` runs the role again, within its limits of today.
+6. **The target waits for the role.** Once the role has run, `redo` merges the target only after a run that handed its work
+   over: not after `failed`, a question or `not committed`. A lost run is kept by ADR 0004. Where ADR 0018 removes `redo`,
+   this condition goes with it.
+7. **It holds for every role with `writes_code`**: the worker in `task` and `task local`, the fixer in `pr comments`. There
+   is no setting to turn it off.
 
 ## Contract
-
-### Scheme (`vataga/shipped/defaults.toml`)
 
 ```toml
 [workflows."task".edges."worker: not committed"]     # the same in `task local`; in `pr comments` "fixer: not committed"
@@ -66,56 +58,37 @@ return = true
 counts = false                                       # bounded by the engine: never twice before a `done` is taken
 
 [workflows."task".interrupts.redo]                   # the same in `task local`; in `pr comments` with 'fixer'
-when = "result('worker') != 'not committed' && ..."  # the rest as today
+when = "(result('worker') == '' || passed('worker')) && ..."     # the rest as today
 ```
 
-### Engine (`vataga/engine/run.py`)
-
-```python
-NOT_COMMITTED = "not committed"
-
-def left_out(ctx, folder) -> list[str]: ...
-    # Git.status_outside(folder, ".vataga"); [] while Git.conflict(branch)
-def goes_back(ctx, step, info) -> bool: ...
-    # the scheme has an edge from `step` on `not committed`, the run has no `via`, and the round holds no `not committed`
-    # of `step` since the last run of it whose work was taken (`done`, or `step` of ADR 0013)
-```
-
-- `role_recover` asks them right after it read the verdict, before the head of the result is read and before a step of
-  ADR 0013 is judged. The items `noticed` and `remainder` of the role are entered as today.
+- `Git.keep_work(folder, branch, message, ref) -> Kept | None` and `KeepFailed`, as ADR 0004 now declares them. This task
+  builds them with `kept_message`; #1126 uses them for a lost run.
+- `Git.conflict(branch)`: a merge is open in the worktree (`MERGE_HEAD`), resolved or not.
+- `run.role_recover`, after it read a verdict that hands over and before a step of ADR 0013 is judged:
+  1. `agent.stop` (`processes.stop_run`): SIGTERM, at the next pass SIGKILL. What it cannot stop or tell apart does not
+     hold the task.
+  2. `Git.status_outside(folder, ".vataga")`. With files or an open merge: the result `not committed` when the scheme has
+     the edge, the run has no `via` and none came since the last `done` taken; else `keep_work`, the entry `kept`, and only
+     then `Git.clean`, so that a daemon that dies in between loses nothing.
 - The result: `{"step": "worker", "result": "not committed", "data": {"paths": [...], "said": <the role's data>, "commit", "remote", "folder"}}`.
-- The commit: `Git.keep_work(folder, branch, message)` of ADR 0004 (#1126 builds it). `None` or `KeepFailed` is
-  decision 4. The entry is `{"kept": "worker", "handle", "commit", "paths": 3, "why": "not committed", "source": "engine"}`.
-- `run.history` prints that entry as `- worker: the files its run left in no commit were committed by the engine as <commit>`.
-- The prompt part `{not_committed}`, beside `{no_progress}`: the files (40 at most, then how many more), "commit what
-  belongs to the task and remove what does not", and the `summary` of the run before.
+- The prompt part `{not_committed}`, beside `{no_progress}`: the files (40 at most, then how many more) and the `summary`.
+- `run.history` prints the `kept` entries since the run before the role's last one, so a role is told of its own files too.
 - `scheme_check.engine_results` gives `not committed` to a role that writes code.
-
-### Settings
-
-| Key | Layer | Type | Shipped |
-|---|---|---|---|
-| `left_message` | repository | str, placeholders `{step}`, `{handle}` | `"wip: files {step} left in no commit ({handle})"` |
-
-### Texts
-
-- `worker.md`, `fixer.md`: before you answer `done`, `git status --short` lists nothing; wait for the commands you started
-  or stop them, because your answer ends the run.
-- `reviewer.md`: files the engine committed for the role may hold what is not of the task; such a file is a `must`.
-- `docs/engine-settings.md` (`left_message`) and `docs/engine-trackers.md` (the result and its edges).
-
-### Examples
-
-`product/task-workflow/done-committed.feature`. Two examples without `@target` are green today and guard decisions 1 and 5.
-Two examples of `role-failed.feature` change, since a worker's `done` leaves no such file any more: the untracked file now
-appears after the review, and the worker undoes the edit of the check command in every run. The tests of `tests/engine/`
-whose worker says `done` over a file it left follow the rule (`test_local_merge`, `test_run`, `test_stands_*`).
+- Texts: `worker.md` and `fixer.md` (before `done`, `git status --short` lists nothing; a command left running is stopped),
+  `reviewer.md` (a new file the change needs and the branch lacks is a `must`), `docs/engine-settings.md`,
+  `docs/engine-trackers.md`.
+- Examples: `product/task-workflow/done-committed.feature`. The tests of `tests/engine/` whose worker says `done` over a
+  file it left follow the rule.
 
 ## Consequences
 
 - A forgotten commit costs one short run. Nobody is asked and no round is spent.
+- The engine publishes only what a role changed in a tracked file, staged or committed. A secret there goes out before the
+  review, as today.
+- When the server refuses a push for what a file holds (a secret, its size), removing the file does not help: it stays in the
+  commits. As today, the push ends `moved`, the worker is run until its rounds are used, and the owner is asked.
 - A role that forgets twice leaves a `wip:` commit in the branch, which reaches the target as those of ADR 0004 do.
 - A file a tool leaves in every run costs one more run per `done`, until the role removes, commits or ignores it.
-- The engine may commit and push a file that should not be public, when a role was told of it and left it. `.gitignore`
-  is what keeps such files out, as for a lost run.
-- Order: after #1126, before the tasks of ADR 0018.
+- The refs stay on the machine until somebody deletes them.
+- A planned task (ADR 0013) takes a target that moved only after its last step.
+- A task restarted over files of a stopped round (#1191) still fails at `merge base` until ADR 0018 puts the worker first.

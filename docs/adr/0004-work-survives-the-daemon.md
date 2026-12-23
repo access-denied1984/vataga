@@ -3,8 +3,8 @@
 Status: accepted when the owner merges the pull request that adds this file.
 Its contract "Notices" is changed by `0017-a-notice-of-a-repository-stands-on-its-own.md`: each notice of the daemon
 has its own token.
-Its `Git.keep_work` and its entry `kept` also serve a role that said `done` with files in no commit
-(`0019-done-means-committed.md`).
+How work is kept (`Git.keep_work`, `kept_message`, the entry `kept`) is changed by `0019-done-means-committed.md`, which also
+uses it for a role that said `done`: new files nobody staged go into a local ref, not into the branch.
 
 ## Context
 
@@ -132,10 +132,12 @@ threads (`pool.shutdown(wait=True)`, `daemon.py:1988`), and systemd kills it aft
    - The watcher keeps the code of the release that spawned it, so it reads only what every format has: the run's `run_token`
      and `pid` (`processes.launch_identity(home)`), never `read_launch`.
    - The heartbeat file is no longer written: nothing reads it.
-6. **The work of a lost run of a role that writes code is kept** as a commit on the task's branch.
+6. **The work of a lost run of a role that writes code is kept.** Changes of tracked files and what the role staged are
+   committed on the task's branch. Other new files are taken out of the worktree into the local ref
+   `refs/vataga/left/<handle>`, which is never pushed (ADR 0019).
    - The commit message is the setting `kept_message`. `.vataga/` stays out (`keep_result_out_of_git` runs first), and the
      commit uses the engine's identity (as `merge_base` does).
-   - The journal names the commit, and the next run of the step is told of it in its history.
+   - The journal names the commit, the new files and their ref, and the next run of the step is told of them in its history.
    - Nothing is kept for a command run, or for a worktree that is not on the task's branch (an epic target, a detached PR
      checkout).
    - A commit that fails is journalled with why, and the step runs again on the worktree as it is.
@@ -167,7 +169,7 @@ threads (`pool.shutdown(wait=True)`, `daemon.py:1988`), and systemd kills it aft
 | `daemon.start_record_wait` | int ≥ 0 | `120` | seconds a starting daemon records the results of finished runs before its first poll |
 | `daemon.lost_limit` | int ≥ 1 | `5` | lost entries of one step in a row before the owner is asked `<step>: gave up` |
 | `daemon.orphan_grace` (existing) | int ≥ 0 | `600` | seconds since nobody held the lock (`gone_since`) after which the watcher stops the runs |
-| `repository_defaults.kept_message`, `repositories.<r>.kept_message` | str, placeholders `{step}`, `{handle}` | `"wip: work of a lost run ({step}, {handle})"` | the message of the commit that keeps a lost run's work |
+| `repository_defaults.kept_message`, `repositories.<r>.kept_message` | str, placeholders `{step}`, `{handle}` | `"wip: kept work of {step} ({handle})"` | the message of the commit that keeps what a run left in no commit |
 
 ### Runs (`vataga/engine/processes.py`, `vataga/engine/adapters/command_check.py`, `vataga/engine/adapters/adapter_agent.py`)
 
@@ -213,29 +215,39 @@ class Aborted:                        # run.py
 ### Git port (`vataga/engine/ports.py` `Git`)
 
 ```python
-def keep_work(self, folder: str, branch: str, message: str) -> str | None: ...
-    # commits every change of the worktree but ignored files and `.vataga/`, with the engine's identity, when HEAD is `branch`;
-    # the commit, None when nothing changed or HEAD is not `branch`; raises KeepFailed(why) when the commit fails
+def keep_work(self, folder: str, branch: str, message: str, ref: str) -> Kept | None: ...
+    # None when HEAD is not `branch`. Commits, with the engine's identity, the changes of tracked files and what is staged, and
+    # ends an open merge. Writes the other new files, ignored ones and `.vataga/` aside, as a commit into the local `ref` (adds to
+    # one that exists) and leaves them in the folder: the engine removes them (`clean`) after it journalled the entry.
+    # Raises KeepFailed(why) with nothing committed: an unmerged file, an added line that starts with `<<<<<<<` or `>>>>>>>`, a hook
 def discard(self, folder: str) -> int: ...
     # restores the tracked files and removes the untracked ones, `.vataga/` and ignored files aside; how many paths
+
+@dataclass(frozen=True)
+class Kept:                               # ports.py
+    commit: str | None                    # None when only new files were left
+    paths: int                            # how many files the commit changes
+    left: tuple[str, ...]                 # the new files that are in `ref`
+    ref: str | None
 ```
 
 ### Journal
 
 ```json
 {"aborted": "<node>", "lost": "process gone" | "daemon gone", "reason": "<text>", "handle": "<h>", "source": "engine", "token": "<t>"}
-{"kept": "<node>", "handle": "<h>", "commit": "<sha>", "paths": 3, "source": "engine", "token": "<t>"}
+{"kept": "<node>", "handle": "<h>", "commit": "<sha>", "paths": 3, "left": ["debug.log"], "ref": "refs/vataga/left/<h>", "source": "engine", "token": "<t>"}
 {"kept": "<node>", "handle": "<h>", "failed": "<why>", "source": "engine", "token": "<t>"}
 {"kept": "<node>", "handle": "<h>", "discarded": 2, "source": "engine", "token": "<t>"}
 {"error": "<node>", "reason": "LeftoverUnknown(...)", "source": "daemon", "token": "<t>"}
 ```
 
-A `kept` entry of ADR 0019 also has `"why": "not committed"`; one without `why` is of a lost run.
+A `kept` entry has `commit` and `paths` when something was committed, `left` and `ref` when new files were left.
 `token` is there only for a branch's step, as in every entry `settle` writes (`run.py:2443`). `failures()`
 (`daemon.py:159-170`) skips an `aborted` entry with `lost` and counts an `error` as today. `lost_in_a_row(entries, step) -> int`
 counts the lost entries and stops, as `failures` does, at an entry of the owner. Replay, `outcomes`, `rounds`, `model_use`
 and `report` read the entry as any `aborted`. `run.history` prints a `kept` entry as
-`- <node>: the work of a lost run was kept as <commit>`.
+`- <node>: changes its run left were committed by the engine as <commit>; new files it left are not in the branch: <names>;
+git show <ref>:<path> reads one`, without the half that does not apply.
 
 ### Files
 
