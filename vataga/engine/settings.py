@@ -191,7 +191,7 @@ CARDS = Table({
 })
 
 # `repository_defaults.steps` and `repositories.<r>.steps`: a task worked step by step (docs/adr/0013).
-STEPS = Table({
+PLAN_STEPS = Table({
     "tries": Leaf("int", minimum=1, description="Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."),
 })
 
@@ -695,7 +695,7 @@ SPEC = Table({
         RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
-        "steps": STEPS,
+        "steps": PLAN_STEPS,
         "qa": QA,
         "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
@@ -761,7 +761,7 @@ SPEC = Table({
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
-        "steps": STEPS,
+        "steps": PLAN_STEPS,
         "qa": QA,
         "pr_body": _text(),
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),

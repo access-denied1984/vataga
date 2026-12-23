@@ -728,6 +728,15 @@ when it fails on the head and on the base, and otherwise the task's. Only the ta
 pass and `{check_notes}` of `pr_body` names the others. On the target a flaky test or a base failure is entered once as a finding; a stacked
 task whose blocker's branch fails the test waits (`checks: base moved` ends the wait when the base or the head moves).
 
+## `steps.tries`: a task worked step by step
+
+A task whose body has a section `## Steps` is worked one step per run of the worker (`docs/adr/0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md`).
+After each run the step `step tests` runs the step's `Green:` ids with `repositories.<r>.rerun`, under `checks.outcome_from` and
+`checks.rerun_timeout`; without `rerun` the step is done by its commit.
+
+- `steps.tries` (repository, shipped 2): the runs a step is given before a failed check of its tests spends a round of the worker. A step run within
+  them spends none.
+
 ## `rules`: a task does not change the rules
 
 `repositories.<r>.rules` (also a table of `repository_defaults`) says which files are the repository's rules: the examples of its
