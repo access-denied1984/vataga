@@ -18,7 +18,7 @@ Feature: A service that does not answer
       When GitHub answers for a minute and then does not answer for an hour
       Then the owner's phone got no other message
 
-    @target @task-1425
+    @target @task-1472
     Scenario: A problem of a runner is shown on the hub
       Given a hub and a runner "beta" whose provider refuses its login
       When a task of "beta" waits for that provider
@@ -26,7 +26,7 @@ Feature: A service that does not answer
 
   Rule: A failure of a service is no failure of a task
 
-    @target @task-1425
+    @target @task-1470
     Scenario Outline: The tasks go on when the service answers
       Given <what fails> fails 5 times in a row for task 1
       When the service answers again
@@ -54,7 +54,7 @@ Feature: A service that does not answer
       Then the owner's phone got 1 message
       And the inbox holds no notice of a held write
 
-    @target @task-1425
+    @target @task-1470
     Scenario: An outage in the middle of filing tasks is no result
       Given GitHub does not answer after the first of 2 tasks of a finding was filed
       When GitHub answers again and the engine steps the finding until it ends
