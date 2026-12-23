@@ -29,3 +29,25 @@ Feature: A machine takes its tasks
       When the owner runs "vataga machine move" for the task
       Then there is no such command
       And beta still holds the lease of the task
+
+  Rule: A free preferred machine takes the task first
+
+    @target @task-1297
+    Scenario: The hub refuses another machine while the preferred one is free
+      Given the hub and the runner beta are on for a pulled repository that prefers beta
+      And beta has a free slot
+      When a task of the repository is queued and the hub's executor asks for work first
+      Then the hub's executor is given nothing
+      And beta takes the task under a lease when it asks
+
+    @target @task-1297
+    Scenario Outline: A preferred machine that cannot take the task does not hold it
+      Given the hub and the runner beta are on for a pulled repository that prefers beta
+      And beta <cannot>
+      When a task of the repository is queued and the hub's executor asks for work
+      Then the hub's executor takes the task under a lease
+
+      Examples:
+        | cannot                |
+        | has no free slot      |
+        | cannot reach the hub  |
