@@ -5,6 +5,7 @@ Its contract "Notices" is changed by `0017-a-notice-of-a-repository-stands-on-it
 has its own token.
 How work is kept (`Git.keep_work`, `kept_message`, the entry `kept`) is changed by `0019-done-means-committed.md`, which also
 uses it for a role that said `done`: new files nobody staged go into a local ref, not into the branch.
+Decision 4 (where a step that keeps failing ends) is changed by `0021-the-scheme-says-what-a-failure-does.md`.
 
 ## Context
 
