@@ -2705,7 +2705,7 @@ def role_run(ctx, step):
     if managed:
         with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
             if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
-                return Pending("model choice changed while preparing; chosen again")
+                return chosen_again(ctx, "model choice changed while preparing; chosen again")
     try:
         if managed and (stop := start_model(ctx, root, provider)):
             return stop
@@ -2714,7 +2714,7 @@ def role_run(ctx, step):
                                      **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role, step),
                                      demote=demoted(ctx, role))
             if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
-                return Pending("model choice changed while preparing; chosen again")
+                return chosen_again(ctx, "model choice changed while preparing; chosen again")
             ctx.rules, ctx.commits = pick.rules, pick.commits
             entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
                                 "effort": ctx.loaded.value(f"roles.{role}.effort"),
@@ -2752,6 +2752,12 @@ def role_run(ctx, step):
             runtimes.release_slot(root, provider, handle)
 
 
+def chosen_again(ctx, note):
+    """The wait of a start to be chosen again: nothing outside ends it, so it is due `daemon.poll_interval` from now, however rarely the
+    repository is polled."""
+    return Pending(note, retry_at=seconds(ctx.engine.now()) + ctx.loaded.value("daemon.poll_interval"))
+
+
 def start_model(ctx, root, provider):
     """Bring up the model server of a managed `provider` (outside every lock but the runtime's own): None when it is ready (`ctx.endpoint` set),
     else the `Pending` of a failed start, which also closes the provider for `retry_after` (its verdict reads the `attempt`). A start that
@@ -2763,7 +2769,7 @@ def start_model(ctx, root, provider):
         failure = {"at": now.isoformat(), "result": "failed", "reason": found.reason, "seconds": found.seconds}
         runtimes.update(root, provider, lambda state: {**state, "attempt": failure})
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "failed", "reason": found.reason, "seconds": found.seconds, "source": "engine"})
-        return Pending("model start failed; chosen again")
+        return chosen_again(ctx, "model start failed; chosen again")
     if not was_ready:
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "ready", "seconds": found.seconds, "source": "engine"})
     ctx.endpoint = {"url": found.url, "model": found.model}

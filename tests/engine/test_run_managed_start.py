@@ -174,6 +174,31 @@ def test_failed_start_closes_for_retry_after(tmp_path, fake):
     assert runtimes.read(tmp_path / "state", "laptop")["starting"] == {}
 
 
+def test_a_failed_model_start_is_tried_again_within_the_poll_interval(tmp_path, fake):
+    loaded = load(tmp_path)
+    to_the_worker(loaded, tmp_path, 7)
+    clock = [datetime(2026, 12, 23, 22, 15, tzinfo=timezone.utc)]
+    fake.outcome = Failed("boom", 300.0)
+    fake.during = lambda state, provider: clock.__setitem__(0, clock[0] + timedelta(seconds=300))      # the start takes its time
+    engine = engine_of(loaded, tmp_path, 7)
+    engine.now = lambda: clock[0]
+    outcome = run.step(engine, ref(7))
+    assert outcome.note == "model start failed; chosen again"
+    assert outcome.retry and outcome.retry_at == clock[0].timestamp() + loaded.value("daemon.poll_interval")
+
+
+def test_a_start_that_lost_the_last_slot_is_tried_again_within_the_poll_interval(tmp_path, fake, monkeypatch):
+    loaded = load(tmp_path)
+    to_the_worker(loaded, tmp_path, 7)
+    at = datetime(2026, 12, 23, 22, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(runtimes, "reserve", lambda *args: False)      # another start took the slot after the choice
+    engine = engine_of(loaded, tmp_path, 7)
+    engine.now = lambda: at
+    outcome = run.step(engine, ref(7))
+    assert outcome.note == "model choice changed while preparing; chosen again" and fake.ensured == []
+    assert outcome.retry and outcome.retry_at == at.timestamp() + loaded.value("daemon.poll_interval")
+
+
 def test_runtime_entry_written(tmp_path, fake):
     loaded = load(tmp_path)
     worker_step(loaded, tmp_path)
