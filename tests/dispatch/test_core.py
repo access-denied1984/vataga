@@ -41,7 +41,7 @@ def quiet(world):
 
 def settle_turns(world, count=4):
     for _ in range(count):
-        world.advance(6)
+        world.advance(world.poll_interval + 1)
         world.tick()
         quiet(world)
     world.tick()
@@ -53,7 +53,7 @@ def test_a_step_that_raises_is_journalled_and_tried_again_at_the_next_pass(world
     errors = [e for e in Journal("alpha", 1, found.state).read() if e.get("error") == "worker"]
     assert errors and errors[0]["source"] == "core"
     assert found.core.store.lease("alpha#1") is None
-    assert [row.reference for row in found.core.store.ready(found.clock() + 6)] == ["alpha#1"], "ready at the next pass"
+    assert [row.reference for row in found.core.store.ready(found.clock() + found.poll_interval + 1)] == ["alpha#1"], "ready at the next pass"
 
 
 def test_a_step_that_raises_failures_times_asks_the_owner_and_is_stepped_no_more(world):
