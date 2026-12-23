@@ -278,6 +278,8 @@ install = "hermes plugins install obra/superpowers"
 [skills.superpowers.codex]
 install = "codex plugin add superpowers@openai-curated-remote"
 
+# `roles.<r>.result_schema.<verdict>` (docs/adr/0026) is the JSON Schema of the `data` of that verdict: every field the role may give and the engine reads.
+# A layer adds to it by verdict and by property. `{ enum = "{options}" }` is filled with the option ids of the open question when the role starts.
 [roles.worker]
 instruction = "roles/worker.md"  # a file of the settings repository, else the shipped one of that name
 models = ["claude:sonnet", "codex:terra"]   # the first one within its limits
@@ -292,6 +294,24 @@ escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
 rounds = 3
+
+[roles.worker.result_schema.done]
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.worker.result_schema.ask_owner]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 [roles.reviewer]
 instruction = "roles/reviewer.md"
@@ -308,6 +328,30 @@ check = "question"               # the result check (checks.py): a question that
 passes = ["go"]
 rejects = ["no_go"]               # the verdicts that send the reviewed work back
 rounds = 3
+
+[roles.reviewer.result_schema.go]
+properties.findings = { type = "array" }
+properties.summary = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.reviewer.result_schema.no_go]
+properties.findings = { type = "array" }
+properties.summary = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.reviewer.result_schema.escalate]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.findings = { type = "array" }
+properties.summary = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 # Answers the questions of a task before the owner when `questions.answered_by` names it (the routes of `[workflows.task]`): a role's `ask_owner`
 # or `escalate`, and the round limit of the reviewer. `answer` goes on with the chosen option and text; `escalate` asks the owner with its analysis.
@@ -327,6 +371,38 @@ check = "answer"                    # the result check (checks.py): an answer th
 passes = ["answer"]
 rounds = 5                       # answers a task takes before the owner is asked
 
+[roles.orchestrator.result_schema.answer]
+required = ["reason"]
+properties.option = { enum = "{options}" }
+properties.reason = { type = "string" }
+properties.text = { type = "string" }
+properties.remainder = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.orchestrator.result_schema.escalate]
+properties.reason = { type = "string" }
+properties.evidence = { type = "object" }
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.remainder = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.orchestrator.result_schema.investigate]
+required = ["outcome", "reason"]
+properties.outcome = { type = "string" }
+properties.reason = { type = "string" }
+properties.task = { type = ["integer", "string"] }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.orchestrator.result_schema.drop]
+required = ["reason"]
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
 # Takes one finding the orchestrator sent to be looked into (see #412): reproduces it, never fixes it and does not say where its tasks go (the orchestrator
 # did). `confirmed` carries the cause, the reproduction, the test, the reason and the tasks to write; `disproved` the reason; `escalate` asks the owner.
 [roles.triage]
@@ -343,6 +419,32 @@ escalates = []
 passes = ["confirmed", "disproved"]
 rounds = 3
 
+[roles.triage.result_schema.confirmed]
+properties.cause = { type = "string" }
+properties.reproduction = { type = "string" }
+properties.test = { type = "string" }
+properties.reason = { type = "string" }
+properties.tasks = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.triage.result_schema.disproved]
+required = ["reason"]
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.triage.result_schema.escalate]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
 [roles.fixer]
 instruction = "roles/fixer.md"
 models = ["claude:sonnet", "codex:terra"]
@@ -357,6 +459,24 @@ escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
 passes = ["done"]
 rounds = 3
+
+[roles.fixer.result_schema.done]
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.fixer.result_schema.ask_owner]
+required = ["question", "options"]
+properties.question = { type = "string" }
+properties.options = { type = "array", items = { type = "object" }, minItems = 1 }
+properties.done = { type = "array" }
+properties.not_done = { type = "array" }
+properties.kind = { type = "string" }
+properties.summary = { type = "string" }
+properties.replies = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 [roles.qa]
 instruction = "roles/qa.md"
@@ -373,6 +493,26 @@ answers = []
 escalates = []
 passes = ["pass"]
 rounds = 3
+
+[roles.qa.result_schema.pass]
+properties.scenarios = { type = "array" }
+properties.findings = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.qa.result_schema.fail]
+properties.scenarios = { type = "array" }
+properties.findings = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.qa.result_schema."no scenario"]
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.qa.result_schema."invalid verdict"]
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 # Turns a remainder (work an answer left outside its task) into cards, or refuses when it fits one card (`[workflows.remainder]` runs it; `cards.confirm` says whether the owner confirms the cards).
 # Writes nothing: `remainder` carries the cards (`data.tasks`), `refuse` the reason (`data.reason`).
@@ -392,6 +532,20 @@ escalates = []
 passes = ["remainder", "refuse"]
 rounds = 3                                       # answers a card takes before the owner is asked
 
+[roles.splitter.result_schema.remainder]
+properties.tasks = { type = "array" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.splitter.result_schema.refuse]
+properties.reason = { type = "string" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles.splitter.result_schema."invalid result"]
+properties.noticed = { type = "array" }
+additionalProperties = false
+
 [roles."pr reviewer"]
 instruction = "roles/pr-reviewer.md"
 models = ["claude:sonnet", "codex:terra"]
@@ -405,6 +559,15 @@ answers = []
 escalates = []
 passes = ["draft"]
 rounds = 3
+
+[roles."pr reviewer".result_schema.draft]
+properties.draft = { type = "object" }
+properties.noticed = { type = "array" }
+additionalProperties = false
+
+[roles."pr reviewer".result_schema.skip]
+properties.noticed = { type = "array" }
+additionalProperties = false
 
 # The workflow "task -> merged PR". A scheme (see `pr review`): a node is a role or an action (take task, branch, merge base, push, checks, open PR,
 # owner yes on merge, merge, task status: done, close task), an ask or a wait; `edges` leave a node by its result, `interrupts` act on a fact at any point.

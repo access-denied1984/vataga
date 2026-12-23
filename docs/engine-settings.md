@@ -511,8 +511,15 @@ too; inside it the package and the interpreter's virtual environment are bound r
 
 A run's temporary files live in `<state>/tmp/<sha256 of the folder's real path>[:16]`, outside the worktree; removing a task's worktree removes it.
 
-`roles.<r>.result_schema` (table, optional, none shipped) is a JSON Schema merged into the schema of the result's `data`: an adapter run's result
-must satisfy `{"verdict": one of roles.<r>.verdicts, "data": {"type": "object", ...result_schema}}`.
+`roles.<r>.result_schema` (table, optional) holds the JSON Schema of the `data` of the role's result, one for each verdict
+(`result_schema.<verdict>`, [ADR 0026](adr/0026-a-role-answers-by-a-schema.md)). The shipped roles have one for every verdict, with
+`additionalProperties = false`: a repository that writes a field of its own names it, `[roles.reviewer.result_schema.go]` `properties.risk = { type = "string" }`.
+The layers are merged by verdict and by property; inside a property, and `required`, the higher layer replaces. One table for all verdicts (its keys are
+words of JSON Schema, such as `required`) replaces the lower layers and is replaced by a higher by-verdict table. `properties.<name> = { enum = "{options}" }`
+is filled with the option ids of the open question when the role starts; with no question or no options the property is left out. For a run that answers a
+question the engine also requires `option` (an ask of the scheme) or `text` (a role's question) of the answer and `reason` of the escalation.
+The prompt of the role shows the schemas. An adapter holds the result to the schema of its verdict; a client that takes a schema (Claude) is given the
+union of the fields of the verdicts. A wrong form is put right in the same run (`agents.result_retries`).
 
 ## `roles.<r>.effort`: the reasoning effort of a role
 

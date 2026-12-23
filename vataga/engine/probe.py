@@ -2,7 +2,7 @@
 import json
 import time
 
-from . import agents, languages, settings, skills
+from . import agents, answer_schema, languages, settings, skills
 from .agent import FINISHED
 
 PROMPT = """{brief}
@@ -36,7 +36,7 @@ def run(role, model, folder, loaded, effort=None, state=None, timeout=900, out=p
     out(line)
     verdicts = loaded.value(f"roles.{role}.verdicts", ["done"])
     prompt = PROMPT.format(brief=brief_text(role, loaded) + "\n" + practices, languages=languages.prompt_line(loaded, None),
-                           finish=agents.finish_text(verdicts))
+                           finish=answer_schema.text(answer_schema.of(loaded, role)) + agents.finish_text(verdicts))
     handle = adapter.start(agents.spec_of(loaded, None, role, model, folder, prompt, effort or loaded.value(f"roles.{role}.effort")))
     out(f"agent {handle} started")
     deadline = time.monotonic() + timeout
