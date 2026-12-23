@@ -100,3 +100,21 @@ def touch(scopes) -> None:
     found = _SCOPES.get()
     if found is not None:
         found.extend(scopes)
+
+
+_AGE = ContextVar("vataga_read_age", default=None)
+
+
+@contextmanager
+def at_most(seconds: float):
+    """A read of `Cached` inside that finds an entry older than `seconds` reads the source itself (ADR 0018 decision 10)."""
+    token = _AGE.set(seconds)
+    try:
+        yield
+    finally:
+        _AGE.reset(token)
+
+
+def age_limit() -> float | None:
+    """The `at_most` the current read is made inside, else None."""
+    return _AGE.get()
