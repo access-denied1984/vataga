@@ -4,32 +4,32 @@ Feature: The digest
 
   Rule: What the settings put into the digest sends no message of its own
 
-    @target @task-1426
+    @task-1426
     Scenario: The filed tasks of findings are one message
       Given the tasks of 5 findings were filed today
       When the time of the digest comes
       Then the owner's phone got 1 message, and it names the 5 findings
 
-    @target @task-1426
+    @task-1426
     Scenario: A decision is sent at once
       Given the worker of task 1 asks a question of the kind "money"
       When the owner is notified
       Then the owner's phone got that question before the digest
 
-    @target @task-1426
+    @task-1426
     Scenario: The digest is sent at each time the settings name
       Given the digest is sent at "09:00" and "18:00"
       And the tasks of a finding were filed at 08:00 and those of another at 12:00
       When the day ends
       Then the owner's phone got 2 messages, and each names one finding
 
-    @target @task-1426
+    @task-1426
     Scenario: An empty digest list sends each notice by itself
       Given the settings put nothing into the digest
       When the tasks of 2 findings are filed
       Then the owner's phone got 2 messages before the time of the digest
 
-    @target @task-1426
+    @task-1426
     Scenario: A digest with nothing to tell is not sent
       When the time of the digest comes
       Then the owner's phone got no message
