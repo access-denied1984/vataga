@@ -109,12 +109,17 @@ class Intake:
         if refs:
             fetches.append((Key("git", "fetch", tuple(refs)), tuple(f"+{ref}:{FETCHED}/{ref}" for ref in refs)))
         readied = []
+        poll = engine.loaded.source_value(GIT, "poll_interval")
         for key, specs in fetches:
+            if now < self.failed.get(key, -poll) + poll:      # a failed fetch waits the poll interval, as a failed read does
+                continue
             try:
                 engine.git.fetch(*specs)
             except Exception as error:      # a failed fetch does not take the other one, nor the items the pass found, with it
+                self.failed[key] = now
                 self.log(f"intake: git {key.text()}: the fetch failed: {error}")
                 continue
+            self.failed.pop(key, None)
             for done in ([key] if not specs else [Key("git", "fetch", (ref,)) for ref in refs]):
                 readied += apply_read(self.store, GIT, done, True, None, now, {})
         return readied

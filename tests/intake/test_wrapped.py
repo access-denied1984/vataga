@@ -97,3 +97,11 @@ def test_a_failed_git_fetch_does_not_lose_the_pass_and_is_logged(scene):
     assert scene.store.entry(Key("git", "fetch", ())) is None
     assert scene.store.entry(Key("git", "fetch", ("refs/heads/a",))) is not None
     assert any("git" in line and "remote down" in line for line in logged)
+
+
+def test_a_failed_git_fetch_is_not_tried_again_before_the_poll_interval(scene):
+    scene.engine.git = Git(broken=True)
+    scene.intake.log = lambda line: None
+    scene.intake.git_pass(scene.engine)
+    scene.intake.git_pass(scene.engine)
+    assert scene.engine.git.calls == [()]

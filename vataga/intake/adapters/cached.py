@@ -128,12 +128,11 @@ class Cached:
     # ---- the writes
 
     def _write(self, name, found, args, kwargs):
-        result = found(*args, **kwargs)
         given = self._given(name, args, kwargs)
-        mark_written(self._store, self._source, WRITE_SCOPES.get((self._kind, name), lambda a: [])(given))
-        if self._kind != "git":      # the git source's keys are the passes'
-            mark_written(self._store, self._source, [])
-        return result
+        try:
+            return found(*args, **kwargs)
+        finally:      # a write that raised may have reached the source: what it touches is stale either way
+            mark_written(self._store, self._source, WRITE_SCOPES.get((self._kind, name), lambda a: [])(given))
 
     # ---- git
 

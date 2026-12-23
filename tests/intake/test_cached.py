@@ -106,3 +106,16 @@ def test_a_write_goes_to_the_source_and_makes_what_it_touched_stale(store):
 
 def test_what_is_no_read_goes_through(store):
     assert cached(store, Source(), "tracker").closing_reference(3) == "Closes #3"
+
+
+def test_a_write_that_raises_still_makes_what_it_touched_stale(store):
+    apply_read(store, "github", TASK, "old", None, 90.0, {})
+
+    class Failing(Source):
+        def set_status(self, number, event):
+            raise TimeoutError("the server may have acted")
+
+    with context.using("app#1", (0, "", 0), "step"):
+        with pytest.raises(TimeoutError):
+            cached(store, Failing(), "tracker").set_status(1, "review")
+    assert store.entry(TASK).stale
