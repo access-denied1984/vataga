@@ -336,7 +336,7 @@ def test_isolated_interpreter_with_external_symlink_chain(world, monkeypatch):
     real = outside / "real"
     real.mkdir()
     link = real / "python"
-    link.symlink_to(sys.executable)
+    link.symlink_to(os.path.realpath(sys.executable))     # the base interpreter: a venv's own would need that venv mounted too
     alias = outside / "alias"
     alias.symlink_to(real, target_is_directory=True)
     sibling = real / "private"
