@@ -27,7 +27,8 @@ from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
-from vataga.engine import chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
+from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
+from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
@@ -125,6 +126,7 @@ class Core:
         self.intake = None          # the cache of what the sources showed (`vataga.intake`): a step reads it, a pass fills it
         self.reading = {}           # the read of what a step waits for, by repository, in flight
         self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
+        self.failed_pass = set()        # the repositories whose last pass failed: an event does not bring the next one forward
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
         self.next_run_check = 0.0
@@ -229,6 +231,7 @@ class Core:
         self.look_at_settings(now)
         self.migrate()
         self.read_events(now)
+        self.read_changes(now)
         self.harvest(now)
         self.finish_rounds()
         self.look_at_code(now)
@@ -348,7 +351,9 @@ class Core:
                 items, titles, readied = future.result()
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
+                self.failed_pass.add(repository)
                 continue
+            self.failed_pass.discard(repository)
             self.job_due.pop(("close newer", repository), None)        # after each pass
             self.ready_after_read(repository, readied, now)
             changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
@@ -357,13 +362,19 @@ class Core:
             for reference in events.found(self.store, repository, changed, now, titles):
                 self.log(f"core: {reference}: found")
         for repository in sorted(self.pulled):
-            if repository in self.passing or now < self.next_pass.get(repository, 0.0):
+            if repository in self.passing:
                 continue
             engine = self.engine(repository)
             if engine is None:
                 continue
+            if now < self.next_pass.get(repository, 0.0) and not self.brought_forward(repository, engine):
+                continue
             self.next_pass[repository] = now + self.pass_interval(repository)
             self.passing[repository] = self.pool.submit(self.discover, engine)
+
+    def brought_forward(self, repository, engine):
+        """An event marked a list of the repository stale: its pass comes at once, unless the last one failed (it waits its interval)."""
+        return repository not in self.failed_pass and getattr(engine, "intake", None) is not None and self.intake.lists_marked(engine)
 
     def discover(self, engine):
         """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
@@ -611,6 +622,25 @@ class Core:
                 ref = self.parsed(reference)
                 if ref is not None:
                     self.chat_wait[reference] = ref
+
+    def read_changes(self, now):
+        """The `changed` events the adapter programs sent (C4) are events of the core like a delivery: what a task they name read is stale, the task
+        is ready, and a repository named whole is read by a pass at once. What names a repository the core does not pull is dropped."""
+        for process, params in bridge.take_changes():
+            repository = process.repository
+            if repository not in self.pulled:
+                continue
+            loaded = self.loaded_of(repository)
+            found = [str(reference) for reference in params.get("refs") or () if str(reference).rpartition("#")[0] == repository]
+            scopes = [f"issue:{reference.rpartition('#')[2]}" for reference in found] + (["repo"] if params.get("repository") == repository else [])
+            sources = [trackers.tracker_name(loaded, repository), trackers.host_name(loaded, repository)]
+            readers = record_hook(self.intake.store, sources, scopes)
+            known = {reference for reference, *_ in self.store.refs(repository)}
+            woken = [reference for reference in dict.fromkeys([*found, *readers]) if reference in known]
+            for reference in woken:
+                events.record_event(self.store, "changed", repository, reference, {"adapter": process.name}, now)
+            if scopes and not woken:
+                events.record_event(self.store, "changed", repository, None, {"adapter": process.name}, now)
 
     def parsed(self, reference):
         """The `Ref` of a reference of a pulled repository, None when its settings do not name it."""

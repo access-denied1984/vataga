@@ -108,7 +108,7 @@ Feature: A step reads the cache
 
   Rule: A webhook only writes an event
 
-    @target @task-1295
+    @task-1295
     Scenario: A delivery is answered at once and read later
       Given the webhook of alpha is on
       When a delivery "pull_request" of alpha for task 1's pull request comes
@@ -117,14 +117,14 @@ Feature: A step reads the cache
       And the cache holds task 1's pull request as stale
       And task 1 is ready
 
-    @target @task-1295
+    @task-1295
     Scenario: A delivery about a new task brings the pass forward
       Given the webhook of alpha is on and its last pass was a minute ago
       When a delivery "issues" opens task 5 of alpha in the queue
       Then the queue list of alpha is stale
       And the next pass of alpha comes at once and finds task 5
 
-    @target @task-1295
+    @task-1295
     Scenario: An adapter's change is an event like a webhook
       Given the tracker of alpha is a process adapter
       When the adapter says task 3 of alpha changed
@@ -133,7 +133,7 @@ Feature: A step reads the cache
 
   Rule: A pass of a source comes on its interval
 
-    @target @task-1295
+    @task-1295
     Scenario Outline: The interval of a pass follows the webhook
       Given the webhook of alpha is <hook>
       When no event comes for an hour
