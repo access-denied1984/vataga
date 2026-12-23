@@ -294,7 +294,7 @@ def deliver(loaded, notifier, sent, item):
 
 def deliver_digest(loaded, notifier, sent, items, log):
     """One message for the notices of `items` (more when their lines do not fit one). Returns the notices somebody was told of."""
-    told = []
+    told, failed = [], False
     for chunk in chunks(items):
         message = digest_item(chunk)
         qid = message["qid"]
@@ -303,6 +303,7 @@ def deliver_digest(loaded, notifier, sent, items, log):
             sent.mark_sent(qid, notifier.send(message, ""))
         except NotifyError as error:
             log(f"engine: the digest is not sent: {error}")
+            failed = True
             continue
         reached = sent.reached(qid)
         sent.mark_closed(qid)           # a digest has no buttons: nothing is removed from it later
@@ -310,7 +311,7 @@ def deliver_digest(loaded, notifier, sent, items, log):
             sent.mark_told(item["qid"]) if reached else sent.mark_sent(item["qid"], [])
             if reached:
                 told.append(item)
-    return told
+    return told, failed
 
 
 def deliver_filed(loaded, notifier, sent, item):
@@ -345,11 +346,13 @@ def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: Tr
                 told(item["qid"])
         except NotifyError as error:
             log(f"engine: {item['qid']}: not sent: {error}")
+    failed = False
     slot = last_digest(loaded.value("telegram.digest_at", []), now)
     if slot is not None:
         waiting = [item for item in due(loaded, items, known, now)
                    if in_digest(loaded, item) and (opened := since(item["qid"])) is not None and local(opened) <= slot]
-        for item in deliver_digest(loaded, notifier, sent, waiting, log):
+        delivered, failed = deliver_digest(loaded, notifier, sent, waiting, log)
+        for item in delivered:
             if is_filed(item):
                 told(item["qid"])
     for qid, messages in sent.open_sent().items():
@@ -363,3 +366,4 @@ def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: Tr
     for qid in sent.pending():
         if not qid.startswith(f"{DIGEST}:") and qid not in by_qid and not still_open(qid):
             sent.mark_closed(qid)       # asked once, answered before it went out: nothing to resend
+    return not failed

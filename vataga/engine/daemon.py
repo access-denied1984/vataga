@@ -2429,15 +2429,23 @@ class Daemon:
             return              # not connected: inbox_changed stays, the next tick tries again
         self.inbox_changed = False
         try:
-            notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
+            completed = notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
                        self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told)
+            if completed is False:
+                self.inbox_changed = True
         except (NotifyError, OSError) as error:
             self.log(f"engine: notifications: {error}")
 
     def close_told(self, qid):
         """Close the notice the owner was told of; a busy journal is tried again at the next pass."""
         try:
-            inbox.close_told(self.state, qid, self.value("inbox.answer_wait"))
+            machine, local = inbox.split_machine(qid)
+            if machine:
+                from .fleet import store
+                if not any(c.kind == "told" and c.args.get("qid") == local for c in store.pending(self.state, machine)):
+                    store.enqueue(self.state, machine, "told", {"qid": local})
+            else:
+                inbox.close_told(self.state, qid, self.value("inbox.answer_wait"))
         except inbox.AnswerError as error:
             self.log(f"engine: {qid}: the notice is not closed: {error}")
             self.inbox_changed = True

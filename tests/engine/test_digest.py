@@ -5,7 +5,7 @@ import pytest
 
 from vataga.engine import notify, settings
 from vataga.engine.ports import NotifyError
-from tests.engine.test_notify import Recorder, item, load as load_settings
+from tests.engine.test_notify import Recorder, item, load as load_settings, machine
 
 MONDAY = datetime(2026, 1, 5, 9, 0)
 
@@ -126,3 +126,45 @@ def test_a_long_digest_is_cut_into_messages_that_name_every_finding(tmp_path, se
     closed = pass_(loaded, sent, phone, [notice(n, f"filed: finding-{n}: " + "x" * 500) for n in range(30)], MONDAY)
     assert len(phone.titles) > 1 and all(len(title) <= 3600 for title in phone.titles)
     assert len(closed) == 30 and all(any(f"finding-{n}:" in title for title in phone.titles) for n in range(30))
+
+
+def test_failed_digest_is_retried_by_daemon_without_another_change(machine):
+    from vataga.engine.journal import Journal
+
+    class Flaky(Phone):
+        def send(self, found, open_url):
+            if not hasattr(self, 'failed'):
+                self.failed = True
+                raise NotifyError('down')
+            return super().send(found, open_url)
+
+    journal = Journal('demo', '0', machine.state)
+    journal.append({'asked': 'filed: finding-1: defect', 'options': {}, 'since': '2026-01-05T08:00:00+00:00'})
+    daemon = machine.daemon(notifier=Flaky())
+    daemon.now = lambda: MONDAY
+    daemon.notify_owner()
+    daemon.notify_owner()
+    assert len(daemon.notifier.sends) == 1
+
+
+def test_relayed_filed_notice_closes_on_its_own_machine(machine):
+    from vataga.engine import inbox
+    from vataga.engine.journal import Journal
+    from vataga.engine.fleet import runner
+
+    journal = Journal('demo', '0', machine.state)
+    journal.append({'asked': 'filed: finding-1: defect', 'options': {}})
+    daemon = machine.daemon(notifier=Phone())
+    runner.handle_told(daemon, {'qid': 'demo#0@0'})
+    assert not inbox.is_open(machine.state, 'demo#0@0')
+
+
+def test_remote_notice_closure_is_queued_once(machine):
+    from vataga.engine.fleet import store
+
+    daemon = machine.daemon(notifier=Phone())
+    daemon.close_told('demo#0@0~alpha')
+    daemon.close_told('demo#0@0~alpha')
+    commands = store.pending(machine.state, 'alpha')
+    assert len(commands) == 1
+    assert commands[0].kind == 'told' and commands[0].args == {'qid': 'demo#0@0'}
