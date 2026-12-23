@@ -110,7 +110,7 @@ def test_an_answer_for_another_head_or_commit_than_the_question_recorded_is_stal
     qid = open_qid(tmp_path)
     asked = inbox.open_ask(journal(tmp_path).read())
     assert asked["head"] == world.remote[world.branch] and asked["commit"] == world.local
-    world.local = "c-other"                              # a commit by hand in the worktree: the head of a task is its local commit (ADR 0023)
+    world.local = "c-other"                              # a commit by hand in the worktree: the head of a task is its local commit
     with pytest.raises(inbox.AnswerError, match="stale: head changed"):
         inbox.answer_qid(engine, qid, "yes", None)
     world.local = asked["commit"]

@@ -130,7 +130,7 @@ def task_facts(engine, ref, entries):
     base_from = loaded.workflow_value(repository, ref.workflow, "base_from", "remote")
     route = epics.route(engine, ref, number, base_from == "local")
     branch, n = round_of(engine, flow, entries, number, lambda: task.title, base_from == "local")
-    # a task that has not begun has no branch to read (ADR 0016 decision 4): the facts keep the name the step `branch` will take
+    # a task that has not begun has no branch to read: the facts keep the name the step `branch` will take
     read_branch = branch if branches.begun_since_restart(entries, flow.on_end()) else None
     found = read_facts(engine.tracker, engine.host, number, read_branch, loaded.value(f"repositories.{repository}.base"),
                        engine.git, loaded.repository_value(repository, "stack_on_blockers"),

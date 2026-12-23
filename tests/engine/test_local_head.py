@@ -1,4 +1,4 @@
-"""The head of a task before and after its push (ADR 0023, decision 2): the local commit; the remote head is a fact of its own."""
+"""The head of a task before and after its push: the local commit; the remote head is a fact of its own."""
 from types import SimpleNamespace
 
 from vataga.engine import fact_registry, per

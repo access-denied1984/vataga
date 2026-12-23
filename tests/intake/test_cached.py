@@ -1,4 +1,4 @@
-"""`Cached`: a step's reads come from the cache until its first write and from the source after it (ADR 0016 decision 6)."""
+"""`Cached`: a step's reads come from the cache until its first write and from the source after it."""
 import pytest
 
 from vataga.engine.ports import Pr, Task

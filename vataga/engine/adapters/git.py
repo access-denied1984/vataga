@@ -17,7 +17,7 @@ from ...adapters.github.git_tools import git as run_git
 from .. import targets
 from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
 
-FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted (ADR 0016 decision 4)
+FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted
 IDENTITY = ("-c", "user.name=vataga", "-c", "user.email=vataga@localhost")   # only when git has none
 # what `git push` writes to stderr when the server took nothing; a failure with none of these may have written
 REMOTE_RULES = ("protected branch", "GH006", "hook declined")     # the remote's own rule: refused, wherever its head is
@@ -284,7 +284,7 @@ class GitAdapter:
         return "synced"
 
     def take_in(self, folder, branch, last):
-        """ADR 0020: the remote branch read now and taken into the worktree `folder`, before a push. `(answer, remote head)`; the head is None when the branch is gone.
+        """the remote branch read now and taken into the worktree `folder`, before a push. `(answer, remote head)`; the head is None when the branch is gone.
         `last` is the head the engine pushed last (None before its first push). `missing`: no remote branch (nothing is touched); `rewritten`: the worktree holds `last`
         and the remote does not; `dropped`: the remote holds it and the worktree does not (nothing is touched in both); `current`: the worktree has what the remote has;
         `forward`: the worktree moved forward to the remote head; `merged`: the remote head merged into the worktree; `conflict`: that merge is open in the folder."""

@@ -704,7 +704,7 @@ def _branch_not_read(scene):
 
 # ---- the target is read again at a merge and before it is taken in
 
-TARGET_AGE = 15     # ADR 0018 decision 10; the examples move the clock past it
+TARGET_AGE = 15     # the examples move the clock past it
 
 
 @given(parsers.parse("the target moved on the code host {seconds:d} seconds ago"))

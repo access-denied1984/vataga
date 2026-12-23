@@ -1,4 +1,4 @@
-"""A step's ports over the cache (`docs/adr/0016-a-source-reads-within-its-budget.md` decision 6).
+"""A step's ports over the cache.
 
 Before the step's first write a read is answered from the cache, and a missing or stale entry raises `NeedsFacts`; after it, a read is the check
 after the step's own write: it goes to the source and refreshes the cache. A write goes to the source whole, and makes what its scopes touch stale.
@@ -41,7 +41,7 @@ def read_into(store, source: str, port, key: Key, value, now: float) -> list[tup
 class Cached:
     """`port` (a tracker, a host or a git, behind the write gate) for one step or one pass. `wrote()`: the step made a write. `kind`: which port it is.
     `account`: the `Account` the port's requests are spent from, or its name. A call that would send a request raises `RateLimited` while the account
-    is busy or full, with nothing sent; a refusal of the source makes it busy (ADR 0016 decision 7)."""
+    is busy or full, with nothing sent; a refusal of the source makes it busy."""
 
     def __init__(self, port, source: str, account: "str | Account", *, wrote: Callable[[], bool], kind: str, store, now: Callable[[], float] = time.time,
                  max_age: int = 900, poll_interval: int = 60, reference: str | None = None, through: bool = False,

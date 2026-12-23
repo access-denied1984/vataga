@@ -1,4 +1,4 @@
-"""The core's store: SQLite in WAL mode at `<state>/core/core.db` (`docs/adr/0015-work-is-pulled-under-a-lease.md`, Contract).
+"""The core's store: SQLite in WAL mode at `<state>/core/core.db` (Contract).
 
 It holds no truth the journals do not (decision 4). Every grant or renewal is one `BEGIN IMMEDIATE` transaction, so two
 executors, in threads or in processes, never hold one task. A thread has its own connection.

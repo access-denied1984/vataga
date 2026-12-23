@@ -1,4 +1,4 @@
-"""`Cached` and a refusal for the rate: the account becomes busy and nobody sleeps; a busy or full account sends nothing (ADR 0016 decision 7)."""
+"""`Cached` and a refusal for the rate: the account becomes busy and nobody sleeps; a busy or full account sends nothing."""
 import pytest
 
 from vataga.engine.ports import Task

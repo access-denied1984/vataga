@@ -32,7 +32,7 @@ class IncompleteRead(Exception):
 
 
 class NotFetched(Exception):
-    """A git call without a fetch (ADR 0016 decision 4) wanted a commit or a branch the local refs do not hold; `ref` is what a fetch must bring."""
+    """A git call without a fetch wanted a commit or a branch the local refs do not hold; `ref` is what a fetch must bring."""
 
     def __init__(self, ref, message=""):
         super().__init__(message or f"{ref} is not fetched")
@@ -149,7 +149,7 @@ class Mention:
 @dataclass(frozen=True)
 class Facts:
     task: Task | None           # None for a reference that is no task (a PR, a mention, an epic)
-    head: str | None            # a task's: the commit of its local branch, else the head of the remote one (ADR 0023); any other reference's: the head of its PR, else of its branch; None without a branch
+    head: str | None            # a task's: the commit of its local branch, else the head of the remote one; any other reference's: the head of its PR, else of its branch; None without a branch
     base: str                   # the PR's base branch, else the repository's
     pr: int | None              # the PR's number
     checks: str                 # one of CHECKS, for `head`
@@ -187,7 +187,7 @@ class Facts:
     branch: str | None = None       # a task's branch: the journal's name, else a fresh restart's new name, else the title's (`works_on.round_of`); None for a reference that is no task
     folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
     remote_head: str | None = None      # the head of a task's remote branch; None with none (and for a local workflow)
-    steps_left: int = 0         # steps of the task's plan not done (0 without a plan; ADR 0013)
+    steps_left: int = 0         # steps of the task's plan not done (0 without a plan)
     step_tries: int = 0         # worker runs given the current step in this round since its last passed step tests
     steps_bound: bool = False   # the round's uncounted visits of the worker are below the plan's steps times `steps.tries`
     steps_tries: int = 0        # the setting `steps.tries` (read for a workflow that names a fact of steps)
@@ -225,7 +225,7 @@ class MergePlan:
 
 @dataclass(frozen=True)
 class Kept:
-    """What `Git.keep_work` made of the files a run left in no commit (ADR 0004 decision 6, ADR 0019)."""
+    """What `Git.keep_work` made of the files a run left in no commit."""
     commit: str | None                    # None when only new files were left
     paths: int                            # how many files the commit changes
     left: tuple[str, ...]                 # the new files that are in `ref`
@@ -284,14 +284,14 @@ class Tracker(Protocol):
 
 
 class Answers(Protocol):
-    """Optional on a tracker or a host (ADR 0016 decision 4): what a list read answers of the single reads."""
+    """Optional on a tracker or a host: what a list read answers of the single reads."""
     def lists(self) -> list[tuple[str, tuple]]: ...                 # list methods a pass calls besides the workflows' (a plugin's board, relations)
     def answers(self, method: str, args: tuple, result) -> dict[tuple[str, tuple], object]: ...
                                                                      # the single reads `method(*args)` having answered `result` answers: `{(method, args): value}`
 
 
 class Metered(Protocol):
-    """Optional on a tracker or a host whose transport counts its own requests (ADR 0016 decision 3); one that is not is spent per port call."""
+    """Optional on a tracker or a host whose transport counts its own requests; one that is not is spent per port call."""
     def set_meter(self, meter: "Meter") -> None: ...                  # the transport reports every request it makes to `meter`
 
 
@@ -344,12 +344,12 @@ class Git(Protocol):
     def prepare(self, branch: str, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the worktree of `branch` (made at `folder`, started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
     def branches(self, pattern: str, where: str, fetch: bool) -> list[tuple[str, int]]: ...   # (name, commit unix time) of the branches matching `pattern` on the remote or the local ones
     def branch_head(self, branch: str, where: str) -> str | None: ...   # the commit of a local or remote-tracking branch, no worktree involved
-    def local_head(self, branch: str) -> str | None: ...              # the commit of the local branch of a task, its head (ADR 0023); None without the branch
+    def local_head(self, branch: str) -> str | None: ...              # the commit of the local branch of a task, its head; None without the branch
     def worktree_of(self, branch: str) -> str | None: ...             # the folder of the branch's worktree; None without one
     def worktree(self, branch: str, folder: str, start: str, fetch: bool = True) -> str: ...   # the folder of the branch's worktree, made at `folder` from `start` when missing
     def checkout_detached(self, start: str, folder: str, fetch: bool = True) -> tuple[str, str]: ...   # `(folder, commit)`: a detached worktree at the head of the ref `start`
     def sync_branch(self, folder: str, branch: str, fetch: bool) -> str: ...      # the worktree `folder` (no tracked file changed) fast-forwarded to the remote `branch`: synced | current | diverged | missing
-    def take_in(self, folder: str, branch: str, last: str | None) -> tuple[str, str | None]: ...   # fetches the remote branch and takes it into the worktree (ADR 0020); `last` is the head the engine pushed last, None before its first push; ("missing" | "current" | "forward" | "merged" | "conflict" | "rewritten" | "dropped", the remote head it read)
+    def take_in(self, folder: str, branch: str, last: str | None) -> tuple[str, str | None]: ...   # fetches the remote branch and takes it into the worktree; `last` is the head the engine pushed last, None before its first push; ("missing" | "current" | "forward" | "merged" | "conflict" | "rewritten" | "dropped", the remote head it read)
     def ensure_branch(self, name: str, start: str, publish: bool) -> bool: ...   # the epic branch at `start` when missing (`publish`: on the remote, which is then the source of truth); True when made. The caller holds the integration lock
     def commit(self, branch: str) -> str | None: ...                  # the local HEAD of the branch's worktree; None without a worktree
     def status_outside(self, folder: str, keep: str) -> list[str]: ...   # the paths `git status --porcelain --untracked-files=all` lists outside the directory `keep`
@@ -357,7 +357,7 @@ class Git(Protocol):
     # None when HEAD is not `branch`. Commits, with the engine's identity, the changes of tracked files and what is staged, and ends an open merge. Writes the other new files
     # (ignored ones and `.vataga/` aside) as a commit into the local `ref` and leaves them in the folder. A new folder that is a repository of its own is not kept.
     # Raises KeepFailed(why) with nothing committed: an unmerged file, a file git cannot read, an added line that starts with `<<<<<<<` or `>>>>>>>`, a hook
-    def discard(self, folder: str, found: list[str] = ()) -> int: ...      # restores the tracked files and removes the untracked ones, `.vataga/` and ignored files aside (ADR 0004, decision 6); the `found` paths, dirty before the run, stay; how many paths
+    def discard(self, folder: str, found: list[str] = ()) -> int: ...      # restores the tracked files and removes the untracked ones, `.vataga/` and ignored files aside; the `found` paths, dirty before the run, stay; how many paths
     def clean(self, folder: str, keep: list[str]) -> list[str]: ...   # removes the untracked, not ignored files of `folder` outside the paths `keep` (git clean -fd); the paths removed
     def base_ahead(self, branch: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> int: ...   # how many commits the base has that `branch` has not
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch
@@ -483,8 +483,8 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     `base_from` and `fetch` go to every git call that reads the base (not to the ancestry read of stacking: a head not fetched yet is not held). `epic`: the task is delivered into its epic's branch (epics.Route).
     `subject`: an epic read already (a reference to an epic: `number` is not asked of the tracker's tasks).
     `stack_in_epic`: a member of an epic is based on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch).
-    `branch_of`: the name of a blocker's branch (see `stacking`). `local_head`: the head is the commit of the local branch where there is one (ADR 0023,
-    decision 2: a task's), and the checks are asked for only once that commit is pushed."""
+    `branch_of`: the name of a blocker's branch (see `stacking`). `local_head`: the head is the commit of the local branch where there is one (a task's),
+    and the checks are asked for only once that commit is pushed."""
     task = subject if subject is not None else tracker.task(number)
     if base_from == "local":
         return local_facts(tracker, task, branch, base, git, target, epic, stack if wait is None else wait)

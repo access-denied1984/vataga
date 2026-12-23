@@ -360,7 +360,7 @@ def test_describe_reports_limits_command():
     assert claude.CAPABILITIES["limits"] is True
 
 
-# --- the failure kind of a failed turn (ADR 0009 decisions 1 and 6) ---------------------------------------------------------------------------
+# --- the failure kind of a failed turn ---------------------------------------------------------------------------
 
 def error_run(tmp_path, monkeypatch, messages):
     lines = [{"dir": "to", "msg": {"type": "user", "message": {"role": "user", "content": "go"}}}]

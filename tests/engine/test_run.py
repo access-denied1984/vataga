@@ -219,7 +219,7 @@ class Agent:
         verdict, data = self.script[role].pop(0)
         if role == "worker" and self.w.conflict and verdict == "done":      # the worker resolves the merge and commits it
             self.w.conflict = self.w.merge_conflict = False
-        if role == "worker" and verdict in ("done", "ask_owner"):       # a worker that asks has worked: no progress (ADR 0011) is a question of one that did not
+        if role == "worker" and verdict in ("done", "ask_owner"):       # a worker that asks has worked: no progress is a question of one that did not
             self.w.commits += 1
             self.w.local = f"c{self.w.commits}"
         if role in self.effects:
@@ -276,7 +276,7 @@ def journal(tmp_path):
 
 
 def owner_yes(tmp_path, head):
-    """The owner's yes to the merge of `head`: it counts for the change (`fork..head` in these fakes, ADR 0018) and is bound to it."""
+    """The owner's yes to the merge of `head`: it counts for the change (`fork..head` in these fakes) and is bound to it."""
     change = f"fork..{head}"
     journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": change, "per": {"change": change}})
 
@@ -592,7 +592,7 @@ def test_a_crash_before_the_agent_knew_its_handle_starts_one_agent_under_a_new_h
 def test_a_base_conflict_is_resolved_by_the_worker_in_the_worktree_and_then_merge_base_goes_on(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]})
     drive(engine, 8)
-    world.merge_conflict = True        # the target is taken in after the review (ADR 0018)
+    world.merge_conflict = True        # the target is taken in after the review
     seen = [label(o) for o in drive(engine, 8)]
     assert seen == [("merge base", None), ("worker", "started"), ("worker", "done"),     # the merge the worker finished is no clean one: reviewed again
                     ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push", "ok")]
@@ -1671,7 +1671,7 @@ def test_close_replaced_pr_closes_the_open_pr_of_every_replaced_branch():
     assert run.host_close_replaced_pr(ctx([named("a")], "a"), None).result == "none"
 
 
-# ---- `push` with `take_in` (ADR 0020)
+# ---- `push` with `take_in`
 
 def taking_in(tmp_path, script=SCRIPT, nodes=PUSHING):
     """The chain up to a push that takes in what the remote branch has."""

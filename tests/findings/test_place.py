@@ -1,4 +1,4 @@
-"""The place of a finding (docs/adr/0014): the code it points at, not its line."""
+"""The place of a finding: the code it points at, not its line."""
 import re
 
 import pytest

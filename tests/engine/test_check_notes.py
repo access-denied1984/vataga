@@ -1,4 +1,4 @@
-"""`{check_notes}` of the PR body (docs/adr/0012): the flaky tests and the base failures of the checks of the head."""
+"""`{check_notes}` of the PR body: the flaky tests and the base failures of the checks of the head."""
 from vataga.engine import pr_body, run
 from vataga.engine.ports import Task
 from tests.engine.test_run import LOADED

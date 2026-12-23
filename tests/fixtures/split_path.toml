@@ -1,4 +1,4 @@
-# The path of a worker's `split` through the workflow `task`, as the shipped scheme had it before ADR 0006: a repository's own settings layer.
+# The path of a worker's `split` through the workflow `task`, as the shipped scheme once had it: a repository's own settings layer.
 # Laid over the shipped settings it gives the migration tests a pinned round that passes the splitter and `split task`.
 
 [roles.worker]

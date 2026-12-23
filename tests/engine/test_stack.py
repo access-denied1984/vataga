@@ -19,7 +19,7 @@ from tests.product.world import LOADED, REF1, REPOSITORY, go
 
 def say_yes(tmp_path, number, head):
     Journal(REPOSITORY, number, tmp_path / "state").append(
-        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": f"fork..{head}", "per": {"change": f"fork..{head}"}})      # the yes counts for the change (ADR 0018)
+        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": f"fork..{head}", "per": {"change": f"fork..{head}"}})      # the yes counts for the change
 
 
 # ---- stacking
@@ -37,7 +37,7 @@ def test_the_second_task_of_an_epic_branches_from_the_first_ones_pr_and_is_retar
     world.ahead[("feat/sp-2/task-2", "main")] = 3                  # the merge put commits on main that the branch lacks
     assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step retarget: ok"
     assert world.retargets == [(world.prs["feat/sp-2/task-2"].number, "main")] and world.prs["feat/sp-2/task-2"].base == "main"
-    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "wait owner yes on merge"       # the base is taken in by the merge that finds it moved (ADR 0018), not by an interrupt
+    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "wait owner yes on merge"       # the base is taken in by the merge that finds it moved, not by an interrupt
     assert world.merged_bases[-1] != ("sp-2", "main")
 
 

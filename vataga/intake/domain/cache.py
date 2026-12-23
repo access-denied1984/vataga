@@ -1,5 +1,4 @@
-"""What the core knows of the outside world: the key of a read, when an entry is stale, and the wait of a step for a fact
-(`docs/adr/0016-a-source-reads-within-its-budget.md` decisions 5 and 6). Nothing here reads or writes."""
+"""What the core knows of the outside world: the key of a read, when an entry is stale, and the wait of a step for a fact. Nothing here reads or writes."""
 import json
 from dataclasses import dataclass
 

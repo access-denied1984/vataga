@@ -1,4 +1,4 @@
-"""The owner's stop and release of a round, carried on until its processes are gone (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 3).
+"""The owner's stop and release of a round, carried on until its processes are gone.
 
 The daemon's loop calls these for the tasks it serves, the core for those of the repositories it pulls. A stop is first the entry `stopping` the route
 writes; here its processes are signalled (SIGKILL after `daemon.stop_grace` from the entry's time) and, once every one is gone and its folder scrubbed,

@@ -1,4 +1,4 @@
-"""`spend`, `make_busy` and `note_reserve` over the store (ADR 0016 decisions 3 and 7)."""
+"""`spend`, `make_busy` and `note_reserve` over the store."""
 import pytest
 
 from vataga.intake.adapters.store import FactStore

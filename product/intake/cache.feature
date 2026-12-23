@@ -1,7 +1,6 @@
 Feature: A step reads the cache
   What the core knows of a tracker, a code host and a git remote is in its cache. A pass of a source reads each thing
-  once; a step reads its facts from the cache and waits for what is stale
-  (docs/adr/0016-a-source-reads-within-its-budget.md).
+  once; a step reads its facts from the cache and waits for what is stale.
 
   Rule: A list answers the single reads it holds
 
