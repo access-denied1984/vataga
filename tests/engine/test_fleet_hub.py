@@ -557,3 +557,58 @@ def test_roles_models_sees_the_size_of_the_next_step(machine):
     task = replace(found.known[REF].facts.task, body=body, labels=("size/l",))
     found.known[REF].facts = replace(found.known[REF].facts, task=task)
     assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet", "box:q"]
+
+
+BY_SIZE = BOX.partition("[roles.worker]")[0] + """[roles.worker]
+models = ["claude:sonnet"]
+[model_rules.small]
+when = "size == 's'"
+action = "replace"
+models = ["box:q"]
+roles = ["worker"]
+"""
+
+
+def sized(machine, steps, passed=(), caps=None, labels=("size/l",)):
+    """A hub placing a planned task on beta: `steps` are the sizes of the plan's steps ("" for none), `passed` the steps its journal records."""
+    from dataclasses import replace
+    from vataga.engine.journal import Journal
+    from vataga.plan.domain import plan_of
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB + BY_SIZE)
+    FakeRunner(machine, caps=managed_caps() if caps is None else caps).poll()
+    found = known(machine)
+    body = "A card.\n\n## Steps\n" + "".join(f"{number}. Step\n   Green: t.py::test_{number}\n" + (f"   Size: {size}\n" if size else "")
+                                            for number, size in enumerate(steps, 1))
+    found.known[REF].facts = replace(found.known[REF].facts, task=replace(found.known[REF].facts.task, body=body, labels=labels))
+    ref = found.known[REF].ref
+    for number in passed:
+        Journal(REPOSITORY, ref.name(), machine.state).append({"result": "passed", "data": {"plan": plan_of(body)[0].key, "plan_step": number, "commit": "c"}})
+    return found, found.engine(REPOSITORY), ref
+
+
+NO_SONNET = {**managed_caps(), "providers": {**managed_caps()["providers"], "claude": {"kind": "subscription", "models": ["opus", "haiku"], "account": "a"}}}
+
+
+@pytest.mark.parametrize("caps", [CAPS, NO_SONNET])
+def test_a_machine_needs_a_model_for_every_step_when_the_current_one_is_unknown(machine, caps):
+    """A recorded passed step may be gone from the runner's branch (a restart), so either step may be next."""
+    found, engine, ref = sized(machine, ["s", "m"], passed=[1], caps=caps)
+    placed = found.fleet.place(found, REF, False, 1)
+    assert isinstance(placed, Hold) and "beta no model for role worker" in placed.reason
+
+
+def test_a_machine_with_a_model_for_every_step_is_chosen(machine):
+    found, engine, ref = sized(machine, ["s", "m"], passed=[1])
+    assert found.fleet.place(found, REF, False, 1) == Elsewhere("beta")
+
+
+@pytest.mark.parametrize("caps", [CAPS, NO_SONNET])
+def test_after_every_step_passed_the_whole_task_counts_too(machine, caps):
+    """The whole task (size/l) is given once every step is done; a restart may bring the small step back."""
+    found, engine, ref = sized(machine, ["s"], passed=[1], caps=caps)
+    assert isinstance(found.fleet.place(found, REF, False, 1), Hold)
+
+
+def test_with_no_passed_step_only_the_first_step_counts(machine):
+    found, engine, ref = sized(machine, ["s", "m"], caps=NO_SONNET)
+    assert found.fleet.place(found, REF, False, 1) == Elsewhere("beta")
