@@ -121,6 +121,12 @@ Feature: A step reads the cache
       When task 1 is stepped up to its merge
       Then the merge of task 1 says "behind"
 
+    @target @task-core-reads
+    Scenario: The target is fetched again before it is taken into a task's branch
+      Given the git remote of alpha was fetched 30 seconds ago
+      When task 1 is stepped up to its merge of the target
+      Then alpha's remote was fetched again before the target was merged in
+
   Rule: A webhook only writes an event
 
     @target @task-1295

@@ -97,3 +97,16 @@ Feature: The target is taken in once
       Then task 1 is merged into the target
       And the reviewer of task 1 was run 1 time
       And the branch of task 1 was pushed 2 times
+
+    @target @task-base-once
+    Scenario: A pull request that does not show the pushed head is asked about
+      Given task 1 is in a real git repository, which merges without the owner
+      And task 1 waits for its checks
+      And the pull request of task 1 never shows a pushed head
+      When the target moves
+      And the checks of task 1 end green
+      And the engine steps task 1 until it waits
+      And two minutes pass
+      And the engine steps task 1 until it waits
+      Then the inbox holds a question about the pushed head of task 1
+      And the worker of task 1 was run 1 time

@@ -129,6 +129,23 @@ def _stacked(scene):
     assert next(entry["data"]["base"] for entry in results(scene, "branch", 2)) == branch(1)
 
 
+@given("task 1 waits for the owner's yes on its merge")
+def _at_the_yes(scene):
+    step_until_it_waits(scene)
+    assert asked(scene) == 1
+
+
+def asked(scene):
+    """How often the owner was asked for the merge of task 1: at the ask of the scheme, or at the merge itself."""
+    return len([entry for entry in journal(scene.ctx).read() if str(entry.get("asked", "")).endswith(("owner yes on merge", "merge: approval"))])
+
+
+@given("a file nobody committed is in the folder of task 1")
+def _left_file(scene):
+    (Path(scene.repository.adapter.worktree_of(branch(1))) / "left.txt").write_text("of nobody\n")
+
+
+@given("the pull request of task 1 never shows a pushed head")
 @given("the pull request of task 1 shows a pushed head a minute late")
 def _late(scene):
     engine = scene.ctx.engine
@@ -153,6 +170,17 @@ def _moves(scene):
 @when(parsers.parse("the checks of task {number:d} end green"))
 def _green(scene, number):
     scene.ctx.world.checks_result = "passed"
+
+
+@when("the checks of a new head of task 1 run on")
+def _run_on(scene):
+    scene.ctx.world.checks_result = "pending"
+
+
+@when("the owner says yes to the merge of task 1")
+def _yes(scene):
+    [item] = [item for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1)]
+    application.answer_option(scene.ctx, item["qid"], "yes", None)
 
 
 @when("the repository starts to merge without the owner")
@@ -261,6 +289,16 @@ def _merged(scene, number):
     assert scene.repository.holds(scene.repository.head("main"), last["head"])
 
 
+@then("task 1 is not merged")
+def _not_merged(scene):
+    assert not [entry for entry in results(scene, "merge") if entry["result"] == "ok"]
+
+
+@then(parsers.re(r"the owner was asked for the merge of task 1 (?P<count>\d+) times?"))
+def _asked(scene, count):
+    assert asked(scene) == int(count)
+
+
 def about(scene, step):
     return [item["step"] for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1) and item["step"] == step]
 
@@ -268,6 +306,11 @@ def about(scene, step):
 @then("the inbox holds a question about the merge of task 1")
 def _about_the_merge(scene):
     assert about(scene, "merge") == ["merge"]
+
+
+@then("the inbox holds a question about the pushed head of task 1")
+def _about_the_push(scene):
+    assert about(scene, "push base") == ["push base"]
 
 
 @then("the inbox holds no question about the checks of task 1")

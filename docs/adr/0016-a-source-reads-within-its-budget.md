@@ -2,8 +2,8 @@
 
 Status: accepted when the owner merges the pull request that adds this file. It is the other half of
 `0015-work-is-pulled-under-a-lease.md`: what the core knows of the outside world, and how it learns it. It applies to
-the repositories the core serves. In decisions 5 and 6 `0018-the-target-is-taken-in-once.md` adds the answer "no checks"
-and the head of the target at a merge.
+the repositories the core serves. In decisions 4 to 6 `0018-the-target-is-taken-in-once.md` adds the answer "no checks"
+and how old the target may be when it is taken in and at a merge.
 
 ## Context
 
@@ -88,6 +88,8 @@ The owner's rule (21 December): no read without the cache; reading one thing twi
        `works_on.py:360`);
      - `checkout_commit` (`git.py:170-182`), which fetches its ref every time (`:176`), gains `fetch: bool = True`; with
        `False` it checks the commit against `refs/vataga/fetched/<fetch_ref>` instead of `FETCH_HEAD`;
+     - the `merge_base` that takes the target into a task's branch wants a fetch at most 15 seconds old (`TARGET_AGE`,
+       ADR 0018); with an older one it raises `NeedsFacts([Key("git", "fetch", ())])`;
      - a step's own `git.fetch(*refs)` (`run.py:1019,1269,1341,1516`, `works_on.py:308`) is answered by the git
        source: done when a pass that began after the step wanted those refs has fetched them, else `NeedsFacts([Key("git",
        "fetch", refs)])`, and the refs join the next pass;
