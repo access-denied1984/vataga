@@ -502,8 +502,11 @@ A run is lost when it ended without saying how:
 The step first stops what is left of the run: SIGTERM, then SIGKILL at its next pass. Once nothing is left it records
 `aborted` with `lost` (`daemon gone`: the orphan watcher stopped the run; `process gone`: any other loss), and the daemon
 runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit` (shipped 5)
-runs of one step in a row that ended again for a cause outside the model (lost, or refused for a cause; none of them a
-failure) the inbox says `<step>: gave up`; a result of the step, or an answer of the owner, starts the count again.
+runs of one step in a row that ended again for a cause outside the model (lost, `too large`, `no result` or `client`; none of them a
+failure) the inbox says `<step>: gave up`; a result of the step, or an answer of the owner, starts the count again. A result of
+another step does not. A transient error of the code host, a run its provider refused (`limit`, `unavailable`, `auth`) and a
+merge conflict are counted by neither limit. The daemon and the core count the same way, with the function behind the facts
+`failures_in_row` and `aborts_in_row`.
 
 When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
 records `error`, which counts towards `daemon.failures`.

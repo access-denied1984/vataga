@@ -41,7 +41,7 @@ def machine(tmp_path, monkeypatch):
             return settings.load(repository, self.file, shipped=shipped.DIR, **kw)
 
         def daemon(self):
-            return daemon.Daemon(self.file, state=self.state, connect=lambda loaded, repository: (repository, loaded), log=self.logs.append)
+            return daemon.Daemon(self.file, state=self.state, connect=lambda loaded, repository: SimpleNamespace(loaded=loaded), log=self.logs.append)
 
         def asks(self, repository="alpha"):
             return [e for e in Journal(repository, 0, self.state).read() if "asked" in e]
@@ -159,7 +159,7 @@ def test_a_repository_that_does_not_load_does_not_hold_the_changes_of_another(ma
 
 def test_the_core_tells_of_a_repository_that_does_not_load(machine):
     machine.set(BROKEN)
-    core = Core(machine.file, state=machine.state, connect=lambda loaded, repository: (repository, loaded), log=machine.logs.append)
+    core = Core(machine.file, state=machine.state, connect=lambda loaded, repository: SimpleNamespace(loaded=loaded), log=machine.logs.append)
     assert core.engine("alpha") is None and core.engine("beta") is not None
     assert [ask["token"] for ask in machine.asks()] == [daemon.UNLOADED_TOKEN]
     core.shutdown()

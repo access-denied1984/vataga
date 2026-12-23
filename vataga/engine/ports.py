@@ -191,6 +191,8 @@ class Facts:
     step_tries: int = 0         # worker runs given the current step in this round since its last passed step tests
     steps_bound: bool = False   # the round's uncounted visits of the worker are below the plan's steps times `steps.tries`
     steps_tries: int = 0        # the setting `steps.tries` (read for a workflow that names a fact of steps)
+    engine_commit: str = ""    # the commit of the code the serving process runs (set by `run.read`; "" outside a daemon or a core)
+    now: str = ""                # when the facts were read, ISO (set by `run.read`)
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
     def __post_init__(self):

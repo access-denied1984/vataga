@@ -139,17 +139,17 @@ Feature: A step that keeps failing
 
   Rule: The failures of a step are counted until that step has a result
 
-    @target @task-1422
+    @task-1422
     Scenario: A result of another step does not end the count
       Given the step "open PR" of task 1 raised 3 times and "merge base" passed after each of the first two
       Then the condition "failures_in_row == 3" holds for task 1
 
-    @target @task-1422
+    @task-1422
     Scenario: An old failure is not counted once the task went on
       Given the step "open PR" of task 1 raised 3 times and "merge base" passed after each of them
       Then the condition "failures_in_row == 0" holds for task 1
 
-    @target @task-1422
+    @task-1422
     Scenario Outline: The core counts as the daemon does
       Given the core serves the repository
       And the step "<step>" of task 1 <fails> 3 times in a row
