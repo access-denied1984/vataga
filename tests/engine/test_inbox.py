@@ -718,3 +718,19 @@ def test_render_offers_no_local_answer_for_a_remote_question(tmp_path):
     text = inbox.render([local, remote])
     assert text[:len(inbox.render([local]))] == inbox.render([local])
     assert text[-1] == f"  question: {remote.qid} (on alpha: it cannot be answered from here)"
+
+
+def test_open_ask_of_finds_by_token_then_by_the_kind_of_an_ask_without_one():
+    old = {"asked": "daemon: cannot update: x", "options": {}}
+    new = {"asked": "a newer release started runs here", "token": "newer runs", "options": {}}
+    entries = [old, new]
+    assert inbox.open_ask_of(entries, "newer runs", "a newer") is new
+    assert inbox.open_ask_of(entries, "update", "daemon: cannot update") is old
+    assert inbox.open_ask_of(entries, "update") is None
+    assert inbox.open_ask_of(entries, "idle", "the queue") is None
+    # a step of one token closes that notice only
+    closed = entries + [inbox.closing_step(new, "daemon", "taken over")]
+    assert closed[-1]["token"] == "newer runs"
+    assert inbox.open_ask_of(closed, "newer runs", "a newer") is None
+    assert inbox.open_ask_of(closed, "update", "daemon: cannot update") is old
+    assert "token" not in inbox.closing_step(old, "daemon", "updated")
