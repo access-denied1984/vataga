@@ -449,6 +449,9 @@ def _list_holds(scene, count):
 
 @when("the pass of alpha comes")
 def _pass_of_alpha(scene):
+    if getattr(scene, "cw", None) is None and getattr(scene, "budget_plan", None) is not None:      # a scenario of the budget (`budget_steps`) names no world before it
+        from tests.product.steps.budget_steps import at_the_merge_with_the_reserve
+        scene.cw = at_the_merge_with_the_reserve(scene)
     the_pass_comes(scene.cw)
 
 

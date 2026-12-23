@@ -339,6 +339,9 @@ def _not_ready(scene):
 
 @given("queue.parallel is 1")
 def _parallel_one(scene):
+    if getattr(scene, "update", None) is None:      # a scenario that steps tasks itself (`budget_steps`) reads the number from the scene
+        scene.parallel = 1
+        return
     scene.update.set_queue(parallel=1)
 
 

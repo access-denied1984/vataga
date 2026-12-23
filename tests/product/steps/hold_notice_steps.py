@@ -92,6 +92,9 @@ def step_daemon(scene):
 
 
 def notices(scene):
+    if getattr(scene, "rzd", None) is not None:      # the scenarios of the budget read journal 0 of rzd (`budget_steps`)
+        from tests.product.steps.budget_steps import open_notices
+        return open_notices(scene)
     ctx = world(scene)
     return [ask["asked"] for ask in inbox.open_asks(Journal(REPOSITORY, 0, state_of(ctx)).read())]
 
