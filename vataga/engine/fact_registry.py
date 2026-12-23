@@ -54,6 +54,7 @@ UNEXPOSED = {
     "members_pending": "a tuple of numbers; the fact `members_not_ready` is its scalar projection",
     "members_set": "an encoding of the epic's tasks and their states; the fact `members` is it",
     "wait_note": "free text that explains a wait on the row, not a value a condition decides on",
+    "now": "the time the facts were read at; the fact `failure_age` is measured from it",
     "changed_paths": "a tuple of paths; the fact `touched(glob)` is its predicate",
     "blocked": "a tuple of numbers and texts; the fact `blocked_reason` is its text",
 }
@@ -97,6 +98,7 @@ _live("head", "string", nullable=True, ports=("host.pr_for_branch", "host.branch
       per=PerKind(now=per.PER["head"], recorded=per.PER["head"].recorded_value))
 _live("base", "string", ports=("host.pr_for_branch", "host.default_branch"), cost=Cost(2, _POLL))               # ports.py:318,320
 _live("pr", "int", nullable=True, ports=("host.pr_for_branch",), cost=Cost(1, _POLL))                           # ports.py:318
+_live("pr_open", "bool", ports=("host.pr_for_branch",), cost=Cost(1, _POLL))
 _live("checks", "string", enum=ports.CHECKS, ports=("host.checks",), cost=Cost(1, _POLL))                       # ports.py:327
 _live("closed", "bool", ports=("tracker.task",), cost=Cost(1, _POLL))                                           # ports.py:315, works_on.py:79
 _live("base_ahead", "int", ports=("git.base_ahead",), cost=Cost(1, _POLL))                                      # ports.py:329
@@ -136,6 +138,7 @@ _live("touched", "bool", lambda facts, glob: any(fnmatchcase(path, glob) for pat
       args=("string",), ports=("git.changed_paths",), cost=Cost(1, _DECISION),                                  # works_on.py:110
       wake=lambda facts: tuple(facts.changed_paths))
 _live("needs_work", "bool", lambda facts: bool(facts.needs_work), ports=("host.threads",), cost=Cost(1, _DECISION))   # works_on.py:97,236
+_live("engine_commit", "string")                                   # run.read: the commit the serving process runs
 _live("no_setup", "bool")                                          # run.read
 _live("setup_mark", "string")                                     # run.read: the marker of the worktree
 _live("setup", "string", lambda facts: facts.setup_mark,

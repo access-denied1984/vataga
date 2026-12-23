@@ -147,7 +147,7 @@ output_tail_lines = 20           # lines of a failed command's output kept in it
 restart_on_update = true         # the code's ref (of `code_repository`, a machine setting; unset = off) moved: no new steps; after the running ones the daemon updates its checkout and exits 75, systemd starts it again
 stop_wait = 60                   # seconds a stopping daemon waits for steps in flight
 start_record_wait = 120          # seconds a starting daemon records the results of finished runs before its first poll of the queues
-lost_limit = 5                   # runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`
+lost_limit = 5                   # runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`
 update_wait = 120                # seconds an update waits for the steps in flight, counted from the moment the code moved; then the daemon exits 75 anyway
 code_ref = ""                    # the branch or tag the daemon runs (machine layer); "" = the base of `code_repository`
 runtime_path = ""                # the clone the daemon runs from, made by `engine install` (machine layer); "" = the checkout the package is in
@@ -201,7 +201,7 @@ target = "TELEGRAM_BOT_TOKEN"                       # with `hermes`: the variabl
 origin = "https://access-denied1984.github.io"      # the page's origin: the public listener answers CORS for it and for no other
 page = "https://access-denied1984.github.io/vataga/"   # the Mini App page a notification opens; `api_url` (machine layer, the Funnel URL) is unset: no notifications
 settings_edit = ["local", "public"]                 # the listeners that accept settings writes (machine layer only)
-public_readonly = ["api", "telegram", "web", "funnel", "daemon", "agents", "skills", "isolation", "repositories.*.check", "repositories.*.rerun", "repositories.*.setup", "repositories.*.live_check", "repository_defaults.setup", "repository_defaults.live_check", "repositories.*.merge_without_owner", "providers.*.credits", "providers.*.url", "providers.*.config_dir", "roles.*.instruction"]   # keys shown but not written from the public listener; `*` is one segment (machine layer only)
+public_readonly = ["api", "telegram", "web", "funnel", "daemon", "agents", "skills", "isolation", "repositories.*.check", "repositories.*.rerun", "repositories.*.setup", "repositories.*.live_check", "repository_defaults.setup", "repository_defaults.live_check", "repositories.*.merge_without_owner", "repositories.*.approvals", "repository_defaults.approvals", "providers.*.credits", "providers.*.url", "providers.*.config_dir", "roles.*.instruction"]   # keys shown but not written from the public listener; `*` is one segment (machine layer only)
 first_screen_ms = 500                               # the time budget of the reads of the Settings tab's first screen
 row_output_chars = 200                              # the most characters of a task's last output a row of the page's lists carries
 # What each page may take: the KB of the answers of its reads (tests/test_page_budget.py holds the engine to them).
@@ -590,8 +590,28 @@ works_on = "task"                            # the registry entry its references
 starts_from = "tracker queue"                # where its references come from: a source that yields what it works on
 base_from = "remote"                         # where the target branch is read from: remote (<remote>/<target>) | local (the local branch)
 fetch = true                                 # false: the workflow runs no `git fetch`
-start = "take task"
+start = "taking"
 on_end = "cleanup"
+
+# A task taken again while its PR is open goes back to the status for review, any other one is taken. `optional`: a repository
+# whose `statuses` do not map the event keeps the status it has.
+[workflows."task".nodes."taking"]
+kind = "xor"
+next = "take task"
+
+[workflows."task".edges."taking: open PR"]
+from = "taking"
+to = "back to review"
+when = "pr_open"
+order = 1
+
+[workflows."task".nodes."back to review"]
+kind = "action"
+do = "set status"
+args = { status = "review", optional = true }
+passes = ["ok"]
+tags = ["takes"]
+next = "branch"
 
 [workflows."task".nodes."take task"]
 kind = "action"
@@ -882,6 +902,13 @@ next = "open PR"
 [workflows."task".nodes."open PR"]
 kind = "action"
 do = "open PR"
+passes = ["ok"]
+next = "review status"
+
+[workflows."task".nodes."review status"]
+kind = "action"
+do = "set status"
+args = { status = "review", optional = true }
 passes = ["ok"]
 next = "qa gate"
 
@@ -3339,7 +3366,7 @@ return = true
 # A conflict is asked about before the merge of the base is redone.
 [workflows.epic.interrupts."conflict: redo"]
 phase = "before"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('push: refused') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('push: refused') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "base conflict"
 order = 1
 
@@ -3362,7 +3389,7 @@ order = 1
 # The answer `retry` runs the merge of the base again before the owner is asked again.
 [workflows.epic.interrupts.conflict]
 phase = "after"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base'))"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base'))"
 to = "base conflict"
 order = 2
 
@@ -4175,7 +4202,7 @@ return = true
 # A conflict is asked about before the merge of the base is redone.
 [workflows."epic local".interrupts."conflict: redo"]
 phase = "before"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'no' && result('owner yes on merge') != 'stop' && result('base conflict') != 'stop' && result('merge base: round limit') != 'stop' && result('tasks status: done: round limit') != 'stop' && result('close tasks: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: fail') != 'stop' && result('qa: no tasks') != 'stop' && result('add tasks: round limit') != 'stop' && result('qa: invalid verdict') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop'"
 to = "base conflict"
 order = 1
 
@@ -4197,7 +4224,7 @@ order = 1
 # The answer `retry` runs the merge of the base again before the owner is asked again.
 [workflows."epic local".interrupts.conflict]
 phase = "after"
-when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base'))"
+when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base') && !aborted('merge base'))"
 to = "base conflict"
 order = 2
 
@@ -5954,6 +5981,14 @@ owner = "en"               # the language of the messages the engine sends the o
 # A task whose body carries a plan is worked one step per run of the worker.
 [repository_defaults.steps]
 tries = 2                            # runs of one step before a failed check of its tests spends a round
+
+# Whether a write waits for the owner's yes: owner | none. A `push` and a `post review` wait only in a workflow that has their ask. No role can give the yes.
+[repository_defaults.approvals]
+push = "owner"
+"push target" = "owner"
+"post review" = "owner"
+"reply in threads" = "owner"
+"resolve threads" = "owner"
 
 [repository_defaults.cards]
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`

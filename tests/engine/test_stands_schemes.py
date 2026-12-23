@@ -56,7 +56,7 @@ class Harness:
     def entries(self):
         return test_run.journal(self.tmp).read()
 
-    def results(self, after="open PR"):
+    def results(self, after="review status"):
         found = [(x["step"], x["result"]) for x in self.entries() if "result" in x and "step" in x]
         return found[[step for step, _ in found].index(after) + 1:]
 

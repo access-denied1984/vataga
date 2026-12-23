@@ -25,7 +25,7 @@ def test_every_facts_attribute_is_registered_or_unexposed():
     assert not set(FACTS) & (set(UNEXPOSED) - {"threads"})
     assert all(reason for reason in UNEXPOSED.values())
     assert set(UNEXPOSED) == {"task", "subject", "mention", "finding", "remainder", "threads", "members_in", "members_pending",
-                              "wait_note", "blocked", "changed_paths", "members_set"}
+                              "wait_note", "blocked", "changed_paths", "members_set", "now"}
     assert FACTS["threads"].type == "string"
 
 
@@ -53,6 +53,11 @@ def test_the_branch_and_the_folder_of_a_task_are_facts_that_cost_no_request():
     assert FACTS["branch"].read(facts()) is None and FACTS["folder"].read(facts()) is None
     assert all(FACTS[name].nullable and FACTS[name].type == "string" and FACTS[name].cost.rate == "free" and not FACTS[name].ports
                for name in ("branch", "folder"))
+
+
+def test_pr_open_is_a_live_bool_fact_read_from_the_attribute():
+    assert FACTS["pr_open"].type == "bool" and "host.pr_for_branch" in FACTS["pr_open"].ports
+    assert FACTS["pr_open"].read(facts(pr_open=True)) is True and FACTS["pr_open"].read(facts(pr_open=False)) is False
 
 
 def test_live_facts_read_the_attribute():

@@ -65,7 +65,7 @@ from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
 from . import outcomes, pin, plan_steps, vocabulary, surfaces, take
-from .vocabulary import APPROVAL
+from .vocabulary import APPROVAL, APPROVALS
 from .pin import PinnedJournal
 from . import holds as holds_module
 from .scheme_flow import SchemeFlow
@@ -99,6 +99,7 @@ class Engine:
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
     writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
+    commit: str = ""           # the commit of the code the serving process runs (the fact `engine_commit`); "" outside a daemon or a core
     intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
 
     def __post_init__(self):
@@ -150,6 +151,7 @@ class Aborted:
     until: str | None = None    # when that hold ends (ISO time); None: until the owner lets it go, or only for the step
     session: str | None = None  # the session of the refused run, which the run that starts again may resume
     stage: str | None = None    # "resume": the client refused the session to resume; nothing is held and the step starts afresh
+    conflict: bool = False      # a merge left open for a role: no failure
 
 
 @dataclass(frozen=True)
@@ -566,7 +568,7 @@ def run_add_tasks(ctx, node):
                 if str(blocker) not in map(str, ctx.tracker.blockers(number)):
                     raise RuntimeError(f"the blocker #{blocker} was not read back")
             current = ctx.tracker.task(number)
-            moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "done")} - {None}
+            moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "review", "done")} - {None}
             if not (found and moved_on):
                 with context.item(f"{index} status"):
                     ctx.tracker.set_status(number, event)
@@ -673,6 +675,10 @@ def run_close_finding(ctx, node):
 
 
 def run_set_status(ctx, node):
+    """`args.optional`: an event the repository's `statuses` do not map is skipped, the tracker is not asked for it."""
+    event = ctx.args["status"]
+    if ctx.args.get("optional") and not ctx.loaded.value(f"repositories.{ctx.engine.repository}.statuses.{event}", ""):
+        return Done("ok", {"skipped": True})
     ctx.works.set_status(ctx.engine, ctx.facts, ctx.args["status"])
     return Done("ok")
 
@@ -790,7 +796,7 @@ def git_merge_base(ctx, step):
     with context.at_most(TARGET_AGE):
         merged = ctx.git.merge_base(folder, ctx.facts.base, *ctx.source())
     if merged == "conflict":        # left in the folder for the role that the settings route it to
-        return Aborted("the base conflicts: the merge is left unfinished in the worktree")
+        return Aborted("the base conflicts: the merge is left unfinished in the worktree", conflict=True)
     data = changed(ctx, folder, remote)
     clean = clean_merge_of(ctx, before, data["commit"])
     # A merge a git hook altered is not clean: it is a resolution as well.
@@ -852,10 +858,34 @@ def owner_yes(ctx, step):
     return found if found is not None and found.get("result") == "yes" else None
 
 
+def gives_yes(loaded, repository, key):
+    """Whether the standing-yes setting `key` gives the owner's yes: `true` or `none`; any other value (`owner`) leaves it to him."""
+    held = loaded.repository_value(repository, key)
+    return held is True or held == "none"
+
+
 def standing_yes(ctx, act):
-    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `cards.confirm = "none"`), else ""."""
-    held = act.standing and ctx.loaded.repository_value(ctx.engine.repository, act.standing)
-    return act.standing if held is True or held == "none" else ""
+    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `approvals.<action> = "none"`), else ""."""
+    return act.standing if act.standing and gives_yes(ctx.loaded, ctx.engine.repository, act.standing) else ""
+
+
+def ask_stands(loaded, repository, flow, ask):
+    """Whether the settings give the yes of the ask node `ask`: its `auto_yes` holds (any set value but `owner`), or every write it approves has
+    its `approvals.<action>` at `none`."""
+    if (auto := flow.auto_yes(ask)) and (held := loaded.repository_value(repository, auto)) and held != "owner":
+        return True
+    if not isinstance(flow, SchemeFlow):
+        return False
+    writes = [ACTIONS.get(action_of(flow, node)[0]) for node in flow.scheme.nodes if flow.node_kind(node) == "action" and flow.approver_of(node) == ask]
+    return bool(writes) and all(act is not None and act.standing.startswith(APPROVALS) and gives_yes(loaded, repository, act.standing) for act in writes)
+
+
+def bound_yes(ctx, step):
+    """The owner's yes the write of `step` is held to: none where `approvals.<action>` asks for no yes, so an earlier answer binds nothing."""
+    act = act_of(ctx, step)
+    if act is not None and act.standing.startswith(APPROVALS) and standing_yes(ctx, act):
+        return None
+    return owner_yes(ctx, step)
 
 
 def approval(ctx, step):
@@ -963,7 +993,7 @@ def last_pushed(ctx):
 def git_push(ctx, step):
     folder = workspace(ctx)
     commit = ctx.git.commit(ctx.branch)
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     approved = None if answer is None else answer.get("commit")
     if approved is not None and approved != commit:
         return Done("changed", {"approved": approved, "commit": commit}, head=ctx.facts.head)
@@ -971,7 +1001,7 @@ def git_push(ctx, step):
         last = last_pushed(ctx)
         found, remote = ctx.git.take_in(folder, ctx.branch, last)
         if found == "conflict":     # left open in the folder for the role the settings route it to
-            return Aborted(f"the commits somebody else pushed to {ctx.branch} conflict: the merge is left unfinished in the worktree")
+            return Aborted(f"the commits somebody else pushed to {ctx.branch} conflict: the merge is left unfinished in the worktree", conflict=True)
         commit = ctx.git.commit(ctx.branch)
         if found in ("rewritten", "dropped"):
             side = "the remote branch was written anew without" if found == "rewritten" else "the worktree took out"
@@ -1137,8 +1167,8 @@ def merge_under_lock(ctx, step, target, head):
         return Pending(f"{checkout} is not on {target} or has changes")
     if plan.outcome == "behind":
         return Done("behind", {"target": target, "old": plan.old}, head=head)
-    if plan.outcome == "conflict":
-        return Aborted(f"{head[:12]} conflicts with {target}: nothing was merged")
+    if plan.outcome == "conflict":      # nothing was merged: the target is taken in at `merge base`, and the conflict is met there
+        return Done("behind", {"target": target, "old": plan.old}, head=head)
     ctx.journal.append({"started": step, "target": target, "old": plan.old, "new": plan.new, "checkout": checkout, "head": head,
                         "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
     return settled_merge(ctx, target, head, plan.old, plan.new, git.apply_merge(target, plan.old, plan.new, checkout))
@@ -1186,7 +1216,7 @@ def git_push_target(ctx, step):
     in it (else `diverged`: a question); a remote that moved meanwhile is `moved`."""
     target = ctx.facts.wanted or ctx.facts.target
     local = ctx.git.branch_head(target, "local")
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     approved = answer["commit"] if answer is not None and answer.get("commit") else local
     if not local or approved != local:
         return Done("changed", {"approved": approved, "local": local}, head=ctx.facts.head)
@@ -1689,8 +1719,8 @@ def host_push_merge(ctx, step, pull, target, head, fetch):
     if repository_value(ctx, "require_up_to_date") and not ctx.git.contains(base, head, False):
         return Done("behind", {"target": target, "old": base}, head=head)
     new = ctx.git.build_merge(base, head, merge_text(ctx))
-    if new is None:
-        return Aborted(f"{head[:12]} conflicts with {target}: nothing was merged")
+    if new is None:      # as in `merge_under_lock`: the conflict is met at `merge base`
+        return Done("behind", {"target": target, "old": base}, head=head)
     now = ctx.host.pr(ctx.facts.pr)
     if now.state != "open":
         return Done("closed", head=now.head)
@@ -1760,7 +1790,7 @@ def generation(ctx, field):
 def target_head(ctx, step):
     """The head a write of `step` is bound to: the one its listed ask approved, else the head the round's last `push: ok` published
     (`pr comments`) or its checkout read (`pr review`)."""
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     if answer is not None:
         return answer.get("head")
     made = next(iter(reversed(flow_module.tagged(ctx.flow, ctx.round, "head_made", "ok"))), None)
@@ -1996,6 +2026,12 @@ DETACHED = "(none: a detached checkout of the PR's head)"
 WORKS = "Commit your work in the folder; do not push it and do not touch the tracker."
 READS = ("Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD). "
          "You may run commands that change no Git state (a test, the check command); do not commit, add, reset or check anything out.")
+
+
+def marks_engine(ctx):
+    """`{"engine": <commit>}` of the serving process, on an entry that may be a failure (the fact `failed_on`); nothing when it has no commit."""
+    commit = getattr(getattr(ctx, "engine", None), "commit", "")
+    return {"engine": commit} if commit else {}
 
 
 def marks_token(ctx):
@@ -3163,8 +3199,8 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", "refused", "rewritten", "dropped", "not shown", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
-    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target",
+    "push": action("git", git_push, "ok", "changed", "moved", "refused", "rewritten", "dropped", "not shown", standing=APPROVALS + "push", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", standing=APPROVALS + "push target", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
     "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
                             approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
@@ -3179,10 +3215,10 @@ ACTIONS = {      # the actions a node's `do` names
     "retarget": action("codehost", host_retarget, "ok"),
     "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
-                          approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
-    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
+                          standing=APPROVALS + "post review", approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
+    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), standing=APPROVALS + "reply in threads", approved_by="owner yes on reply", consumes="replies",
                                gated=True, payload=replies_payload, on_head=True),
-    "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), approved_by="owner yes on resolve",
+    "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), standing=APPROVALS + "resolve threads", approved_by="owner yes on resolve",
                               consumes="replies", gated=True, payload=replies_payload, on_head=True),
 }
 
@@ -3366,6 +3402,8 @@ def record(ctx, step, done):
         entry["usage"] = done.usage
     if done.model:
         entry["model"] = done.model
+    if done.result == FAILED:
+        entry.update(marks_engine(ctx))
     if masked:
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     if last.get("runs") == "agent" and (provider := str(last.get("model", "")).partition(":")[0]) and runtimes.managed(ctx.loaded, provider):
@@ -3407,7 +3445,8 @@ def settle(ctx, step, found):
         ctx.journal.append({"aborted": step, **({"cause": found.cause} if found.cause else {}), **loss,
                             **({"handle": found.handle} if found.handle else {}), **({"held": found.held, "until": found.until} if found.held else {}),
                             **({"session": found.session} if found.session else {}), **({"stage": found.stage} if found.stage else {}),
-                            "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
+                            "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}),
+                            **({"conflict": True} if found.conflict else {}), **marks_engine(ctx), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
@@ -3451,7 +3490,7 @@ def journal_waiting(ctx, step, note, wait={}):
 
 def refuse(ctx, step, error):
     """A write was refused for a forbidden word (guard.py): nothing was written; the step is recorded aborted and the owner asked."""
-    ctx.journal.append({"aborted": step, "reason": str(error), "source": "engine", **marks_token(ctx)})
+    ctx.journal.append({"aborted": step, "reason": str(error), "source": "engine", **marks_engine(ctx), **marks_token(ctx)})
     ctx.journal.append({"asked": f"{step}: {guard.ASK}", "options": {}, "head": ctx.facts.head, "reason": str(error),
                         "source": guard.SOURCE, **marks_token(ctx)})
     return Outcome(Step(step), None, str(error))
@@ -3583,12 +3622,22 @@ def recover(ctx):
 def read(engine, ref, entries=None):
     """The facts of reference `ref` now, read as the registry entry its workflow works on says (`entries`: its journal, when it has been read)."""
     works = works_on_of(engine, ref)
-    facts = works.facts(engine, ref, entries or [])
+    facts = replace(works.facts(engine, ref, entries or []), engine_commit=engine.commit, now=engine.now().isoformat())
     flow = workflow_of(engine, ref)
     used = flow.reads("no_setup")
     if not used or not setup_command(engine):
         return facts
     return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
+
+
+def retries_of(engine, ref, entries):
+    """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries` in the scheme of the round of `entries` (its
+    pin, as the facts of the conditions read it; no question is written here)."""
+    flow = workflow_of(engine, ref)
+    found = pin.pin_of(entries)
+    if engine.workflow is None and isinstance(flow, SchemeFlow) and found is not None and pin.refusal(found) is None:
+        flow = SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
+    return lambda step: "retries" in flow.tags(step)
 
 
 def setup_command(engine):
@@ -3885,7 +3934,7 @@ def stop_at_end(ctx, entries, decisions):
 
 
 def idle(ctx, decision, record_only=False):
-    """A decision that launches nothing: the question of an ask is recorded (`record_only`: nothing else), an `auto_yes` is passed, a wait on a
+    """A decision that launches nothing: the question of an ask is recorded (`record_only`: nothing else), an ask the settings answer is passed, a wait on a
     fact notices and releases the branch; the `Outcome` of it."""
     workflow, facts = ctx.flow, ctx.facts
     if record_only:
@@ -3894,8 +3943,7 @@ def idle(ctx, decision, record_only=False):
         else:
             question(ctx, decision.step, decision.options, **shown(ctx, decision.step), **({"shows": decision.reason} if decision.reason else {}))
         return None
-    if isinstance(decision, Wait) and (auto := workflow.auto_yes(decision.step)) \
-            and ctx.engine.loaded.repository_value(ctx.engine.repository, auto):
+    if isinstance(decision, Wait) and ask_stands(ctx.engine.loaded, ctx.engine.repository, workflow, decision.step):
         return pass_owner_yes(ctx, decision.step)
     if isinstance(decision, Wait) and workflow.waits_on_fact(decision) and not workflow.waiting(decision):      # a holding gate has its row's note instead
         notice(ctx, decision.step)
@@ -3914,7 +3962,7 @@ def idle(ctx, decision, record_only=False):
 
 
 def pass_owner_yes(ctx, step):
-    """The step's `auto_yes` setting: the review and the checks are done on this head, so the owner's yes is
+    """The setting that answers the ask of `step` (`ask_stands`): the review and the checks are done on this head, so the owner's yes is
     recorded by the setting, for this head only (`per.head` asks for it again on a new one)."""
     return record(ctx, step, Done("yes", head=ctx.facts.head, source="setting", commit=ctx.facts.commit))
 

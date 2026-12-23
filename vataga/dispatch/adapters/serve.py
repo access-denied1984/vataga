@@ -30,6 +30,8 @@ from vataga.dispatch.domain.ready import order
 from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
 from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
+from vataga.engine.adapters import github
+from vataga.engine.agent import FAILED
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
 from vataga.engine.ports import Epic, QueueEntry
@@ -212,6 +214,7 @@ class Core:
                 self.cache[repository] = found = self.connect(self.load(repository, self.machine_file), repository)
                 if hasattr(found, "intake"):        # a step reads the cache, a pass fills it
                     found.intake = self.intake
+                found.commit = self.started_at or ""
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 self.log(f"core: {repository}: {error}")
                 return None
@@ -532,7 +535,9 @@ class Core:
             try:
                 outcome = flight.future.result()
             except Exception as error:
-                outcome = self.failed(flight, error)
+                outcome = self.failed(flight, error, now)
+            else:
+                outcome = self.count_refusal(flight, outcome)
             self.log(f"core: {reference}: {run.render(outcome)}")
             entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()
             running = daemon.agents_running(flight.engine, daemon.handles_of(entries))
@@ -547,8 +552,9 @@ class Core:
             self.mark(reference, flight.engine, flight.ref)
             events.settle(self.store, flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
 
-    def failed(self, flight, error):
-        """A step that raised: journalled as an error of its step, and counted; at `daemon.failures` in a row the owner is asked."""
+    def failed(self, flight, error, now):
+        """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a transient error of the code host is
+        waited out instead (as `Daemon.wait_out` does)."""
         journal = Journal(flight.ref.repository, flight.ref.name(), self.state)
         raised = getattr(error, "failed_step", None)
         begun = [raised] if raised else list(run.unfinished(journal.read()))
@@ -557,17 +563,46 @@ class Core:
         if node is None:
             return run.Outcome(Wait("none"), None, "the step raised before it began", retry=True)
         name, token = node
-        journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {})})
-        entries = journal.read()
-        lost = daemon.just_again(entries, name)
-        count = daemon.again_in_a_row(entries, name) if lost else daemon.failures(entries, name)
-        limit = self.value("daemon.lost_limit" if lost else "daemon.failures")
-        if count >= limit and not daemon.gave_up(entries):
-            head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
-            journal.append({"asked": f"{name}: {daemon.GAVE_UP}", "options": {}, "head": head, "reason": repr(error), "source": "daemon"})
-            self.log(f"core: {flight.lease.reference}: {name} failed {count} times in a row: in the inbox")
+        transient = daemon.transient_reason(error)
+        journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
+                        **({"transient": True} if transient else {}), **({"engine": self.started_at} if self.started_at else {})})
+        if transient:
+            retry_at = daemon.transient_retry_at(journal.read(), name, transient, now, self.value("daemon.poll_interval"), github.STATS.reset)
+            return run.Outcome(Step(name), None, repr(error), retry_at=retry_at)
+        if self.give_up(flight, journal, name, repr(error)):
             return run.Outcome(Ask(name, {}), None, "gave up")
-        return run.Outcome(Step(name), None, repr(error)) if not lost else run.Outcome(Step(name), "lost", "lost run", more=True)
+        return run.Outcome(Step(name), None, repr(error))
+
+    def count_refusal(self, flight, outcome):
+        """A step that was refused or lost, or a `failed` result of a node tagged `retries`, is counted as `Daemon.settle` counts it."""
+        decision = outcome.decision
+        if not isinstance(decision, Step) or outcome.result not in (None, FAILED):
+            return outcome
+        journal = Journal(flight.ref.repository, flight.ref.name(), self.state)
+        entries = journal.read()
+        if outcome.result == FAILED and not run.retries_of(flight.engine, flight.ref, entries)(decision.name):
+            return outcome
+        lost = outcome.result is None and daemon.just_again(entries, decision.name)
+        if self.give_up(flight, journal, decision.name, outcome.note or outcome.result or "refused"):
+            return run.Outcome(Ask(decision.name, {}), None, "gave up")
+        return replace(outcome, more=True) if lost else outcome      # a lost run is run again at once
+
+    def give_up(self, flight, journal, name, reason):
+        """At `daemon.failures` failures of the step in a row (`daemon.lost_limit` runs of it that ended outside the model) the owner is asked;
+        True when the question was written now. Nothing is written while a step or an answer holds the task."""
+        try:
+            with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
+                entries = journal.read()
+                lost = daemon.just_again(entries, name)
+                count = daemon.again_in_a_row(entries, name) if lost else daemon.failures(entries, name, run.retries_of(flight.engine, flight.ref, entries))
+                if count < self.value("daemon.lost_limit" if lost else "daemon.failures") or daemon.gave_up(entries):
+                    return False
+                head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
+                journal.append({"asked": f"{name}: {daemon.GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
+                self.log(f"core: {flight.lease.reference}: {name} failed {count} times in a row: in the inbox")
+                return True
+        except inbox.AnswerError:       # busy: the next failure of the step asks
+            return False
 
     # ---- a step that hangs
 

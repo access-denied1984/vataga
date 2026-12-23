@@ -191,6 +191,12 @@ CARDS = Table({
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
+# `repository_defaults.approvals` and `repositories.<r>.approvals`: whether each of these writes waits for the owner's yes.
+APPROVAL_WRITES = ("push", "push target", "post review", "reply in threads", "resolve threads")
+APPROVAL_TABLE = Table({write: Leaf("str", machine=True, own=False, enum=("owner", "none"),
+                                    description=f"`owner`: `{write}` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself.")
+                        for write in APPROVAL_WRITES})
+
 # `repository_defaults.steps` and `repositories.<r>.steps`: a task worked step by step.
 PLAN_STEPS = Table({
     "tries": Leaf("int", minimum=1, description="Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."),
@@ -660,7 +666,7 @@ SPEC = Table({
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
         "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
         "start_record_wait": Leaf("int", minimum=0, description="Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."),
-        "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`; such a run is no failure."),
+        "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; such a run is no failure."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
@@ -669,6 +675,7 @@ SPEC = Table({
     }),
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
+        "approvals": APPROVAL_TABLE,
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
         "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
@@ -746,6 +753,7 @@ SPEC = Table({
         "base_date_pattern": Leaf("str", empty=True, description="A regular expression with the named groups `day`, `month` and optionally `year`: the key `name date` of `base_order` reads a branch name by it."),
         "delivery": Leaf("str", machine=True, own=False),
         "merge_without_owner": Leaf("bool", machine=True, own=False),
+        "approvals": APPROVAL_TABLE,
         "token_file": Leaf("str", machine=True),
         "require_up_to_date": Leaf("bool", description="true: a merge needs the target's head in the head it merges; a head that lacks it is `behind` and the target is merged in again first."),
         "merge_message": Leaf("str", description="The message of a local merge commit and of a merge the engine pushes: {number} and {title} of the task."),

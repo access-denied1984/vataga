@@ -2749,7 +2749,7 @@
         "lost_limit": {
           "type": "integer",
           "minimum": 1,
-          "description": "Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`; such a run is no failure."
+          "description": "Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; such a run is no failure."
         },
         "update_wait": {
           "type": "integer",
@@ -2833,6 +2833,57 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "approvals": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "push": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `push` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "push target": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `push target` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "post review": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `post review` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "reply in threads": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `reply in threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "resolve threads": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `resolve threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            }
+          }
+        },
         "forgejo": {
           "type": "object",
           "additionalProperties": false,
@@ -3662,6 +3713,57 @@
           },
           "merge_without_owner": {
             "type": "boolean"
+          },
+          "approvals": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "push": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `push` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "push target": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `push target` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "post review": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `post review` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "reply in threads": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `reply in threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "resolve threads": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `resolve threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              }
+            }
           },
           "token_file": {
             "type": "string",

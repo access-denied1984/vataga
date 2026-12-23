@@ -113,3 +113,18 @@ def test_scheme_check_passes(workflow):
     assert [p for p in scheme_check.check(scheme, live) if p.level == "error"] == []
     assert {"qa", "qa again", "qa gate", "add tasks", "qa: tasks gate"} <= set(scheme.nodes) and scheme.nodes["qa"].per == ("head",)
     assert scheme.nodes["add tasks"].args == {"from": "qa", "body_fields": ["body", "scenario", "step"]}
+
+
+@pytest.mark.parametrize("workflow", ["epic", "epic local"])
+def test_conflict_interrupt_asks_again_after_each_retried_merge_aborts(workflow):
+    got, live = loaded()
+    scheme = got.scheme(None, workflow)
+    condition = next(i.when for i in scheme.interrupts if i.id == "conflict")
+    facts = Facts(task=None, head="h1", base="master", pr=None, checks="passed", closed=False, conflict=True)
+    journal = [{"aborted": "merge base", "conflict": True, "source": "engine"}]
+    assert interpret.condition(scheme, condition, facts, journal, live)
+    for _ in range(2):
+        journal.append(e("base conflict", "retry", None, "owner"))
+        assert not interpret.condition(scheme, condition, facts, journal, live)
+        journal.append({"aborted": "merge base", "conflict": True, "source": "engine"})
+        assert interpret.condition(scheme, condition, facts, journal, live)
