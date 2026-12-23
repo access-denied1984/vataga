@@ -584,7 +584,7 @@ def under_question(engine, qid, write):
         if (changed := stale_fact(engine, ref, asked, entries)) is not None:
             raise AnswerError(f"stale: {changed} changed")
         write(ref, entries, asked)
-    daemon.wake(engine.state, ref.text())
+    daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
 def parse_qid(qid):
@@ -711,7 +711,7 @@ def stop_task(engine, ref):
         else:
             journal.append({"action": STOP, "aborted": [], "reason": "stopped by the owner", "source": "owner"})
     chat.stop_turns(engine, ref)        # a chat turn is in no journal entry: the stop asks its client to interrupt, the daemon goes on until it is gone
-    daemon.wake(engine.state, ref.text())
+    daemon.wake(engine.state, ref.text(), engine.loaded, "stop")
 
 
 def restartable(engine, ref, entries):
@@ -730,7 +730,7 @@ def restart_task(engine, ref, keep_branch=False):
         if not restartable(engine, ref, entries):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
         journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
-    daemon.wake(engine.state, ref.text())
+    daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
 def answer(engine, ref, option, text=None):

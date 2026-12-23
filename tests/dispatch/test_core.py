@@ -172,3 +172,46 @@ def test_a_poll_that_blocks_does_not_stop_the_finding_of_a_hung_step(world):
         assert seen == [True], "the hung step is found while a turn is stuck in an outside call"
     finally:
         found.release("alpha", 2)
+
+
+# ---- the front door and the duties of the loop
+
+def test_a_stop_or_an_answer_of_a_pulled_task_is_carried_on_and_a_stop_of_another_repository_is_not(world):
+    found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False))
+    settle_turns(found, 1)
+    record_event(found.core.store, "stop", "alpha", "alpha#1", {}, found.clock())
+    record_event(found.core.store, "answered", "alpha", "alpha#2", {}, found.clock())
+    record_event(found.core.store, "hook", "alpha", "alpha#3", {}, found.clock())
+    record_event(found.core.store, "stop", "elsewhere", "elsewhere#1", {}, found.clock())
+    found.core.read_events(found.clock())
+    assert found.core.rounds == {"alpha#1", "alpha#2"}
+
+
+def test_the_core_exits_to_start_again_when_the_checkout_moved_and_no_step_is_in_flight(world):
+    found = world()
+    found.core.started_at = "an older commit"
+    found.core.checkout.head = lambda: "a newer commit"
+    found.core.look_at_code(found.clock())
+    assert found.core.exit_code == 75 and found.core.moved_to == "a newer commit"
+
+
+def test_the_core_waits_for_a_step_in_flight_until_update_wait_has_passed(world):
+    found = world()
+    found.core.started_at = "an older commit"
+    found.core.checkout.head = lambda: "a newer commit"
+    found.core.flights["alpha#1"] = object()
+    found.core.look_at_code(found.clock())
+    assert found.core.exit_code is None and found.core.moved_to == "a newer commit"
+    found.core.look_at_code(found.clock() + found.core.value("daemon.update_wait") + 1)
+    assert found.core.exit_code == 75
+    found.core.flights.clear()
+
+
+def test_a_journal_that_is_not_migrated_holds_its_task_and_the_rest_go_on(world):
+    found = world()
+    found.core.unmigrated["alpha"] = {"alpha#1": "unreadable"}
+    assert found.core.held_unmigrated("alpha#1") and not found.core.held_unmigrated("alpha#2")
+    found.core.unmigrated["alpha"] = None
+    assert found.core.held_unmigrated("alpha#2"), "no one journal to blame: the whole repository waits"
+    del found.core.unmigrated["alpha"]
+    assert not found.core.held_unmigrated("alpha#1")
