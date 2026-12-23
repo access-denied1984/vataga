@@ -243,12 +243,12 @@ def test_an_orchestrator_that_escalates_a_round_limit_asks_the_owner(tmp_path):
     assert [a["asked"] for a in asked(tmp_path)] == ["reviewer: round limit"]
 
 
-def test_the_orchestrators_rounds_are_limited_and_then_the_owner_is_asked(tmp_path):
-    rounds = 5
-    script = {"worker": [("ask_owner", QUESTION)] * (rounds + 2), "orchestrator": [("answer", ANSWER)] * (rounds + 2)}
+def test_the_orchestrators_rounds_do_not_limit_its_answers(tmp_path):
+    questions = 7      # more than its rounds (5): every valid answer reaches the worker
+    script = {"worker": [("ask_owner", QUESTION)] * questions + [("done", {})], "orchestrator": [("answer", ANSWER)] * questions, "reviewer": [("go", {})]}
     world, agent, engine = orchestrated(tmp_path, script)
-    until(engine, tmp_path, lambda d: isinstance(d, Ask), 80)
-    assert roles(agent).count("orchestrator") == rounds and len(asked(tmp_path)) == 1
+    until(engine, tmp_path, lambda d: "reviewer" in roles(agent), 120)
+    assert roles(agent).count("orchestrator") == questions and not asked(tmp_path)
 
 
 # ---- the report

@@ -217,7 +217,7 @@ def admit_split(loaded, repository, source, parts, tracker):
     def snapshot(text):
         if loaded.machine_file is None:
             raise AdmissionError("the original machine filename is unavailable")
-        return settings.load(repository, loaded.machine_file, text, shipped=loaded.shipped)
+        return settings.load(repository, loaded.machine_file, text, shipped=loaded.shipped, others_stop=True)
 
     def eligible(current, entries=None):
         if entries is None:

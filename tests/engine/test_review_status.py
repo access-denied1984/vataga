@@ -58,4 +58,4 @@ def test_the_task_workflow_sets_the_status_for_review_and_the_local_one_does_not
 
 
 def test_a_pin_that_may_name_pr_open_is_of_a_higher_registry_than_the_engines_without_the_fact():
-    assert pin.REGISTRY == 6        # 5 is the registry of the engines that do not know `pr_open`
+    assert pin.REGISTRY >= 6        # 5 is the registry of the engines that do not know `pr_open`

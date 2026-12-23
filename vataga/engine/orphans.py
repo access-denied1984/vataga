@@ -145,7 +145,7 @@ def watch(machine_file, state=None, interval=10, roots=None, clock=time.time, sl
                 seen = None
             try:
                 if loaded is None or seen != stamp:
-                    loaded, stamp = settings.load(None, machine_file, shipped=shipped.DIR), seen
+                    loaded, stamp = settings.load(None, machine_file, shipped=shipped.DIR, others_stop=True), seen
                 stopped = look(directory, roots, loaded.value("daemon.orphan_grace"), loaded.value("daemon.stop_grace"), clock, sleep, stopped)
             except Exception:       # the watcher outlives a settings file being written or a run folder that cannot be read
                 LOG.exception("the watcher could not look")

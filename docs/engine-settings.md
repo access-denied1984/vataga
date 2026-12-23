@@ -16,6 +16,12 @@ writes the settings repository and never runs git. A file is written only after 
 check `settings.load` runs, for the merge without a repository and for every repository the settings list; an error
 names the key (and the repository) and nothing is written.
 
+## Settings that do not load
+
+A workflow of one repository that does not load, at the start or after a change at work, stops that repository only: the daemon
+and the core step the others, and the inbox holds one notice `settings do not load` for it, with the problem. The notice closes when the settings load.
+What is wrong outside one repository's workflows stops the load as a whole.
+
 ## Keys
 
 In the API a key is written in TOML dotted-key syntax: segments joined by `.`, a segment quoted unless it is
@@ -47,7 +53,7 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
 - The check is `scheme_check.check` (the same one the scheme's own tests use): an edge to a node that does not exist is an error in every layer,
   the shipped one included. The first error stops the load; the others are in `Settings.problems`, the warnings in `Settings.warnings`.
 - A workflow has `steps` or `nodes`, not both: setting both is an error naming both keys (until the old format is gone).
-- A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error.
+- A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error. A file edit that breaks only one repository's workflows is taken, and stops that repository (see "Settings that do not load"). A PUT that would break them, or that leaves them broken, is refused.
 - `options` of an `ask` node are at most three, each of one to three words.
 - A `command` node runs `run`, a program and its arguments, in the task's worktree; no shell parses them. The words `{folder}`, `{branch}`,
   `{head}`, `{ref}`, `{file:PATH}` (the file's content) and `{env:NAME}` are replaced; another `{word}`, or a `NAME` that `env` does not list,
@@ -128,6 +134,9 @@ the next poll (new steps are held again until it has run).
 A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing during the update), is one inbox
 notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update,
 other than a failed fetch, is tried again when the ref moves or the daemon restarts; the notice closes when the daemon is on the ref again.
+
+Before a new commit is checked out, its own loader reads the machine's settings. When it cannot, the engine stays on the
+commit it runs, and the notice of the refused update names the problem.
 
 ## `queue.take`: which cards make the queue
 
@@ -254,8 +263,13 @@ Before a repository takes a task the daemon checks the machine at each poll of t
 - the tracker's token works (a poll or queue read that fails with a refused login, `Bad credentials` or 401, is the cause `tracker`);
 - the state folder and the temporary folder have `daemon.disk_min_mib` MiB (shipped 512) and `daemon.inodes_min` free inodes
   (shipped 1000; a file system that counts no inodes is not looked at), and a file can be written in them (`disk:state`, `disk:tmp`); 0 turns a minimum off;
-- the repository's checks can run: the program of its `check` command is on `PATH` (when `checks_from` is `command` or `both`) and
-  the interpreter of the agents' hooks exists (`checks:<program>`, `checks:interpreter`).
+- the repository's checks can run: the program of its `check` command is not missing (when `checks_from` is `command` or `both`) and
+  the interpreter of the agents' hooks exists (`checks:<program>`, `checks:interpreter`). The program is the first word of the command
+  after its assignments (`A=1 make`); the shell that runs the command (`sh`) is asked for it (`command -v`), so a keyword or a builtin
+  (`if`, `cd`) is no missing program. Only a program that is surely missing is a cause. Nothing is a cause when the word is not a plain
+  name or absolute path (`$HOME/bin/x`, `(cd x`, `./check.sh`, which is found from the task's folder), when the command sets `PATH`
+  before it, when an assignment before it holds a substitution or a shell operator (`A=$(date +%s) make`), or when the command cannot be
+  split into words: the check itself tells what is wrong with such a command.
 
 While a repository has a cause it starts no new step (a step that is running goes on to its end), and its journal 0 holds one inbox notice
 per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
@@ -855,8 +869,12 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 
 The routes are edges that read the settings through the facts `role_answers(node)` and `came_from(node, previous)`; the node
 `orchestrator` is a role node. In a workflow that has such an edge, every decision ask needs one of its own
-(`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>')"`), and an ask of your own added to a shipped workflow
+(`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>') && visits('<ask>') < 2"`), and an ask of your own added to a shipped workflow
 needs it too; without it the load stops.
+
+Every route reads `visits`, which bounds how often the role is asked; past the bound the owner is asked. The load stops on a route
+that reads none. The shipped routes of an ask hold while `visits('<ask>') < 2`, those of a role's question while
+`visits('orchestrator') < 12`.
 
 A role's question is a verdict of `roles.<r>.asks` (shipped: `ask_owner` of `worker` and `fixer`, `escalate` of `reviewer`). The check
 `question` holds its `data` to one rule, with the limits of `inbox.*`: a text `question`, one to `options_max` options with different ids that
@@ -880,7 +898,8 @@ to itself), and on a route from a role node whose condition can hold for a resul
   error of the last result of the role. While the role has not answered, the first
   answer counts: the owner's discards the role's run, the role's makes the owner's stale (`already answered`).
 
-After `roles.orchestrator.rounds` answers the owner is asked. Its results are journalled with `source` set to the role's name; the
+`roles.orchestrator.rounds` bounds the runs on one question that gave no answer and no escalation; a valid answer always reaches the
+asker, however many the role has given. Its results are journalled with `source` set to the role's name; the
 report counts its `answer`s to role questions and asks as `orchestrator_answers`. Approvals (the yes on a merge, a push, a split, a
 published review or reply) are never sent to a role.
 
@@ -889,7 +908,7 @@ published review or reply) are never sent to a role.
 `[roles.qa]` is shipped (`writes_code = false`, verdicts `pass` and `fail`, `passes = ["pass"]`, `rounds = 3`; its prompt is
 `roles/qa.md`). A task that carries the label `qa.label` is walked once the review and the checks passed: in `task` after `open PR` (also
 when the pull request exists already), in `task local` after `checks`; the node `qa gate` sends any other task straight to
-`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change, `per = ["change"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
+`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change and its resolutions, `per = ["change", "resolution"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
 stand nodes (below), and the results of `qa` route after `stands down`.
 
 - `fail` goes back to the `worker` (the findings are in the journal's entry of the step).

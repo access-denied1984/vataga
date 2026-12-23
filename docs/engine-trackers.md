@@ -152,8 +152,8 @@ are settings. A repository changes one key with `[repositories.<r>.workflows.<na
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
-| `task` | `owner/name#12` | a task | the tracker's queue | taking (a task whose PR is open goes back to review, any other one is taken: take task), branch, close replaced PR, worker, reviewer, rules, merge base, push, checks, open PR, review status, owner yes on merge, merge, task status: done, close task |
-| `task local` | `owner/name#12` | a task | the tracker's queue | take task, branch, worker, reviewer, rules, merge base, checks, owner yes on merge, merge locally, task status: done, close task (not enabled) |
+| `task` | `owner/name#12` | a task | the tracker's queue | taking (a task whose PR is open goes back to review, any other one is taken: take task), branch, close replaced PR, worker, reviewer, rules, merge base, conflict review, push, checks, open PR, review status, owner yes on merge, merge, task status: done, close task |
+| `task local` | `owner/name#12` | a task | the tracker's queue | take task, branch, worker, reviewer, rules, merge base, conflict review, checks, owner yes on merge, merge locally, task status: done, close task (not enabled) |
 | `epic` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, push, checks, open PR, owner yes on merge, merge, tasks status: done, close tasks, task status: done, close task (not enabled) |
 | `epic local` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, checks, owner yes on merge, merge locally, tasks status: done, close tasks, task status: done, close task (not enabled) |
 | `pr comments` | `owner/name#pr-5` | my PR | `our PRs` | pr branch, merge base, fixer, reviewer, checks, owner yes on push, push, owner yes on reply, reply in threads |
@@ -237,7 +237,7 @@ order = 2
 [repositories."owner/name".workflows."task local".edges."push target: round limit: orchestrator"]
 from = "push target: round limit"
 to = "orchestrator"
-when = "role_answers('push target: round limit')"
+when = "role_answers('push target: round limit') && visits('push target: round limit') < 2"
 
 [repositories."owner/name".workflows."task local".edges."push target: round limit: owner"]
 from = "push target: round limit"
@@ -260,23 +260,30 @@ a crash inside `merge locally` is settled from the `{old, new}` pair its `starte
 nothing. The order is: `task`: worker, reviewer, rules, `merge base`, `push`, checks; `task local`: worker, reviewer, rules, `merge base`,
 checks. The engine merges the target into the branch once, after the review and the rules and right before the checks. A stacked task takes in its blocker's branch the same way, and the target once the blocker is merged. The target is taken in again only when
 the merge finds that it moved since (`merge: behind`, `merge locally: behind`) or the checks of a stacked task say `base moved`: then the rules, the checks
-and QA run again, the worker and the review do not.
+and QA run again, the worker and the review do not. A conflict runs the worker, and then the review of the resolution only.
 
 - **A review counts for the change of the task, not for the head** (`per = ["change"]`). The change is `<fork>..<head>`: the commit where the task left its
   base and the last commit of its own work. A clean merge of the target that the engine made alters neither. A merge is clean when git says so: after
   it the engine asks git for the same merge again (`Git.clean_merge`), and the entry of `merge base` records `clean_of`, `base_commit` and `fork` in its
   `data` only then. What a role writes does not count. Everything else needs a review: a new commit, whoever made it, a merge made by hand or a merge a
   hook changed, the work of a blocker the new base does not hold (its pull request was closed, or its branch was written anew), and a blocker merged by
-  squash (git cannot tell that its work is in the target).
-- **The owner's yes on a merge counts for the change too** (`owner yes on merge` has `per = ["change"]`, and the payload of the merge is the change), so a target
+  squash (git cannot tell that its work is in the target). A resolution of a conflict with the target alters neither as well (below).
+- **After a conflict only its resolution is reviewed.** A resolution is what every run makes of an open merge of the target, until the task goes on to
+  `push` (`task local`: `checks`) or the rules check (the step tagged `rules_check`) sends it back: what the worker fixes then is a new change. The engine records it in `data.resolution` (`of`, `base_commit`, `fork`, `commit`); a merge a git hook altered is one
+  too. A workflow no node of which lists `resolution` in `per` records none, and a resolved conflict is reviewed with the whole task. After `merge base` the node `resolution gate` sends a resolution to `conflict review`, a second node of the role `reviewer` (`per = ["resolution"]`,
+  the fact `resolution` is `<of>..<commit>`). It is given git's messages of the merge and `git diff <tree> <commit>`, where `<tree>` is the merge git makes
+  by itself, conflict markers included; `no_go` goes back to the worker. To go to the checks without it, set in the repository's settings
+  `[repositories.<name>.workflows."task".edges."resolution gate: review"]` with `when = "false"` (`task local` likewise). Commits taken in from somebody
+  else are no resolution: they get the full review.
+- **The owner's yes on a merge counts for the change too** and its resolutions (`owner yes on merge` has `per = ["change", "resolution"]`, and the payload of the merge is both), so a target
   that moves while the owner thinks costs no second yes. The node `yes gate` before the ask lets a yes that stands (`stands('owner yes on merge')`: the
   latest answer passed and counts for the change now, though the path was cut back past it) go on to `merge gate`. A new commit, whoever made it, takes the
-  yes away.
-- A conflict goes to the worker (the interrupt `conflict`, with its limit of five, `conflict: limit`) and then to the review; a worker that ran three times
+  yes away, and so does a resolution.
+- A conflict goes to the worker (the interrupt `conflict`, with its limit of five, `conflict: limit`) and then to the review of the resolution; a worker that ran three times
   is no reason to ask the owner.
 - **The branch is pushed once its review and rules passed and the target is taken in**. Until then the commits are on this machine only. The head of a
   task is the commit of its local branch, else the head of the remote one; the checks are asked for a pushed head only. `push` counts for the change and the head of
-  the remote branch (`per = ["change", "remote_head"]`), so it runs again when somebody else moves that branch. After the worker, `review gate` passes the reviewer
+  the remote branch (`per = ["change", "resolution", "remote_head"]`), so it runs again when somebody else moves that branch. After the worker, `review gate` passes the reviewer
   only while its `go` still holds (`stands('reviewer')`). The scheme check refuses a workflow where a role that writes code reaches a node tagged `publishes`
   without passing one tagged `pr_review`.
 - A round that ends undelivered (a stop, a closed task) keeps the local branch of `task` while the remote lacks a commit of it; only the worktree goes. A restart

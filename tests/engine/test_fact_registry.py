@@ -70,9 +70,9 @@ def test_live_facts_read_the_attribute():
 def test_the_per_kinds_equal_the_old_ones():
     sample = facts(commit="c1", needs_work=(("t", "c", "u"), ("t2", "c2", "u2")))
     journals = ([], [{"snapshot": {"t": {"c": "u"}}}])
-    assert {k for k, v in FACTS.items() if v.per} == {"head", "commit", "threads", "setup", "members", "change", "own_commit", "remote_head"}
+    assert {k for k, v in FACTS.items() if v.per} == {"head", "commit", "threads", "setup", "members", "change", "own_commit", "remote_head", "resolution"}
     sample = replace(sample, no_setup=False, setup_mark="m", members_set="1:open")
-    for kind in ("head", "commit", "threads", "setup", "members"):
+    for kind in ("head", "commit", "threads", "setup", "members", "resolution"):
         declared = FACTS[kind].per
         for journal in journals:
             assert declared.now(sample, journal) == per.PER[kind](sample, journal)

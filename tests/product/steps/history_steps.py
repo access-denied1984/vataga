@@ -100,7 +100,6 @@ def prompt_of(scene, role):
     return [prompt for who, subject, prompt in agent_of(scene).prompts if (who, subject) == (role, 1)][-1]
 
 
-@when("the engine starts the worker of task 1 again")
 @when("the engine starts the worker of task 1 in a new round")
 def _worker_again(scene):
     start(scene, "worker", ("done", {}))

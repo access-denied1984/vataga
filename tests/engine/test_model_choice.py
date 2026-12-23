@@ -1,6 +1,7 @@
 """Choosing a model and recording the agent start are one step per machine (vataga/engine/model_choice.py)."""
 import fcntl
 import multiprocessing
+from datetime import datetime, timezone
 
 from vataga import shipped
 from vataga.engine import model_use, providers, run, settings
@@ -119,6 +120,21 @@ def test_a_changed_choice_records_no_start(tmp_path):
     assert starts(tmp_path, 7) == [] and agent.started == []
     run.step(engine, ref(7))
     assert [e["model"] for e in starts(tmp_path, 7)] == ["codex:terra"]
+
+
+def test_a_changed_choice_is_tried_again_within_the_poll_interval(tmp_path):
+    answers, at = [], datetime(2026, 12, 23, 21, 17, tzinfo=timezone.utc)
+
+    def choose(role, loaded, now, **_):
+        answers.append(role)
+        return providers.Pick("claude:sonnet" if len(answers) == 1 else "codex:terra")
+
+    world, agent, engine = build(tmp_path, SCRIPT, choose=choose)
+    engine.now = lambda: at
+    while not answers:
+        outcome = run.step(engine, ref(7))
+    assert outcome.note == "model choice changed while preparing; chosen again"
+    assert outcome.retry and outcome.retry_at == at.timestamp() + engine.loaded.value("daemon.poll_interval")
 
 
 def test_the_second_choice_keeps_the_tools_lacked(tmp_path, monkeypatch):

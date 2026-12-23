@@ -162,7 +162,7 @@ def configured_python(config=None):
     """The `daemon.python` setting of this machine, or None when the settings cannot be read."""
     from ..engine import settings
     try:
-        return settings.load(None, config, shipped=shipped.DIR).value("daemon.python")
+        return settings.load(None, config, shipped=shipped.DIR, others_stop=True).value("daemon.python")
     except (settings.SettingsError, OSError):
         return None
 

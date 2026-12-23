@@ -453,13 +453,18 @@ def _stands_for(edge, ask):
                                     for e in _walk(expr))
 
 
-def _needs_stands(expr, ask):
-    """Whether `expr` can hold only while `stands(<ask>)` holds: the call itself, either side of `&&`, both sides of `||`."""
+def _needs_call(expr, name, args):
+    """Whether `expr` can hold only while `<name>(<args>)` holds: the call itself, either side of `&&`, both sides of `||`."""
     if isinstance(expr, cel.And):
-        return _needs_stands(expr.left, ask) or _needs_stands(expr.right, ask)
+        return _needs_call(expr.left, name, args) or _needs_call(expr.right, name, args)
     if isinstance(expr, cel.Or):
-        return _needs_stands(expr.left, ask) and _needs_stands(expr.right, ask)
-    return isinstance(expr, cel.Call) and expr.name == "stands" and any(isinstance(a, cel.Lit) and a.value == ask for a in expr.args)
+        return _needs_call(expr.left, name, args) and _needs_call(expr.right, name, args)
+    return isinstance(expr, cel.Call) and expr.name == name and [a.value for a in expr.args if isinstance(a, cel.Lit)] == list(args)
+
+
+def _goes_back(scheme, edge, guard):
+    """Whether `edge` only returns the answering role's answer to the node that asked: it opens no path that node does not have itself."""
+    return answers_questions(scheme.nodes[edge.from_]) and _needs_call(guard, "came_from", (edge.from_, edge.to))
 
 
 def _dominated(scheme, ask, target):
@@ -473,7 +478,8 @@ def _dominated(scheme, ask, target):
 
 def _published_unreviewed(scheme, live, err):
     """Nothing a role wrote is published before its review. No path leads from a role that writes code to a node tagged `publishes` without
-    passing a node tagged `pr_review`, where the workflow has one; an edge whose guard needs `stands(<that node>)` to hold passes it."""
+    passing a node tagged `pr_review`, where the workflow has one; an edge whose guard needs `stands(<that node>)` to hold passes it. An answer of
+    the answering role goes back to whoever asked."""
     nodes = scheme.nodes
     reviews = {id for id, node in nodes.items() if "pr_review" in node.tags}
     if not reviews:
@@ -481,7 +487,7 @@ def _published_unreviewed(scheme, live, err):
     out = {id: [node.on_limit] if node.on_limit else [] for id, node in nodes.items()}
     for e in scheme.edges:
         guard = _parsed(e.when) if e.when else None
-        if e.from_ in out and not any(_needs_stands(guard, review) for review in reviews):
+        if e.from_ in out and not any(_needs_call(guard, "stands", (review,)) for review in reviews) and not _goes_back(scheme, e, guard):
             out[e.from_].append(e.to)
     out.update({id: [] for id in reviews})
     writers = [id for id, node in nodes.items() if node.kind == "role" and not _unresolved(node, live) and live.writes_code(role_of(node, live))]
@@ -532,7 +538,8 @@ def _authorities(scheme, live, err):
 
 
 def _routes(scheme, live, err):
-    """Only a question reaches the answering role: an edge into an answering node, other than its own back to itself, is a route, and a
+    """Only a question reaches the answering role: an edge into an answering node, other than its own back to itself, is a route. A route
+    reads `visits`, which bounds how often the role is asked, and a
     route from a role node can only hold for a result that is one of the questions of its role (`roles.<r>.asks`)."""
     top = f"workflows.{scheme.name}"
     nodes = scheme.nodes
@@ -544,6 +551,8 @@ def _routes(scheme, live, err):
         if not is_route(scheme, e):
             err(path, "to", f"only a route reaches {e.to}: an edge whose condition asks role_answers")
             continue
+        if "visits" not in _named(_parsed(e.when))[0]:
+            err(path, "when", f"{e.id} hands {e.from_} to the answering role and reads no visits: nothing bounds how often it is asked")
         if source.kind != "role" or _unresolved(source, live) or not hasattr(live, "asks"):
             continue
         asks, expr = live.asks(role_of(source, live)), _parsed(e.when)

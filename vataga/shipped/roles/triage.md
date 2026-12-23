@@ -42,7 +42,9 @@ The finding is real and you reproduced it.
   `## Steps`.
 
 #### The size and the plan of a task
-`size` is `s` (one step or one module), `m` (two to four steps) or `l` (five or more steps, or more than one context). The body holds the
+`size` is `s` (one step or one module) or `m` (two to four steps). A task has at most four steps: cut larger work into tasks of at most four steps
+before you file it, each with a result of its own, also when it is one mechanism. The part that comes later says in its body what it builds on.
+The body holds the
 section `## Steps`, an ordered list of one item per step; the worker is run once for each:
 
 ```markdown

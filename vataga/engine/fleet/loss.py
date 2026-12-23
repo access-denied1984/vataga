@@ -74,7 +74,7 @@ def blocked(state, machine: str) -> str | None:
 
 def _layer(loaded, repository):
     try:
-        return settings.load(repository, machine_file=loaded.files[settings.MACHINE], shipped=loaded.shipped)
+        return settings.load(repository, machine_file=loaded.files[settings.MACHINE], shipped=loaded.shipped, others_stop=True)
     except (SettingsError, KeyError, OSError, ValueError):
         return None
 
