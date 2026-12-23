@@ -151,6 +151,10 @@ class Git:
 
     def text_at(self, rev, path): return None
     def base_ahead(self, branch, base=None, *_): return 0
+    def fork_point(self, base, head): return "fork"
+    def sync_branch(self, folder, branch, fetch): return "current"
+    def branch_head(self, branch, where): return self.w.remote.get(branch)
+    def clean_merge(self, commit, first, second): return False
 
     def contains(self, ancestor, head, fetch):
         self.w.contains_calls.append((ancestor, head, fetch))
@@ -253,6 +257,12 @@ def journal(tmp_path):
     return Journal(REPOSITORY, NUMBER, tmp_path / "state")
 
 
+def owner_yes(tmp_path, head):
+    """The owner's yes to the merge of `head`: it counts for the change (`fork..head` in these fakes, ADR 0018) and is bound to it."""
+    change = f"fork..{head}"
+    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": change, "per": {"change": change}})
+
+
 def label(outcome):
     d = outcome.decision
     return (d.name if isinstance(d, Step) else getattr(d, "step", None) or d.reason, outcome.result)
@@ -272,18 +282,18 @@ def engine_step(engine):
 
 def test_a_task_goes_from_take_to_done_through_a_no_go_review(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    seen = [label(o) for o in drive(engine, 17)]
-    assert seen == [("take task", "ok"), ("branch", "ok"), ("close replaced PR", "none"), ("merge base", "ok"),
+    seen = [label(o) for o in drive(engine, 18)]
+    assert seen == [("take task", "ok"), ("branch", "ok"), ("close replaced PR", "none"),
                     ("worker", "started"), ("worker", "done"), ("push", "ok"),
                     ("reviewer", "started"), ("reviewer", "no_go"),
                     ("worker", "started"), ("worker", "done"), ("push", "ok"),
-                    ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"),
+                    ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push base", "ok"),
                     ("checks", "passed"), ("open PR", "ok")]
     asked = engine_step(engine)
     assert asked.decision == Wait("owner yes on merge")
     assert world.created == 1 and world.opened[0] == "calc: add power"
     head = world.remote[world.branch]
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
+    owner_yes(tmp_path, head)
     assert label(engine_step(engine)) == ("merge", "ok") and world.merged
     assert label(engine_step(engine)) == ("task status: done", "ok") and world.status == "done"
     assert label(engine_step(engine)) == ("close task", "ok") and world.closed and world.close_reasons == ["completed"]
@@ -297,7 +307,7 @@ def test_a_task_goes_from_take_to_done_through_a_no_go_review(tmp_path):
 
 def test_every_step_is_recorded_before_and_after_with_the_head(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 6)
+    drive(engine, 5)
     entries = journal(tmp_path).read()
     take = [e for e in entries if e.get("started") == "take task"]
     assert take and take[0]["source"] == "engine"
@@ -324,7 +334,7 @@ def test_the_next_worker_is_told_what_the_reviewer_found(tmp_path):
 
 def test_a_crash_after_open_pr_before_the_journal_write_opens_no_second_pr(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 16)
+    drive(engine, 17)
     world.crash = "open_pr"
     with pytest.raises(Crash):
         engine_step(engine)
@@ -339,8 +349,8 @@ def test_a_crash_after_open_pr_before_the_journal_write_opens_no_second_pr(tmp_p
 
 def test_a_crash_after_merge_is_checked_against_the_pr_not_merged_again(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
+    drive(engine, 18)
+    owner_yes(tmp_path, world.remote[world.branch])
     world.crash = "merge"
     with pytest.raises(Crash):
         engine_step(engine)
@@ -351,7 +361,7 @@ def test_a_crash_after_merge_is_checked_against_the_pr_not_merged_again(tmp_path
 
 def test_a_running_agent_is_waited_for_and_not_started_twice(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT, running=2)
-    drive(engine, 4)
+    drive(engine, 3)
     assert label(engine_step(engine)) == ("worker", "started")
     assert engine_step(engine).decision == Wait("worker")
     assert engine_step(engine).decision == Wait("worker")
@@ -361,7 +371,7 @@ def test_a_running_agent_is_waited_for_and_not_started_twice(tmp_path):
 
 def test_an_agent_started_before_a_crash_is_read_by_its_handle_not_started_again(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 4)
+    drive(engine, 3)
     engine_step(engine)                             # the worker is started and its handle written
     fresh = run.Engine(LOADED, REPOSITORY, engine.tracker, engine.host, engine.git, agent, state=engine.state, choose=PICK)
     assert label(run.step(fresh, TASK)) == ("worker", "done")
@@ -371,7 +381,7 @@ def test_an_agent_started_before_a_crash_is_read_by_its_handle_not_started_again
 def test_a_provider_that_must_wait_makes_the_step_a_wait_and_starts_nothing(tmp_path):
     wait = lambda role, loaded, now, **_: providers.Wait(None, ("claude:sonnet: closed",))
     world, agent, engine = build(tmp_path, SCRIPT, choose=wait)
-    drive(engine, 4)
+    drive(engine, 3)
     before = len(journal(tmp_path).read())
     outcome = engine_step(engine)
     assert outcome.decision == Wait("worker") and "claude:sonnet: closed" in outcome.note
@@ -383,7 +393,7 @@ def test_waiting_journalled_once_per_note(tmp_path):
     notes = iter(["a: closed", "a: closed", "a: closed", "b: closed"])
     wait = lambda role, loaded, now, **_: providers.Wait(None, (next(notes),))
     world, agent, engine = build(tmp_path, SCRIPT, choose=wait)
-    drive(engine, 4)
+    drive(engine, 3)
     for _ in range(4):
         engine_step(engine)
     waits = [e for e in journal(tmp_path).read() if "waiting" in e]
@@ -393,7 +403,7 @@ def test_waiting_journalled_once_per_note(tmp_path):
 
 def test_a_failed_agent_is_recorded_and_run_again(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "agent exited with code 1"}), ("done", {})]})
-    drive(engine, 5)
+    drive(engine, 4)
     assert label(engine_step(engine)) == ("worker", "failed")
     again = engine_step(engine)
     assert label(again) == ("worker", "started") and world.remote.get(world.branch) is None      # nothing of the failed run was pushed
@@ -401,14 +411,14 @@ def test_a_failed_agent_is_recorded_and_run_again(tmp_path):
 
 def test_a_worker_that_fails_in_every_round_asks_the_owner_at_its_round_limit(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "agent exited with code 1"})] * 3})
-    drive(engine, 12)
+    drive(engine, 11)
     asked = engine_step(engine)
     assert asked.decision == Ask("worker: round limit", {"one more round": "", "stop": ""}) and world.remote.get(world.branch) is None
 
 
 def test_a_push_over_a_moved_remote_is_push_moved_and_the_worker_runs_again_not_a_crash(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 5)
+    drive(engine, 4)
     world.remote[world.branch] = "someone-else"
     assert label(engine_step(engine)) == ("worker", "done")
     done = engine_step(engine)
@@ -418,18 +428,18 @@ def test_a_push_over_a_moved_remote_is_push_moved_and_the_worker_runs_again_not_
 
 def test_a_new_head_after_the_owner_yes_sends_the_task_back_to_the_review(tmp_path):
     world, agent, engine = build(tmp_path, {**SCRIPT, "reviewer": SCRIPT["reviewer"] + [("go", {})]})
-    drive(engine, 16)
+    drive(engine, 17)
     head = world.remote[world.branch]
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
+    owner_yes(tmp_path, head)
     world.remote[world.branch] = "newer"
-    assert engine_step(engine).decision == Step("reviewer") and world.merges == 0
+    assert engine_step(engine).decision == Step("push") and world.merges == 0       # the change is another: the commit is taken in (`push`), then reviewed
 
 
 def test_a_stale_head_at_merge_merges_nothing_and_records_no_merge(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
+    drive(engine, 18)
     head = world.remote[world.branch]
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
+    owner_yes(tmp_path, head)
     world.crash = "stale"
     outcome = engine_step(engine)
     entries = journal(tmp_path).read()
@@ -440,7 +450,7 @@ def test_a_stale_head_at_merge_merges_nothing_and_records_no_merge(tmp_path):
 
 def test_a_question_is_recorded_once_for_the_inbox(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "x"})] * 3})
-    drive(engine, 14)
+    drive(engine, 13)
     engine_step(engine)
     engine_step(engine)
     asked = [e for e in journal(tmp_path).read() if "asked" in e]
@@ -489,8 +499,8 @@ def test_the_cli_refuses_a_reference_without_a_task(capsys, tmp_path):
 
 def test_a_finished_task_has_its_worktree_cleaned_up_once(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
+    drive(engine, 18)
+    owner_yes(tmp_path, world.remote[world.branch])
     drive(engine, 3)
     assert world.cleanups == 0
     ended = engine_step(engine)
@@ -499,7 +509,7 @@ def test_a_finished_task_has_its_worktree_cleaned_up_once(tmp_path):
 
 def test_the_pr_body_carries_the_trackers_closing_reference(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
+    drive(engine, 18)
     assert "Closes #7" in world.opened[1] and "https://t/7" in world.opened[1]
 
 
@@ -508,8 +518,8 @@ def test_the_closing_reason_is_a_setting(tmp_path, monkeypatch):
     loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 17)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
+    drive(engine, 18)
+    owner_yes(tmp_path, world.remote[world.branch])
     drive(engine, 3)
     assert world.close_reasons == ["not_planned"]
 
@@ -529,14 +539,14 @@ def test_a_task_the_engine_never_touched_has_nothing_to_clean_up(tmp_path):
 
 def test_the_handle_is_journalled_before_the_agent_starts(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 5)
+    drive(engine, 4)
     handles = [e["handle"] for e in journal(tmp_path).read() if e.get("handle")]
     assert handles == [agent.started[0]["handle"]] and handles[0]
 
 
 def test_a_crash_between_the_agent_start_and_the_journal_does_not_start_a_second_agent(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 4)
+    drive(engine, 3)
     world.crash = "after_agent_start"
     with pytest.raises(Crash):
         engine_step(engine)
@@ -546,7 +556,7 @@ def test_a_crash_between_the_agent_start_and_the_journal_does_not_start_a_second
 
 def test_a_crash_before_the_agent_knew_its_handle_starts_one_agent_under_a_new_handle(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 4)
+    drive(engine, 3)
     world.crash = "before_agent_start"
     with pytest.raises(Crash):
         engine_step(engine)
@@ -557,34 +567,36 @@ def test_a_crash_before_the_agent_knew_its_handle_starts_one_agent_under_a_new_h
 
 
 def test_a_base_conflict_is_resolved_by_the_worker_in_the_worktree_and_then_merge_base_goes_on(tmp_path):
-    world, agent, engine = build(tmp_path, SCRIPT)
-    world.merge_conflict = True
+    world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]})
+    drive(engine, 9)
+    world.merge_conflict = True        # the target is taken in after the review (ADR 0018)
     seen = [label(o) for o in drive(engine, 9)]
-    assert seen == [("take task", "ok"), ("branch", "ok"), ("close replaced PR", "none"), ("merge base", None), ("worker", "started"),
-                    ("worker", "done"), ("merge base", "ok"), ("push", "ok"), ("reviewer", "started")]
-    resolver = agent.started[0]
+    assert seen == [("merge base", None), ("worker", "started"), ("worker", "done"), ("push", "ok"),       # the merge the worker finished is no clean one: pushed, reviewed again
+                    ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push base", "ok")]
+    resolver = agent.started[2]
     assert resolver["role"] == "worker" and resolver["folder"] == str(tmp_path / "sp-7")
     assert "unfinished merge" in resolver["prompt"] and "conflict" in resolver["prompt"]
-    assert world.remote[world.branch] == "c1"                       # the resolution is pushed by the step `push`
+    assert world.remote[world.branch] == "c2"                       # the resolution is pushed by the step `push`
     assert any(e.get("aborted") == "merge base" for e in journal(tmp_path).read())
 
 
 def test_an_ordinary_worker_is_not_told_about_a_merge(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 5)
+    drive(engine, 4)
     assert "unfinished merge" not in agent.started[0]["prompt"]
 
 
 def test_a_conflict_the_worker_cannot_resolve_goes_to_the_owner_at_the_conflict_round_limit(tmp_path):
-    world, agent, engine = build(tmp_path, {"worker": [("failed", {"reason": "no"})] * 5})
+    world, agent, engine = build(tmp_path, {"worker": [("done", {})] + [("failed", {"reason": "no"})] * 5, "reviewer": [("go", {})]})
+    drive(engine, 9)
     world.merge_conflict = True
-    drive(engine, 4)
+    assert label(engine_step(engine)) == ("merge base", None)
     for _ in range(5):
         assert label(engine_step(engine)) == ("worker", "started")
         assert label(engine_step(engine)) == ("worker", "failed")
     asked = engine_step(engine)
     assert asked.decision == Ask("base conflict: round limit", {"one more round": "", "stop": ""})        # the edges of the scheme route the answers
-    assert len(agent.started) == 5                  # and no retry loop of the git step
+    assert len(agent.started) == 7                  # and no retry loop of the git step
 
 
 def merging_without_the_owner(tmp_path, script=SCRIPT):
@@ -596,27 +608,28 @@ def merging_without_the_owner(tmp_path, script=SCRIPT):
 
 def test_merge_without_owner_passes_the_owner_step_by_itself_with_no_inbox_entry(tmp_path):
     world, agent, engine = merging_without_the_owner(tmp_path)
-    drive(engine, 17)
+    drive(engine, 18)
     assert label(engine_step(engine)) == ("owner yes on merge", "yes")
     assert label(engine_step(engine)) == ("merge", "ok") and world.merged
     entries = journal(tmp_path).read()
     owner = [{k: v for k, v in e.items() if k != "at"} for e in entries if e.get("step") == "owner yes on merge"]
     assert owner == [{"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "setting",
-                      "commit": world.local, "per": {"commit": world.local}}]
+                      "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "own_commit": world.local}}]
     assert not any("asked" in e for e in entries)
 
 
 def test_merge_without_owner_off_waits_for_the_owner(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
+    drive(engine, 18)
     assert engine_step(engine).decision == Wait("owner yes on merge") and not world.merged
 
 
 def test_merge_without_owner_does_not_skip_review_and_checks_on_a_new_head(tmp_path):
     world, agent, engine = merging_without_the_owner(tmp_path, {**SCRIPT, "reviewer": SCRIPT["reviewer"] + [("go", {})]})
-    drive(engine, 17)
+    drive(engine, 18)
     assert label(engine_step(engine)) == ("owner yes on merge", "yes")
-    world.remote[world.branch] = "newhead"          # a push after the setting's yes
+    world.remote[world.branch] = "newhead"          # a push after the setting's yes: taken in, then reviewed again
+    assert label(engine_step(engine)) == ("push", "ok")
     assert label(engine_step(engine)) == ("reviewer", "started") and not world.merged
 
 # ---- checks by the repository's command
@@ -652,8 +665,8 @@ def command_engine(tmp_path, command, checks_from="command", script=None):
 
 
 def to_checks(engine):
-    seen = [label(engine_step(engine)) for _ in range(15)]
-    assert seen[-2:] == [("reviewer", "go"), ("rules", "ok")]
+    seen = [label(engine_step(engine)) for _ in range(16)]
+    assert seen[-4:] == [("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push base", "ok")]
 
 
 def finish(engine, limit=200):
@@ -777,7 +790,7 @@ BODY_SCRIPT = {"worker": [("done", {"summary": "added power()"})],
 
 def test_the_open_pr_body_is_the_template_filled_from_the_journal(tmp_path):
     world, agent, engine = build(tmp_path, BODY_SCRIPT)
-    drive(engine, 12)
+    drive(engine, 13)
     assert world.opened[1] == ("added power()\n\n## Checks\npassed\n\n## Review\ngo\n- nit: rename x (calc.py:3)\n\n"
                                "Task: https://t/7\nCloses #7\n")
 
@@ -800,22 +813,22 @@ def test_the_checks_field_carries_the_command_and_only_the_last_lines_of_its_tai
 
 def test_a_new_head_writes_the_body_once_and_the_same_text_is_not_written_again(tmp_path):
     world, agent, engine = build(tmp_path, {**BODY_SCRIPT, "reviewer": BODY_SCRIPT["reviewer"] * 2})
-    drive(engine, 11)
+    drive(engine, 12)
     engine_step(engine)
     assert world.edits == []                                        # the body the PR was opened with is not written again
     world.remote[world.branch] = "c9"                               # a new head: its checks and review are not in yet
     engine_step(engine)
     assert len(world.edits) == 1 and world.edits[0][0] == 12
     assert "## Checks\nnone" in world.edits[0][1] and "## Review\nnone" in world.edits[0][1]
-    engine_step(engine)
-    assert len(world.edits) == 1
+    engine_step(engine)                                             # `push` takes the head back to the commit of the task: the text of the first head, written once more
+    assert len(world.edits) == 2 and world.edits[1][1] == world.opened[1]
 
 
 def test_a_forbidden_word_in_the_body_refuses_the_write(tmp_path):
     from vataga.engine import guard
     world, agent, engine = build(tmp_path, {"worker": [("done", {"summary": "see secretword"})], "reviewer": [("go", {})]})
     guard.protect(engine, lambda: ["secretword"])
-    drive(engine, 12)
+    drive(engine, 13)
     entries = journal(tmp_path).read()
     assert world.opened is None and any(e.get("aborted") == "open PR" for e in entries)
 
@@ -1026,8 +1039,8 @@ def at_merge(tmp_path, toml="", script=SCRIPT):
     (tmp_path / "engine.toml").write_text('[skills]\nadapter = "none"\n' + toml)
     world, agent, engine = build(tmp_path, script)
     engine.loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
-    drive(engine, 17)
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "owner", "payload": world.remote[world.branch]})
+    drive(engine, 18)
+    owner_yes(tmp_path, world.remote[world.branch])
     return world, agent, engine
 
 
@@ -1036,8 +1049,8 @@ def test_a_merge_with_a_target_the_head_lacks_is_behind_and_the_host_is_not_aske
     world.contained = False
     assert label(engine_step(engine)) == ("merge", "behind")
     assert world.merges == 0 and world.contains_calls == [("m0", world.remote[world.branch], True)]
-    assert label(engine_step(engine)) == ("merge base", "ok")       # the shipped route: the target is merged in, then everything is checked again
-    assert label(engine_step(engine)) == ("worker", "started") and world.merges == 0
+    assert label(engine_step(engine)) == ("merge base", "ok")       # the shipped route: the target is taken in again, then the checks run again
+    assert label(engine_step(engine)) == ("push base", "ok") and world.merges == 0
 
 
 def test_require_up_to_date_false_merges_a_head_that_lacks_the_target(tmp_path):
@@ -1108,7 +1121,7 @@ def test_old_started_without_runs():
 
 def test_no_step_while_stopping(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT, running=5)
-    drive(engine, 5)
+    drive(engine, 4)
     journal(tmp_path).append({"stopping": [{"step": "worker", "handle": journal(tmp_path).read()[-1]["handle"]}], "source": "owner"})
     assert engine_step(engine).decision == Wait("stopping")
     assert len(agent.started) == 1
@@ -1116,7 +1129,7 @@ def test_no_step_while_stopping(tmp_path):
 
 def test_result_while_stopping_not_recorded(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 5)                                         # the worker is started; it has finished, but the owner pressed Stop
+    drive(engine, 4)                                         # the worker is started; it has finished, but the owner pressed Stop
     handle = [e for e in journal(tmp_path).read() if "started" in e][-1]["handle"]
     journal(tmp_path).append({"stopping": [{"step": "worker", "handle": handle}], "source": "owner"})
     assert engine_step(engine).decision == Wait("stopping")
@@ -1239,7 +1252,7 @@ def setup_entries(tmp_path):
 
 def test_setup_skipped_when_empty(tmp_path):
     world, agent, engine = setup_engine(tmp_path, None)
-    assert [label(o) for o in drive(engine, 5)][:4] == [("take task", "ok"), ("branch", "ok"), ("close replaced PR", "none"), ("merge base", "ok")]
+    assert [label(o) for o in drive(engine, 5)][:4] == [("take task", "ok"), ("branch", "ok"), ("close replaced PR", "none"), ("worker", "started")]
     assert not [e for e in journal(tmp_path).read() if "setup" in (e.get("step"), e.get("started"))]
 
 
@@ -1252,7 +1265,7 @@ def test_setup_marker(tmp_path):
     assert entry["result"] == "ok" and "setup" not in entry.get("per", {})        # the marker file holds the value, the scheme's node has no `per`
     assert adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").read_text() == sha("echo prepared")
     assert label(engine_step(engine)) == ("close replaced PR", "none")
-    assert label(engine_step(engine)) == ("merge base", "ok")
+    assert label(engine_step(engine)) == ("worker", "started")
 
 
 def test_setup_marker_in_state(tmp_path):
@@ -1268,7 +1281,8 @@ def test_setup_replay_through_decide(tmp_path):
     drive(engine, 3)
     until_setup_done(engine)
     assert label(engine_step(engine)) == ("close replaced PR", "none")
-    assert label(engine_step(engine)) == ("merge base", "ok")
+    assert label(engine_step(engine)) == ("worker", "started")
+    assert label(engine_step(engine)) == ("worker", "done")
     adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").unlink()                  # the worktree was recreated
     assert label(engine_step(engine)) == ("setup", "started")
     assert until_setup_done(engine).result == "ok"

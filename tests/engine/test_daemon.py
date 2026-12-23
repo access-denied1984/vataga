@@ -159,6 +159,8 @@ class FakeGit:
 
     def folder(self, number, n=1): return f"/work/sp-{number}"
     def base_ahead(self, branch, base=None, *_): return self.ahead
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def commit(self, branch): return None
     def text_at(self, rev, path): return None
     def conflict(self, branch): return False

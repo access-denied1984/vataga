@@ -77,6 +77,7 @@ from . import branches, ports
 from .ports import KeepFailed, LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
+from . import works_on as works_on_module
 from ..intake.domain.cache import NeedsFacts
 
 
@@ -252,6 +253,8 @@ class Ctx:
     def per(self, head):
         """`{fact: value}` of the facts the workflow's `per` names except `head`, as an entry made now records them."""
         now = replace(self.facts, head=head, commit=self.git.commit(self.branch))
+        if "change" in self.flow.per_facts():       # the fork of the head the entry records, not of the one the facts were read at
+            now = replace(now, fork=works_on_module.fork_of(self.engine, now.base, self.source()[0], head))
         if SETUP in self.flow.per_facts() and not now.no_setup:
             now = replace(now, setup_mark=setup_mark(self.engine, self.works, now))       # read again: the step wrote its marker after the facts were read
         return {fact: recorded_value(fact, now, self.round) for fact in self.flow.per_facts() if fact != "head" and PER[fact].applies(now)}
@@ -738,9 +741,24 @@ def git_merge_base(ctx, step):
     if ctx.works.sync and (stopped := ctx.works.sync(ctx, folder)) is not None:
         return stopped
     remote = remote_head(ctx)
+    before = ctx.git.commit(ctx.branch)
     if ctx.git.merge_base(folder, ctx.facts.base, *ctx.source()) == "conflict":        # left in the folder for the role that the settings route it to
         return Aborted("the base conflicts: the merge is left unfinished in the worktree")
-    return Done("ok", changed(ctx, folder, remote))
+    data = changed(ctx, folder, remote)
+    return Done("ok", {**data, **clean_merge_of(ctx, before, data["commit"])})
+
+
+def clean_merge_of(ctx, before, after):
+    """ADR 0018, decision 4: `{clean_of, base_commit, fork}` when the merge the step just made is the one git makes of the head it began at and a commit of the base; else `{}`.
+    The engine writes it, never a role: what a review and a yes counted for stays when only such a merge came on top."""
+    if not before or after == before:
+        return {}
+    base, base_from = ctx.facts.base, ctx.source()[0]
+    second = ctx.git.branch_head(base, base_from)
+    if not second or not ctx.git.clean_merge(after, before, second):
+        return {}
+    fork = works_on_module.fork_of(ctx.engine, base, base_from, before)
+    return {"clean_of": before, "base_commit": second, "fork": fork} if fork else {}
 
 
 def changed(ctx, folder, remote):
@@ -825,7 +843,8 @@ def digest_of(value):
 
 
 def head_payload(ctx):
-    return ctx.facts.head
+    """What a yes to a merge is bound to (ADR 0018, decision 11): the change where the workflow reads it, else the head."""
+    return PER["change"](ctx.facts, ctx.round) if "change" in ctx.flow.per_facts() else ctx.facts.head
 
 
 def commit_payload(ctx):
@@ -866,13 +885,32 @@ def git_push(ctx, step):
     if answer is not None and answer.get("commit") is not None and answer["commit"] != commit:
         return Done("changed", {"approved": answer["commit"], "commit": commit}, head=ctx.facts.head)
     remote = ctx.host.branch_head(ctx.branch)
+    if remote and remote != commit and ctx.args.get("fast_forward") and ctx.git.sync_branch(folder, ctx.branch, ctx.source()[1]) == "synced":
+        taken = ctx.git.commit(ctx.branch)          # ADR 0018, decision 6: a commit somebody else pushed on top is taken in; it is reviewed as any new commit
+        return Done("ok", {"commit": taken, "taken": True}, head=taken)
     if remote == commit:                                   # published already (the engine died after the push)
-        return Done("ok", {"commit": commit}, head=commit)
+        return head_shown(ctx, commit)
     try:
         ctx.git.push(folder, expected_remote(ctx))
     except RemoteMoved as error:
         return Done("moved", {"reason": str(error)}, head=ctx.facts.head)
-    return Done("ok", {"commit": commit}, head=commit)
+    ctx.journal.append({"pushed": commit, "source": "engine", **marks_token(ctx)})
+    return head_shown(ctx, commit)
+
+
+def head_shown(ctx, commit):
+    """ADR 0018, decision 9: `ok` once the pull request shows the head the engine pushed (or has none to show it); until `APPEAR_WAIT` seconds after the push the code host is
+    waited for, after that the result is `not shown`, which no edge leaves: a question."""
+    pull = None if ctx.local() else ctx.host.pr_for_branch(ctx.branch)
+    if pull is None or pull.state != "open" or pull.head == commit:
+        return Done("ok", {"commit": commit}, head=commit)
+    entry = next((e for e in reversed(ctx.journal.read()) if e.get("pushed") == commit and e.get("at")), None) \
+        or ctx.journal.append({"pushed": commit, "source": "engine", **marks_token(ctx)})
+    due = datetime.fromisoformat(entry["at"]).timestamp() + APPEAR_WAIT
+    now = seconds(ctx.engine.now())
+    if now < due:
+        return Pending("the pull request shows no pushed head yet", retry_at=min(due, now + ctx.loaded.value("daemon.poll_interval")))
+    return Done("not shown", {"commit": commit, "shown": pull.head}, head=ctx.facts.head)
 
 
 def git_review_checkout(ctx, step):
@@ -1305,7 +1343,8 @@ def pr_body(ctx):
     number = subject_id(ctx.subject)
     closing = "" if ctx.facts.in_epic_branch or not number.isdigit() else ctx.tracker.closing_reference(int(number))       # what makes the tracker close the task on merge: not into an epic branch
     folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else ctx.facts.folder
-    return pr_body_text.render(value("pr_body"), ctx.entries, ctx.facts.head, ctx.subject, closing, value("pr_body_check_lines"), folder, str(Path.home()), ctx.flow)
+    change = PER["change"](ctx.facts, ctx.round) if "change" in ctx.flow.per_facts() else None
+    return pr_body_text.render(value("pr_body"), ctx.entries, ctx.facts.head, ctx.subject, closing, value("pr_body_check_lines"), folder, str(Path.home()), ctx.flow, change)
 
 
 def host_open_pr(ctx, step):
@@ -2781,7 +2820,7 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push": action("git", git_push, "ok", "changed", "moved", "not shown", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
     "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
     "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
@@ -3083,11 +3122,11 @@ def executor(ctx, node):
 def only_waited(entries, start):
     """Whether `start` is the journal's last start again, with only waits and notices after it. Such a retry is not journalled: a new start
     would hide the open notice of the wait (`inbox.open_notice`), which `note_once` does not write twice."""
-    last = next((e for e in reversed(entries) if not {"waiting", "notice"} & e.keys()), {})
+    last = next((e for e in reversed(entries) if not {"waiting", "notice", "pushed"} & e.keys()), {})
     return {key: value for key, value in last.items() if key != "at"} == start
 
 
-WAITING_STARTS = ("stands up", "rules", "checks")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
+WAITING_STARTS = ("stands up", "rules", "checks", "push")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
 
 
 def run_step(ctx, step):

@@ -437,7 +437,7 @@ next = "close replaced PR"
 kind = "action"
 do = "close replaced PR"
 passes = ["ok", "none"]
-next = "merge base"
+next = "worker"
 
 # Entered by the interrupt `setup` alone, as an excursion: the run goes on from where it was.
 [workflows."task".nodes.setup]
@@ -445,13 +445,22 @@ kind = "action"
 do = "setup"
 passes = ["ok"]
 tags = ["retries"]
-next = "merge base"
+next = "worker"
 
 [workflows."task".nodes."merge base"]
 kind = "action"
 do = "merge base"
 passes = ["ok"]
-next = "worker"
+next = "push base"
+
+# The target taken in a second time after the engine's merge has to reach the code host before its checks run on it (ADR 0018). A pull request that does not show
+# the pushed head for 120 seconds is a question: no edge leaves `not shown`.
+[workflows."task".nodes."push base"]
+kind = "action"
+do = "push"
+passes = ["ok"]
+tags = ["publishes", "head_made"]
+next = "checks gate"
 
 [workflows."task".nodes.worker]
 kind = "role"
@@ -495,14 +504,15 @@ return = true
 kind = "action"
 do = "push"
 passes = ["ok"]
-per = ["commit"]
+args = { fast_forward = true }
+per = ["change", "own_commit"]
 tags = ["publishes", "head_made"]
 next = "reviewer"
 
 [workflows."task".nodes.reviewer]
 kind = "role"
 role = "reviewer"
-per = ["head"]
+per = ["change"]
 tags = ["pr_review"]
 on_limit = "reviewer: round limit"
 next = "rules"
@@ -561,7 +571,7 @@ do = "rules"
 args = { merge = "merge" }
 passes = ["ok"]
 per = ["head"]
-next = "checks gate"
+next = "merge base"
 
 [workflows."task".edges."rules: changed"]
 from = "rules"
@@ -593,7 +603,7 @@ next = "qa gate"
 # Runs only for a task that carries the label `qa.label`: the walk of the scenarios on the head the review and the checks passed.
 [workflows."task".nodes."qa gate"]
 kind = "xor"
-next = "owner yes on merge"
+next = "yes gate"
 
 [workflows."task".nodes."qa"]
 kind = "role"
@@ -681,7 +691,7 @@ recommended = "retry"
 
 [workflows."task".edges."stands down: done"]
 from = "stands down"
-to = "owner yes on merge"
+to = "yes gate"
 
 [workflows."task".edges."qa: walked"]
 from = "qa"
@@ -781,8 +791,19 @@ kind = "ask"
 options = ["yes", "no", "stop"]
 passes = ["yes"]
 auto_yes = "merge_without_owner"
-per = ["head"]
+per = ["change"]
 next = "merge gate"
+
+# The owner's yes counts for the change, not the head: a gate before the ask lets a yes that stands (a clean merge of the target came on top of it) pass.
+[workflows."task".nodes."yes gate"]
+kind = "xor"
+next = "owner yes on merge"
+
+[workflows."task".edges."yes gate: stands"]
+from = "yes gate"
+to = "merge gate"
+when = "stands('owner yes on merge')"
+order = 1
 
 [workflows."task".nodes."merge gate"]
 kind = "wait"
@@ -866,14 +887,6 @@ to = "done"
 when = "passed() && in_epic_branch"
 order = 1
 
-# A conflict of the first merge of the base: the worker ran as an excursion (no visit), so the merge that follows goes on to the push, not to the worker again.
-# Only that merge: a later one (`merge: behind`) or a first one that went through (the conflict was a redo's) goes on to the worker, also after the owner's `retry` zeroed its visits.
-[workflows."task".edges."merge base: resolved"]
-from = "merge base"
-to = "push"
-when = "fired('conflict') > 0 && after_abort('merge base') && visits('merge base') == 1 && visits('worker') == 0"
-order = 1
-
 [workflows."task".edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -933,7 +946,7 @@ limit_of = "worker"
 # A stacked task waited at its checks for a test its blocker's branch fails, and the base or the head moved: the checks run again.
 [workflows."task".edges."checks: base moved"]
 from = "checks"
-to = "checks gate"
+to = "merge base"
 when = "result == 'base moved'"
 order = 0
 return = true
@@ -962,6 +975,12 @@ order = 1
 from = "push"
 to = "worker"
 when = "result == 'changed'"
+order = 1
+
+[workflows."task".edges."push base: moved"]
+from = "push base"
+to = "push"
+when = "result == 'moved' || result == 'changed'"
 order = 1
 
 [workflows."task".edges."owner yes on merge: no"]
@@ -1085,7 +1104,7 @@ order = 1
 
 [workflows."task".edges."qa: round limit: accept"]
 from = "qa: round limit"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1107,7 +1126,7 @@ order = 1
 
 [workflows."task".edges."qa: no scenario: accept"]
 from = "qa: no scenario"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1129,7 +1148,7 @@ order = 1
 
 [workflows."task".edges."qa: invalid verdict: accept"]
 from = "qa: invalid verdict"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1209,25 +1228,11 @@ order = 0
 return = true
 via = "retarget"
 
-[workflows."task".interrupts.redo]
-phase = "before"
-when = "(result('worker') == '' || passed('worker')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
-to = "merge base"
-order = 4
-return = true
-via = "redo"
-
 [workflows."task".interrupts."conflict: limit"]
 phase = "after"
 when = "conflict && fired('conflict') >= 5"
 to = "base conflict: round limit"
 order = 1
-
-[workflows."task".interrupts."conflict: worker limit"]
-phase = "after"
-when = "conflict && visits('worker') >= 3"
-to = "worker: round limit"
-order = 2
 
 [workflows."task".interrupts.conflict]
 phase = "after"
@@ -1238,27 +1243,6 @@ return = true
 via = "conflict"
 after_abort = "merge base"
 reset_on = { node = "merge base", result = "ok", clean = true }
-
-# A conflict goes to the worker before the merge of the base is redone, even while a gate holds the run.
-[workflows."task".interrupts."conflict: redo limit"]
-phase = "before"
-when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "base conflict: round limit"
-order = 1
-
-[workflows."task".interrupts."conflict: redo worker limit"]
-phase = "before"
-when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker: round limit"
-order = 2
-
-[workflows."task".interrupts."conflict: redo worker"]
-phase = "before"
-when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker"
-order = 3
-return = true
-via = "conflict"
 
 # The workflow "task -> merged into the target branch, locally": the same task, with no PR and no code host. It is not enabled (`enabled_workflows` of the
 # repository lists `task` instead); a repository enables it in place of `task` (the two share the empty prefix, and a journal of one is continued by the other).
@@ -1291,7 +1275,7 @@ kind = "action"
 do = "branch"
 passes = ["ok"]
 tags = ["target_journal"]
-next = "merge base"
+next = "worker"
 
 # Entered by the interrupt `setup` alone, as an excursion: the run goes on from where it was.
 [workflows."task local".nodes.setup]
@@ -1299,13 +1283,13 @@ kind = "action"
 do = "setup"
 passes = ["ok"]
 tags = ["retries"]
-next = "merge base"
+next = "worker"
 
 [workflows."task local".nodes."merge base"]
 kind = "action"
 do = "merge base"
 passes = ["ok"]
-next = "worker"
+next = "checks"
 
 [workflows."task local".nodes.worker]
 kind = "role"
@@ -1348,7 +1332,7 @@ return = true
 [workflows."task local".nodes.reviewer]
 kind = "role"
 role = "reviewer"
-per = ["head"]
+per = ["change"]
 tags = ["pr_review"]
 on_limit = "reviewer: round limit"
 next = "rules"
@@ -1360,7 +1344,7 @@ do = "rules"
 args = { merge = "merge locally" }
 passes = ["ok"]
 per = ["head"]
-next = "checks"
+next = "merge base"
 
 [workflows."task local".edges."reviewer: failed"]
 from = "reviewer"
@@ -1401,7 +1385,7 @@ next = "qa gate"
 # Runs only for a task that carries the label `qa.label`: the walk of the scenarios on the head the review and the checks passed.
 [workflows."task local".nodes."qa gate"]
 kind = "xor"
-next = "owner yes on merge"
+next = "yes gate"
 
 [workflows."task local".nodes."qa"]
 kind = "role"
@@ -1489,7 +1473,7 @@ recommended = "retry"
 
 [workflows."task local".edges."stands down: done"]
 from = "stands down"
-to = "owner yes on merge"
+to = "yes gate"
 
 [workflows."task local".edges."qa: walked"]
 from = "qa"
@@ -1589,8 +1573,19 @@ kind = "ask"
 options = ["yes", "no", "stop"]
 passes = ["yes"]
 auto_yes = "merge_without_owner"
-per = ["head"]
+per = ["change"]
 next = "merge gate"
+
+# The owner's yes counts for the change, not the head: a gate before the ask lets a yes that stands (a clean merge of the target came on top of it) pass.
+[workflows."task local".nodes."yes gate"]
+kind = "xor"
+next = "owner yes on merge"
+
+[workflows."task local".edges."yes gate: stands"]
+from = "yes gate"
+to = "merge gate"
+when = "stands('owner yes on merge')"
+order = 1
 
 [workflows."task local".nodes."merge gate"]
 kind = "wait"
@@ -1669,13 +1664,6 @@ to = "done"
 when = "passed() && in_epic_branch"
 order = 1
 
-# The worker that resolved the conflict ran as an excursion (no visit): the merge that follows it goes on to the reviewer, not to the worker again.
-[workflows."task local".edges."merge base: resolved"]
-from = "merge base"
-to = "reviewer"
-when = "fired('conflict') > 0"
-order = 1
-
 [workflows."task local".edges."merge locally: behind"]
 from = "merge locally"
 to = "merge base"
@@ -1704,7 +1692,7 @@ limit_of = "worker"
 # A stacked task waited at its checks for a test its blocker's branch fails, and the base or the head moved: the checks run again.
 [workflows."task local".edges."checks: base moved"]
 from = "checks"
-to = "checks"
+to = "merge base"
 when = "result == 'base moved'"
 order = 0
 return = true
@@ -1837,7 +1825,7 @@ order = 1
 
 [workflows."task local".edges."qa: round limit: accept"]
 from = "qa: round limit"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1859,7 +1847,7 @@ order = 1
 
 [workflows."task local".edges."qa: no scenario: accept"]
 from = "qa: no scenario"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -1881,7 +1869,7 @@ order = 1
 
 [workflows."task local".edges."qa: invalid verdict: accept"]
 from = "qa: invalid verdict"
-to = "owner yes on merge"
+to = "yes gate"
 when = "result == 'accept'"
 order = 2
 
@@ -2005,25 +1993,11 @@ to = "setup"
 order = 0
 return = true
 
-[workflows."task local".interrupts.redo]
-phase = "before"
-when = "(result('worker') == '' || passed('worker')) && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop' && !conflict"
-to = "merge base"
-order = 4
-return = true
-via = "redo"
-
 [workflows."task local".interrupts."conflict: limit"]
 phase = "after"
 when = "conflict && fired('conflict') >= 5"
 to = "base conflict: round limit"
 order = 1
-
-[workflows."task local".interrupts."conflict: worker limit"]
-phase = "after"
-when = "conflict && visits('worker') >= 3"
-to = "worker: round limit"
-order = 2
 
 [workflows."task local".interrupts.conflict]
 phase = "after"
@@ -2034,27 +2008,6 @@ return = true
 via = "conflict"
 after_abort = "merge base"
 reset_on = { node = "merge base", result = "ok", clean = true }
-
-# A conflict goes to the worker before the merge of the base is redone, even while a gate holds the run.
-[workflows."task local".interrupts."conflict: redo limit"]
-phase = "before"
-when = "conflict && fired('conflict') >= 5 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "base conflict: round limit"
-order = 1
-
-[workflows."task local".interrupts."conflict: redo worker limit"]
-phase = "before"
-when = "conflict && visits('worker') >= 3 && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker: round limit"
-order = 2
-
-[workflows."task local".interrupts."conflict: redo worker"]
-phase = "before"
-when = "conflict && base_ahead > 0 && visits('merge base') > 0 && !passed_any('delivers') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
-to = "worker"
-order = 3
-return = true
-via = "conflict"
 
 # The workflow "epic -> merged PR into the target": an epic whose tasks were delivered into its branch (the setting `epic_branch`) is checked and merged
 # whole. It is not enabled (list `epic` in the repository's `enabled_workflows`, next to `task`). It waits, with its row naming them, while an open task of the

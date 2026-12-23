@@ -412,7 +412,7 @@ def test_the_task_workflow_reaches_open_pr_over_a_process_tracker(setup, tmp_pat
     engine = run.Engine(loaded, "demo", trackers.connect_tracker(loaded, "demo"), test_run.Host(world), test_run.Git(world), agent,
                         state=tmp_path / "state", choose=test_run.PICK)
     ref = test_run.Ref("demo", "task", "7", "")
-    seen = [test_run.label(run.step(engine, ref)) for _ in range(17)]
+    seen = [test_run.label(run.step(engine, ref)) for _ in range(18)]
     assert seen[0] == ("take task", "ok") and seen[-1] == ("open PR", "ok")
     assert world.created == 1 and world.opened[0] == "calc: add power"
     assert setup.tasks()[7]["status"] == "taken"
