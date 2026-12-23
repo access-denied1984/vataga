@@ -1,5 +1,6 @@
 """The machine is checked before a repository takes a task (limits read, tracker token works, disk has room, the checks can run);
 a failed check takes nothing for the repository and gives the owner one notice per cause, closed when the cause clears."""
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -133,7 +134,7 @@ def test_the_daemons_own_clock_checks_a_machine_with_an_earlier_reading(tmp_path
 # ---- the checks and the hook interpreter
 
 def repository_with(tmp_path, check, how="command"):
-    return load(tmp_path, f'[repositories.demo]\ncheck = "{check}"\nchecks_from = "{how}"\n')
+    return load(tmp_path, f'[repositories.demo]\ncheck = {json.dumps(check)}\nchecks_from = "{how}"\n')
 
 
 def test_a_check_command_whose_program_is_missing_is_a_cause(tmp_path):
@@ -144,6 +145,55 @@ def test_a_check_command_whose_program_is_missing_is_a_cause(tmp_path):
 def test_a_check_command_whose_program_exists_is_no_cause_and_no_check_command_is_none(tmp_path):
     assert machine_check.checks(repository_with(tmp_path, "sh -c true"), "demo") == []
     assert machine_check.checks(load(tmp_path), "demo") == []
+
+
+@pytest.mark.parametrize("command", [
+    "if [ -f Makefile ]; then make; fi",
+    "for one in a b; do true; done",
+    "! false",
+    "{ true; }",
+    "[ -d . ] && true",
+    "cd sub && true",
+    "export A=1; true",
+    ". ./env.sh",
+    "exit 0",
+    "GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@example.org sh -c true",
+    "A='two words' if true; then true; fi",
+])
+def test_a_check_command_that_begins_with_a_word_of_the_shell_is_no_cause(tmp_path, command):
+    assert machine_check.checks(repository_with(tmp_path, command), "demo") == []
+
+
+@pytest.mark.parametrize("command, program", [
+    ("A=1 no-such-program-xyz --fast", "no-such-program-xyz"),
+    ("A='two words' B= no-such-program-xyz", "no-such-program-xyz"),
+    ("A=$HOME no-such-program-xyz", "no-such-program-xyz"),
+    ("A=1 /no/such/dir/tool-xyz", "/no/such/dir/tool-xyz"),
+])
+def test_a_missing_program_after_assignments_is_a_cause(tmp_path, command, program):
+    [found] = machine_check.checks(repository_with(tmp_path, command), "demo")
+    assert found.key == f"checks:{os.path.basename(program)}" and f": {program} is not installed" in found.text
+
+
+@pytest.mark.parametrize("command", [
+    "$HOME/bin/no-such-xyz",
+    "~/bin/no-such-xyz",
+    "(cd x && make)",
+    "no-such-xyz;true",
+    ">log no-such-xyz",
+    "./no-such-xyz.sh",                     # found from the task's folder, not from here
+    "PATH=/opt/xyz/bin no-such-xyz",
+    "A=1 PATH=$PWD/bin:$PATH no-such-xyz",
+    "A=$(git rev-parse HEAD) true",         # the words of a substitution are no program
+    "A=`git rev-parse HEAD` true",
+    "A=${B:-one two three} true",
+    "A=1;no-such-xyz two",
+    "A=1",
+    "no-such-xyz 'open quote",
+    "-no-such-xyz",
+])
+def test_a_first_word_that_cannot_be_told_is_no_cause(tmp_path, command):
+    assert machine_check.checks(repository_with(tmp_path, command), "demo") == []
 
 
 def test_a_check_that_runs_on_the_code_host_needs_no_program_here(tmp_path):
