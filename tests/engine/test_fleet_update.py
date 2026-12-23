@@ -142,6 +142,14 @@ def repos(tmp_path):
     origin, clone = tmp_path / "origin", tmp_path / "clone"
     origin.mkdir()
     git(origin, "init", "-b", "main")
+    (origin / "engine").mkdir()
+    (origin / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
+    (origin / "vataga" / "engine").mkdir(parents=True)
+    (origin / "vataga" / "__init__.py").write_text("")
+    (origin / "vataga" / "shipped.py").write_text("DIR = None\n")
+    (origin / "vataga" / "engine" / "__init__.py").write_text("")
+    (origin / "vataga" / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
+    git(origin, "add", "engine", "vataga")
     first = commit_file(origin, "__init__.py", "")
     subprocess.run(["git", "clone", str(origin), str(clone)], capture_output=True, check=True)
     return origin, clone, first

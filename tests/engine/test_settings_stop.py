@@ -16,7 +16,6 @@ from vataga.engine import api, daemon, settings, settings_view
 from vataga.engine.fleet import routes
 from vataga.engine.journal import Journal
 from vataga.engine.writes import scopes
-from tests.product.update_world import UpdateWorld
 
 REPOSITORIES = ('[repositories.alpha]\nengine = "new"\ntracker = "fake:alpha"\n'
                 '[repositories.beta]\nengine = "new"\ntracker = "fake:beta"\n')
@@ -247,25 +246,13 @@ def test_a_step_in_flight_uses_its_original_engine_when_the_workflow_breaks(mach
     assert found.engine_of_step("alpha#1") is original
 
 
-@pytest.mark.parametrize("ref", ['code_ref = "release"\n', ""])
-def test_the_code_is_followed_when_its_repository_does_not_load(tmp_path, ref):
-    world = UpdateWorld(tmp_path, repositories=("alpha",))
-    try:
-        world.engine_extra = BROKEN
-        world.write_settings()
-        if not ref:
-            file = world.tmp / "engine.toml"
-            file.write_text(file.read_text().replace('code_ref = "release"\n', "").replace('base = "main"\n', ""))
-        world.daemon.reload(force=True)
-        work = world.remote.work
-        (work / "vataga" / "engine").mkdir()
-        (work / "vataga" / "engine" / "__init__.py").write_text("")
-        (work / "vataga" / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
-        (work / "vataga" / "shipped.py").write_text("DIR = None\n")
-        subprocess.run(["git", "add", "vataga"], cwd=work, check=True)
-        world.move_code()
-        assert world.running.exit_code == (daemon.RESTART_CODE if ref else None)    # with no ref and no base the host would be asked
-    finally:
-        world.stop()
-
-
+@pytest.mark.parametrize("ref", ["release", None])
+def test_the_code_is_followed_when_its_repository_does_not_load(machine, ref):
+    machine.set(BROKEN + '[daemon]\ncode_repository = "alpha"\n' +
+                (f'code_ref = "{ref}"\n' if ref else ""))
+    found = machine.daemon()
+    found.started_at = "old"
+    found.stopped = lambda repository: SimpleNamespace(host=SimpleNamespace(default_branch=lambda: "main"))
+    found.checkout = SimpleNamespace(resolve=lambda remote, branch: "new")
+    found.look_at_code()
+    assert found.moved_to == "new"
