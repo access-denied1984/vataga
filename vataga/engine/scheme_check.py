@@ -9,6 +9,7 @@ from . import journal_facts  # noqa: F401  (registers the journal facts)
 from .fact_registry import FACTS
 from .agent import FAILED
 from .replay import ROLE_SETTING, role_of
+from .plan_steps import STEP
 from .vocabulary import OWNER as NO_ROLE
 
 OWNER = "@owner"
@@ -48,12 +49,22 @@ def _names(text):
 MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head (docs/adr/0012)
 
 
+MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move (ADR 0018, decision 2)
+MERGES = ("merge", "merge locally")
+
+
+def _moves(scheme, e):
+    """Whether the edge `e` only follows a real move of what its step read: `base moved`, or `behind` or `changed` of a merge."""
+    node = scheme.nodes.get(e.from_)
+    return e.when == MOVED or (e.when in MERGED and node is not None and node.kind == "action" and (node.do or node.id) in MERGES)
+
+
 def _successors(scheme, loops=True):
-    """`{node: targets}`; without `loops` the edges of `MOVED` are left out: each return needs a move of what the step read, so it is no
+    """`{node: targets}`; without `loops` the edges that follow a move (`_moves`) are left out: each return needs a move of what the step read, so it is no
     unbounded loop and a cycle through it needs no limited node."""
     out = {id: [] for id in scheme.nodes}
     for e in scheme.edges:
-        if e.from_ in out and (loops or e.when != MOVED):
+        if e.from_ in out and (loops or not _moves(scheme, e)):
             out[e.from_].append(e.to)
     return out
 
@@ -228,6 +239,11 @@ def engine_results(live, role):
     return results + (NOT_COMMITTED,) if live.writes_code(role) else results + (CHANGED,)
 
 
+def _step_results(scheme, node):
+    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan (ADR 0013)."""
+    return (STEP,) if STEP in _named_results(scheme, node) else ()
+
+
 def _check_words(live, role):
     return getattr(live, "check_words", lambda role: ())(role)
 
@@ -245,7 +261,7 @@ def _domain(scheme, live, node):
     if node.kind == "role":
         role = role_of(node, live)
         verdicts = tuple(live.verdicts(role) or ())
-        return verdicts + engine_results(live, role) + _node_words(live, node, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
+        return verdicts + engine_results(live, role) + _step_results(scheme, node) + _node_words(live, node, role) if verdicts else ()      # no verdicts: no closed domain (the owner answers, or the role is per repository)
     if node.kind == "action":
         found = _actions().get(_do(node))
         return tuple(sorted(found.results)) if found else ()
@@ -409,9 +425,19 @@ def _possible(expr, result):
     return {True, False}
 
 
+def _stands_for(edge, ask):
+    """Whether the guard of `edge` calls `stands(<ask>)`: the edge goes on only on an answer of `ask` that holds, so it passes the ask by its answer."""
+    expr = _parsed(edge.when) if edge.when else None
+    return expr is not None and any(isinstance(e, cel.Call) and e.name == "stands" and any(isinstance(a, cel.Lit) and a.value == ask for a in e.args)
+                                    for e in _walk(expr))
+
+
 def _dominated(scheme, ask, target):
-    """Whether every path from start to `target` passes `ask`: without the ask the target is unreachable."""
-    out = {id: ([] if id == ask else ts) for id, ts in _successors(scheme).items()}
+    """Whether every path from start to `target` passes `ask`: without the ask the target is unreachable. An edge guarded by `stands(<ask>)` passes it."""
+    out = {id: [] for id in scheme.nodes}
+    for e in scheme.edges:
+        if e.from_ in out and e.from_ != ask and not _stands_for(e, ask):
+            out[e.from_].append(e.to)
     return target not in _reach([scheme.start], out)
 
 
@@ -597,7 +623,7 @@ def _check_role(scheme, live, node, path, err):
     if not verdicts:
         err(path, "role", f"the setting {key} names {role!r}, a role with no verdicts")
         return
-    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role) + _node_words(live, node, role)]
+    missing = [v for v in _named_results(scheme, node) if v not in verdicts and v not in engine_results(live, role) + _step_results(scheme, node) + _node_words(live, node, role)]
     if missing:
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 

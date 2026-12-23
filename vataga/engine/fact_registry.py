@@ -118,6 +118,10 @@ _live("origin_epic", "string", nullable=True)                                   
 _live("in_epic_branch", "bool")                                                                                 # works_on.py:92: wanted == the epic branch (a stacked member is not)
 _live("epic_branch_ready", "bool", ports=("git.branch_head",), cost=Cost(1, _POLL))                             # works_on.py:92
 _live("earlier_members_pending", "bool", ports=("tracker.epic_tasks", "tracker.blockers"), cost=Cost(2, _POLL)) # works_on.py:92
+_live("steps_left", "int", ports=("git.contains",), cost=Cost(1, _POLL))                                        # works_on.with_steps: plan_steps.of
+_live("step_tries", "int", ports=("git.contains",), cost=Cost(1, _POLL))
+_live("steps_bound", "bool", ports=("git.contains",), cost=Cost(1, _POLL))
+_live("steps_tries", "int")                                                                                      # a setting, no request
 _live("labels", "list<string>", lambda facts: list(facts.subject.labels) if facts.subject is not None else [])      # the subject's labels: no request
 _live("sections", "list<string>", lambda facts: _sections(facts.subject.body if facts.subject is not None else ""))
 _live("scenario_tags", "list<string>", lambda facts: list(facts.scenario_tags))   # filled only while surfaces are chosen; empty elsewhere
@@ -137,3 +141,8 @@ _live("setup", "string", lambda facts: facts.setup_mark,
 _live("blocked_reason", "string", lambda facts: ports.blocked_reason(facts.blocked))
 _live("threads", "string", lambda facts: per.work_digest(facts.needs_work),
       per=PerKind(now=per.PER["threads"], recorded=per.PER["threads"].recorded_value))
+_live("fork", "string", nullable=True, ports=("git.fork_point",), cost=Cost(1, _POLL))                          # works_on.task_facts: `git merge-base <base> <head>`, read when a `per` of the workflow names `change`
+_live("change", "string", lambda facts: per.change_value(facts, []),
+      per=PerKind(now=per.PER["change"], recorded=per.PER["change"].recorded_value))
+_live("own_commit", "string", lambda facts: per.own_commit_value(facts, []), nullable=True,
+      per=PerKind(now=per.PER["own_commit"], recorded=per.PER["own_commit"].recorded_value))

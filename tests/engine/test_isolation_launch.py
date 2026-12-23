@@ -354,7 +354,7 @@ def test_a_credential_in_the_worktree_stops_the_role(tmp_path, world):   # noqa:
     loaded = load(world, ADAPTER)
     values = {key: value for key, value in loaded.values.items() if key.startswith("isolation.")}
     world, agent, engine, _ = bounded(tmp_path / "engine", "all", ADAPTER, values)
-    test_run.drive(engine, 4)
+    test_run.drive(engine, 3)
     leaked = Path(engine.git.folder(None)) / "leak"
     leaked.write_text("synthetic-gh-token-0001\n")
     outcome = test_run.engine_step(engine)

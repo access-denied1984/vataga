@@ -121,7 +121,7 @@ def tap_server(tmp_path, world_engine, owners=(42,)):
     loaded = SimpleNamespace(value=lambda key, default=None: {"telegram.owners": list(owners)}.get(key, default))
     state = world_engine.state
     fake = SimpleNamespace(engine=lambda repository: world_engine)
-    daemon_like = SimpleNamespace(engines=lambda: {answer_tests.REPOSITORY: world_engine}, state=state, sent=notify.Sent(state), facts=dict)
+    daemon_like = SimpleNamespace(engines=lambda: {answer_tests.REPOSITORY: world_engine}, state=state, sent=notify.Sent(state), facts=dict, loaded=loaded)
     daemon_like.answer_tap = lambda qid, option, user: daemon.Daemon.answer_tap(fake, qid, option, user)
     daemon_like.open_item = lambda qid: daemon.Daemon.open_item(daemon_like, qid)
     daemon_like.notifier = notify_hermes.HermesBotNotify(lambda: SECRET, list(owners), bot_tests.Api(), daemon_like.sent,

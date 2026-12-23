@@ -6,10 +6,11 @@
   workflows it can feed (the settings refuse another).
 The engine knows no workflow by name: a workflow's settings pick one of each.
 """
+import subprocess
 from dataclasses import dataclass, replace
 from typing import Callable, NamedTuple
 
-from . import branches, epics, findings, queue_tree, remainders, targets
+from . import branches, epics, findings, plan_steps, queue_tree, remainders, targets
 from .flow import tagged
 from .journal import Journal, state_root
 from .ports import Facts, IncompleteRead, read_facts
@@ -148,9 +149,41 @@ def task_facts(engine, ref, entries):
         checkout = (epics.checkout_of(engine, found.wanted) or "") if found.in_epic_branch else engine.git.main_checkout()
         found = replace(found, checkout_busy=bool(checkout) and engine.git.checkout_busy(delivered_to, checkout))
     found = with_changed_paths(engine, flow, found, delivered_to or found.base, base_from)
+    if any(flow.reads(name) for name in STEP_FACTS):
+        found = with_steps(engine, flow, found, entries)
+    if "change" in flow.per_facts():
+        found = replace(found, fork=fork_of(engine, found.base, base_from, found.head))
     if found.pr is not None and flow.reads("needs_work"):
         found = replace(found, needs_work=needs_work(engine, found.pr))     # the merge waits for what it names; a task not waiting reads no threads
     return found
+
+
+STEP_FACTS = ("steps_left", "step_tries", "steps_bound", "steps_tries")
+
+
+def with_steps(engine, flow, found, entries):
+    """`found` with what the journal and the plan of the task's body say of its steps."""
+    tries = engine.loaded.repository_value(engine.repository, "steps.tries")
+    found = replace(found, steps_tries=tries)
+    plan, _, progress = plan_steps.of(engine.git, found.task.body, found.commit, entries)
+    if plan is None:
+        return found
+    round_ = flow.round_of(found, entries)[0]
+    current = progress.next
+    return replace(found, steps_left=len(plan.steps) - len(progress.done),
+                   step_tries=plan_steps.tries(round_, plan.key, current.number) if current else 0,
+                   steps_bound=plan_steps.uncounted_visits(round_) < len(plan.steps) * tries)
+
+
+def fork_of(engine, base, base_from, head):
+    """`git merge-base <base> <head>`: where the head left the base. None without either, or when git does not hold the head yet (it is not fetched): the change is then another one."""
+    if not (base and head):
+        return None
+    ref = targets.ref_of(engine.loaded.repository_value(engine.repository, "remote"), base, base_from)
+    try:
+        return engine.git.fork_point(ref, head)
+    except subprocess.CalledProcessError:
+        return None
 
 
 def with_changed_paths(engine, flow, found, base, base_from):

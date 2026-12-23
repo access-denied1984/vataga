@@ -131,3 +131,20 @@ def call_changes() -> int:
     """How many requests that change something the meter let through in the current gated call: above 0, part of the write may be done."""
     found = _CALL.get()
     return 0 if found is None else found[0]
+
+_AGE = ContextVar("vataga_read_age", default=None)
+
+
+@contextmanager
+def at_most(seconds: float):
+    """A read of `Cached` inside that finds an entry older than `seconds` reads the source itself (ADR 0018 decision 10)."""
+    token = _AGE.set(seconds)
+    try:
+        yield
+    finally:
+        _AGE.reset(token)
+
+
+def age_limit() -> float | None:
+    """The `at_most` the current read is made inside, else None."""
+    return _AGE.get()

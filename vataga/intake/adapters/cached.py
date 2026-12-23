@@ -89,9 +89,9 @@ class Cached:
         key = Key(self._kind, name, tuple(self._given(name, args, kwargs).values()))
         reference = self._who()
         entry = None if self._wrote() else self._store.entry(key)
-        if entry is not None and not is_stale(self._store, key, self._now(), self._max_age, self._poll):
+        if entry is not None and not is_stale(self._store, key, self._now(), self._max_age, self._poll) and not self._older(entry):
             value = entry.value
-        elif self._wrote() or self._through:
+        elif self._wrote() or self._through or (entry is not None and context.age_limit() is not None):
             value = self._reach(found, args, kwargs, "read")
             self.readied += read_into(self._store, self._source, self._port, key, value, self._now())
         else:
@@ -99,6 +99,11 @@ class Cached:
         if reference:
             self._store.add_reader(key, reference)
         return value
+
+    def _older(self, entry) -> bool:
+        """Whether `entry` was read longer ago than the `at_most` the call is made inside allows."""
+        limit = context.age_limit()
+        return limit is not None and self._now() - max(entry.read_at, entry.listed_at or 0.0) > limit
 
     def wait_for(self, key: Key, reference: str | None = None):
         """The step cannot go on before the source has read `key`: it is wanted by the task, and the step waits."""
@@ -173,11 +178,22 @@ class Cached:
             for commit in (given["ancestor"], given["head"]):
                 if COMMIT.fullmatch(commit) and not holds(commit):
                     self.wait_for(Key("git", "fetch", (commit,)))
+        if given.get("fetch") and context.age_limit() is not None and self._fetch_older():
+            self.fetch_now()        # the fetch the step makes itself, the one before its first write
         args, kwargs = self._no_fetch(name, args, kwargs)
         try:
             return found(*args, **kwargs)
         except ports.NotFetched as error:
             self.wait_for(Key("git", "fetch", (error.ref,)))
+
+    def _fetch_older(self) -> bool:
+        entry = self._store.entry(Key("git", "fetch", ()))
+        return entry is None or self._older(entry)
+
+    def fetch_now(self):
+        """The remote fetched by the step itself, and the cache told so."""
+        self._port.fetch()
+        self.readied += read_into(self._store, self._source, self._port, Key("git", "fetch", ()), True, self._now())
 
     def _fetched(self, key: Key) -> bool:
         return not is_stale(self._store, key, self._now(), self._max_age, self._poll)

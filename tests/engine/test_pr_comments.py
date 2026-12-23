@@ -11,6 +11,7 @@ from tests.engine.numbered import Numbered
 from tests.engine.pr_comments_trim import trimmed
 from tests.engine import schemes
 from vataga.engine import refs, run, settings, works_on
+from tests.engine.answering import answer as answer_of
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Comment, Facts, IncompleteRead, Pr, Task, Thread
 from vataga.engine.works_on import SOURCES, WORKS_ON
@@ -64,6 +65,8 @@ class Git:
     def status_outside(self, folder, keep): return []
     def clean(self, folder, keep): return []
     def base_ahead(self, branch, base=None, *_): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
 
 
@@ -366,7 +369,7 @@ class Flow:
         raise AssertionError(f"{role} never started")
 
     def answer(self, option="yes"):
-        return inbox.answer(self.engine, self.ref, option)
+        return answer_of(self.engine, self.ref, option)
 
     def answer_only(self, option="yes"):
         """The owner's answer is recorded; no step runs after it."""
@@ -652,7 +655,7 @@ def test_an_edit_while_the_push_question_waits_makes_an_answer_to_it_stale(flow)
     flow.say("t1", id="c1", body="edited")
     from vataga.engine.inbox import AnswerError
     with pytest.raises(AnswerError, match="stale: threads changed"):
-        inbox.answer(flow.engine, flow.ref, "yes")
+        answer_of(flow.engine, flow.ref, "yes")
     assert flow.remote == "r0"
 
 

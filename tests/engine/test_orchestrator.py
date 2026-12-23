@@ -5,6 +5,7 @@ The workflow is the shipped `task` on the fakes of test_run.py; a repository's o
 from vataga import shipped
 import pytest
 
+from types import SimpleNamespace
 from datetime import timezone
 
 from vataga.engine import inbox, per, providers, report, run, settings
@@ -61,7 +62,8 @@ def asked(tmp_path):
 def test_the_shipped_setting_leaves_every_question_to_the_owner():
     loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
     assert loaded.repository_value("demo", "questions.answered_by") == "owner"
-    assert loaded.repository_value("demo", "questions.always_owner") == ["money", "keys", "infrastructure", "product"]
+    assert loaded.repository_value("demo", "questions.always_owner") == ["money", "keys", "product"]
+    assert loaded.repository_value("demo", "questions.claims") == ["infrastructure"]
 
 
 def test_the_setting_is_read_per_repository(tmp_path):
@@ -107,7 +109,7 @@ def test_the_orchestrators_answer_reaches_the_workers_next_run_with_its_text(tmp
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
     assert roles(agent)[:3] == ["worker", "orchestrator", "worker"] and asked(tmp_path) == []
-    assert "Cache it, keyed by the arguments." in agent.started[2]["prompt"] and "Recorded since you last ran" in agent.started[2]["prompt"]
+    assert "Cache it, keyed by the arguments." in agent.started[2]["prompt"] and "Recorded since you last handed over" in agent.started[2]["prompt"]
 
 
 def test_the_orchestrator_is_told_the_question_it_answers(tmp_path):
@@ -161,7 +163,7 @@ def test_the_owners_answer_to_an_escalation_reaches_the_worker(tmp_path):
     assert "go plain" in agent.started[2]["prompt"] and asked(tmp_path) == []
 
 
-@pytest.mark.parametrize("kind", ["money", "keys", "infrastructure", "product"])
+@pytest.mark.parametrize("kind", ["money", "keys", "product"])
 def test_a_question_marked_with_a_kind_of_always_owner_goes_straight_to_the_owner(tmp_path, kind):
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": kind})]})
     until(engine, tmp_path, lambda d: isinstance(d, Ask))
@@ -172,6 +174,19 @@ def test_a_kind_outside_always_owner_goes_to_the_orchestrator(tmp_path):
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "technical"}), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
     assert "orchestrator" in roles(agent)
+
+
+def test_a_question_of_a_claimed_kind_goes_to_the_orchestrator_told_it_is_a_claim(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "infrastructure"}), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    prompt = next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
+    assert 'marked this question "infrastructure": a claim, not a fact' in prompt
+
+
+def test_a_question_of_no_kind_has_no_claim_in_the_prompt_of_the_orchestrator(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    assert "a claim, not a fact" not in next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
 
 
 def test_always_owner_is_a_setting(tmp_path):
@@ -250,7 +265,8 @@ def test_the_report_counts_the_answers_of_the_orchestrator_apart_from_the_owners
 def test_the_history_of_the_orchestrator_starts_after_its_last_run():
     ran = {"step": "orchestrator", "role": "orchestrator", "result": "answer", "source": "orchestrator", "data": {"text": "old"}}
     later = {"step": "worker", "role": "worker", "result": "ask_owner", "source": "role", "data": {"question": "new?"}}
-    text = run.history([ran, later], "orchestrator")
+    ctx = SimpleNamespace(entries=[ran, later], loaded=settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR), engine=SimpleNamespace(repository="demo"))
+    text = run.history(ctx, "orchestrator")
     assert "new?" in text and "old" not in text
 
 

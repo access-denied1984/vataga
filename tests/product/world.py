@@ -60,6 +60,7 @@ class World:
     threads: dict = field(default_factory=dict)     # {PR number: the Thread values of its review threads}
     made: dict = field(default_factory=dict)        # {branch: the commit its worktree made since the last push}; without one the worktree holds the pushed head
     merges: dict = field(default_factory=dict)      # {merge commit `merge_base` made: the commit it was made on}
+    task_bodies: dict = field(default_factory=dict)  # {number: the body the tracker shows}; "body" when absent
 
 
 class Tracker(Numbered):
@@ -71,7 +72,7 @@ class Tracker(Numbered):
     def __init__(self, w): self.w = w
 
     def task(self, number):
-        return Task(number, self.w.titles.get(number, f"task {number}"), self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", "body")
+        return Task(number, self.w.titles.get(number, f"task {number}"), self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", self.w.task_bodies.get(number, "body"))
 
     def queue_candidates(self):
         parts = [self.task(n) for n in self.w.states if n >= 100
@@ -365,6 +366,11 @@ class Agent:
         self.failures = {}      # {(role, subject, run): the failure of a run that ends `failed`}; a model's `by_model` below says it for that model only
         self.by_model = {}      # {(role, subject, model): (verdict, data, failure)}: every run of the role on that model ends so
         self.prompts_by_handle = {}    # {handle: the prompt of that start}
+        self.resumes = []       # (role, subject, the session the start was to resume), one per start
+        self.sessions = {}      # {(role, subject, model): the session a run on that model names}; "s" for any other
+        self.refuses = set()    # sessions the client will not resume: a run told to resume one ends `failed` at the stage `resume`
+        self.gone = {}          # {(role, subject, run): the session of a run whose process is gone with no exit code}
+        self.lost_handles = set()
         self.effects = {}       # {(role, subject, run): f(world)} applied as the run starts, run 0 the first
         self.acts = {}          # {(role, subject): [f(folder, run)]} done in the worktree by every run of the role, run 0 the first
 
@@ -387,10 +393,14 @@ class Agent:
         self.starts.append((role, subject, handle))
         self.prompts.append((role, subject, prompt))
         self.models.append((role, subject, spec.model))
+        self.resumes.append((role, subject, spec.resume))
         verdict, data = self.answer_of(role, subject, run)
         failure = self.failures.get((role, subject, run))
         if (role, subject, spec.model) in self.by_model:
             verdict, data, failure = self.by_model[(role, subject, spec.model)]
+        if spec.resume in self.refuses:
+            verdict, data = "failed", {"reason": "the client refused the session"}
+            failure = {"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": "no such session"}
         if verdict == "done" and (branch := self.w.worktrees.get(str(folder))):       # a role that hands its work over has committed it
             self.w.made[branch] = f"local-{branch}-{len(self.starts)}"
         if effect := self.effects.get((role, subject, run)):
@@ -400,11 +410,17 @@ class Agent:
             (Path(folder) / ".vataga" / "result.json").write_text("{}")
         for act in self.acts.get((role, subject), ()):
             act(folder, run)
-        self.done[handle] = {"verdict": verdict, "data": data, "session": "s", **({"failure": failure} if failure else {})}
+        self.done[handle] = {"verdict": verdict, "data": data, "session": self.sessions.get((role, subject, spec.model), "s"),
+                             **({"failure": failure} if failure else {})}
+        if (role, subject, run) in self.gone:       # the process is gone with no exit code: the run is lost
+            self.lost_handles.add(handle)
+            self.done[handle] = {"verdict": "lost", "data": {"reason": "process gone", "exit": None}, "session": self.gone[(role, subject, run)],
+                                 "failure": {"kind": "lost", "scope": None, "retry_after": None, "stage": None, "detail": "process gone"}}
         self.prompt = self.prompts_by_handle[handle] = prompt
 
     def poll(self, handle): return FINISHED if handle in self.done else UNKNOWN
     def result(self, handle): return self.done[handle]
+    def lost(self, handle): return "process gone" if handle in self.lost_handles else None
     def stop(self, handle, force=False): return "gone"
 
 

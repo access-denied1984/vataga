@@ -76,6 +76,21 @@ export const StoppedTaskRestart = story(["task/stopped.json", "task/restart_ok.j
   await waitFor(() => expect(restarts[1]).toEqual({ ref: "demo/app#21" }));
 }, { page: () => screen("tasks", "task", "demo/app#21"), first: [handlerOf(fixtureOf("task/restart_ok.json"), (body) => restarts.push(body))] });
 
+// The problems that stop tasks stand above the segment, one row for each cause (docs/adr/0024). The route is not built yet: the
+// task moves this answer into a fixture, lists the state in `states.json` and removes the tags.
+const stopped = { route: "GET /api/problems", status: 200, body: [
+  { key: "service:github", kind: "service", name: "GitHub", reason: "HTTP 503", since: "2026-12-07T14:05:00Z", waiting: ["demo/app#11", "demo/app#12"], repair: null },
+  { key: "repair:open-pr", kind: "engine", name: "open PR", reason: "KeyError in open_pr", since: "2026-12-07T13:40:00Z", waiting: ["demo/app#13"], repair: "demo/engine#40" },
+] };
+export const Problems = story(["tasks/running.json"], async (canvas, root) => {
+  const found = [...root.querySelectorAll("[data-problem]")];
+  expect(found.map((row) => row.dataset.problem)).toEqual(["service:github", "repair:open-pr"]);
+  expect(found[0]).toHaveTextContent(/GitHub.*HTTP 503.*2/s);
+  expect(found[1]).toHaveTextContent(/open PR.*1.*demo\/engine#40/s);
+  expect(found[0].compareDocumentPosition(root.querySelector("ion-segment")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}, { first: [handlerOf(stopped)] });
+Problems.tags = ["target", "task-1425", "!test"];
+
 // A call no handler answers is an error of the story, not a request to a daemon.
 export const UnhandledRoute = {
   render: () => screen("tasks", "tasks"),

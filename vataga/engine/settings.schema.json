@@ -3200,6 +3200,14 @@
               },
               "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
             },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
+            },
             "continue_ids": {
               "type": "array",
               "items": {
@@ -3207,6 +3215,11 @@
                 "minLength": 1
               },
               "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+            },
+            "history_answer_max": {
+              "type": "integer",
+              "minimum": 100,
+              "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
             },
             "no_progress_roles": {
               "type": "array",
@@ -3256,6 +3269,11 @@
               "type": "string",
               "minLength": 1,
               "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
+            },
+            "wait_notice_after": {
+              "type": "integer",
+              "minimum": 60,
+              "description": "Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."
             }
           }
         },
@@ -3329,6 +3347,20 @@
               "minLength": 1,
               "description": "The role that checks a finding and proposes its outcome."
             },
+            "not_looked_into": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "notice",
+                "journal"
+              ],
+              "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+            },
+            "notice_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+            },
             "outcomes": {
               "type": "object",
               "additionalProperties": false,
@@ -3369,6 +3401,17 @@
             "size_labels": {
               "type": "object",
               "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
+            }
+          }
+        },
+        "steps": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tries": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
             }
           }
         },
@@ -3905,6 +3948,14 @@
                 },
                 "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
               },
+              "claims": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
+              },
               "continue_ids": {
                 "type": "array",
                 "items": {
@@ -3912,6 +3963,11 @@
                   "minLength": 1
                 },
                 "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."
+              },
+              "history_answer_max": {
+                "type": "integer",
+                "minimum": 100,
+                "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
               },
               "no_progress_roles": {
                 "type": "array",
@@ -3961,6 +4017,11 @@
                 "type": "string",
                 "minLength": 1,
                 "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
+              },
+              "wait_notice_after": {
+                "type": "integer",
+                "minimum": 60,
+                "description": "Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."
               }
             }
           },
@@ -4102,6 +4163,20 @@
                 "minLength": 1,
                 "description": "The role that checks a finding and proposes its outcome."
               },
+              "not_looked_into": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "notice",
+                  "journal"
+                ],
+                "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+              },
+              "notice_lines": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+              },
               "outcomes": {
                 "type": "object",
                 "additionalProperties": false,
@@ -4123,6 +4198,17 @@
                     "description": "The allowed outcomes that wait for the owner's yes."
                   }
                 }
+              }
+            }
+          },
+          "steps": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "tries": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
               }
             }
           },

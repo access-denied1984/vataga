@@ -34,9 +34,51 @@ class Per:
         return (self.recorded or self.value)(facts, journal)
 
 
+def clean_merges(journal):
+    """`{commit: data}` of the merges of the base the engine itself made and found clean (ADR 0018, decision 4): its own entries carry `clean_of`, `base_commit`
+    and `fork` besides the merge `commit`. What a role wrote does not count."""
+    found = {}
+    for entry in journal:
+        data = entry.get("data") if isinstance(entry, dict) and entry.get("source") == "engine" and entry.get("result") == "ok" else None
+        if isinstance(data, dict) and all(data.get(key) for key in ("commit", "clean_of", "base_commit", "fork")):
+            found[data["commit"]] = data
+    return found
+
+
+def stepped_back(fork, head, journal):
+    """`(fork, head)` with the clean merges of the base the head is made of stepped over: while the head is a clean merge whose base commit is the fork, both go back
+    to where that merge found them."""
+    merges, seen = clean_merges(journal), set()
+    while head in merges and head not in seen and merges[head]["base_commit"] == fork:
+        seen.add(head)
+        fork, head = merges[head]["fork"], merges[head]["clean_of"]
+    return fork, head
+
+
+def change_value(facts, journal):
+    """`<fork>..<head>`: where the task left its base and the last commit of its own work. A head the base holds already (nothing of its own to name) keeps the change recorded last."""
+    fork, head = stepped_back(facts.fork, facts.head, journal)
+    if head and fork == head:
+        kept = next((e["per"]["change"] for e in reversed(journal) if isinstance(e, dict) and (e.get("per") or {}).get("change")), None)
+        if kept:
+            return kept
+    return f"{fork or ''}..{head or ''}"
+
+
+def own_commit_value(facts, journal):
+    """The local commit without the clean merges on top of it."""
+    commit, merges, seen = facts.commit, clean_merges(journal), set()
+    while commit in merges and commit not in seen:
+        seen.add(commit)
+        commit = merges[commit]["clean_of"]
+    return commit
+
+
 PER = {      # fact -> its registry entry
     "head": Per(lambda facts, journal: facts.head),
     "commit": Per(lambda facts, journal: facts.commit, at_end=True),
+    "change": Per(change_value),
+    "own_commit": Per(own_commit_value, at_end=True),
     "threads": Per(lambda facts, journal: work_digest(new_work(facts.needs_work, journal)), lambda facts, journal: ""),      # an entry records "": its generation's work is its snapshot
     "setup": Per(lambda facts, journal: facts.setup_mark, answers_stale=False, applies=lambda facts: not facts.no_setup),
     "members": Per(lambda facts, journal: facts.members_set),

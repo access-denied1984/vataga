@@ -148,8 +148,8 @@ are settings. A repository changes one key with `[repositories.<r>.workflows.<na
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
-| `task` | `owner/name#12` | a task | the tracker's queue | take task, branch, close replaced PR, merge base, worker, push, reviewer, checks, open PR, owner yes on merge, merge, task status: done, close task |
-| `task local` | `owner/name#12` | a task | the tracker's queue | take task, branch, merge base, worker, reviewer, checks, owner yes on merge, merge locally, task status: done, close task (not enabled) |
+| `task` | `owner/name#12` | a task | the tracker's queue | take task, branch, close replaced PR, worker, push, reviewer, rules, merge base, push base, checks, open PR, owner yes on merge, merge, task status: done, close task |
+| `task local` | `owner/name#12` | a task | the tracker's queue | take task, branch, worker, reviewer, rules, merge base, checks, owner yes on merge, merge locally, task status: done, close task (not enabled) |
 | `epic` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, push, checks, open PR, owner yes on merge, merge, tasks status: done, close tasks, task status: done, close task (not enabled) |
 | `epic local` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, checks, owner yes on merge, merge locally, tasks status: done, close tasks, task status: done, close task (not enabled) |
 | `pr comments` | `owner/name#pr-5` | my PR | `our PRs` | pr branch, merge base, fixer, reviewer, checks, owner yes on push, push, owner yes on reply, reply in threads |
@@ -248,10 +248,33 @@ order = 1
 
 The push sends the exact commit the yes was for, with a lease on the remote head it read; a remote that is not an
 ancestor of it is `diverged`, a question. A `merge locally` that is `behind` or `changed` merges the base again (by the edges
-`merge locally: behind` and `merge locally: changed`; when the base is seen ahead, the shipped interrupt `redo` merges it first, so a
-moved target is merged twice, the second time with nothing to add);
-the interrupt `redo` of `task`, `task local` and `pr comments` waits for the role that writes code: it merges the base only when the role has not run or its last run handed its work over (not after `failed`, a question or `not committed`, ADR 0019);
+`merge locally: behind` and `merge locally: changed`; `task` and `task local` have no interrupt `redo`: the target is taken in once, see "The target is taken in once" below);
+the interrupt `redo` of `pr comments` and the epics waits for the role that writes code: it merges the base only when the role has not run or its last run handed its work over (not after `failed`, a question or `not committed`, ADR 0019);
 a crash inside `merge locally` is settled from the `{old, new}` pair its `started` entry recorded, under the integration lock.
+
+**The target is taken in once** (ADR 0018, `task` and `task local`). A target that moves while the task is worked, reviewed or checked changes
+nothing. The order is: `task`: worker, push, reviewer, rules, `merge base`, `push base`, checks; `task local`: worker, reviewer, rules, `merge base`,
+checks. The engine merges the target into the branch once, after the review and the rules and right before the checks, and `push base` publishes the
+merge. A stacked task takes in its blocker's branch the same way, and the target once the blocker is merged. The target is taken in again only when
+the merge finds that it moved since (`merge: behind`, `merge locally: behind`) or the checks of a stacked task say `base moved`: then the rules, the checks
+and QA run again, the worker and the review do not.
+
+- **A review counts for the change of the task, not for the head** (`per = ["change"]`). The change is `<fork>..<head>`: the commit where the task left its
+  base and the last commit of its own work. A clean merge of the target that the engine made alters neither. A merge is clean when git says so: after
+  it the engine asks git for the same merge again (`Git.clean_merge`), and the entry of `merge base` records `clean_of`, `base_commit` and `fork` in its
+  `data` only then. What a role writes does not count. Everything else needs a review: a new commit, whoever made it, a merge made by hand or a merge a
+  hook changed, the work of a blocker the new base does not hold (its pull request was closed, or its branch was written anew), and a blocker merged by
+  squash (git cannot tell that its work is in the target).
+- **The owner's yes on a merge counts for the change too** (`owner yes on merge` has `per = ["change"]`, and the payload of the merge is the change), so a target
+  that moves while the owner thinks costs no second yes. The node `yes gate` before the ask lets a yes that stands (`stands('owner yes on merge')`: the
+  latest answer passed and counts for the change now, though the path was cut back past it) go on to `merge gate`. A new commit, whoever made it, takes the
+  yes away.
+- A conflict goes to the worker (the interrupt `conflict`, with its limit of five, `conflict: limit`) and then to the review; a worker that ran three times
+  is no reason to ask the owner.
+- `push` has the argument `fast_forward = true`: a commit somebody else pushed on top of the branch is taken in (the worktree moves forward to it, `taken: true`
+  in its `data`) and reviewed as any new commit. Files nobody committed do not stop it; a changed tracked file does.
+- `push` and `push base` say `not shown` when the pull request still shows an old head 120 seconds after the engine's last push of it; no edge leaves
+  it, so the owner is asked. Until then the step waits and the worker does not run.
 
 **Epic branches.** With `epic_branch = true` (shipped `false`), a task whose epic is in the queue is started from and delivered
 into the epic's branch (`epic_branch_name`, shipped `epic/{number}-{slug}`, rendered once and journalled in the epic's journal
