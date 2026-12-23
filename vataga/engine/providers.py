@@ -452,16 +452,18 @@ def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None,
     return Verdict(model, is_open, reason, reopens)
 
 
-def provider_status(loaded, name, now_, readers=None, stored=None, state=None):
+def provider_status(loaded, name, now_, readers=None, stored=None, state=None, cached=False):
     """The `Verdict` of provider `name` alone (its `model` is the name): a missing field closes it as `incomplete: ...`, a reader
     that fails as `unreadable: ...`. With `stored` (`stored_readings`) no reader runs: what it does not hold is `not read yet`. `state` is where a managed provider's
-    state file is (None: the default state folder)."""
+    state file is (None: the default state folder). With `cached` and a `state`, a recorded reading younger than `report.reading_reuse` seconds is
+    taken instead of running the reader, and a reading that is run is recorded (as `status` does)."""
     kind = loaded.value(f"providers.{name}.kind")
     if kind is None:
         return Verdict(name, False, f"incomplete: providers.{name}.kind is not set")
     try:
         read = _only(stored) if stored else _reader(readers)
-        return _verdict(name, loaded, name, kind, now_, read, reuse=stored, context=KindContext(Path(state) if state is not None else None, None, bool(stored)))
+        record, reuse = (_recorder(loaded, now_, state), _reuse(loaded, now_, state)) if cached and not stored else (None, stored)
+        return _verdict(name, loaded, name, kind, now_, read, record=record, reuse=reuse, context=KindContext(Path(state) if state is not None else None, None, bool(stored)))
     except SettingsError as error:
         return Verdict(name, False, f"incomplete: {error}")
 
