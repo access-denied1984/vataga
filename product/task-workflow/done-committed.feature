@@ -5,7 +5,7 @@ Feature: Work is done only when it is in a commit
 
   Rule: A run that says done and leaves files outside a commit is not done
 
-    @target @task-1375
+    @task-1375
     Scenario Outline: A worker that left a file out of a commit is run again and told which
       Given the worker of task 1 <leaves> the file "<file>" in its first run and commits it in its second
       When the engine steps task 1 until it waits
@@ -22,7 +22,7 @@ Feature: Work is done only when it is in a commit
         | writes  | new.py    |
         | stages  | new.py    |
 
-    @target @task-1375
+    @task-1375
     Scenario: The fix of a review is in a commit before the next review
       Given the reviewer of task 1 says "no_go" in its first run and "go" in its second
       And the worker of task 1 writes the file "fix.py" in its second run and commits it in its third
@@ -30,19 +30,19 @@ Feature: Work is done only when it is in a commit
       Then the reviewer of task 1 was run 2 times
       And the second review of task 1 read a head that holds "fix.py"
 
-    @target @task-1375
+    @task-1375
     Scenario: The run again spends no round
       Given the worker of task 1 writes the file "new.py" in its first run and commits it in its second
       When the engine steps task 1 until it waits
       Then the worker of task 1 was run 2 times
       And the worker of task 1 has used 1 of its rounds
 
-    @target @task-1375
+    @task-1375
     Scenario: Every shipped workflow runs a role that writes code again
       When the shipped settings are loaded
       Then every role node that writes code is run again on the result not committed, and that run spends no round
 
-    @target @task-1375
+    @task-1375
     Scenario: What a run left running is stopped before its files are looked at
       Given the worker of task 1 leaves a process running in every run
       When the engine steps task 1 until it waits
@@ -63,7 +63,7 @@ Feature: Work is done only when it is in a commit
 
   Rule: The target is not merged over work that is in no commit
 
-    @target @task-1375
+    @task-1375
     Scenario Outline: The target waits until the worker has handed its work over
       Given the worker of task 1 edits the file "README.md" in its first run, ends it with "<result>" and commits the file in its second
       And the target of task 1 moves while the first run of its worker goes on
@@ -76,7 +76,7 @@ Feature: Work is done only when it is in a commit
         | failed    |
         | ask_owner |
 
-    @target @task-1375
+    @task-1375
     Scenario Outline: In every shipped workflow the target waits for the role that writes code
       When the shipped settings are loaded
       Then a role node that writes code whose run ended "<result>" is run again before the target that moved is merged
@@ -89,7 +89,7 @@ Feature: Work is done only when it is in a commit
 
   Rule: What a role leaves again is kept work, and a new file stays out of the branch
 
-    @target @task-1375
+    @task-1375
     Scenario Outline: A worker that never commits is run twice, and the review reads its change
       Given the worker of task 1 <leaves> the file "<file>" in every run and never commits it
       When the engine steps task 1 until it waits
@@ -104,7 +104,7 @@ Feature: Work is done only when it is in a commit
         | deletes | README.md | does not hold |
         | stages  | new.py    | holds         |
 
-    @target @task-1375
+    @task-1375
     Scenario: A new file nobody staged stays out of the branch
       Given the worker of task 1 commits its work and writes the new file ".env" in every run
       When the engine steps task 1 until it waits
@@ -115,7 +115,7 @@ Feature: Work is done only when it is in a commit
       And the prompt of the last review of task 1 names the file ".env" and that ref
       And the inbox holds no question of task 1 but the owner's yes on merge
 
-    @target @task-1375
+    @task-1375
     Scenario: A new file the review misses is committed by the worker
       Given the reviewer of task 1 says "no_go" in its first run and "go" in its second
       And the worker of task 1 writes the new file "new.py" in its first two runs and commits it from the local ref in its third
@@ -123,7 +123,7 @@ Feature: Work is done only when it is in a commit
       Then the third prompt of the worker of task 1 names the file "new.py" and that ref
       And the second review of task 1 read a head that holds "new.py"
 
-    @target @task-1375
+    @task-1375
     Scenario: A workflow with no edge for the result commits at once
       Given the workflow of task 1 has no edge for the result not committed
       And the worker of task 1 edits the file "README.md" in every run and never commits it
@@ -131,7 +131,7 @@ Feature: Work is done only when it is in a commit
       Then the worker of task 1 was run 1 time
       And the prompt of that review names the commit the engine made
 
-    @target @task-1375
+    @task-1375
     Scenario Outline: Files the engine cannot commit are a failed run, and they stay
       Given the worker of task 1 edits the file "README.md" in every run and <why>
       When the engine steps task 1 until it waits
@@ -147,7 +147,7 @@ Feature: Work is done only when it is in a commit
 
   Rule: A merge is not done until it is in a commit
 
-    @target @task-1375
+    @task-1375
     Scenario Outline: A merge the worker resolved and did not commit is committed
       Given the merge of the target into task 1 conflicts
       And the worker of task 1 resolves the conflict with <text> and commits nothing
@@ -161,7 +161,7 @@ Feature: Work is done only when it is in a commit
         | the text of both   |
         | the text of task 1 |
 
-    @target @task-1375
+    @task-1375
     Scenario: A new file a run for a conflict left stays out of the branch
       Given the merge of the target into task 1 conflicts
       And the worker of task 1 resolves the conflict, commits the merge and writes the new file "debug.log"
@@ -170,7 +170,7 @@ Feature: Work is done only when it is in a commit
       And no commit of task 1 holds the file "debug.log"
       And the prompt of the last review of task 1 names the file "debug.log" and that ref
 
-    @target @task-1375
+    @task-1375
     Scenario Outline: A worker that did not end the merge is run again for it
       Given the merge of the target into task 1 conflicts
       And the worker of task 1 <leaves> in its first run for it and resolves and commits it in its second

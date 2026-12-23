@@ -5,6 +5,7 @@ Names follow the repository's: folder `<root>/sp-<number>`; the branch's name is
 action first looks whether it is already done, so a repeated call after a crash changes nothing.
 """
 import fcntl
+import os
 import re
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from ...adapters.github.git_tools import git as run_git
 from .. import targets
-from ..ports import LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
+from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
 
 FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted (ADR 0016 decision 4)
 IDENTITY = ("-c", "user.name=vataga", "-c", "user.email=vataga@localhost")   # only when git has none
@@ -69,6 +70,65 @@ def clean(folder, keep=()):
                     break
                 (Path(folder) / parent).rmdir()
     return paths
+
+
+def has_identity(folder):
+    return subprocess.run(["git", "-C", str(folder), "config", "user.email"], capture_output=True).returncode == 0
+
+
+def merging(folder):
+    """Whether a merge is open in `folder`: `MERGE_HEAD` is there, its files resolved or not."""
+    return subprocess.run(["git", "-C", str(folder), "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True).returncode == 0
+
+
+def markers(diff):
+    """Whether a text of `git diff` adds a line that starts with a conflict marker."""
+    return any(line.startswith(("+<<<<<<<", "+>>>>>>>")) for line in diff.splitlines())
+
+
+def keep_work(folder, branch, message, ref):
+    """The module-level `GitAdapter.keep_work`: see the port."""
+    def git(*args, env=None, check=True):
+        return subprocess.run(["git", "-C", str(folder), *args], check=check, capture_output=True, text=True, env=env)
+
+    if git("symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip() != branch:
+        return None
+    if git("diff", "--name-only", "--diff-filter=U").stdout.strip():
+        raise KeepFailed("a file is unmerged")
+    if markers(git("diff", "HEAD", "-U0", "--no-color", "--", ".", ":(exclude).vataga").stdout):
+        raise KeepFailed("a conflict marker is left in a file")
+    out = git("ls-files", "--others", "--exclude-standard", "-z", "--", ".", ":(exclude).vataga").stdout
+    new = sorted(path for path in out.split("\0") if path and not path.endswith("/"))      # a folder that is a repository of its own is listed with a `/`
+    tree = None
+    if new:
+        index = Path(git("rev-parse", "--absolute-git-dir").stdout.strip()) / f"keep-index-{time.monotonic_ns()}"
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        parent = git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}", check=False).stdout.strip()
+        try:
+            if parent:
+                git("read-tree", parent, env=env)
+            added = git("add", "--", *new, env=env, check=False)
+            if added.returncode:
+                raise KeepFailed(f"git cannot read a file: {added.stderr.strip()[-200:]}")
+            tree = git("write-tree", env=env).stdout.strip()
+        finally:
+            index.unlink(missing_ok=True)
+    commit, paths = None, 0
+    git("add", "-u", "--", ".", ":(exclude).vataga")
+    git("reset", "-q", "--", ".vataga", check=False)
+    staged = git("diff", "--cached", "--name-only", "-z").stdout.split("\0")
+    paths = len([path for path in staged if path])
+    if paths or merging(folder):
+        made = git(*(() if has_identity(folder) else IDENTITY), "commit", "-q", "--allow-empty", "-m", message, check=False)
+        if made.returncode:
+            raise KeepFailed(f"git refused the commit: {(made.stderr or made.stdout).strip()[-300:]}")
+        commit = git("rev-parse", "HEAD").stdout.strip()
+    if tree is None:
+        return Kept(commit, paths, (), None)
+    args = ["-p", parent] if parent else []
+    saved = git(*(() if has_identity(folder) else IDENTITY), "commit-tree", tree, *args, "-m", message).stdout.strip()
+    git("update-ref", ref, saved)
+    return Kept(commit, paths, tuple(new), ref)
 
 
 def rejection(name, error):
@@ -280,6 +340,9 @@ class GitAdapter:
     def clean(self, folder, keep=()):
         return clean(folder, keep)
 
+    def keep_work(self, folder, branch, message, ref):
+        return keep_work(folder, branch, message, ref)
+
     def base_ahead(self, branch, base=None, base_from="remote", fetch=True):
         if not self._exists(f"refs/heads/{branch}"):      # no branch yet: nothing to be behind
             return 0
@@ -308,7 +371,7 @@ class GitAdapter:
 
     def conflict(self, branch):
         folder = self._worktrees().get(branch)
-        return bool(folder) and Path(folder).is_dir() and self._unfinished(folder)
+        return bool(folder) and Path(folder).is_dir() and merging(folder)
 
     def merge_base(self, folder, base=None, base_from="remote", fetch=True):
         if self._unfinished(folder):
