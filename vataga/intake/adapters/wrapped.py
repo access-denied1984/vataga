@@ -19,6 +19,8 @@ GIT = "git"
 class Intake:
     store: FactStore
     clock: Callable[[], float] = time.time
+    log: Callable[[str], None] = lambda text: None
+    failed: dict = dataclasses.field(default_factory=dict)      # Key -> when its read last failed: it is not read again before the poll interval
 
     def sources(self, engine) -> dict[str, str]:
         """The source (adapter name) of each port of the engine's repository."""
@@ -77,8 +79,17 @@ class Intake:
             keys = plan_pass(self.store, source, [], now, max_age=engine.loaded.source_value(source, "max_age"),
                              poll_interval=engine.loaded.source_value(source, "poll_interval"),
                              belongs=lambda key, reference, kind=kind: key.port == kind and mine(key, reference))
+            poll = engine.loaded.source_value(source, "poll_interval")
             for key in keys:
-                value = getattr(port, key.method)(*key.args)
+                if now < self.failed.get(key, -poll) + poll:
+                    continue
+                try:
+                    value = getattr(port, key.method)(*key.args)
+                except Exception as error:      # one failing read does not hold back the others, nor is it tried again at every tick
+                    self.failed[key] = now
+                    self.log(f"intake: {key.text()}: the read failed: {error}")
+                    continue
+                self.failed.pop(key, None)
                 readied += apply_read(self.store, source, key, value, None, self.clock(), answered_by(port, key, value))
         return readied
 

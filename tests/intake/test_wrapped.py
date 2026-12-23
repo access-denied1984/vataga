@@ -1,0 +1,77 @@
+"""`Intake.read_wanted`: a failed read of one wanted key does not stop the others, and is not tried again before the poll interval."""
+from types import SimpleNamespace
+
+import pytest
+
+from vataga.intake.adapters.store import FactStore
+from vataga.intake.adapters.wrapped import Intake
+from vataga.intake.domain.cache import Key
+
+REPOSITORY = "o/r"
+
+
+class Loaded:
+    def source_value(self, source, key):
+        return {"max_age": 900, "poll_interval": 60}[key]
+
+
+class Host:
+    def __init__(self):
+        self.asked = []
+
+    def pr(self, number):
+        self.asked.append(number)
+        if number == 1:
+            raise RuntimeError("down")
+        return {"number": number}
+
+
+class Quiet(Intake):
+    def sources(self, engine):
+        return {"tracker": "github", "host": "github", "git": "git"}
+
+
+@pytest.fixture
+def scene(tmp_path):
+    clock, store, host = [1000.0], FactStore(tmp_path / "core.db"), Host()
+    for number in (1, 2):
+        store.add_wanted(Key("host", "pr", (number,)), f"{REPOSITORY}#{number}", 1000.0)
+    engine = SimpleNamespace(repository=REPOSITORY, loaded=Loaded(), tracker=SimpleNamespace(), host=host)
+    yield SimpleNamespace(intake=Quiet(store, lambda: clock[0]), engine=engine, clock=clock, host=host, store=store)
+    store.close()
+
+
+def test_a_failed_read_does_not_stop_the_other_wanted_keys(scene):
+    scene.intake.read_wanted(scene.engine)
+    assert sorted(scene.host.asked) == [1, 2]
+    assert scene.store.entry(Key("host", "pr", (2,))) is not None
+
+
+def test_a_failed_key_is_not_read_again_before_the_poll_interval(scene):
+    scene.intake.read_wanted(scene.engine)
+    scene.clock[0] += 30
+    scene.intake.read_wanted(scene.engine)
+    assert scene.host.asked.count(1) == 1
+    scene.clock[0] += 31
+    scene.intake.read_wanted(scene.engine)
+    assert scene.host.asked.count(1) == 2
+
+
+def test_the_pass_interval_is_the_sources_poll_interval_and_its_webhook_one_when_the_webhook_is_on(monkeypatch):
+    from vataga.dispatch.adapters import serve
+    monkeypatch.setattr(serve.webhooks, "provider_of", lambda loaded, repository: "github")
+    values = {"sources.github.poll_interval": 20, "sources.github.webhook_poll_interval": 700, "daemon.poll_interval": 1, "daemon.webhook_poll_interval": 2}
+
+    class Settings:
+        def __init__(self, on):
+            self.on = on
+
+        def repository_value(self, repository, key):
+            return self.on if key.startswith("webhooks.") else "github"
+
+        def source_value(self, adapter, key):
+            return values[f"sources.{adapter}.{key}"]
+
+    for on, seconds in ((False, 20), (True, 700)):
+        core = SimpleNamespace(loaded_of=lambda repository, on=on: Settings(on))
+        assert serve.Core.pass_interval(core, REPOSITORY) == seconds
