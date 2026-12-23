@@ -10,6 +10,7 @@ from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import application
 from vataga.engine.agent import RUNNING
+from vataga.engine.adapters.git import GitAdapter
 from tests.product.steps.workflow_steps import REFERENCE, journal, serve, step_until_it_waits
 from tests.product.world import Agent
 
@@ -158,9 +159,18 @@ def _commit_fails(scene):
 
 @given("the target has moved")
 def _target_moved(scene):
-    world = scene.ctx.world
-    branch, base = next(iter(world.worktrees.values())), world.prepared[-1][1]
-    world.ahead[(branch, base)] = 1
+    folder = folder_of(scene)
+    target = scene.tmp / "target"
+    git(folder, "worktree", "add", "-b", "moving-target", str(target), f"{scene.head}^")
+    (target / "target.txt").write_text("target moved\n")
+    git(target, "add", "target.txt")
+    git(target, "commit", "-m", "move target")
+    scene.target_commit = git(target, "rev-parse", "HEAD")
+    real = GitAdapter(folder, "moving-target", scene.tmp, "origin", "sp-{number}")
+    fake = scene.ctx.engine.git
+    fake.base_ahead = lambda branch, base=None, *args: real.base_ahead(
+        git(folder, "branch", "--show-current"), "moving-target", "local", False)
+    fake.merge_base = lambda folder, base=None, *args: real.merge_base(folder, "moving-target", "local", False)
 
 
 @when("the engine starts the worker of task 1 again")
@@ -181,6 +191,7 @@ def _commit_holds(scene, message, path):
     folder = folder_of(scene)
     assert git(folder, "log", "-1", "--format=%s").startswith(message)
     assert git(folder, "show", "--name-only", "--format=", "HEAD").splitlines() == [path]
+    assert git(folder, "show", f"HEAD:{path}") == "two"
 
 
 @then("the journal of task 1 names that commit as the kept work of the worker")
@@ -235,4 +246,5 @@ def _again_as_it_is(scene):
 
 @then("the base of task 1 is merged")
 def _base_merged(scene):
-    assert scene.ctx.world.merged_bases, entries(scene)
+    assert git(folder_of(scene), "merge-base", "--is-ancestor", scene.target_commit, "HEAD") == ""
+    assert git(folder_of(scene), "show", "HEAD:target.txt") == "target moved"
