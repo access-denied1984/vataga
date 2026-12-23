@@ -34,6 +34,8 @@ from .scheme_flow import SchemeFlow
 
 
 SEEN = "seen"           # the answer to a notice that lists no options of its own
+BUSY = "source busy"    # the kind of the notice of a source that stays busy (ADR 0016 decision 7); its token is `busy:<account>`
+BUSY_TOKEN = "busy:"
 ANSWERERS = {fleet_asks.PREFIX: fleet_asks.answer}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
 
 
@@ -168,6 +170,26 @@ def open_ask_of(entries, token="", kind=None):
     if found is None and kind is not None and token:
         found = next((entry for entry in opened if not entries_module.token_of(entry) and entry["asked"].startswith(kind)), None)
     return found
+
+
+def busy_asks(entries):
+    """`{account: the open notice}` of the sources that are busy, in a journal of notices (journal 0)."""
+    return {ask["account"]: ask for ask in open_asks(entries) if str(ask.get("token", "")).startswith(BUSY_TOKEN) and "account" in ask}
+
+
+def tell_busy(journal, account, text, until):
+    """The notice that `account` is busy until `until`, in `journal` (journal 0 of a repository the account serves): written once, again when `until`
+    moves, which replaces it."""
+    if (ask := busy_asks(journal.read()).get(account)) is not None and ask.get("until") == until:
+        return
+    journal.append({"asked": text, "token": f"{BUSY_TOKEN}{account}", "account": account, "until": until, "options": {}, "head": None,
+                    "reason": f"{BUSY}: the source refused for the rate and takes no request until then", "source": "intake"})
+
+
+def read_again(journal, account):
+    """The account has read again: its notice in `journal`, if open, is closed."""
+    if (ask := busy_asks(journal.read()).get(account)) is not None:
+        journal.append(closing_step(ask, "intake", "read again", account=account))
 
 
 def closing_step(ask, source, result, **more):

@@ -100,3 +100,34 @@ def touch(scopes) -> None:
     found = _SCOPES.get()
     if found is not None:
         found.extend(scopes)
+
+
+_CALL = ContextVar("vataga_write_call", default=None)      # [the requests of the current gated call that changed something]
+
+
+@contextmanager
+def calling():
+    """A gated call and the reads the gate makes for it begin: every request made inside is a write's, whatever its HTTP method (ADR 0016 decision 7)."""
+    token = _CALL.set([0])
+    try:
+        yield
+    finally:
+        _CALL.reset(token)
+
+
+def writing() -> bool:
+    """Whether the request being made belongs to a gated write: the meter spends it as a write."""
+    return _CALL.get() is not None
+
+
+def count_change() -> None:
+    """The meter let through a request of the current gated call that changes something (not a read, not a `GET`)."""
+    found = _CALL.get()
+    if found is not None:
+        found[0] += 1
+
+
+def call_changes() -> int:
+    """How many requests that change something the meter let through in the current gated call: above 0, part of the write may be done."""
+    found = _CALL.get()
+    return 0 if found is None else found[0]

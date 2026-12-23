@@ -77,6 +77,7 @@ from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
+from ..intake.domain.budget import RateLimited, busy_text
 from ..intake.domain.cache import NeedsFacts
 
 
@@ -2973,6 +2974,9 @@ def run_step(ctx, step):
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
     try:
         return perform_step(ctx, step, kind)
+    except RateLimited as busy:     # a request was refused: the wait is journalled as any other, and the step is tried again when the source takes requests
+        journal_waiting(ctx, step, busy_text(busy.source, busy.until))
+        raise
     except Exception as error:      # a role has no start yet while it is prepared (ADR 0010): the error itself says what raised it
         error.failed_step = (step, getattr(ctx, "token", ""))
         raise
@@ -3195,6 +3199,8 @@ def step(engine, ref):
         return step_of(engine, ref)
     except NeedsFacts as needs:
         return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+    except RateLimited as busy:     # not a failure: the task is ready again when the source takes requests (ADR 0016 decision 7)
+        return Outcome(Wait(busy_text(busy.source, busy.until)), None, "", tokens=0, retry=False, retry_at=busy.until)
 
 
 def step_of(engine, ref):

@@ -349,6 +349,11 @@ class Core:
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
                 continue
+            if self.intake is not None and (until := self.intake.retry_at.pop(repository, None)) is not None:
+                self.next_pass[repository] = max(self.next_pass.get(repository, 0.0), until)       # a busy source: the pass comes again then
+            if items is None:
+                self.ready_after_read(repository, readied, now)
+                continue
             self.job_due.pop(("close newer", repository), None)        # after each pass
             self.ready_after_read(repository, readied, now)
             changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
@@ -374,7 +379,10 @@ class Core:
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
             return (*find(engine), [])
-        (items, titles), readied = self.intake.source_pass(engine, find)
+        found, readied = self.intake.source_pass(engine, find)
+        if found is None:       # a busy source ended the pass: what it did not read is no answer, and it comes again when the source may be asked
+            return None, None, readied
+        items, titles = found
         return items, titles, [*readied, *self.intake.git_pass(engine)]
 
     def ready_after_read(self, repository, readied, now):
@@ -759,6 +767,7 @@ class Core:
         for repository in sorted(self.pulled):
             self.start_job("recheck writes", repository, now, self.value("writes.recheck_after"), lambda engine, now=now: self.recheck_writes(engine, now))
             self.start_job("notice writes", repository, now, watch, lambda engine: self.notice_writes(engine))
+            self.start_job("notice busy", repository, now, watch, lambda engine: self.notice_busy(engine))
             self.start_job("close newer", repository, now, self.value("daemon.poll_interval"), lambda engine: daemon.close_newer(engine))
             self.watch_idle(repository, now)
 
@@ -779,6 +788,15 @@ class Core:
             held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock())
         except (ledger.LedgerError, OSError) as error:
             self.log(f"core: {engine.repository}: the notices of the open writes were not written: {error}")
+
+    def notice_busy(self, engine):
+        """One inbox notice in journal 0 for an account of the repository that stays busy longer than `sources.notice_after` seconds; closed when it has read again."""
+        if self.intake is None:
+            return
+        try:
+            self.intake.sync_notices({engine.repository: engine}, self.value("sources.notice_after"))
+        except OSError as error:
+            self.log(f"core: {engine.repository}: the notice of a busy source was not written: {error}")
 
     def watch_idle(self, repository, now):
         """A free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox notice in the

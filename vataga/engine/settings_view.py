@@ -237,7 +237,7 @@ def _walk(loaded, node, prefix, leaves, tables):
         names = _present(loaded, prefix)
         tables.append((prefix, node, names))
         for name in names:
-            _walk(loaded, node.value, (*prefix, name), leaves, tables)
+            _walk(loaded, node.fixed.get(name, node.value), (*prefix, name), leaves, tables)
 
 
 def _readonly(key, value, listener, edit, public_readonly):

@@ -111,6 +111,19 @@ poll_interval = 60                # seconds between passes of a repository with 
 webhook_poll_interval = 900       # seconds between passes of a repository whose webhook is on
 max_age = 900                     # seconds after which a cached fact that no list read since answered is stale
 
+[sources]
+notice_after = 600                # seconds an account is busy before one inbox notice says so (`source <name> busy until <HH:MM>`); a shorter busy is one log line
+
+[sources.github.budget]           # per account (host and token): the requests of every repository one token serves share it; none set = no limit but the source's refusals
+requests = 4000                   # requests in one window
+window = 3600                     # seconds of the window
+writes_reserve = 200              # requests of a window only writes may use
+
+[sources.forgejo.budget]
+requests = 3000
+window = 3600
+writes_reserve = 150
+
 # The daemon (`vataga engine daemon`): what it reads and when. Seconds.
 [daemon]
 python = "python3"               # the unit's interpreter: a name = the first on PATH outside a virtual environment (it outlives the one that ran the install); a path is used as given

@@ -1,0 +1,98 @@
+"""The gate and a write the budget refuses (ADR 0016 decision 7): `writing()` and `call_changes()` of the write context, and the settlement of a
+write refused by the meter."""
+import pytest
+
+from tests.engine.test_write_gate import Writer, wrapped
+from vataga.engine.writes import context
+from vataga.intake.domain.budget import RateLimited
+
+
+def meter(method, reads=False):
+    """What the transports' meter does for each request: the kind of the request, then what it changes."""
+    found = context.writing()
+    if not reads and method != "GET":
+        context.count_change()
+    return found
+
+
+def test_nothing_is_writing_outside_a_gated_call():
+    assert context.writing() is False and context.call_changes() == 0
+
+
+def test_a_gated_call_is_writing_and_counts_the_requests_that_change_something():
+    writer = Writer()
+    seen = []
+    engine, _ = wrapped(writer)
+
+    def close(*args):
+        seen.append((meter("GET", True), meter("PATCH"), meter("POST", True), meter("POST"), context.call_changes()))
+
+    engine.tracker.inner.close = close
+    engine.tracker.close(3, "completed")
+    assert seen == [(True, True, True, True, 2)]
+    assert context.writing() is False and context.call_changes() == 0
+
+
+def test_the_reads_the_gate_makes_for_a_write_are_writing_too():
+    writer = Writer()
+    kinds = []
+    engine, _ = wrapped(writer)
+    original = engine.tracker.inner.closing_reference
+    engine.host.inner.pr = lambda number: kinds.append(context.writing()) or original(number) or __import__("vataga.engine.ports", fromlist=["Pr"]).Pr(
+        4, "open", "h1", "main", "topic", body="Closes #3")
+    engine.host.merge(4, "h1")
+    assert kinds and all(kinds)
+
+
+def test_a_write_refused_before_its_first_change_is_settled_failed_and_raised():
+    writer = Writer()
+    engine, _ = wrapped(writer)
+
+    def close(*args):
+        raise RateLimited("github", 50.0)
+
+    engine.tracker.inner.close = close
+    with pytest.raises(RateLimited):
+        engine.tracker.close(3, "completed")
+    assert writer.settled == [(writer.ops[0][0].id, "failed", None)]
+
+
+def test_a_write_refused_after_a_read_but_before_any_change_is_settled_failed():
+    writer = Writer()
+    engine, _ = wrapped(writer)
+
+    def set_status(*args):
+        meter("GET", True)
+        raise RateLimited("github", 50.0)
+
+    engine.tracker.inner.set_status = set_status
+    with pytest.raises(RateLimited):
+        engine.tracker.set_status(3, "done")
+    assert writer.settled == [(writer.ops[0][0].id, "failed", None)]
+
+
+def test_a_write_refused_after_a_change_stays_open_and_the_refusal_is_raised():
+    writer = Writer()
+    engine, _ = wrapped(writer)
+
+    def split(*args):
+        meter("POST")
+        raise RateLimited("github", 50.0)
+
+    engine.tracker.inner.split = split
+    with pytest.raises(RateLimited):
+        engine.tracker.split(3, [{"title": "a", "body": "b"}])
+    assert writer.settled == []
+
+
+def test_a_write_the_account_refused_with_its_own_error_is_settled_as_before():
+    class Refused(Exception):
+        write = "none"
+        rate_limited_until = 90.0
+
+    writer = Writer()
+    engine, _ = wrapped(writer)
+    engine.tracker.inner.close = lambda *args: (_ for _ in ()).throw(Refused("429"))
+    with pytest.raises(Refused):
+        engine.tracker.close(3, "completed")
+    assert writer.settled == [(writer.ops[0][0].id, "failed", None)]

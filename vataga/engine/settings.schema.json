@@ -1749,6 +1749,27 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requests": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."
+              },
+              "window": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds of the window `requests` counts in."
+              },
+              "writes_reserve": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Requests of a window only writes may use: a read is sent only while more than this many are free."
+              }
+            }
+          },
           "poll_interval": {
             "type": "integer",
             "minimum": 10,
@@ -1764,6 +1785,13 @@
             "minimum": 10,
             "description": "Seconds after which a cached fact that no list read since answered is stale."
           }
+        }
+      },
+      "properties": {
+        "notice_after": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds an account is busy before the inbox holds one notice of it (`source <name> busy until <HH:MM>`); a shorter busy is one log line."
         }
       }
     },

@@ -197,6 +197,10 @@ class GitHubTracker:
         self.listed.rows = {task.number: task for task in found}
         return [QueueEntry("epic", epic=epic_of_task(task)) if self._is_epic(task) else QueueEntry("task", task=task) for task in found]
 
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        self.http.meter = meter
+
     def lists(self):
         return []
 
@@ -504,6 +508,10 @@ class GitHubCodeHost:
         if not login:
             raise GitHubError("GitHub: /user has no login", reason="invalid")
         return login
+
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        self.http.meter = meter
 
     def lists(self):
         return []

@@ -139,6 +139,10 @@ class ForgejoTracker:
             raise GitHubError(f"engine: no status is set for the event {event!r}: set repositories.<name>.statuses.{event}", reason="invalid")
         return self.statuses[event]
 
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        self.http.meter = meter
+
     def lists(self):
         return []
 
@@ -443,6 +447,10 @@ class ForgejoCodeHost:
 
     def _pr(self, number):
         return pr_of(self.http.get(self._path(f"/pulls/{number}")))
+
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends (ADR 0016 decision 3)."""
+        self.http.meter = meter
 
     def lists(self):
         return []

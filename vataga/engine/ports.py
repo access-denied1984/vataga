@@ -5,7 +5,7 @@ Nothing is kept between decisions: `read_facts` asks again each time. Every acti
 looks whether it is already done (a status already set, a PR already open, a PR already merged at that head).
 """
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Protocol
 
 from ..ports.tracker import TrackerError
 
@@ -263,6 +263,14 @@ class Answers(Protocol):
     def lists(self) -> list[tuple[str, tuple]]: ...                 # list methods a pass calls besides the workflows' (a plugin's board, relations)
     def answers(self, method: str, args: tuple, result) -> dict[tuple[str, tuple], object]: ...
                                                                      # the single reads `method(*args)` having answered `result` answers: `{(method, args): value}`
+
+
+class Metered(Protocol):
+    """Optional on a tracker or a host whose transport counts its own requests (ADR 0016 decision 3); one that is not is spent per port call."""
+    def set_meter(self, meter: Callable[[str, bool], None]) -> None: ...
+                                                                     # `meter(method, reads)` is called with the HTTP method and whether it reads before each
+                                                                     # request: it takes the kind from `writes.context.writing()`, counts `not reads and method !=
+                                                                     # "GET"` for the gated call, returns or raises `RateLimited`; never waits
 
 
 class CodeHost(Protocol):

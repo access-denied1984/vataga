@@ -15,7 +15,7 @@ import re
 import socket
 import string
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -97,8 +97,9 @@ class Table:
 
 @dataclass(frozen=True)
 class Each:
-    """A table whose keys are names chosen by the owner (`[roles.<name>]`), each holding `value`."""
+    """A table whose keys are names chosen by the owner (`[roles.<name>]`), each holding `value`; a name in `fixed` holds its own node instead."""
     value: object
+    fixed: dict = field(default_factory=dict)
 
 
 def _text(machine=False, enum=()):
@@ -554,10 +555,15 @@ SPEC = Table({
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
     "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key
+        "budget": Table({
+            "requests": Leaf("int", minimum=1, description="Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."),
+            "window": Leaf("int", minimum=1, description="Seconds of the window `requests` counts in."),
+            "writes_reserve": Leaf("int", minimum=0, description="Requests of a window only writes may use: a read is sent only while more than this many are free."),
+        }),
         "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
         "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
         "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
-    })),
+    }), {"notice_after": Leaf("int", minimum=0, description="Seconds an account is busy before the inbox holds one notice of it (`source <name> busy until <HH:MM>`); a shorter busy is one log line.")}),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
@@ -779,7 +785,7 @@ def _mark_own(node):
     if isinstance(node, Leaf):
         return replace(node, own=True)
     if isinstance(node, Each):
-        return Each(_mark_own(node.value))
+        return Each(_mark_own(node.value), {key: _mark_own(value) for key, value in node.fixed.items()})
     return Table({key: _mark_own(value) for key, value in node.keys.items()})
 
 
@@ -857,7 +863,7 @@ def _node_of(segments):
         if isinstance(node, Table):
             node = node.keys.get(segment)
         elif isinstance(node, Each):
-            node = node.value
+            node = node.fixed.get(segment, node.value)
         else:
             return None
         if node is None:
@@ -1001,7 +1007,7 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
         if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
             raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
-            sub = spec.value
+            sub = spec.fixed.get(key, spec.value)
         elif key in spec.keys:
             sub = spec.keys[key]
         elif key == "args" and re.fullmatch(r"agents\.[^.]+\.tools\.[^.]+", path):
@@ -1093,7 +1099,8 @@ def schema():
         if isinstance(item, Leaf):
             return leaf(item)
         if isinstance(item, Each):
-            return {"type": "object", "additionalProperties": node(item.value)}
+            return {"type": "object", "additionalProperties": node(item.value),
+                    **({"properties": {name: node(sub) for name, sub in item.fixed.items()}} if item.fixed else {})}
         return {"type": "object", "additionalProperties": False,
                 "properties": {name: node(sub) for name, sub in item.keys.items()}}
 
