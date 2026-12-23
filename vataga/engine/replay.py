@@ -203,8 +203,8 @@ class Replay:
         return list(self._history.get(node, ()))
 
     def history_since(self, node: str, other: str) -> list[dict]:
-        """The entries of `node` after the latest visit of `other` on the path (all of them when `other` was not visited)."""
-        start = next((v.index for v in reversed(self.path) if v.node == other), -1)
+        """The entries of `node` after the latest result of `other` in the round, on the path or cut from it (all of them when it has none)."""
+        start = self._at.get(other, [-1])[-1]
         return [e for e, at in zip(self._history.get(node, ()), self._at.get(node, ())) if at > start]
 
     def visits(self, node: str) -> int:

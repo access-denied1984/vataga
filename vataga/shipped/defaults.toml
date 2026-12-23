@@ -1003,7 +1003,7 @@ to = "@owner"
 [workflows."task".edges."stands up: failed: orchestrator"]
 from = "stands up: failed"
 to = "orchestrator"
-when = "role_answers('stands up: failed')"
+when = "role_answers('stands up: failed') && visits('stands up: failed') < 2"
 order = 0
 
 [workflows."task".edges."stands up: no tool: retry"]
@@ -1025,7 +1025,7 @@ to = "@owner"
 [workflows."task".edges."stands up: no tool: orchestrator"]
 from = "stands up: no tool"
 to = "orchestrator"
-when = "role_answers('stands up: no tool')"
+when = "role_answers('stands up: no tool') && visits('stands up: no tool') < 2"
 order = 0
 
 [workflows."task".nodes."qa: round limit"]
@@ -1164,16 +1164,18 @@ order = 1
 
 # `questions.answered_by = "orchestrator"`: a question of the worker or the reviewer, and every decision ask (`… : orchestrator` edges below), go to
 # the orchestrator first (`role_answers(node)` is false for a question marked with a kind of `questions.always_owner`: it stays the owner's).
+# Each such edge is bounded by `visits`, and past the bound the owner is asked: an ask is answered at most twice in a round of the task, and a role's
+# own question goes to the orchestrator while it answered fewer than 12 times in it.
 [workflows."task".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && result != 'step'"
+when = "result == 'ask_owner' && role_answers('worker') && visits('orchestrator') < 12 && result != 'no progress' && result != 'step'"
 order = 0
 
 [workflows."task".edges."reviewer: escalate orchestrator"]
 from = "reviewer"
 to = "orchestrator"
-when = "result == 'escalate' && role_answers('reviewer')"
+when = "result == 'escalate' && role_answers('reviewer') && visits('orchestrator') < 12"
 order = 0
 
 [workflows."task".edges."orchestrator: answer to worker"]
@@ -1451,37 +1453,37 @@ to = "@owner"
 [workflows.task.edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: round limit') && visits('qa: round limit') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.task.edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: no scenario') && visits('qa: no scenario') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.task.edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: invalid verdict') && visits('qa: invalid verdict') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.task.edges."worker: round limit: orchestrator"]
 from = "worker: round limit"
 to = "orchestrator"
-when = "role_answers('worker: round limit')"
+when = "role_answers('worker: round limit') && visits('worker: round limit') < 2"
 order = 0
 
 [workflows.task.edges."reviewer: round limit: orchestrator"]
 from = "reviewer: round limit"
 to = "orchestrator"
-when = "role_answers('reviewer: round limit')"
+when = "role_answers('reviewer: round limit') && visits('reviewer: round limit') < 2"
 order = 0
 
 [workflows.task.edges."base conflict: round limit: orchestrator"]
 from = "base conflict: round limit"
 to = "orchestrator"
-when = "role_answers('base conflict: round limit')"
+when = "role_answers('base conflict: round limit') && visits('base conflict: round limit') < 2"
 order = 0
 
 [workflows."task".interrupts.closed]
@@ -1875,7 +1877,7 @@ to = "@owner"
 [workflows."task local".edges."stands up: failed: orchestrator"]
 from = "stands up: failed"
 to = "orchestrator"
-when = "role_answers('stands up: failed')"
+when = "role_answers('stands up: failed') && visits('stands up: failed') < 2"
 order = 0
 
 [workflows."task local".edges."stands up: no tool: retry"]
@@ -1897,7 +1899,7 @@ to = "@owner"
 [workflows."task local".edges."stands up: no tool: orchestrator"]
 from = "stands up: no tool"
 to = "orchestrator"
-when = "role_answers('stands up: no tool')"
+when = "role_answers('stands up: no tool') && visits('stands up: no tool') < 2"
 order = 0
 
 [workflows."task local".nodes."qa: round limit"]
@@ -2257,13 +2259,13 @@ return = true
 [workflows."task local".edges."worker: ask orchestrator"]
 from = "worker"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('worker') && result != 'no progress' && result != 'step'"
+when = "result == 'ask_owner' && role_answers('worker') && visits('orchestrator') < 12 && result != 'no progress' && result != 'step'"
 order = 0
 
 [workflows."task local".edges."reviewer: escalate orchestrator"]
 from = "reviewer"
 to = "orchestrator"
-when = "result == 'escalate' && role_answers('reviewer')"
+when = "result == 'escalate' && role_answers('reviewer') && visits('orchestrator') < 12"
 order = 0
 
 [workflows."task local".edges."orchestrator: answer to worker"]
@@ -2285,37 +2287,37 @@ to = "@owner"
 [workflows."task local".edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: round limit') && visits('qa: round limit') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."task local".edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: no scenario') && visits('qa: no scenario') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."task local".edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: invalid verdict') && visits('qa: invalid verdict') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."task local".edges."worker: round limit: orchestrator"]
 from = "worker: round limit"
 to = "orchestrator"
-when = "role_answers('worker: round limit')"
+when = "role_answers('worker: round limit') && visits('worker: round limit') < 2"
 order = 0
 
 [workflows."task local".edges."reviewer: round limit: orchestrator"]
 from = "reviewer: round limit"
 to = "orchestrator"
-when = "role_answers('reviewer: round limit')"
+when = "role_answers('reviewer: round limit') && visits('reviewer: round limit') < 2"
 order = 0
 
 [workflows."task local".edges."base conflict: round limit: orchestrator"]
 from = "base conflict: round limit"
 to = "orchestrator"
-when = "role_answers('base conflict: round limit')"
+when = "role_answers('base conflict: round limit') && visits('base conflict: round limit') < 2"
 order = 0
 
 [workflows."task local".interrupts.closed]
@@ -2719,7 +2721,7 @@ to = "@owner"
 [workflows.epic.edges."stands up: failed: orchestrator"]
 from = "stands up: failed"
 to = "orchestrator"
-when = "role_answers('stands up: failed')"
+when = "role_answers('stands up: failed') && visits('stands up: failed') < 2"
 order = 0
 
 [workflows.epic.edges."stands up: no tool: retry"]
@@ -2741,7 +2743,7 @@ to = "@owner"
 [workflows.epic.edges."stands up: no tool: orchestrator"]
 from = "stands up: no tool"
 to = "orchestrator"
-when = "role_answers('stands up: no tool')"
+when = "role_answers('stands up: no tool') && visits('stands up: no tool') < 2"
 order = 0
 
 [workflows.epic.nodes."add tasks"]
@@ -3169,61 +3171,61 @@ to = "@owner"
 [workflows.epic.edges."base conflict: orchestrator"]
 from = "base conflict"
 to = "orchestrator"
-when = "role_answers('base conflict')"
+when = "role_answers('base conflict') && visits('base conflict') < 2"
 order = 0
 
 [workflows.epic.edges."merge base: round limit: orchestrator"]
 from = "merge base: round limit"
 to = "orchestrator"
-when = "role_answers('merge base: round limit')"
+when = "role_answers('merge base: round limit') && visits('merge base: round limit') < 2"
 order = 0
 
 [workflows.epic.edges."tasks status: done: round limit: orchestrator"]
 from = "tasks status: done: round limit"
 to = "orchestrator"
-when = "role_answers('tasks status: done: round limit')"
+when = "role_answers('tasks status: done: round limit') && visits('tasks status: done: round limit') < 2"
 order = 0
 
 [workflows.epic.edges."close tasks: round limit: orchestrator"]
 from = "close tasks: round limit"
 to = "orchestrator"
-when = "role_answers('close tasks: round limit')"
+when = "role_answers('close tasks: round limit') && visits('close tasks: round limit') < 2"
 order = 0
 
 [workflows.epic.edges."qa: fail: orchestrator"]
 from = "qa: fail"
 to = "orchestrator"
-when = "role_answers('qa: fail') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: fail') && visits('qa: fail') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: round limit') && visits('qa: round limit') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.edges."qa: no tasks: orchestrator"]
 from = "qa: no tasks"
 to = "orchestrator"
-when = "role_answers('qa: no tasks')"
+when = "role_answers('qa: no tasks') && visits('qa: no tasks') < 2"
 order = 0
 
 [workflows.epic.edges."add tasks: round limit: orchestrator"]
 from = "add tasks: round limit"
 to = "orchestrator"
-when = "role_answers('add tasks: round limit')"
+when = "role_answers('add tasks: round limit') && visits('add tasks: round limit') < 2"
 order = 0
 
 [workflows.epic.edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: invalid verdict') && visits('qa: invalid verdict') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: no scenario') && visits('qa: no scenario') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows.epic.interrupts.closed]
@@ -3620,7 +3622,7 @@ to = "@owner"
 [workflows."epic local".edges."stands up: failed: orchestrator"]
 from = "stands up: failed"
 to = "orchestrator"
-when = "role_answers('stands up: failed')"
+when = "role_answers('stands up: failed') && visits('stands up: failed') < 2"
 order = 0
 
 [workflows."epic local".edges."stands up: no tool: retry"]
@@ -3642,7 +3644,7 @@ to = "@owner"
 [workflows."epic local".edges."stands up: no tool: orchestrator"]
 from = "stands up: no tool"
 to = "orchestrator"
-when = "role_answers('stands up: no tool')"
+when = "role_answers('stands up: no tool') && visits('stands up: no tool') < 2"
 order = 0
 
 [workflows."epic local".nodes."add tasks"]
@@ -4014,61 +4016,61 @@ to = "@owner"
 [workflows."epic local".edges."base conflict: orchestrator"]
 from = "base conflict"
 to = "orchestrator"
-when = "role_answers('base conflict')"
+when = "role_answers('base conflict') && visits('base conflict') < 2"
 order = 0
 
 [workflows."epic local".edges."merge base: round limit: orchestrator"]
 from = "merge base: round limit"
 to = "orchestrator"
-when = "role_answers('merge base: round limit')"
+when = "role_answers('merge base: round limit') && visits('merge base: round limit') < 2"
 order = 0
 
 [workflows."epic local".edges."tasks status: done: round limit: orchestrator"]
 from = "tasks status: done: round limit"
 to = "orchestrator"
-when = "role_answers('tasks status: done: round limit')"
+when = "role_answers('tasks status: done: round limit') && visits('tasks status: done: round limit') < 2"
 order = 0
 
 [workflows."epic local".edges."close tasks: round limit: orchestrator"]
 from = "close tasks: round limit"
 to = "orchestrator"
-when = "role_answers('close tasks: round limit')"
+when = "role_answers('close tasks: round limit') && visits('close tasks: round limit') < 2"
 order = 0
 
 [workflows."epic local".edges."qa: fail: orchestrator"]
 from = "qa: fail"
 to = "orchestrator"
-when = "role_answers('qa: fail') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: fail') && visits('qa: fail') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: round limit') && visits('qa: round limit') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".edges."qa: no tasks: orchestrator"]
 from = "qa: no tasks"
 to = "orchestrator"
-when = "role_answers('qa: no tasks')"
+when = "role_answers('qa: no tasks') && visits('qa: no tasks') < 2"
 order = 0
 
 [workflows."epic local".edges."add tasks: round limit: orchestrator"]
 from = "add tasks: round limit"
 to = "orchestrator"
-when = "role_answers('add tasks: round limit')"
+when = "role_answers('add tasks: round limit') && visits('add tasks: round limit') < 2"
 order = 0
 
 [workflows."epic local".edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: invalid verdict') && visits('qa: invalid verdict') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: no scenario') && visits('qa: no scenario') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic local".interrupts.closed]
@@ -4303,7 +4305,7 @@ to = "@owner"
 [workflows."epic close".edges."stands up: failed: orchestrator"]
 from = "stands up: failed"
 to = "orchestrator"
-when = "role_answers('stands up: failed')"
+when = "role_answers('stands up: failed') && visits('stands up: failed') < 2"
 order = 0
 
 [workflows."epic close".edges."stands up: no tool: retry"]
@@ -4325,7 +4327,7 @@ to = "@owner"
 [workflows."epic close".edges."stands up: no tool: orchestrator"]
 from = "stands up: no tool"
 to = "orchestrator"
-when = "role_answers('stands up: no tool')"
+when = "role_answers('stands up: no tool') && visits('stands up: no tool') < 2"
 order = 0
 
 [workflows."epic close".nodes."close gate"]
@@ -4613,31 +4615,31 @@ to = "@owner"
 [workflows."epic close".edges."qa: fail: orchestrator"]
 from = "qa: fail"
 to = "orchestrator"
-when = "role_answers('qa: fail') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: fail') && visits('qa: fail') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic close".edges."add tasks: none: orchestrator"]
 from = "add tasks: none"
 to = "orchestrator"
-when = "role_answers('add tasks: none')"
+when = "role_answers('add tasks: none') && visits('add tasks: none') < 2"
 order = 0
 
 [workflows."epic close".edges."qa: round limit: orchestrator"]
 from = "qa: round limit"
 to = "orchestrator"
-when = "role_answers('qa: round limit') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: round limit') && visits('qa: round limit') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic close".edges."qa: no scenario: orchestrator"]
 from = "qa: no scenario"
 to = "orchestrator"
-when = "role_answers('qa: no scenario') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: no scenario') && visits('qa: no scenario') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 [workflows."epic close".edges."qa: invalid verdict: orchestrator"]
 from = "qa: invalid verdict"
 to = "orchestrator"
-when = "role_answers('qa: invalid verdict') && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
+when = "role_answers('qa: invalid verdict') && visits('qa: invalid verdict') < 2 && !(data('qa', 'kind') in setting('questions.always_owner')) && !(data('qa again', 'kind') in setting('questions.always_owner'))"
 order = 0
 
 # The epic closed by hand ends the run.
@@ -5111,13 +5113,13 @@ return = true
 [workflows."pr comments".edges."fixer: ask orchestrator"]
 from = "fixer"
 to = "orchestrator"
-when = "result == 'ask_owner' && role_answers('fixer')"
+when = "result == 'ask_owner' && role_answers('fixer') && visits('orchestrator') < 12"
 order = 0
 
 [workflows."pr comments".edges."reviewer: escalate orchestrator"]
 from = "reviewer"
 to = "orchestrator"
-when = "result == 'escalate' && role_answers('reviewer')"
+when = "result == 'escalate' && role_answers('reviewer') && visits('orchestrator') < 12"
 order = 0
 
 [workflows."pr comments".edges."orchestrator: answer to fixer"]
@@ -5139,19 +5141,19 @@ to = "@owner"
 [workflows."pr comments".edges."reviewer: round limit: orchestrator"]
 from = "reviewer: round limit"
 to = "orchestrator"
-when = "role_answers('reviewer: round limit')"
+when = "role_answers('reviewer: round limit') && visits('reviewer: round limit') < 2"
 order = 0
 
 [workflows."pr comments".edges."fixer: round limit: orchestrator"]
 from = "fixer: round limit"
 to = "orchestrator"
-when = "role_answers('fixer: round limit')"
+when = "role_answers('fixer: round limit') && visits('fixer: round limit') < 2"
 order = 0
 
 [workflows."pr comments".edges."base conflict: round limit: orchestrator"]
 from = "base conflict: round limit"
 to = "orchestrator"
-when = "role_answers('base conflict: round limit')"
+when = "role_answers('base conflict: round limit') && visits('base conflict: round limit') < 2"
 order = 0
 
 [workflows."pr comments".interrupts.closed]
@@ -5759,7 +5761,7 @@ to = "@owner"
 [workflows.remainder.edges."splitter: round limit: orchestrator"]
 from = "splitter: round limit"
 to = "orchestrator"
-when = "role_answers('splitter: round limit')"
+when = "role_answers('splitter: round limit') && visits('splitter: round limit') < 2"
 order = 0
 
 # What a role with `check = "walk"` walks (`repositories.<name>.walk` overrides any of them for one repository).

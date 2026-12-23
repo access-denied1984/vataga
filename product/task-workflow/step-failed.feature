@@ -203,7 +203,7 @@ Feature: A step that keeps failing
 
   Rule: What the answering role may give is limited before it is asked
 
-    @target @task-1150
+    @task-1150
     Scenario Outline: The third time the same ask is the owner's
       Given the orchestrator gives another try in every run
       And <what never passes>
@@ -216,7 +216,7 @@ Feature: A step that keeps failing
         | the reviewer of task 1 never passes | reviewer: round limit |
         | the stand of task 1 never comes up  | stands up: failed     |
 
-    @target @task-1150
+    @task-1150
     Scenario: A worker that asks without end is the owner's
       Given the orchestrator answers the questions of the repository
       And the worker of task 1 asks a question in every run
@@ -224,7 +224,7 @@ Feature: A step that keeps failing
       Then the worker of task 1 was given 12 answers
       And the inbox holds the question of the worker of task 1
 
-    @target @task-1150
+    @task-1150
     Scenario: The orchestrator is asked again after the owner gave another round
       Given the orchestrator failed 5 times on the round limit of the reviewer of task 1
       And the owner answered it with "one more round"

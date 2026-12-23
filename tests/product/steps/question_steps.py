@@ -1,11 +1,13 @@
 """Steps of `product/inbox/question-answer.feature`: the question a role asks, and who may be sent a result. `scene` comes from conftest."""
-from pytest_bdd import given, parsers, then
+from dataclasses import replace
 
-from vataga.engine import application
+from pytest_bdd import given, parsers, then, when
+
+from vataga.engine import application, run
 
 from tests.product.steps import settings_steps
-from tests.product.steps.role_failed_steps import agent_of, script
-from tests.product.steps.workflow_steps import BRANCH, ctx_of, journal
+from tests.product.steps.role_failed_steps import REFERENCE, _answers, agent_of, script, step_until
+from tests.product.steps.workflow_steps import BRANCH, ctx_of, journal, reviews
 
 EDGE = "worker: failed orchestrator"
 WHO = "who?"
@@ -191,3 +193,77 @@ def _asks_many(scene, count):
 def _given_answers(scene, count):
     prompts = [prompt for role, subject, prompt in agent_of(scene).prompts if (role, subject) == ("worker", 1)]
     assert [run for run in range(1, count + 1) if not any(numbered(run) in prompt for prompt in prompts[run:])] == []
+    assert agent_of(scene).runs("orchestrator", 1) == count
+
+
+# ---- what the answering role may give is limited before it is asked (`step-failed.feature`)
+
+ENDLESS = 20      # more runs than any limit allows
+
+
+@given("the orchestrator gives another try in every run")
+def _another_try(scene):
+    _answers(scene)
+
+
+@given("the reviewer of task 1 never passes")
+def _never_passes(scene):
+    script(scene, "reviewer", ("no_go", {}))
+    script(scene, "orchestrator", answer("one more round"))
+
+
+@given("the stand of task 1 never comes up")
+def _never_up(scene, monkeypatch):
+    failing = replace(run.ACTIONS["stands up"], run=lambda ctx, step: run.Done("failed", {}))
+    monkeypatch.setitem(run.ACTIONS, "stands up", failing)
+    ctx_of(scene).world.task_labels[1] = ["qa"]        # only such a task is walked, and so takes a stand
+    script(scene, "orchestrator", answer("retry"))
+
+
+@then(parsers.parse("the orchestrator of task 1 was run {times:d} times"))
+def _ran_times(scene, times):
+    assert agent_of(scene).runs("orchestrator", 1) == times
+
+
+@given("the worker of task 1 asks a question in every run")
+def _asks_without_end(scene):
+    worked(scene, ENDLESS)
+    script(scene, "worker", asking(BY_HAND, OTHER_WAY))
+    script(scene, "orchestrator", *[answer(OTHER_WAY, numbered(run)) for run in range(1, ENDLESS + 1)])
+
+
+@then("the inbox holds the question of the worker of task 1")
+def _holds_the_workers(scene):
+    assert [item["question"]["text"] for item in application.list_inbox(scene.ctx)] == [WHO]
+
+
+def step_until_the_owner_is_asked(scene):
+    step_until(scene, REFERENCE, lambda: bool(application.list_inbox(scene.ctx)), steps=80)
+
+
+@given(parsers.parse("the orchestrator failed {count:d} times on the round limit of the reviewer of task 1"))
+def _failed_on_the_limit(scene, count):
+    _answers(scene)
+    script(scene, "reviewer", ("no_go", {}))
+    script(scene, "orchestrator", *[("failed", {"reason": "no answer"})] * count, answer("one more round"))
+    step_until_the_owner_is_asked(scene)
+    assert agent_of(scene).runs("orchestrator", 1) == count
+
+
+@given(parsers.parse('the owner answered it with "{option}"'))
+def _owner_answered(scene, option):
+    [item] = application.list_inbox(scene.ctx)
+    scene.starts = agent_of(scene).runs("orchestrator", 1)
+    application.answer_option(scene.ctx, item["qid"], option, None)
+
+
+@when("the reviewer of task 1 comes to its round limit again")
+def _limit_again(scene):
+    reviewed = len(reviews(scene))
+    step_until(scene, REFERENCE, lambda: agent_of(scene).runs("orchestrator", 1) > scene.starts, steps=80)
+    assert len(reviews(scene)) > reviewed
+
+
+@then("the orchestrator is started for it")
+def _started_for_it(scene):
+    assert agent_of(scene).runs("orchestrator", 1) == scene.starts + 1

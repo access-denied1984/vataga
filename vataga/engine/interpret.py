@@ -217,8 +217,10 @@ class _Chain:
         if not self._answering(node) or self.scheme.nodes[node].kind != "role":
             return self.r.visits(node)
         spent = 0
-        asker = (self.r.latest(node) or {}).get("answers")
-        runs = self.r.history_since(node, asker) if asker in self.scheme.nodes else self.r.history(node)      # a new question of the asker starts the count again
+        runs = self.r.history(node)      # not the path: a walk back cuts from it the runs and the asker's result
+        asker = runs[-1].get("answers") if runs else None
+        if asker in self.scheme.nodes:
+            runs = self.r.history_since(node, asker)      # a new question of the asker starts the count again
         answers = self._answers(node)
         for entry in reversed(runs):
             if entry.get("result") in answers:

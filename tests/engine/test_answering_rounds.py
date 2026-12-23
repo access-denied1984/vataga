@@ -71,3 +71,24 @@ def test_a_new_question_after_a_spent_limit_starts_with_a_fresh_count():
     journal = [e("worker", "ask_owner"), e("orchestrator", "failed", answers="worker"), e("orchestrator", "failed", answers="worker"),
                e("worker", "ask_owner")]
     assert decision(journal) == [Step("orchestrator", answers="worker")]
+
+
+def test_an_ask_asked_again_after_the_walk_went_back_past_it_starts_with_a_fresh_count():
+    two_rounds = parse("task", {
+        "start": "worker",
+        "nodes": {
+            "worker": {"kind": "role", "role": "worker", "next": "round limit"},
+            "round limit": {"kind": "ask", "options": ["one more round", "stop"]},
+            "orchestrator": {"kind": "role", "role": "{setting:questions.answered_by}"},
+            "done": {"kind": "end", "reason": "done"},
+        },
+        "edges": {
+            "ask": {"from": "round limit", "to": "orchestrator", "when": "role_answers('round limit')", "order": 0},
+            "more": {"from": "round limit", "to": "worker", "when": "result == 'one more round'", "return": True, "order": 1},
+            "owner": {"from": "orchestrator", "to": "@owner"},
+        },
+    })
+    journal = [e("worker", "done"), e("orchestrator", "failed", answers="round limit"), e("orchestrator", "failed", answers="round limit"),
+               e("round limit", "one more round", source="owner"), e("worker", "done")]
+    facts = Facts(task=Task(1, "a task", "open", None), head="h1", base="master", pr=None, checks="none", closed=False)
+    assert decide(two_rounds, facts, journal, Live()) == [Step("orchestrator", answers="round limit")]
