@@ -512,3 +512,37 @@ def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
            {"step": "stands down", "result": "ok", "head": "t1", "source": "engine", "per": {"members": ""}}]
     found = interpret.decide(loaded.scheme("demo", "epic close"), facts, log, live)[0]
     assert type(found).__name__ == goes_to
+
+
+# ---- the refusal of an answer is shown for the question it answered only (#1438)
+
+SECOND = {"question": "Log the misses?", "options": [{"id": "log", "label": "Log them", "recommended": True}, {"id": "quiet", "label": "Do not"}]}
+NO_OPTION = ("answer", {"option": "merge it", "text": "go"})
+ROUNDS = 5      # of the orchestrator: after them the owner gets the question
+
+
+def refused_until_the_owner_is_asked(tmp_path, script):
+    world, agent, engine = orchestrated(tmp_path, {**script, "orchestrator": [NO_OPTION] * ROUNDS + [("escalate", ANALYSIS)]})
+    until(engine, tmp_path, lambda d: isinstance(d, Ask), 80)
+    prompts = [a["prompt"] for a in agent.started if a["role"] == "orchestrator"]
+    assert len(prompts) == ROUNDS and all("was refused" in p for p in prompts[1:])      # asked again at once: its problems
+    return agent, engine
+
+
+def next_prompt_of_the_orchestrator(tmp_path, agent, engine):
+    until(engine, tmp_path, lambda d: roles(agent).count("orchestrator") > ROUNDS, 80)
+    return [a["prompt"] for a in agent.started if a["role"] == "orchestrator"][-1]
+
+
+def test_a_new_question_of_another_asker_holds_no_refusal(tmp_path):
+    agent, engine = refused_until_the_owner_is_asked(tmp_path, {"worker": [("done", {})] * 4, "reviewer": [NO_GO] * 3 + [("escalate", SECOND)]})
+    inbox.record(engine, TASK, "one more round", asked=asked(tmp_path)[0])
+    prompt = next_prompt_of_the_orchestrator(tmp_path, agent, engine)
+    assert "- log: Log them" in prompt and "was refused" not in prompt
+
+
+def test_a_new_question_of_the_same_asker_holds_no_refusal(tmp_path):
+    agent, engine = refused_until_the_owner_is_asked(tmp_path, {"worker": [("ask_owner", QUESTION), ("ask_owner", SECOND)]})
+    inbox.record_choice(engine, qid(tmp_path), "plain", "go plain")
+    prompt = next_prompt_of_the_orchestrator(tmp_path, agent, engine)
+    assert "- log: Log them" in prompt and "was refused" not in prompt
