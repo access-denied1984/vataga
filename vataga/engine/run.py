@@ -805,19 +805,20 @@ def git_merge_base(ctx, step):
 
 def open_resolution(ctx):
     """The `started` entry of the first run on the merge of the base whose resolution is still open, else None. It is open until the task goes past the gate of its
-    review, to its checks or its push."""
+    review, to its checks or its push, or until the rules check sends it back: what the worker fixes then is a new change."""
     found = None
     for entry in ctx.entries[branches.cut_of(ctx.entries) or 0:]:
         if "started" in entry and entry.get("merging"):
             found = found or entry
-        elif "step" in entry and {"publishes", "pr_checks"} & set(ctx.flow.tags(entry["step"])):
+        elif "step" in entry and ({"publishes", "pr_checks"} & (tags := set(ctx.flow.tags(entry["step"]))) or "rules_check" in tags and entry.get("result") == "changed"):
             found = None
     return found
 
 
 def resolution_of(ctx, of, commit):
-    """`{resolution: ...}` of the head `commit` made of the merge of the base into `of`; {} when `commit` took nothing of the base in."""
-    if commit == of:
+    """`{resolution: ...}` of the head `commit` made of the merge of the base into `of`; {} when `commit` took nothing of the base in, or when the workflow reads
+    no `resolution`: a head it steps over would get no review."""
+    if commit == of or "resolution" not in ctx.flow.per_facts():
         return {}
     base, base_from = ctx.facts.base, ctx.source()[0]
     fork, taken = (works_on_module.fork_of(ctx.engine, base, base_from, head) for head in (of, commit))

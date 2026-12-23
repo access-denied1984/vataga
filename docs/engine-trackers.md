@@ -269,8 +269,8 @@ and QA run again, the worker and the review do not. A conflict runs the worker, 
   hook changed, the work of a blocker the new base does not hold (its pull request was closed, or its branch was written anew), and a blocker merged by
   squash (git cannot tell that its work is in the target). A resolution of a conflict with the target alters neither as well (below).
 - **After a conflict only its resolution is reviewed.** A resolution is what every run makes of an open merge of the target, until the task goes on to
-  `push` (`task local`: `checks`). The engine records it in `data.resolution` (`of`, `base_commit`, `fork`, `commit`); a merge a git hook altered is one
-  too. After `merge base` the node `resolution gate` sends a resolution to `conflict review`, a second node of the role `reviewer` (`per = ["resolution"]`,
+  `push` (`task local`: `checks`) or the rules check (the step tagged `rules_check`) sends it back: what the worker fixes then is a new change. The engine records it in `data.resolution` (`of`, `base_commit`, `fork`, `commit`); a merge a git hook altered is one
+  too. A workflow no node of which lists `resolution` in `per` records none, and a resolved conflict is reviewed with the whole task. After `merge base` the node `resolution gate` sends a resolution to `conflict review`, a second node of the role `reviewer` (`per = ["resolution"]`,
   the fact `resolution` is `<of>..<commit>`). It is given git's messages of the merge and `git diff <tree> <commit>`, where `<tree>` is the merge git makes
   by itself, conflict markers included; `no_go` goes back to the worker. To go to the checks without it, set in the repository's settings
   `[repositories.<name>.workflows."task".edges."resolution gate: review"]` with `when = "false"` (`task local` likewise). Commits taken in from somebody

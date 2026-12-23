@@ -873,6 +873,7 @@ return = true
 [workflows."task".nodes.rules]
 kind = "action"
 do = "rules"
+tags = ["rules_check"]
 args = { merge = "merge" }
 passes = ["ok"]
 per = ["head"]
@@ -1790,6 +1791,7 @@ next = "rules"
 [workflows."task local".nodes.rules]
 kind = "action"
 do = "rules"
+tags = ["rules_check"]
 args = { merge = "merge locally" }
 passes = ["ok"]
 per = ["head"]

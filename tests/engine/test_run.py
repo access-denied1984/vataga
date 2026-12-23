@@ -606,6 +606,31 @@ def test_a_base_conflict_is_resolved_by_the_worker_in_the_worktree_and_then_merg
     assert any(e.get("aborted") == "merge base" for e in journal(tmp_path).read())
 
 
+def test_a_workflow_that_reviews_no_resolution_records_none_and_reviews_the_resolved_task_again(tmp_path):
+    shipped_flow = shipped_task()       # a scheme pinned before resolutions, or a repository's own: no node lists `resolution`
+    nodes = {key: replace(node, per=tuple(f for f in node.per if f != "resolution")) for key, node in shipped_flow.scheme.nodes.items()}
+    without = SchemeFlow(replace(shipped_flow.scheme, nodes=nodes), shipped_flow.live, False)
+    world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]}, workflow=without)
+    engine.git.fork_point = lambda base, head: "target" if head == "c2" else "fork"      # `c2`, the resolution, holds the target
+    drive(engine, 8)
+    world.merge_conflict = True
+    seen = [label(o) for o in drive(engine, 8)]
+    assert seen.index(("reviewer", "go")) < seen.index(("push", "ok"))
+    assert not any("resolution" in (e.get("data") or {}) for e in journal(tmp_path).read())
+
+
+RESOLVING = {"started": "worker", "merging": True, "commit": "c1"}
+
+
+@pytest.mark.parametrize("after, open_still", [
+    ([{"step": "rules", "result": "changed"}], False),        # what the worker fixes next is a new change
+    ([{"step": "rules", "result": "ok"}, {"step": "conflict review", "result": "no_go"}], True),     # the fix of the resolution is a part of it
+])
+def test_a_resolution_is_closed_when_the_rules_check_sends_it_back(after, open_still):
+    ctx = SimpleNamespace(entries=[RESOLVING, {"step": "worker", "result": "done"}, *after], flow=shipped_task())
+    assert run.open_resolution(ctx) == (RESOLVING if open_still else None)
+
+
 def test_an_ordinary_worker_is_not_told_about_a_merge(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     drive(engine, 4)
