@@ -177,14 +177,14 @@ Feature: A step that keeps failing
       When the engine steps task 1 until the orchestrator is started
       Then the orchestrator was asked about the refused merge
 
-    @target @task-1421
+    @task-1421
     Scenario: A workflow that does not load stops only its repository
       Given the workflow of the repository alpha does not load
       When the engine starts
       Then the tasks of the repository beta are stepped
       And the inbox holds a notice of alpha that names the problem
 
-    @target @task-1421
+    @task-1421
     Scenario: An update that could not load the settings of the machine does not start
       Given the next commit of the engine refuses the settings of the machine
       When the engine is to be updated

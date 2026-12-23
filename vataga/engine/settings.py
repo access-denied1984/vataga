@@ -15,6 +15,7 @@ import re
 import socket
 import string
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,11 +61,12 @@ HUB_URL_PATTERN = (r"^(?:|https://(?:[A-Za-z0-9._~-]+|\[" + IPV6_PATTERN + r"\])
 
 class SettingsError(Exception):
     """A setting the layers do not allow. `path` is the dotted name of the leaf, `key` its TOML key (C0), `repository` the
-    repository whose merged settings it failed in."""
+    repository whose merged settings it failed in. `own` is the repository whose own settings caused it, when `path` does not say so."""
 
     def __init__(self, message, path=None, key=None, repository=None):
         super().__init__(message)
         self.path, self.key, self.repository = path, key, repository
+        self.own = None
 
 
 class NotHandedOver(SettingsError, ValueError):
@@ -1208,6 +1210,8 @@ class Settings:
         self.repo = repo
         self.segments = segments if segments is not None else {path: tuple(path.split(".")) for path in values}
         self.renamed = renamed if renamed is not None else []      # (file, old key) read as the new key; the daemon logs each once per load
+        self.broken = {}            # {repository: SettingsError}: whose workflows do not load; only a load of that repository refuses them
+        self.dropped_workflows = set()      # the names of the broken workflow tables a load left out of the merge
         self.problems = []          # the errors of a scheme workflow after the first (which `check` raises)
         self.warnings = []          # the warnings of the scheme check: `scheme_check.Problem`s
 
@@ -1417,38 +1421,55 @@ class Settings:
                 self.fail(f"repositories.{repository}.stack_in_epic", "is true, which needs merge_method = \"merge\" (squash and rebase rewrite the blocker's commits, "
                           "so a stacked pull request conflicts after the blocker merges)", repository)
 
+    def checked_repositories(self):
+        """The repositories whose workflows the check goes over: all but the `broken` ones."""
+        return [name for name in self.names("repositories") if name not in self.broken]
+
+    @contextmanager
+    def own_errors(self, repository):
+        """Around a check of what `repository` sees. The check of no repository goes first, so what fails here and has settings of the
+        repository to come from is that repository's error, also when the key it names is a global one."""
+        try:
+            yield
+        except SettingsError as error:
+            own = (f"repositories.{repository}.enabled_workflows", f"repositories.{repository}.folder")
+            if repository and any(path in own or path.startswith(f"repositories.{repository}.workflows.") for path in self.values):
+                error.own = repository
+            raise
+
     def check_works_on(self):
         """A workflow's `works_on` is an entry of `WORKS_ON`, its `starts_from` a `SOURCES` entry that yields it, its `folder` ends with `{id}`
         and starts unlike every other workflow's folder and the repository's."""
         from . import refs
         from .works_on import SOURCES, WORKS_ON      # works_on reads settings through refs
-        for repository in ["", *self.names("repositories")]:
-            starts = {}
-            for workflow in refs.workflow_names(self, repository):
-                value = lambda key: self.workflow_value(repository, workflow, key)
-                path = lambda key: (f"repositories.{repository}.workflows.{workflow}.{key}"
-                                    if f"repositories.{repository}.workflows.{workflow}.{key}" in self.values else f"workflows.{workflow}.{key}")
-                works_on, source = value("works_on"), value("starts_from")
-                if works_on is not None and works_on not in WORKS_ON:
-                    self.fail(path("works_on"), f"is {works_on!r}, which is not one of: {', '.join(WORKS_ON)}")
-                if source is not None and source not in SOURCES:
-                    self.fail(path("starts_from"), f"is {source!r}, which is not one of: {', '.join(SOURCES)}")
-                if works_on is not None and source is not None and SOURCES[source].yields != works_on:
-                    self.fail(path("starts_from"), f"names the source {source!r}, which yields {SOURCES[source].yields!r}, not {works_on!r} (works_on of {workflow})")
-                if (folder := value("folder")) is not None:
-                    start, found, _ = folder.partition("{id}")
-                    if not found or folder != start + "{id}" or "{" in start:
-                        self.fail(path("folder"), f"must be a text ending with {{id}} and no other placeholder: {folder!r}")
-                    starts[workflow] = start
-            self.check_enabled(repository)
-            if repository:
-                self.check_host(repository)
-            own = (self.repository_value(repository, "folder") or "").partition("{number}")[0] if repository else ""
-            for workflow, start in starts.items():
-                clash = [other for other, taken in {**starts, "the repository's folder": own}.items()
-                         if other != workflow and taken and (start.startswith(taken) or taken.startswith(start))]
-                if clash:
-                    self.fail(f"workflows.{workflow}.folder", f"starts like the folder of {clash[0]}: {start!r}")
+        for repository in ["", *self.checked_repositories()]:
+            with self.own_errors(repository):
+                starts = {}
+                for workflow in refs.workflow_names(self, repository):
+                    value = lambda key: self.workflow_value(repository, workflow, key)
+                    path = lambda key: (f"repositories.{repository}.workflows.{workflow}.{key}"
+                                        if f"repositories.{repository}.workflows.{workflow}.{key}" in self.values else f"workflows.{workflow}.{key}")
+                    works_on, source = value("works_on"), value("starts_from")
+                    if works_on is not None and works_on not in WORKS_ON:
+                        self.fail(path("works_on"), f"is {works_on!r}, which is not one of: {', '.join(WORKS_ON)}")
+                    if source is not None and source not in SOURCES:
+                        self.fail(path("starts_from"), f"is {source!r}, which is not one of: {', '.join(SOURCES)}")
+                    if works_on is not None and source is not None and SOURCES[source].yields != works_on:
+                        self.fail(path("starts_from"), f"names the source {source!r}, which yields {SOURCES[source].yields!r}, not {works_on!r} (works_on of {workflow})")
+                    if (folder := value("folder")) is not None:
+                        start, found, _ = folder.partition("{id}")
+                        if not found or folder != start + "{id}" or "{" in start:
+                            self.fail(path("folder"), f"must be a text ending with {{id}} and no other placeholder: {folder!r}")
+                        starts[workflow] = start
+                self.check_enabled(repository)
+                if repository:
+                    self.check_host(repository)
+                own = (self.repository_value(repository, "folder") or "").partition("{number}")[0] if repository else ""
+                for workflow, start in starts.items():
+                    clash = [other for other, taken in {**starts, "the repository's folder": own}.items()
+                             if other != workflow and taken and (start.startswith(taken) or taken.startswith(start))]
+                    if clash:
+                        self.fail(path("folder"), f"starts like the folder of {clash[0]}: {start!r}")
 
     def check_findings(self):
         """`findings.sources` names sources of `SOURCES` that yield `finding`; `findings.outcomes.needs_owner` lists allowed outcomes only."""
@@ -1499,9 +1520,9 @@ class Settings:
 
     def check_enabled_names(self):
         """Every name in an `enabled_workflows` list is a workflow: of the settings or of the repository's own tables. A name in
-        `repository_defaults.enabled_workflows` that only some repositories define is kept."""
+        `repository_defaults.enabled_workflows` that only some repositories define is kept, the `broken` ones included."""
         from . import refs
-        repositories = self.names("repositories")
+        repositories = self.checked_repositories()
         for repository in repositories:
             path = f"repositories.{repository}.enabled_workflows"
             known = refs.workflow_names(self, repository)
@@ -1509,7 +1530,7 @@ class Settings:
                 if name not in known:
                     self.fail(path, f'names "{name}", which is no workflow')
         path = "repository_defaults.enabled_workflows"
-        known = {name for repository in ["", *repositories] for name in refs.workflow_names(self, repository)}
+        known = self.dropped_workflows | {name for repository in ["", *self.names("repositories")] for name in refs.workflow_names(self, repository)}
         for name in self.values.get(path, ([], None))[0]:
             if name not in known:
                 self.fail(path, f'names "{name}", which is no workflow')
@@ -1628,8 +1649,9 @@ class Settings:
         from . import agent_hooks
         agent_hooks.check(self)
         from . import refs, runtimes        # both read settings      # refs reads settings
-        for repository in ["", *self.names("repositories")]:
-            refs.prefixes(self, repository)
+        for repository in ["", *self.checked_repositories()]:
+            with self.own_errors(repository):
+                refs.prefixes(self, repository)
         providers = self.provider_names()
         for role in self.names("roles"):
             path = f"roles.{role}.models"
@@ -1664,7 +1686,7 @@ class Settings:
                 self.fail("report.models.producers", f"names {role!r}, which is not a role")
         for workflow in self.names("workflows"):
             self.check_workflow(workflow, "")
-        for repository in self.names("repositories"):
+        for repository in self.checked_repositories():
             own = {name for path, parts in self.segments.items() if parts[:2] == ("repositories", repository) and parts[2:3] == ("workflows",)
                    for name in parts[3:4]}
             for workflow in [*self.names("workflows"), *sorted(own - set(self.names("workflows")))]:
@@ -1847,7 +1869,7 @@ class Settings:
 
     def check_adapters(self):
         """A repository's `tracker` or `code_host` of the form `process:<name>` names an adapter that has a `command`."""
-        for repository in self.names("repositories"):
+        for repository in self.checked_repositories():
             for key in ("tracker", "code_host"):
                 value = self.repository_value(repository, key) or ""
                 name = value.partition(":")[2] if value.startswith("process:") else None
@@ -2064,9 +2086,27 @@ def require_handed_over(loaded, repository):
                             f"(set repositories.{repository}.engine = \"{HANDED}\" in {loaded.files[MACHINE]})")
 
 
-def load(repository=None, machine_file=None, machine_text=None, *, shipped=None):
-    """The merged settings for `repository` (None: no repository layer). With `machine_text` the machine layer is that text, not
-    the file's."""
+def _workflows_of(error):
+    """The repository whose workflows `error` is about (its tables, the list of the enabled ones, the host they need), None for any other."""
+    if error.own:
+        return error.own
+    path = error.path or ""
+    if error.repository and (path.startswith("workflows.") or path == f"repositories.{error.repository}.code_host"):
+        return error.repository
+    found = re.match(r"repositories\.([^.]+)\.(workflows|enabled_workflows)\b", path)
+    return found[1] if found else None
+
+
+def of_workflows(error, repository):
+    """Whether `error`, raised by the load of `repository`, is about its workflows: such a repository stops alone."""
+    return (error.path or "").startswith("workflows.") or _workflows_of(error) == repository
+
+
+def load(repository=None, machine_file=None, machine_text=None, *, shipped=None, others_stop=False):
+    """The merged settings for `repository` (None: no repository layer). With `machine_text` the machine layer is that text, not the file's.
+
+    With `others_stop` (the engine at work), workflows of another repository that do not load stop that one only: they are in
+    `broken`, and this load goes on. Without it the load refuses them (a check of the settings)."""
     if machine_file is None:
         machine_file = Path.home() / ".config" / "vataga" / "machine.toml"
     if shipped is None:
@@ -2074,6 +2114,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     shipped = Path(shipped)
     machine_file = Path(machine_file)
     machine_path = engine_file(machine_file)
+    broken, dropped = {}, set()
     if machine_text is not None:
         try:
             machine_table = tomllib.loads(machine_text)
@@ -2081,7 +2122,20 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
             raise SettingsError(f"{machine_path}: not valid TOML: {error}") from error
     else:
         machine_table = _read(machine_path) if machine_path.is_file() else {}
-    machine_values = flatten(machine_table, SPEC, MACHINE, machine_path)
+    while True:
+        try:
+            machine_values = flatten(machine_table, SPEC, MACHINE, machine_path)
+            break
+        except SettingsError as error:
+            name = _workflows_of(error)
+            if not others_stop or name is None or name == repository or name in broken:
+                raise
+            broken[name] = error        # another repository's tables: this load goes on without them
+            others = machine_table["repositories"]
+            if isinstance(tables := others[name].get("workflows"), dict):
+                dropped.update(tables)
+            own = {key: value for key, value in others[name].items() if key not in ("workflows", "enabled_workflows")}
+            machine_table = {**machine_table, "repositories": {**others, name: own}}
     hub_url = machine_values.get("hub.url", "")
     repo = None if hub_url else settings_repo(machine_file)
     layers = [(SHIPPED, shipped / "defaults.toml")]
@@ -2121,8 +2175,17 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
     found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,
                      known_providers=known.read(machine_file.parent) if fleet_on else None, renamed=renamed)
-    found.check()
-    return found
+    found.broken, found.dropped_workflows = broken, dropped
+    while True:
+        try:
+            found.check()
+            return found
+        except SettingsError as error:
+            name = _workflows_of(error)
+            if not others_stop or name is None or name == repository or name in found.broken:
+                raise
+            found.broken[name] = error      # a workflow of another repository: it stops that one only
+            found.problems, found.warnings = [], []
 
 
 def machine_name(loaded):
