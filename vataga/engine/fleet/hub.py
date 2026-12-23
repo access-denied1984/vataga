@@ -15,6 +15,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from ...plan.domain import plan_of, progress
 from .. import providers, refs, settings
 from ..journal import Journal, state_root
 from ..scheme_flow import SchemeFlow
@@ -671,7 +672,7 @@ class Hub:
 
     def task_keyword(self, daemon, engine, ref, role):
         """`{"task": TaskFacts}` when the rules for `role` read a task fact and the daemon knows the task, else nothing."""
-        from .. import choice_facts, model_rules
+        from .. import choice_facts, model_rules, plan_steps
         if daemon is None or ref is None or not model_rules.reads_task(engine.loaded, role):
             return {}
         reference = ref.text()
@@ -679,7 +680,14 @@ class Hub:
         task = getattr(getattr(known, "facts", None), "task", None)
         listed = daemon.listed_tasks.get(reference)
         labels = task.labels if task is not None else listed.labels if listed is not None else ()
-        return {"task": choice_facts.TaskFacts(ref.repository, tuple(labels), tuple(self.journal_entries(ref, reference)))}
+        entries = tuple(self.journal_entries(ref, reference))
+        size = ""
+        if role == plan_steps.ROLE:     # the hub may hold no branch of the task: a passed step counts as done, whatever its head holds
+            body = getattr(task if task is not None else listed, "body", "")
+            plan = plan_of(body or "")[0]
+            step = progress(plan, plan_steps.passed_of(entries, plan.key), lambda commit: True).next if plan else None
+            size = plan_steps.size_of_run(engine.loaded, ref.repository, labels, step)
+        return {"task": choice_facts.TaskFacts(ref.repository, tuple(labels), entries, size)}
 
     def journal_entries(self, ref, reference):
         """The entries of the journal of the machine that last ran the task: the lease's machine while a lease holds, else the

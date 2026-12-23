@@ -281,3 +281,19 @@ def test_repository_ne_true_without_task(tmp_path):
     assert run("has_task", loaded, env) is False
     task = task_env(loaded, tmp_path)
     assert run("repository == 'owner/app' && has_task", loaded, task) is True
+
+
+def test_size_is_the_fact_of_the_task_and_empty_without_one(tmp_path):
+    loaded = load(tmp_path, PRODUCERS)
+    assert env_of(loaded, tmp_path).name(("size",)) == ""
+    env = task_env(loaded, tmp_path)
+    assert env.name(("size",)) == ""
+    env.task = choice_facts.TaskFacts("owner/app", (), (), size="m")
+    assert env.name(("size",)) == "m"
+
+
+def test_size_is_compared_with_the_sizes_only(tmp_path):
+    scope = choice_facts.ChoiceScope(load(tmp_path, PRODUCERS))
+    cel.check(cel.parse("size != 's' && size in ['m', 'l', '']"), scope)
+    with pytest.raises(cel.CelError, match="xl"):
+        cel.check(cel.parse("size == 'xl'"), scope)

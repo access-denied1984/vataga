@@ -544,3 +544,16 @@ def test_lost_options_offer_machine_with_open_model(machine, monkeypatch):
     found, engine, ref = move_setup(machine, monkeypatch, managed_caps())
     lease = store.leases(machine.state)[REF]
     assert "move:beta" in found.fleet.lost_options(found, lease, store.machines(machine.state))
+
+
+def test_roles_models_sees_the_size_of_the_next_step(machine):
+    from dataclasses import replace
+    sized = '[model_rules.big]\nwhen = "size != \'s\'"\naction = "remove"\nmodels = ["box:q"]\n'
+    machine.set('machines = ["beta"]\non = ["beta"]\n' + HUB + RULES + sized)
+    FakeRunner(machine, caps=managed_caps()).poll()
+    found = known(machine)
+    engine, ref = found.engine(REPOSITORY), found.known[REF].ref
+    body = "A card.\n\n## Steps\n1. One\n   Green: t.py::test_1\n   Size: s\n2. Two\n   Green: t.py::test_2\n"
+    task = replace(found.known[REF].facts.task, body=body, labels=("size/l",))
+    found.known[REF].facts = replace(found.known[REF].facts, task=task)
+    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet", "box:q"]
