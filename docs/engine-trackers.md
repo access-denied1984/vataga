@@ -278,8 +278,10 @@ and QA run again, the worker and the review do not.
   branch); it has the limit of five and its question to the owner. The head the engine pushed last (`data.commit` of the latest `ok` of a step tagged `publishes`, after the
   last restart on a fresh branch) is the mark: a worktree that holds it while the remote does not is `rewritten`, a remote that holds it while the worktree does not is
   `dropped`. Neither result has an edge, so each is a question that names both heads; the engine changes nothing. The push goes over the head `take_in` read; `moved`,
-  for a branch that moved in between, leads back to `push` and needs no limit. A push the remote refuses while its
-  branch did not move is `refused`, which has no edge: a question with the reason git gave. A push without `take_in` (the epic's) goes over `expected_remote`.
+  for a branch that moved in between, leads back to `push` and needs no limit. A push without `take_in` (the epic's) goes over `expected_remote`.
+- A push the remote refuses by a rule of its own (a protected branch, a hook), or while its branch did not move, is `refused`, with or without `take_in`.
+  It never goes back to the round: in `task` (`push` and `push base`), `epic` and `pr comments` it is the ask `<step>: refused` with the reason git gave
+  (`retry` pushes again, `stop` ends the task). The orchestrator, where it answers, gets the ask at most twice in a round; after that it is the owner's.
 - `push` and `push base` say `not shown` when the pull request still shows an old head 120 seconds after the engine's last push of it; no edge leaves
   it, so the owner is asked. Until then the step waits and the worker does not run.
 
