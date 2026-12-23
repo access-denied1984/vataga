@@ -317,9 +317,9 @@ def flush(engine, ref):
                 try:
                     model, session, folder = inbox.chat_target(engine, ref, message["entry"])
                 except inbox.NoSession:
-                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": NO_SESSION})
-                except inbox.AnswerError as error:
-                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": str(error)})
+                    answer, error = None, NO_SESSION
+                except inbox.AnswerError as exc:
+                    answer, error = None, str(exc)
                 else:
                     isolate = isolation.required(engine.loaded, engine.repository)
                     reason = isolation.check(engine.loaded, folder if folder and Path(folder).is_dir() else None) if isolate else None
@@ -328,9 +328,9 @@ def flush(engine, ref):
                     else:
                         answer, error = turn(engine, model, session, folder, message["text"], isolate, handle, hold.close,
                                              lambda: fold(box.read())[message["id"]]["stopped"])
-                    with settling(box):
-                        if fold(box.read())[message["id"]]["stopped"]:
-                            answer, error = None, STOPPED
-                        record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
-                               {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
+                with settling(box):
+                    if fold(box.read())[message["id"]]["stopped"]:
+                        answer, error = None, STOPPED
+                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
+                           {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))

@@ -605,3 +605,20 @@ def test_the_newer_notice_closes_once_no_chat_turn_waits_on_a_newer_run(tmp_path
     box.append({"id": "m1", "state": "failed", "error": "gone"})
     daemon.close_newer(engine)
     assert inbox.open_ask_of(Journal(REPOSITORY, 0, engine.state).read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS) is None
+
+
+@pytest.mark.parametrize("exception", [inbox.NoSession(), inbox.AnswerError("bad entry")])
+def test_stop_wins_when_chat_target_fails(tmp_path, hermes, monkeypatch, exception):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "hello", "state": "sending", "handle": "turn-1"})
+
+    def target(*args):
+        chat.stop_turns(engine, TASK)
+        raise exception
+
+    monkeypatch.setattr(inbox, "chat_target", target)
+    [found] = chat.flush(engine, TASK)
+    assert (found["state"], found["error"]) == ("failed", "stopped")
+    assert agent.turns == []
