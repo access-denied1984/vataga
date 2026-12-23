@@ -3427,14 +3427,12 @@ class StopFlow:
         return "cleanup"
 
 
-def test_a_round_ended_by_the_owners_stop_is_no_work_though_the_task_is_open():
+def test_a_round_ended_by_the_owners_stop_stays_work_while_the_task_is_open_and_ends_with_the_tracker_closing_it():
     stopped = [{"step": "worker", "result": "ok"}, {"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"},
                {"ended": "stopped by the owner"}, {"step": "cleanup", "result": "ok"}]
-    stored = store.load(None)
-    open_task, ref = SimpleNamespace(closed=False), SimpleNamespace(text=lambda: "o/r#1")
-    assert daemon.work_ended(ref, stopped, StopFlow, open_task, stored)
-    # a restart and a round begun after the stop is work again
-    assert not daemon.work_ended(ref, stopped + [{"restart": True, "source": "owner"}, {"step": "worker", "result": "ok"}], StopFlow, open_task, stored)
+    stored, ref = store.load(None), SimpleNamespace(text=lambda: "o/r#1")
+    assert not daemon.work_ended(ref, stopped, StopFlow, SimpleNamespace(closed=False), stored)
+    assert daemon.work_ended(ref, stopped, StopFlow, SimpleNamespace(closed=True), stored)
 
 
 # ---- an idle watch pass costs a bounded amount of work per task (SP-1277)

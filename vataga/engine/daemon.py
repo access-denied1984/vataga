@@ -2498,7 +2498,7 @@ def stored_title(ref, stored):
 
 
 def work_ended(ref, entries, flow, known, stored):
-    """Whether the journal of `ref` holds no work: its last round ended and was cleaned up (or ended by the owner's stop); or it was cleaned up and the stored facts say the task is
+    """Whether the journal of `ref` holds no work: its last round ended and was cleaned up; or it was cleaned up and the stored facts say the task is
     closed, or (no facts) its queue tree node says closed, or no queue lists it at all. Nothing is read."""
     on_end = flow.on_end()
     kind = journal_class(entries, on_end, flow.tags)
@@ -2507,7 +2507,7 @@ def work_ended(ref, entries, flow, known, stored):
     cleaned = max(i for i, e in enumerate(entries) if e.get("step") == on_end and e.get("result") in ("ok", run.KEPT))
     if begun(entries[cleaned + 1:], on_end):      # a round began after the cleanup: the work is open again
         return False
-    if kind == "ended" or stopped_round(entries, on_end):      # the owner's stop ends the work whatever the tracker says; a restart opens it again
+    if kind == "ended":
         return True
     if known is not None:
         return bool(known.closed)
@@ -2562,10 +2562,11 @@ def task_rows(loaded, engines, state, facts, titles=None):
             if known is not None and known.closed or work_ended(ref, entries, run.workflow_of(engine, ref), known, stored):
                 continue
             asked = inbox.open_ask(entries)
+            flow_end = run.workflow_of(engine, ref).on_end()      # a stopped round shows `ended` (its step reads `ended: stopped by the owner`), not `waiting`
             # the handles of a replica are of another machine: a step its journal left unfinished counts as running
             running = bool(handles_of(entries)) if machine else agent_running(engine, entries)
             state_name = ("running" if running else "asks the owner" if inbox.held(asked)
-                          else "waiting" if entries else "queued")
+                          else "ended" if stopped_round(entries, flow_end) else "waiting" if entries else "queued")
             if known is None:
                 listed = stored_title(ref, stored) or (titles or {}).get(ref.text(), "")
                 title, step, pr = listed or ref.name(), "" if listed else store.NOT_READ, "none"

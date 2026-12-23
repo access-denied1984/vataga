@@ -331,15 +331,18 @@ def stopped_by_owner(machine, number):
     journal.append({"step": "cleanup", "result": "ok"})
 
 
-def test_an_owner_stopped_task_is_no_row_in_the_lists(machine):
+def test_an_owner_stopped_open_task_stays_a_row_that_shows_ended(machine):
     machine.tracker.add(1)
     found = machine.daemon()
     found.tick()
     stopped_by_owner(machine, 1)
-    assert rows_of(found, machine) == []
+    [row] = rows_of(found, machine)
+    assert (row.reference, row.state, row.step) == (f"{REPOSITORY}#1", "ended", "ended: stopped by the owner")
     server = server_of(found)
-    assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []
-    assert api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1] == []
+    [queued] = api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"]
+    assert (queued["state"], queued["step"]) == ("ended", "ended: stopped by the owner")
+    [listed] = api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")[1]
+    assert listed["state"] == "ended"
 
 
 def test_a_restarted_owner_stopped_task_is_a_row_again(machine):
