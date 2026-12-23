@@ -1,4 +1,4 @@
-"""The cache in the core's store (`docs/adr/0016-a-source-reads-within-its-budget.md`, Contract): SQLite in WAL mode, the file of
+"""The cache in the core's store (Contract): SQLite in WAL mode, the file of
 `vataga/dispatch/adapters/store.py` (`<state>/core/core.db`). Losing it costs one read of each entry."""
 import sqlite3
 import threading
@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS facts   (key TEXT PRIMARY KEY, source TEXT NOT NULL, 
                                     stale INTEGER NOT NULL DEFAULT 0, listed_at REAL);
 CREATE TABLE IF NOT EXISTS readers (key TEXT NOT NULL, reference TEXT NOT NULL, PRIMARY KEY (key, reference));
 CREATE TABLE IF NOT EXISTS wanted  (key TEXT NOT NULL, reference TEXT NOT NULL, since REAL NOT NULL, PRIMARY KEY (key, reference));
+CREATE TABLE IF NOT EXISTS spent   (account TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS spent_account ON spent (account, at);
+CREATE TABLE IF NOT EXISTS busy    (account TEXT PRIMARY KEY, until REAL NOT NULL, since REAL NOT NULL, why TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reserve (account TEXT PRIMARY KEY, remaining INTEGER NOT NULL, reset REAL NOT NULL, at REAL NOT NULL);
 """
 
 
@@ -27,9 +31,28 @@ class Entry:
     listed_at: float | None
 
 
+@dataclass(frozen=True)
+class Busy:
+    """An account that takes no request until `until`; `since` is when it became busy, `why` is `refused`: the source said so."""
+    account: str
+    until: float
+    since: float
+    why: str
+
+
+@dataclass(frozen=True)
+class Reserve:
+    """The last `x-ratelimit-remaining` and `x-ratelimit-reset` an account was told, and when."""
+    account: str
+    remaining: int
+    reset: float
+    at: float
+
+
 class FactStore:
     def __init__(self, path):
         self.path = Path(path)
+        self.budget_lock = threading.Lock()     # a request is checked against the window and counted in one step
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local, self._open, self._guard = threading.local(), [], threading.Lock()
         self.connection().executescript(SCHEMA)
@@ -98,3 +121,38 @@ class FactStore:
         references = [row[0] for row in db.execute("SELECT reference FROM wanted WHERE key = ? ORDER BY reference", (key.text(),))]
         db.execute("DELETE FROM wanted WHERE key = ?", (key.text(),))
         return references
+
+    # ---- the budgets
+
+    def spent(self, account: str, since: float) -> list[float]:
+        """When each request of `account` after `since` was spent, oldest first."""
+        rows = self.connection().execute("SELECT at FROM spent WHERE account = ? AND at > ? ORDER BY at", (account, since))
+        return [row[0] for row in rows]
+
+    def add_spent(self, account: str, at: float, forget_before: float) -> None:
+        """One request of `account` spent at `at`; those spent before `forget_before` have left every window and are dropped."""
+        db = self.connection()
+        db.execute("INSERT INTO spent VALUES (?, ?)", (account, at))
+        db.execute("DELETE FROM spent WHERE account = ? AND at <= ?", (account, forget_before))
+
+    def busy(self, account: str) -> Busy | None:
+        row = self.connection().execute("SELECT until, since, why FROM busy WHERE account = ?", (account,)).fetchone()
+        return None if row is None else Busy(account, *row)
+
+    def set_busy(self, account: str, until: float, since: float, why: str) -> None:
+        self.connection().execute(
+            "INSERT INTO busy VALUES (?, ?, ?, ?) ON CONFLICT(account) DO UPDATE SET until = excluded.until, since = excluded.since, why = excluded.why",
+            (account, until, since, why))
+
+    def clear_busy(self, account: str) -> bool:
+        """Whether the account was busy."""
+        return self.connection().execute("DELETE FROM busy WHERE account = ?", (account,)).rowcount > 0
+
+    def reserve(self, account: str) -> Reserve | None:
+        row = self.connection().execute("SELECT remaining, reset, at FROM reserve WHERE account = ?", (account,)).fetchone()
+        return None if row is None else Reserve(account, *row)
+
+    def set_reserve(self, account: str, remaining: int, reset: float, now: float) -> None:
+        self.connection().execute(
+            "INSERT INTO reserve VALUES (?, ?, ?, ?) ON CONFLICT(account) DO UPDATE SET remaining = excluded.remaining, reset = excluded.reset, at = excluded.at",
+            (account, remaining, reset, now))

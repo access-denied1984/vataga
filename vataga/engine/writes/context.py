@@ -69,7 +69,7 @@ def generation_of(reference: str) -> tuple[int, str, int]:
 
 
 def mark_sent() -> None:
-    """The gate granted a write of the current step and is about to send it (ADR 0016 decision 6)."""
+    """The gate granted a write of the current step and is about to send it."""
     found = _CURRENT.get()
     if found is not None:
         found[4][0] = True
@@ -102,12 +102,49 @@ def touch(scopes) -> None:
         found.extend(scopes)
 
 
+_CALL = ContextVar("vataga_write_call", default=None)      # [the requests of the current gated call that changed something]
+
+
+@contextmanager
+def calling():
+    """A gated call and the reads the gate makes for it begin: every request made inside is a write's, whatever its HTTP method."""
+    token = _CALL.set([0])
+    try:
+        yield
+    finally:
+        _CALL.reset(token)
+
+
+def writing() -> bool:
+    """Whether the request being made belongs to a gated write: the meter spends it as a write."""
+    return _CALL.get() is not None
+
+
+def count_change() -> None:
+    """The meter let through a request of the current gated call that changes something (not a read, not a `GET`)."""
+    found = _CALL.get()
+    if found is not None:
+        found[0] += 1
+
+
+def uncount_change() -> None:
+    """A counted request of the current gated call turned out to have written nothing."""
+    found = _CALL.get()
+    if found is not None:
+        found[0] -= 1
+
+
+def call_changes() -> int:
+    """How many requests that change something the meter let through in the current gated call: above 0, part of the write may be done."""
+    found = _CALL.get()
+    return 0 if found is None else found[0]
+
 _AGE = ContextVar("vataga_read_age", default=None)
 
 
 @contextmanager
 def at_most(seconds: float):
-    """A read of `Cached` inside that finds an entry older than `seconds` reads the source itself (ADR 0018 decision 10)."""
+    """A read of `Cached` inside that finds an entry older than `seconds` reads the source itself."""
     token = _AGE.set(seconds)
     try:
         yield

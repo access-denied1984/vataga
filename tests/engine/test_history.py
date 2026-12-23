@@ -1,4 +1,4 @@
-"""`run.history`: what the prompt of a role lists of its round (ADR 0003, decision 7); the rules are in `questions.domain.history`."""
+"""`run.history`: what the prompt of a role lists of its round; the rules are in `questions.domain.history`."""
 from types import SimpleNamespace
 
 from vataga import shipped
@@ -45,3 +45,12 @@ def test_handover_before_role_rename_is_respected():
     old = {**HANDED, "role": "old-worker", "step": "old-worker"}
     entries = [REVIEW, old, {"role_renamed": {"old-worker": "worker"}}, ANSWER]
     assert told(entries) == "Decisions of the owner in this round:\n- worker: go on use the cache\n"
+
+
+def test_an_owner_answer_and_the_findings_survive_a_later_orchestrator_answer():
+    asked = {"step": "worker", "result": "ask_owner", "source": "role", "role": "worker", "data": {"question": "q2"}}
+    orchestrated = {"step": "worker", "result": "go on", "source": "orchestrator", "data": {"text": "decided"}}
+    text = told([ANSWER, REVIEW, asked, orchestrated])
+    assert "- worker: go on use the cache" in text
+    assert '- reviewer: no go {"findings": ["x"]}' in text
+    assert "- worker: go on" in text.split("Recorded since")[1] and "decided" in text

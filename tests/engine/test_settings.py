@@ -129,7 +129,7 @@ def test_shipped_workflow_task_follows_the_epic(home):
     loaded = home.load()
     assert loaded.is_scheme(None, "task")
     scheme = loaded.scheme(None, "task")
-    assert scheme.start == "take task" and scheme.nodes["setup"].do == "setup" and "worker" in [e.to for e in scheme.edges_from("setup")]
+    assert scheme.start == "taking" and scheme.nodes["setup"].do == "setup" and "worker" in [e.to for e in scheme.edges_from("setup")]
     assert loaded.value("workflows.task.starts_from") == "tracker queue"
     ask = scheme.nodes["reviewer: round limit"]
     assert ask.kind == "ask" and list(ask.options) == ["one more round", "accept", "stop"]
@@ -356,11 +356,11 @@ def test_again_when_starts_when_and_waits_name_what_exists(home):
 def test_the_shipped_task_workflow_has_per_head_per_change_and_the_push_nodes(home):
     scheme = home.load().scheme(None, "task")
     assert {n for n, node in scheme.nodes.items() if "head" in getattr(node, "per")} == {"rules", "checks", "stands up", "stands up again", "qa", "qa again"}
-    assert {n for n, node in scheme.nodes.items() if "change" in getattr(node, "per")} == {"push", "reviewer", "owner yes on merge"}      # ADR 0018
-    assert {n for n, node in scheme.nodes.items() if "own_commit" in getattr(node, "per")} == {"push"}
-    assert scheme.nodes["push"].args == {"fast_forward": True} and scheme.nodes["push base"].do == "push"
-    assert [e.to for e in scheme.edges_from("push") if e.when == "result == 'moved'"] == ["worker"]
-    assert [e.to for e in scheme.edges_from("push base") if e.when == "result == 'moved' || result == 'changed'"] == ["push"]
+    assert {n for n, node in scheme.nodes.items() if "change" in getattr(node, "per")} == {"push", "reviewer", "owner yes on merge"}
+    assert {n for n, node in scheme.nodes.items() if "remote_head" in getattr(node, "per")} == {"push"}
+    assert scheme.nodes["push"].args == {"take_in": True} and "push base" not in scheme.nodes
+    assert [e.to for e in scheme.edges_from("merge base") if e.id == "merge base: next"] == ["push"]
+    assert [e.to for e in scheme.edges_from("push") if e.when == "result == 'moved'"] == ["push"]
 
 
 def test_passes_and_limits_are_settings(home):
@@ -400,7 +400,7 @@ def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_
     while scheme.nodes[node].kind != "end":      # the road of the usual run, node by node
         walked.append(node)
         node = next(e.to for e in scheme.edges_from(node) if e.id == f"{node}: next")
-    assert walked == ["take task", "branch", "worker", "reviewer", "rules", "merge base", "checks", "qa gate", "yes gate", "owner yes on merge", "merge gate", "checkout gate",
+    assert walked == ["take task", "branch", "worker", "review gate", "reviewer", "rules", "merge base", "checks", "qa gate", "yes gate", "owner yes on merge", "merge gate", "checkout gate",
                       "merge locally", "task status: done", "close task"] and node == "done"
 
 
@@ -781,7 +781,7 @@ def test_layer_setting_only_models_keeps_lower_effort(home):
     assert loaded.value("roles.helper.effort") == "high"
 
 
-# ---- `checks.test_place_from` (docs/adr/0014)
+# ---- `checks.test_place_from`
 
 def test_the_shipped_test_place_from_reads_a_pytest_id(home):
     import re

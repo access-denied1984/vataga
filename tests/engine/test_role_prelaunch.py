@@ -1,4 +1,4 @@
-"""A role step that fails or ends before its start is journalled (ADR 0010): the failure is still counted against its node, and a
+"""A role step that fails or ends before its start is journalled: the failure is still counted against its node, and a
 result recorded then still says its `role`, `via` and `answers`."""
 import pytest
 

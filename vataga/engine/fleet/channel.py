@@ -153,8 +153,11 @@ def sent_keys(loaded):
     def build():
         found = {}
         for repository in loaded.names("repositories"):
-            found[repository] = settings.load(repository, machine_file=loaded.files[settings.MACHINE],
-                                              shipped=loaded.shipped)
+            try:
+                found[repository] = settings.load(repository, machine_file=loaded.files[settings.MACHINE],
+                                                  shipped=loaded.shipped, others_stop=True)
+            except settings.SettingsError:      # it is stopped, and its notice says why
+                continue
         return keys.render(found or {"": loaded})
     return loaded.derived("fleet.keys", build)
 

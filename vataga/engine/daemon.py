@@ -49,6 +49,7 @@ keeps its commit.
 A task whose step fails (is refused, or raises) `daemon.failures` times in a row gets one inbox entry (`<step>: gave up`,
 options retry and stop) and no more tries; before that, a failure is tried again after
 `daemon.poll_interval`, whatever the interval its repository is polled at.
+A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5.
 A step that raised a transient GitHub error (a rate limit, a 5xx, a timeout) is no failure: it is tried again after the rate limit's
 reset, or after a backoff that doubles from `daemon.poll_interval` up to an hour; only a permanent error counts towards `daemon.failures`.
 """
@@ -60,6 +61,7 @@ import shlex
 import subprocess
 import signal
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -77,6 +79,7 @@ from ..common import pathinstall, versions
 from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
+from ..dispatch.application import failures as failed_steps
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -99,7 +102,8 @@ CORE_UNIT = "vataga-core.service"
 GAVE_UP = "gave up"
 RATE_LIMITED = "GitHub rate limit"
 IDLE = "the queue stands still"
-HELD = "held"                       # the notice of a hold (ADR 0009, decision 5): `held: <key>: <kind> until <time>`, token `hold:<key>`
+RULES_WAIT = "rules-wait:"            # the notice of a long wait for the tracker: token `rules-wait:<journal>:<index of the wait>`
+HELD = "held"                       # the notice of a hold: `held: <key>: <kind> until <time>`, token `hold:<key>`
 RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartForceExitStatus=75` of the unit starts it again
 NOT_UPDATED = "daemon: cannot update"
 NOT_UPDATED_TOKEN = "update"
@@ -109,6 +113,37 @@ LEGACY_EVERY = 5            # seconds between the sweeps of the runs started wit
 STEPS_AT_MOST = 1000        # one tick never loops longer than this (a step that always leads to another)
 STOP_GRACE = 1      # seconds past `daemon.stop_wait` a `serve` has to return before `guard_stop` leaves for it
 SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a task woken by its own event steps before them
+
+
+UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # the notice of a repository whose settings do not load
+
+
+def without_host(repository, state, loaded):
+    """What the journal 0 of a repository whose settings do not load is written through."""
+    return SimpleNamespace(repository=repository, state=state, loaded=loaded, host=None)
+
+
+def tell_unloaded(repository, state, error, source):
+    """The one notice, in journal 0 of the repository, of settings that do not load. One the owner has seen is not written
+    again; another reason replaces it."""
+    notices = Journal(repository, 0, state)
+    reason = str(error)
+    entries = notices.read()
+    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
+    if last.get("reason") == reason:
+        return
+    if ask := inbox.open_ask_of(entries, UNLOADED_TOKEN, UNLOADED):
+        notices.append(inbox.closing_step(ask, source, "replaced"))
+    notices.append({"asked": UNLOADED, "token": UNLOADED_TOKEN, "options": {}, "head": None, "reason": reason, "source": source})
+
+
+def close_unloaded(repository, state, source):
+    """The settings of the repository load again."""
+    notices = Journal(repository, 0, state)
+    entries = notices.read()
+    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
+    if "asked" in last:        # also one the owner saw: the same problem later is a new one
+        notices.append(inbox.closing_step(last, source, "loaded"))
 
 
 class AlreadyRunning(Exception):
@@ -186,31 +221,14 @@ def take_wakes(state):
 
 # ---- the rules the daemon applies
 
-def cause_of(entry):
-    """Why a run ended for a cause outside the model, from its `aborted` entry: a failure kind or "lost"; None for any other refusal.
-    An entry of a lost run made before `cause` existed names only `lost`."""
-    return entry.get("cause") or ("lost" if entry.get("lost") else None)
+cause_of = failed_steps.cause_of
 
 
-def failures(entries, step):
-    """How many times in a row `step` has failed at the end of the journal: refused (`aborted`), raised (`error`) or a
-    `failed` result. Any other result, or an answer of the owner, starts the count again. A run that ended for a cause outside the model
-    (an `aborted` entry with a `cause`) is not counted."""
-    found = 0
-    for entry in reversed(entries):
-        if entry.get("source") == "owner":
-            break
-        if entry.get("aborted") == step and entry.get("spends") is False:
-            continue            # the closing of an old start that never ran: no failure round, the count goes on
-        if entry.get("aborted") == step and cause_of(entry):
-            continue
-        if entry.get("error") == step and entry.get("transient"):
-            continue            # a rate limit, a 5xx or a timeout of GitHub: waited out, never a failure that asks the owner
-        if entry.get("aborted") == step or entry.get("error") == step or (entry.get("step") == step and entry.get("result") == FAILED):
-            found += 1
-        elif "step" in entry:
-            break
-    return found
+def failures(entries, step, retries=lambda step: True):
+    """How many times in a row `step` has failed at the end of the journal: refused (`aborted`), raised (`error`) or a `failed` result. A result
+    of the step or an entry of the owner starts the count again; a run that ended for a cause outside the model is not counted
+    (`failures.in_row`)."""
+    return failed_steps.in_row(entries, step, failed_steps.FAILED_CAUSES, retries)
 
 
 def hold_closes(loaded, key):
@@ -243,20 +261,18 @@ def transient_reason(error):
     return None
 
 
+def transient_retry_at(entries, step, reason, now, poll, reset):
+    """When a step that met a transient GitHub error is tried again: a rate limit after GitHub's `reset`, anything else after a backoff that
+    doubles with each error in a row, from `poll` up to an hour."""
+    if reason == "rate_limited" and reset > now:
+        return reset
+    return now + min(poll * 2 ** (transient_in_a_row(entries, step) - 1), 3600)
+
+
 def again_in_a_row(entries, step):
-    """How many runs of `step` in a row ended for a cause outside the model (`aborted` with a `cause`) at the end of the journal. A refusal
-    or a result of the step, or an answer of the owner, starts the count again; a run refused to resume its session is not counted."""
-    found = 0
-    for entry in reversed(entries):
-        if entry.get("source") == "owner":
-            break
-        if entry.get("aborted") == step:
-            if not cause_of(entry):
-                break
-            found += 0 if entry.get("stage") else 1
-        elif entry.get("step") == step and "result" in entry:
-            break
-    return found
+    """How many runs of `step` in a row ended for a cause outside the model at the end of the journal (`failures.in_row`: a refusal of the
+    provider and a run refused to resume its session are not counted)."""
+    return failed_steps.in_row(entries, step, failed_steps.RUN_CAUSES, lambda step: False)
 
 
 def just_again(entries, step):
@@ -314,6 +330,15 @@ def to_finish(engine, entries):
 
 # ---- the daemon's own code
 
+#: run with the code of the commit to be checked out; the argument is the machine file
+LOAD_CHECK = """import inspect, sys
+from vataga import shipped
+from vataga.engine import settings
+extra = {"others_stop": True} if "others_stop" in inspect.signature(settings.load).parameters else {}
+settings.load(None, sys.argv[1], shipped=shipped.DIR, **extra)
+"""
+
+
 class CannotUpdate(Exception):
     """The checkout cannot be brought to the ref (no such ref, dirty, diverged, or git failed); the message says why."""
 
@@ -333,6 +358,7 @@ class Checkout:
 
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder is not None else Path(__file__).resolve().parents[1]
+        self.machine_file = None        # the settings of the machine a commit must load before it is checked out
 
     def git(self, *args):
         remote = args[0] in ("ls-remote", "fetch")         # only these are cut off: a killed local command may leave the checkout half written
@@ -368,6 +394,35 @@ class Checkout:
         """The commit of the branch head or the tag `ref` of `remote`."""
         return self.find(remote, ref)[1]
 
+    def check_settings(self, commit):
+        """CannotUpdate when the code of `commit` cannot load the settings of the machine: its own loader reads them, from an export of the
+        commit. Nothing is checked with no `machine_file`."""
+        if self.machine_file is None:
+            return
+        top = self.git("rev-parse", "--show-toplevel")
+        package = self.folder.resolve().relative_to(Path(top).resolve())
+        if not self.git("ls-tree", "--name-only", "--full-tree", commit, "--", (package / "engine" / "settings.py").as_posix()):
+            raise CannotUpdate(f"the code at {commit[:12]} cannot load the settings of the machine: settings loader is missing")
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                archive = Path(folder) / "code.tar"
+                self.git("-C", top, "archive", "-o", str(archive), commit)
+                code = Path(folder) / "code"
+                with tarfile.open(archive) as packed:       # our own export; Python before 3.11.4 has no extraction filters
+                    packed.extractall(code, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+                found = subprocess.run([sys.executable, "-B", "-c", LOAD_CHECK, str(self.machine_file)], cwd=code / package.parent,
+                                       env={**os.environ, "PYTHONPATH": str(code / package.parent)}, capture_output=True, text=True,
+                                       timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            raise FetchFailed(f"the check of the settings took longer than {self.timeout} s") from None
+        except OSError as error:            # such as a full disk: tried again
+            raise FetchFailed(f"the settings of {commit[:12]} could not be checked: {error}") from None
+        except tarfile.TarError as error:
+            raise CannotUpdate(f"the export of {commit[:12]} cannot be read: {error}") from None
+        if found.returncode:
+            lines = found.stderr.strip().splitlines()
+            raise CannotUpdate(f"the code at {commit[:12]} cannot load the settings of the machine: {lines[-1] if lines else found.returncode}")
+
     def update_to(self, remote, commit):
         """Fast-forward the checkout to `commit` (fetched from `remote`); whether HEAD moved. CannotUpdate on a checkout that is
         not a git checkout of the daemon's code, a dirty one, a commit it cannot reach or one HEAD is not an ancestor of; HEAD
@@ -380,6 +435,7 @@ class Checkout:
         if before == commit:
             return False
         self.git("fetch", remote, commit)
+        self.check_settings(commit)
         try:
             self.git("merge", "--ff-only", commit)
         except CannotUpdate as error:
@@ -396,6 +452,7 @@ class Checkout:
             raise CannotUpdate("the checkout has uncommitted changes")
         full, commit = self.find(remote, ref)
         self.git("fetch", remote, full)
+        self.check_settings(commit)
         if full.startswith("refs/tags/"):
             self.git("checkout", "--detach", commit)
         else:
@@ -504,7 +561,7 @@ def journal_class(entries, on_end, tags):
 
 class Daemon:
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time,
-                 now=datetime.now, log=print, load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, **kw), checkout=None, funnel_run=funnel.execute,
+                 now=datetime.now, log=print, load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), checkout=None, funnel_run=funnel.execute,
                  notifier=None, stats=None, fleet=None, machine_check=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
         self.pool = pool or ThreadPoolExecutor(max_workers=32)
@@ -519,10 +576,13 @@ class Daemon:
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
         self.commands_ended = {}     # reference -> the handles of its unfinished commands that ended, each told once
         self.cache, self.discovered = {}, count()
+        self.ran = {}                # reference -> the engine its last step was started with: it records the step if the repository stops meanwhile
+        self.connected = {}          # repository -> its last engine: the agents of a repository that stops meanwhile are counted through it
+        self.unloaded = {}           # the repositories whose settings did not load at the last try
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
-        self.handles = {}               # reference -> (the journal file's stamp, the handles of its unfinished steps): the watch reads a journal again only when it changed
+        self.handles = {}               # reference -> (the journal file's stamp, what `looked_at` took from it): the watch reads a journal again only when it changed
         self.sequence = {}
         self.chatting = {}              # reference -> the future of a chat flush in the pool: it holds a slot until it ends
         self.chat_waiting = {}          # reference -> Ref of a chat outbox with a message that waits for a free slot
@@ -530,7 +590,8 @@ class Daemon:
         self.hold_notices = None        # the repositories whose journal 0 may hold the notice of a hold: None until the first look
         self.paused_until, self.paused_in = None, None    # GitHub's reset time while the poll reads nothing, and the repository whose journal 0 shows the notice
         self.next_poll = 0.0
-        self.looks = None               # reference -> the stamp of its journal, while `watch_agents` runs
+        self.looks = None               # reference -> the stamp of its journal, while `watch_agents` or `watch_rules_waits` runs
+        self.pass_looks = {}            # the stamps of the last watch pass, for `watch_rules_waits` of the same tick
         self.polled_at = {}             # repository -> when it was last polled: a repository with its webhook on waits `daemon.webhook_poll_interval`
         self.last_poll = None           # when the poll last ran: a clock that jumped far past it means the machine slept
         self.hooks, self.hooks_lock = [], threading.Lock()      # the deliveries received and not yet handled: (event, delivery id, payload)
@@ -562,7 +623,9 @@ class Daemon:
         self.notifier = notifier        # the Notify adapter of `telegram.via` (built at start, again after a change of `telegram.*`)
         self.tapped = False             # the notifier's taps are started
         self.sent = notify.Sent(state)
+        self.digest_seen = None         # `(the last time of the digest, quiet hours)` the notifications were last looked at with
         self.inbox_changed = True       # a journal changed (or the daemon just started): the open questions are looked at again
+        self.refused_until = None       # `clock` before which no digest and no notice `filed` is sent: one was refused
         self.polled = False
         self.stored = store.load(state, log)    # `store.Stored`: what the last daemon read, shown until this one reads it again
         self.written = self.stored              # what facts.json holds
@@ -603,13 +666,18 @@ class Daemon:
             loaded = self.load(None, self.machine_file)
             self.report_renames(loaded.renamed)
             for repository in loaded.names("repositories"):
-                self.report_renames(self.load(repository, self.machine_file).renamed)
+                try:
+                    self.report_renames(self.load(repository, self.machine_file).renamed)
+                except settings.SettingsError as error:     # broken workflows stop their repository, which `engine` tells
+                    if not settings.of_workflows(error, repository):
+                        raise
         except (settings.SettingsError, OSError) as error:
             self.log(f"engine: the settings changed but are not valid, the old ones stay: {error}")
             return
         telegram = lambda found: {key: value for key, value in found.values.items() if key.startswith("telegram.")}
         changed = telegram(loaded) != telegram(self.loaded)
         self.loaded, self.cache = loaded, {}
+        self.failed_for = None          # an update refused for the old settings is tried again
         for repository, picked_by in list(self.selected.items()):
             if take.selection(self.loaded_of(repository), repository) != picked_by:     # which cards are taken changed: read before the next pick
                 self.polled_at.pop(repository, None)
@@ -623,14 +691,30 @@ class Daemon:
 
     def engine(self, repository):
         if repository not in self.cache:
+            said = None
             try:
-                loaded = self.load(repository, self.machine_file)
+                try:
+                    loaded = self.load(repository, self.machine_file)
+                except settings.SettingsError as error:
+                    said, self.unloaded[repository] = self.unloaded.get(repository), str(error)
+                    if settings.handed_over(self.loaded, repository):
+                        tell_unloaded(repository, self.state, error, "daemon")
+                    raise
+                self.unloaded.pop(repository, None)
+                if settings.handed_over(loaded, repository):
+                    close_unloaded(repository, self.state, "daemon")
                 self.report_renames(loaded.renamed)
-                self.cache[repository] = self.connect(loaded, repository)
+                self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
+                found.commit = self.started_at or ""
             except Exception as error:      # a repository that cannot be reached must not stop the others
-                self.log(f"engine: {repository}: {error}")
+                if not isinstance(error, settings.SettingsError) or str(error) != said:     # settings that do not load are logged once
+                    self.log(f"engine: {repository}: {error}")
                 return None
         return self.cache[repository]
+
+    def engine_of_runs(self, repository):
+        """The engine the runs of the repository are looked at through, for counting only: its last one when its settings no longer load."""
+        return self.engine(repository) or self.connected.get(repository)
 
     def served(self):
         """The repositories the daemon serves: those handed over to the engine (`engine = "new"`); the old code serves the rest. The API, its routes
@@ -644,6 +728,20 @@ class Daemon:
     def engines(self):
         found = {repository: self.engine(repository) for repository in self.served()}
         return {repository: engine for repository, engine in found.items() if engine is not None}
+
+    def answering(self, repository):
+        """For a served repository with no engine because its settings do not load: enough to close its notice. None for any other."""
+        return self.stopped(repository) if repository in self.served() else None
+
+    def stopped(self, repository):
+        """For a repository whose settings do not load: what its journal 0 is written through (there is no host). None for any other."""
+        if repository not in self.unloaded:
+            return None
+        return without_host(repository, self.state, self.loaded)
+
+    def engine_of_step(self, reference):
+        """The engine a step of `reference` is recorded through."""
+        return self.engine(self.known[reference].repository) or self.ran[reference]
 
     def pulled_rows(self):
         """`{reference: dispatch.application.rows.Row}` of the tasks of the served repositories the core pulls, from the core's store: the API's
@@ -771,8 +869,11 @@ class Daemon:
             self.moved_to = None            # the restart is off: an update already due is dropped and dispatching goes on
             return
         repository, ref, remote = found
-        engine = self.engine(repository)
+        engine = self.engine(repository) or self.stopped(repository)        # the code is followed also when its repository does not load
         if engine is None:
+            return
+        if not ref and engine.host is None:
+            self.moved_to = None            # the default branch cannot be asked for: dispatching goes on
             return
         try:
             ref = ref or engine.host.default_branch()
@@ -884,6 +985,7 @@ class Daemon:
                 return False                        # past `daemon.update_wait` the send is cut off by the exit
             try:
                 self.checkout.timeout = self.value("daemon.code_git_timeout")
+                self.checkout.machine_file = self.machine_file
                 moved = self.checkout.update_to(self.loaded.repository_value(repository, "remote"), commit)
             except BaseException:
                 if gate is not None:
@@ -908,13 +1010,16 @@ class Daemon:
         repository, ref, remote = self.code_base() or (None, None, None)
         if repository is None or self.moved_to is None or self.unreached or not self.steps_ended():
             return
-        engine = self.engine(repository)
+        engine = self.engine(repository) or self.stopped(repository)
+        if engine is None or (not ref and engine.host is None):
+            return
         gate = chat.hold_sends(self.state)          # a send the API or the hub's relay is starting
         if gate is None and not self.overdue():
             return                                  # past `daemon.update_wait` the send is cut off by the exit, as a step is
         restarting = False
         try:
             ref = ref or engine.host.default_branch()
+            self.checkout.machine_file = self.machine_file
             self.checkout.update(remote, ref)
             self.close_refusal(engine, self.moved_to)
             self.log(f"the code is at {self.moved_to[:12]}: exiting with {RESTART_CODE} to start again on it")
@@ -1499,12 +1604,17 @@ class Daemon:
                 self.looks[reference] = stamp
         if reference not in self.handles or self.handles[reference][0] != stamp:
             entries = self.journal(engine, ref).read() if stamp else []
-            self.handles[reference] = (stamp, handles_of(entries), run.stopping_of(entries), bool(run.open_releases(entries)))
+            self.handles[reference] = (stamp, handles_of(entries), run.stopping_of(entries), bool(run.open_releases(entries)), run.tracker_waits(entries))
         return self.handles[reference][1:3]
 
     def handles_in(self, engine, reference, ref):
         """The handles of the reference's unfinished steps."""
         return self.looked_at(engine, reference, ref)[0]
+
+    def tracker_waits_in(self, engine, reference, ref):
+        """The reference's waits for the tracker in force (`run.tracker_waits`)."""
+        self.looked_at(engine, reference, ref)
+        return self.handles[reference][4]
 
     def watch_agents(self):
         """A task with fewer running agents than before is woken: an agent's exit. So is one whose command (a check) ended: once per run,
@@ -1516,7 +1626,7 @@ class Daemon:
             self.scrub_leftovers()
             self.watch_commands()
         finally:
-            self.looks = None
+            self.pass_looks, self.looks = self.looks, None
 
     def watch_commands(self):
         now = {}
@@ -1524,7 +1634,12 @@ class Daemon:
             if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
-            if known.ended or reference in self.busy or engine is None:
+            if known.ended or reference in self.busy:
+                continue
+            if engine is None:      # the repository stopped: its agents hold their slots until they end, nothing else is done
+                if reference in self.flying and (last := self.engine_of_runs(known.repository)) is not None:
+                    if count := agents_running(last, self.handles_in(last, reference, known.ref)):
+                        now[reference] = count
                 continue
             handles = self.handles_in(engine, reference, known.ref)
             known.tokens = max(known.tokens, len(handles))      # a restarted daemon has stepped nothing: each unfinished start is a branch
@@ -1552,7 +1667,7 @@ class Daemon:
                 for h in self.handles_in(e, reference, known.ref)}
         pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}
         for name, journal_name in Journal.all(self.state):      # a pulled repository's runs wait for the core to record them
-            if name in pulled:
+            if name in pulled or name in self.unloaded:      # nor is a stopped one's run recorded yet
                 keep |= set(handles_of(Journal(name, journal_name, self.state).read()))
         for engine in engines.values():
             pending = getattr(engine.agent, "pending_scrubs", None)
@@ -1627,7 +1742,7 @@ class Daemon:
         """What stops the repository from taking a task, as the machine is now (`machine_check.causes`); a check that fails itself stops nothing."""
         try:
             self.machine_causes[repository] = list(self.check_machine_with(engine.loaded, repository, engine.state if engine.state is not None else self.state,
-                                                                           self.now()))
+                                                                           self.now().astimezone(timezone.utc)))     # the readings have a zone
         except Exception as error:
             self.machine_causes[repository] = []
             self.log(f"engine: {repository}: the machine was not checked: {error}")
@@ -1661,7 +1776,9 @@ class Daemon:
     def takes_slot(self, reference):
         """Whether a step of the reference holds one of `queue.parallel`'s slots (its workflow's `takes_slot`)."""
         ref = self.known[reference].ref
-        return self.loaded_of(ref.repository).workflow_value(ref.repository, ref.workflow, "takes_slot", True)
+        engine = self.engine_of_runs(ref.repository)
+        loaded = engine.loaded if engine is not None else self.loaded
+        return loaded.workflow_value(ref.repository, ref.workflow, "takes_slot", True)
 
     def held_slots(self, repository=None):
         """The slots taken (`repository`: only by its references): one per running agent, one a step holds from its dispatch
@@ -1792,7 +1909,7 @@ class Daemon:
                 del self.woken[reference]
                 continue
             self.log(f"{reference}: step ({self.woken.pop(reference)})")
-            engine = self.cache[known.repository]
+            engine = self.ran[reference] = self.cache[known.repository]
             future = self.pool.submit(self.step, engine if allowed else replace(engine, hold=True), known.ref)
             future.add_done_callback(lambda _: self.kick.set())
             self.busy[reference] = future
@@ -1857,7 +1974,7 @@ class Daemon:
             self.inbox_changed = True
 
     def watch_holds(self):
-        """Once per tick, per repository: the notices of the holds in journal 0 (ADR 0009, decision 5). A hold of a kind with `notice = "held"`
+        """Once per tick, per repository: the notices of the holds in journal 0. A hold of a kind with `notice = "held"`
         has one while a begun step of the repository waits for a pool of its provider; one of `notice = "always"` while it closes a model some
         role lists. A notice is opened once per hold (the `at` of the hold, kept as `since`): one the owner has seen is not opened again; it
         closes by itself when no longer wanted. Each has the token `hold:<key>`, beside the daemon's other notices."""
@@ -1872,6 +1989,65 @@ class Daemon:
                         self.hold_notices.add(repository)
             except Exception as error:      # a notice that cannot be written must not stop the queue
                 self.log(f"engine: {repository}: the notices of the holds were not kept: {error}")
+
+    def watch_rules_waits(self, now):
+        """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds. Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
+        across restarts and after `seen`; it closes when its own journal says the wait is over. A journal the watch pass of this tick
+        looked at is not looked at again: what a step wrote since is seen at the next tick."""
+        self.looks, self.pass_looks = self.pass_looks, {}
+        try:
+            for repository, engine in self.looped_engines().items():
+                try:
+                    self.watch_rules_waits_of(repository, engine, now)
+                except inbox.AnswerError:       # journal 0 is busy with an answer: looked at again at the next tick
+                    pass
+                except Exception as error:      # a notice that cannot be written must not stop the queue
+                    self.log(f"engine: {repository}: the notices of the waits for the tracker were not kept: {error}")
+        finally:
+            self.looks = None
+
+    def watch_rules_waits_of(self, repository, engine, now):
+        notices = Journal(repository, 0, engine.state if engine.state is not None else self.state)
+        after = engine.loaded.repository_value(repository, "rules.wait_notice_after")
+        due = {}
+        for reference, known in list(self.known.items()):
+            if known.repository != repository or known.ended or not self.fleet.here(reference):
+                continue
+            for index, entry in self.tracker_waits_in(engine, reference, known.ref):
+                if now >= datetime.fromisoformat(entry["at"]).timestamp() + after:
+                    due[f"{RULES_WAIT}{known.ref.name()}:{index}"] = (reference, entry)
+
+        def changes(entries):
+            asked = {entries_module.token_of(entry) for entry in entries if "asked" in entry}
+            closed = [ask for ask in inbox.open_asks(entries)
+                      if entries_module.token_of(ask).startswith(RULES_WAIT) and not self.still_waits(repository, engine, ask["token"])]
+            return {token: found for token, found in due.items() if token not in asked}, closed
+
+        if not any(changes(notices.listed())):
+            return
+        with inbox.step_lock(notices, self.value("inbox.answer_wait")):
+            opened, closed = changes(notices.read())
+            for token, (reference, wait) in opened.items():
+                notices.append({"asked": f"{reference} waits for the tracker", "reason": wait["reason"], "options": [inbox.SEEN],
+                                "head": None, "token": token, "source": "daemon"})
+                self.log(f"engine: {reference}: waits for the tracker: {wait['reason']}")
+                self.inbox_changed = True
+            for ask in closed:
+                notices.append({"step": ask["asked"], "result": "resolved", "token": ask["token"], "source": "daemon"})
+                self.inbox_changed = True
+
+    def still_waits(self, repository, engine, token):
+        """Whether the wait a notice's token names is still in force, by the reference's journal alone: nothing is read from the tracker,
+        and a reference the daemon has not found yet since it began keeps its notice."""
+        name, _, index = token.removeprefix(RULES_WAIT).rpartition(":")
+        try:
+            ref = refs.of_name(engine.loaded, repository, name)
+        except ValueError:
+            return False
+        known = self.known.get(ref.text())
+        if (known is not None and known.ended) or not self.fleet.here(ref.text()):
+            return False
+        return any(found == int(index) for found, _ in self.tracker_waits_in(engine, ref.text(), ref))
 
     def watch_holds_of(self, repository, engine, state, found):
         """Open and close the notices of `found` (the holds in force) in journal 0; whether one stands afterwards."""
@@ -2072,7 +2248,7 @@ class Daemon:
 
     def settle(self, reference, outcome):
         known = self.known[reference]
-        engine = self.engine(known.repository)
+        engine = self.engine_of_step(reference)
         decision = outcome.decision
         self.log(f"{reference}: {run.render(outcome)}")
         self.member_settled(reference, outcome, run.workflow_of(engine, known.ref).tags)
@@ -2101,14 +2277,14 @@ class Daemon:
             known.retry_at = outcome.retry_at if known.retry else None     # a wait that is due at a time (checks not shown yet)
         elif lost:
             pass
-        elif outcome.result is None or (outcome.result == FAILED and "retries" in run.workflow_of(engine, known.ref).tags(decision.name)):
+        elif outcome.result is None or (outcome.result == FAILED and run.retries_of(engine, known.ref, entries)(decision.name)):
             self.fail(reference, decision.name, outcome.note or outcome.result or "refused")      # refused, or a step the registry has tried again: counted
         else:
             self.wake(reference, "next step")
 
     def failed(self, reference, error):
         known = self.known[reference]
-        engine = self.engine(known.repository)
+        engine = self.engine_of_step(reference)
         journal = self.journal(engine, known.ref)
         raised = getattr(error, "failed_step", None)      # the step `run.run_step` was in, which may have journalled no start yet
         begun = [raised] if raised else list(run.unfinished(journal.read()))
@@ -2117,7 +2293,7 @@ class Daemon:
             node, token = getattr(error, "start", None) or begun[-1]
             waits = transient_reason(error)
             journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
-                            **({"transient": True} if waits else {})})
+                            **({"transient": True} if waits else {}), **({"engine": self.started_at} if self.started_at else {})})
             if waits:
                 self.wait_out(reference, node, waits, journal)
             else:
@@ -2134,11 +2310,7 @@ class Daemon:
         """A transient GitHub error: no failure is counted. A rate limit is tried again after GitHub's reset, anything else after a backoff
         that doubles with each error in a row, from `daemon.poll_interval` up to an hour."""
         known, now = self.known[reference], self.clock()
-        poll = self.value("daemon.poll_interval")
-        if reason == "rate_limited" and self.stats.reset > now:
-            known.retry_at = self.stats.reset
-        else:
-            known.retry_at = now + min(poll * 2 ** (transient_in_a_row(journal.read(), step) - 1), 3600)
+        known.retry_at = transient_retry_at(journal.read(), step, reason, now, self.value("daemon.poll_interval"), self.stats.reset)
         known.retry = True
         self.log(f"{reference}: {step} met a {reason.replace('_', ' ')} GitHub error: tried again after {known.retry_at - now:.0f}s")
 
@@ -2146,13 +2318,13 @@ class Daemon:
         """A step failed: tried again after `daemon.poll_interval`, until it has failed `daemon.failures` times in a row. A step whose run ended
         for a cause outside the model is run again at once, until `daemon.lost_limit` runs of it in a row did."""
         known = self.known[reference]
-        engine = self.engine(known.repository)
+        engine = self.engine_of_step(reference)
         journal = self.journal(engine, known.ref)
         try:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
                 entries = journal.read()
                 lost = just_again(entries, step)
-                found = again_in_a_row(entries, step) if lost else failures(entries, step)
+                found = again_in_a_row(entries, step) if lost else failures(entries, step, run.retries_of(engine, known.ref, entries))
                 if found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
                     head = head_in(entries)
                     journal.append({"asked": f"{step}: {GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
@@ -2217,6 +2389,7 @@ class Daemon:
                 break
         self.watch_idle(self.clock())
         self.watch_holds()
+        self.watch_rules_waits(self.clock())
         self.update_code()
         self.notify_owner()
 
@@ -2307,7 +2480,7 @@ class Daemon:
 
     def open_item(self, qid):
         """The `ItemJson` of the open question `qid`, or None when it is not open (what a tap is checked against)."""
-        return next((one for one in api_json.items(self.state, self.engines().get, self.facts().get) if one["qid"] == qid), None)
+        return next((one for one in api_json.items(self.state, self.engines().get, self.facts().get, self.loaded) if one["qid"] == qid), None)
 
     def answer_tap(self, qid, option, user, text=None):
         """What an adapter's tap does (C3, C4): `option` is a choice key (`a:<id>`: `inbox.record_choice`; `c:<n>`: `inbox.record_custom`; `e:<option>`: `inbox.answer_qid`) or
@@ -2334,6 +2507,8 @@ class Daemon:
             return "still open" if body.get("settled") is False else "ok" if status == 200 else "queued" if status == 202 else body["error"][:150]
         repository = qid.rpartition("@")[0].rpartition("#")[0]
         engine = self.engine(repository)
+        if engine is None and qid.rpartition("@")[0].endswith("#0"):
+            engine = self.answering(repository)
         if engine is None:
             raise inbox.AnswerError(f"{repository} is not served")
         try:
@@ -2345,18 +2520,45 @@ class Daemon:
         return "still open" if found.get("settled") is False else "ok"
 
     def notify_owner(self):
-        """After a tick that saw a journal change or a poll: tell the owner of the questions due (`notify.due`), once each."""
-        if not self.fleet.notifies() or not self.inbox_changed or not notify.ready(self.loaded):
+        """After a tick that saw a journal change or a poll, or when a time of the digest or an end of the quiet hours has come: tell the
+        owner of the questions due (`notify.due`) and of the notices of the digest, once each. A refused digest or notice `filed` is
+        tried again no sooner than `daemon.poll_interval` later; questions do not wait for it."""
+        if not self.fleet.notifies() or not notify.ready(self.loaded):
+            return
+        now = self.now()
+        clock = (notify.last_digest(self.value("telegram.digest_at"), now), notify.quiet(self.loaded, now))
+        if clock != self.digest_seen:
+            self.digest_seen, self.inbox_changed = clock, True
+        if self.refused_until is not None and self.clock() >= self.refused_until:
+            self.refused_until, self.inbox_changed = None, True
+        if not self.inbox_changed:
             return
         self.connect_notifier()
         if not self.tapped:
             return              # not connected: inbox_changed stays, the next tick tries again
         self.inbox_changed = False
         try:
-            notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get), self.now(),
-                       self.log, self.still_open)
+            completed = notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
+                       self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told,
+                       hold=self.refused_until is not None)
+            if completed is False:
+                self.refused_until = self.clock() + self.value("daemon.poll_interval")
         except (NotifyError, OSError) as error:
             self.log(f"engine: notifications: {error}")
+
+    def close_told(self, qid):
+        """Close the notice the owner was told of; a busy journal is tried again at the next pass."""
+        try:
+            machine, local = inbox.split_machine(qid)
+            if machine:
+                from .fleet import store
+                if not any(c.kind == "told" and c.args.get("qid") == local for c in store.pending(self.state, machine)):
+                    store.enqueue(self.state, machine, "told", {"qid": local})
+            else:
+                inbox.close_told(self.state, qid, self.value("inbox.answer_wait"))
+        except inbox.AnswerError as error:
+            self.log(f"engine: {qid}: the notice is not closed: {error}")
+            self.inbox_changed = True
 
     def reconcile_funnel(self):
         """Make the Tailscale Funnel what `funnel.enabled` says; a failing `tailscale` is logged, never stops the queue."""
@@ -2449,7 +2651,7 @@ def unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
 
 def core_unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
     """The user systemd unit of the core (`vataga engine core`), made as the daemon's: it restarts on failure and on the exit 75 of an update,
-    and leaves the runs of its tasks going when it stops (`docs/adr/0015-work-is-pulled-under-a-lease.md`)."""
+    and leaves the runs of its tasks going when it stops."""
     return service_text(machine_file, "core", "vataga engine core: steps the repositories that are pulled", loaded, python, path, clone)
 
 
@@ -2505,7 +2707,7 @@ def install(machine_file, directory=None):
     file = Path(directory) / UNIT if directory else unit_dir() / UNIT
     file.parent.mkdir(parents=True, exist_ok=True)
     machine_file = Path(machine_file).expanduser().resolve()
-    loaded = settings.load(None, machine_file, shipped=shipped.DIR)
+    loaded = settings.load(None, machine_file, shipped=shipped.DIR, others_stop=True)
     clone_runtime(loaded)
     file.write_text(unit_text(machine_file, loaded, clone=runtime_path(loaded)))
     file.with_name(CORE_UNIT).write_text(core_unit_text(machine_file, loaded, clone=runtime_path(loaded)))

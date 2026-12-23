@@ -35,7 +35,7 @@ class Per:
 
 
 def clean_merges(journal):
-    """`{commit: data}` of the merges of the base the engine itself made and found clean (ADR 0018, decision 4): its own entries carry `clean_of`, `base_commit`
+    """`{commit: data}` of the merges of the base the engine itself made and found clean: its own entries carry `clean_of`, `base_commit`
     and `fork` besides the merge `commit`. What a role wrote does not count."""
     found = {}
     for entry in journal:
@@ -77,6 +77,7 @@ def own_commit_value(facts, journal):
 PER = {      # fact -> its registry entry
     "head": Per(lambda facts, journal: facts.head),
     "commit": Per(lambda facts, journal: facts.commit, at_end=True),
+    "remote_head": Per(lambda facts, journal: facts.remote_head),
     "change": Per(change_value),
     "own_commit": Per(own_commit_value, at_end=True),
     "threads": Per(lambda facts, journal: work_digest(new_work(facts.needs_work, journal)), lambda facts, journal: ""),      # an entry records "": its generation's work is its snapshot

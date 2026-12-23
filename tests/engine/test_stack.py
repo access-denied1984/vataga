@@ -19,7 +19,7 @@ from tests.product.world import LOADED, REF1, REPOSITORY, go
 
 def say_yes(tmp_path, number, head):
     Journal(REPOSITORY, number, tmp_path / "state").append(
-        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": f"fork..{head}", "per": {"change": f"fork..{head}"}})      # the yes counts for the change (ADR 0018)
+        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": f"fork..{head}", "per": {"change": f"fork..{head}"}})      # the yes counts for the change
 
 
 # ---- stacking
@@ -37,7 +37,7 @@ def test_the_second_task_of_an_epic_branches_from_the_first_ones_pr_and_is_retar
     world.ahead[("feat/sp-2/task-2", "main")] = 3                  # the merge put commits on main that the branch lacks
     assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step retarget: ok"
     assert world.retargets == [(world.prs["feat/sp-2/task-2"].number, "main")] and world.prs["feat/sp-2/task-2"].base == "main"
-    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "wait owner yes on merge"       # the base is taken in by the merge that finds it moved (ADR 0018), not by an interrupt
+    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "wait owner yes on merge"       # the base is taken in by the merge that finds it moved, not by an interrupt
     assert world.merged_bases[-1] != ("sp-2", "main")
 
 
@@ -121,7 +121,7 @@ def e(step, result, head=None, source="role", **extra):
 CHANGE = {"per": {"change": "..h1"}}        # the facts here read no fork: the change of the head h1 is `..h1`
 EARLY = [e("take task", "ok"), e("branch", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1", **CHANGE)]
 CHECKED = EARLY + [e("reviewer", "go", "h1", **CHANGE), e("rules", "ok", "h1"), e("merge base", "ok", "h1"), e("push base", "ok", "h1"),
-                   e("checks", "passed", "h1"), e("open PR", "ok", "h1")]
+                   e("checks", "passed", "h1"), e("open PR", "ok", "h1"), e("review status", "ok", "h1", "engine")]
 SPLIT = e("worker", "split", "h1", data={"tasks": ["a", "b"]})
 
 
@@ -271,6 +271,8 @@ class AnyGit:
     def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
     def commit(self, branch): return "c"
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def branch_head(self, branch, where): return None
 
 
 @pytest.mark.parametrize("own_base,wait,expected_blocked", [

@@ -1,4 +1,4 @@
-"""What the daemon, the API and the commands tell the core of a pulled repository (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 2).
+"""What the daemon, the API and the commands tell the core of a pulled repository.
 
 The core's store is SQLite in WAL mode, so another process writes an event into it while the core runs. A task of a repository whose settings say
 `core = "pull"` is told of an answer, a message or a stop by an event; the core makes the task ready, and does the rest.
@@ -61,7 +61,7 @@ def hook(state, loaded, repository: str, found, event: str, delivery: str | None
     intake = open_intake(core_file(state), lambda: now, lambda text: None)
     store = opened(state, loaded)
     try:
-        readers = record_hook(intake.store, [trackers.tracker_name(loaded, repository), trackers.host_name(loaded, repository)], scopes_of(found), found.heads)
+        readers = record_hook(intake.store, [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")], scopes_of(found), found.heads)
         known = {reference for reference, *_ in store.refs(repository)}
         named = [f"{repository}#{number}" for number in (*found.tasks, *found.dependencies)]
         body = {"event": event, "delivery": delivery}

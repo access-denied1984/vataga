@@ -86,14 +86,19 @@ def test_answer_choice_equals_api(tmp_path):
 
 
 def test_option_and_choice_take_their_paths(tmp_path):
-    one, two = pair(tmp_path, verdicts=ASKING)      # no role option is named like an engine option: each word has one side
-    for answer, ctx, word in ((application.answer_option, one, "done"), (application.answer_choice, two, "retry")):
-        with pytest.raises(inbox.BadOption):
-            answer(ctx, qid(ctx), word, None)
-    application.answer_option(one, qid(one), "retry", None)
-    application.answer_choice(two, qid(two), "done", None)
+    one, two = pair(tmp_path, verdicts=ASKING)      # no role option is named like an engine option
+    with pytest.raises(inbox.BadOption):            # a choice is a role's option or the owner's text: never an engine option
+        application.answer_choice(two, qid(two), "retry", None)
+    application.answer_option(one, qid(one), "retry", None)             # an engine option
+    application.answer_choice(two, qid(two), "done", None)              # a role's option
     assert "data" not in recorded(one)[-1]
     assert recorded(two)[-1]["data"] == {"option": "done", "label": "Retry it by hand"}
+
+
+def test_option_also_takes_an_option_the_role_offered(tmp_path):
+    ctx = serve(tmp_path / "w", verdicts=ASKING)
+    application.answer_option(ctx, qid(ctx), "done", None)
+    assert recorded(ctx)[-1]["data"] == {"option": "done", "label": "Retry it by hand"}
 
 
 @pytest.mark.parametrize("answer", [application.answer_option, application.answer_choice])

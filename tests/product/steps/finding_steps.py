@@ -1,4 +1,6 @@
 """Queue examples for findings, using the daemon and its controlled agent."""
+import re
+
 import pytest
 from pytest_bdd import given, parsers, then, when
 
@@ -14,7 +16,7 @@ from vataga.engine.journal import Journal
 
 @given('the repository runs the workflows "task" and "finding"')
 def workflows(scene):
-    plan_of(scene)      # the rules' world of the plan: a step of another module that needs the world (`workflow_steps.ctx_of`) takes it from here
+    plan_of(scene).runs = ["task", "finding"]      # the rules' world of the plan: a step of another module that needs the world (`workflow_steps.ctx_of`) takes it from here
     scene.tmp.mkdir()
     scene.machine = Machine(scene.tmp, '[repository_defaults]\nworkflows = ["task", "finding"]\n[queue]\nparallel = 1\n')
     world = base.World(scene.tmp)
@@ -69,7 +71,7 @@ def task(scene):
 
 @when('the daemon takes a step')
 def tick(scene):
-    scene.daemon.tick()
+    (getattr(scene, "daemon", None) or world_of(scene).daemon).tick()
 
 
 @then('no agent was started for the finding')
@@ -94,17 +96,38 @@ def _no_list_runs(scene, first):
     assert first in refs.enabled(loaded, REPOSITORY)
 
 
-@given(parsers.cfparse('the worker of task 1 answers "done" and notices "{location}" with "{seen}" and "{why}"'))
-def _worker_notifies(scene, location, seen, why):
-    """The worker of task 1 answers done with one finding. The plan's world scripts the worker and the finding's orchestrator; the engine
-    steps task 1 (the step the feature names) and the daemon then runs the finding."""
+def notices_of(rest):
+    """The `noticed` items a step's words name: `the line "<text>"` is a plain line; `"<seen>" and "<why>" with no location` an item with no location;
+    `"<location>" with "<seen>" and "<why>"` (one or more) an item; `"<location>", "<location>" and "<location>"` items that say no more than where."""
+    quoted = re.findall(r'"([^"]*)"', rest)
+    if rest.startswith("the line "):
+        return [quoted[0]]
+    if rest.endswith(" with no location"):
+        return [{"seen": quoted[0], "why": quoted[1]}]
+    if ' with "' in rest:
+        return [{"location": where, "seen": seen, "why": why} for where, seen, why in re.findall(r'"([^"]*)" with "([^"]*)" and "([^"]*)"', rest)]
+    return [{"location": where, "seen": f"seen at {where}", "why": "it looks wrong"} for where in quoted]
+
+
+def say(scene, role, number, verdict, items):
+    """The role `role` of task `number` answers `verdict` with `items` as its `noticed`. The plan's world scripts the roles and the finding's
+    orchestrator; the world may be made already, by a step that seeded its journals."""
     plan = plan_of(scene)
-    plan.verdicts = {
-        ("worker", 1): ("done", {"noticed": [{"location": location, "seen": seen, "why": why}]}),
-        ("orchestrator", "finding"): ("escalate", {"question": "What next?", "options": [{"id": "a", "label": "A"}]}),
-    }
+    plan.verdicts = {**(plan.verdicts or {}), ("orchestrator", "finding"): ("escalate", {"question": "What next?", "options": [{"id": "a", "label": "A"}]}),
+                     (role, number): (verdict, {"noticed": items})}
     scene.ctx = world_of(scene)
-    scene.ctx.engine.agent.verdicts = plan.verdicts      # the world may be made already, by a step that seeded its journals
+    scene.ctx.engine.agent.verdicts = plan.verdicts
+
+
+@given(parsers.re(r'the worker of task (?P<number>[12]) answers "done" and notices (?P<rest>.+)'))
+def _worker_notifies(scene, number, rest):
+    say(scene, "worker", int(number), "done", notices_of(rest))
+
+
+@given(parsers.re(r'the worker and the reviewer of task 1 each notice (?P<rest>.+)'))
+def _both_notice(scene, rest):
+    say(scene, "worker", 1, "done", notices_of(rest))
+    say(scene, "reviewer", 1, "go", notices_of(rest))
 
 
 @when("the daemon steps the findings of the repository until they wait")

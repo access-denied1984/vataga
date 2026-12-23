@@ -241,7 +241,7 @@ def test_events_validate(loaded, tmp_path):
 
 def test_inbox_item_with_reason_and_custom_choices_validates(tmp_path, api_contract):
     engine = at_worker_question(tmp_path, CUSTOM)[2]
-    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict))
+    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict), loaded=engine.loaded)
     status, found = api.get_inbox(host, {}, {}, b"")
     assert status == 200 and len(found) == 1 and found[0]["reason"]
     custom = found[0]["choices"][0]
@@ -257,7 +257,7 @@ def test_inbox_item_with_reason_and_custom_choices_validates(tmp_path, api_contr
 
 def test_inbox_item_needs_epic_and_position(tmp_path):
     engine = at_worker_question(tmp_path, CUSTOM)[2]
-    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict))
+    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict), loaded=engine.loaded)
     found = api.get_inbox(host, {}, {}, b"")[1][0]
     assert {"epic", "position"} <= set(found)
     for key in ("epic", "position"):
@@ -281,7 +281,7 @@ def test_queue_page_view_validates(server, api_contract):
 
 def test_inbox_item_needs_its_machine_and_a_remote_answer_is_refused(tmp_path, api_contract):
     engine = at_worker_question(tmp_path, CUSTOM)[2]
-    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict))
+    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict), loaded=engine.loaded)
     found = api.get_inbox(host, {}, {}, b"")[1][0]
     assert found["machine"] == "" and api_contract == []
     assert problems("GET /api/inbox", 200, [{key: value for key, value in found.items() if key != "machine"}])

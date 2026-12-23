@@ -11,7 +11,7 @@ The source `tracker label` (for a session that cannot call the engine) takes eve
 (`Location:`, `Seen:`, `Why it looks wrong:` lines in the body; the title stands for a missing location) and enters it the same way, with the issue's number
 in the entry; its workflow `starts_from` the `tracker label`.
 A finding at the place of a finding not ended yet, or of one that ended with an open task filed, is not entered: no journal is made, so no role
-runs; the covering journal gets one `covered` line (once per finding and day). The place is the code the location points at (docs/adr/0014-a-finding-is-entered-once-per-place.md): its
+runs; the covering journal gets one `covered` line (once per finding and day). The place is the code the location points at: its
 key and the digest of its text on the target are kept in the entry that holds the record. The rules of a place and of a cover are in the context `findings`.
 """
 import fnmatch
@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass
 from ..findings import application as intake
 from ..ports.tracker import TrackerError
 from . import checks, refs, rounds, targets
-from .journal import Journal
+from .journal import NOTICES, Journal
 
 UNVERIFIED = "unverified"
 WORKS_ON = "finding"
@@ -35,6 +35,21 @@ LABEL_SOURCE = "tracker label"
 ITEM = re.compile(r"\s*[-*+]\s+(.*\S)\s*")      # an item of a Markdown list
 LOCATION = re.compile(r"[^:\s][^:]*:[1-9][0-9]*(-[1-9][0-9]*)?")      # file:line, or file:first-last
 _LABELS = (("Location", "location"), ("Seen", "seen"), ("Why it looks wrong", "why"), ("Status", "status"))
+
+
+NOT_LOOKED_INTO = "findings not looked into"     # the text of the notice of findings nothing looks into, and its token
+SHIPPED_NOTICE_LINES = 30     # `repository_defaults.findings.notice_lines` of the shipped settings, for a reader that has no settings
+NOT_AN_ITEM = "a finding is {location, seen, why}"
+NO_LOCATION = "location must be said"
+
+
+@dataclass(frozen=True)
+class NotEntered:
+    """An item of a role's `noticed` that was not entered: what it said (as it said it) and why not."""
+    location: str       # as the role wrote it; "" when it gave none
+    seen: str
+    why: str
+    because: str        # the refusal, or that the repository runs no workflow for findings
 
 
 @dataclass(frozen=True)
@@ -148,7 +163,7 @@ def tasks_of(entries):
 
 
 LINE = re.compile(r"[0-9]+")
-TEST_FINDING = re.compile(r"`([^`]+)` (?:passed when run again|fails without the change of a task)")     # what `seen` says of a finding the engine entered for a test (ADR 0012)
+TEST_FINDING = re.compile(r"`([^`]+)` (?:passed when run again|fails without the change of a task)")     # what `seen` says of a finding the engine entered for a test
 FAILURES = (subprocess.CalledProcessError, OSError, ValueError)        # what reading a file at a revision may raise
 
 
@@ -295,7 +310,7 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, p
     `issue` is the number of the tracker issue it came from, `task` the task whose role's result held it (no part of the marker: the same finding
     seen from two tasks is one, and keeps the first). The record's entry keeps the finding's place (`place` when given, else the place of the location
     in the file at `seen_at`, else on the target of `workflow`, the task's when none) and the digest of the place on the target; `engine_test` marks the
-    finding the engine enters for a test (ADR 0012). A finding at the place of an open finding or of one with an open task is not entered, unless
+    finding the engine enters for a test. A finding at the place of an open finding or of one with an open task is not entered, unless
     `by_owner`: the owner adds it himself. With `again` a journal whose last round ended, and was not stopped by the owner, gets a `restart` and the
     record once more (`entered`): the finding is looked into again, whatever covers its place."""
     loaded, repository = engine.loaded, engine.repository
@@ -388,7 +403,7 @@ def of_label(engine, workflow, since):
 
 
 def failed_tests(entries, output, failures_from, steps):
-    """The ids of the tests that failed in the checks of a reference (docs/adr/0014, decision 1), every round of its journal: the `tests` of each result of
+    """The ids of the tests that failed in the checks of a reference, every round of its journal: the `tests` of each result of
     a step of `steps` (the nodes that run the action `checks`: the task's, flaky and base ones), and the ids `failures_from` finds in the whole output of
     each command run those steps started (`output(handle)`: the text, or None). Each id once, in the order found."""
     found = []
@@ -408,15 +423,26 @@ def restated_by(engine, finding, seen_at, failed):
                            engine.loaded.repository_value(engine.repository, "checks.test_place_from"))
 
 
+def not_entered(item, because):
+    """The `NotEntered` of a `noticed` item: a mapping says its fields, any other item is its text as `seen`."""
+    if not isinstance(item, dict):
+        return NotEntered("", _line(item), "", NOT_AN_ITEM)
+    return NotEntered(*(_line(item.get(key, "")) for key in ("location", "seen", "why")), because)
+
+
 def enter_all(engine, items, task=None, seen_at=None, failed=(), workflow=None):
-    """`(new, problems, restated)` of the findings a role's result carries: each item that is a mapping with a `location` is entered as the command enters it
-    (once: a retry finds its journal there); other items (a reviewer's plain lines, a QA finding with a title and a body) are not findings of this kind.
-    `new` are the refs made now; `problems` say what was refused (a field missing, no workflow for findings); `restated` is `[(location, test id)]` of the
+    """`(new, not_entered, restated)` of the findings a role's result carries: each item that is a mapping with a `location` is entered as the command enters it
+    (once: a retry finds its journal there). `new` are the refs made now; `not_entered` are the `NotEntered` of every item that was not: no `location` or a wrong
+    one, a field empty, an item that is no mapping, no workflow for findings; `restated` is `[(location, test id)]` of the
     items that restate a test of `failed`, the tests that failed in the checks of the role's reference: they are not entered. `seen_at` is the revision the
     role saw its files at, `workflow` the one the role ran in (its target gives the place its digest)."""
-    new, problems, restated = [], [], []
+    new, refused, restated = [], [], []
     for item in items if isinstance(items, list) else []:
-        if not isinstance(item, dict) or "location" not in item:
+        if not isinstance(item, dict):
+            refused.append(not_entered(item, NOT_AN_ITEM))
+            continue
+        if "location" not in item:
+            refused.append(not_entered(item, NO_LOCATION))
             continue
         try:
             found = make(item["location"], item.get("seen", ""), item.get("why", ""))
@@ -426,8 +452,41 @@ def enter_all(engine, items, task=None, seen_at=None, failed=(), workflow=None):
                 continue
             ref, entered = enter(engine, found, task=task, seen_at=seen_at, workflow=workflow)
         except ValueError as error:
-            problems.append(str(error))
+            refused.append(not_entered(item, str(error)))
             continue
         if entered:
             new.append(ref)
-    return new, problems, restated
+    return new, refused, restated
+
+
+def record_not_entered(engine, found, role, reference):
+    """Journal 0 of the repository records each of `found` (`NotEntered`) as not looked into, under its step lock; with `findings.not_looked_into = "notice"`
+    and no open notice `NOT_LOOKED_INTO`, the notice is opened first. A record that is there already (after the open notice, else anywhere) is not written again."""
+    from . import inbox         # the inbox imports run, which imports this module
+    journal = Journal(engine.repository, NOTICES, engine.state)
+    with inbox.step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+        entries = journal.read()
+        notice = engine.loaded.repository_value(engine.repository, "findings.not_looked_into") == "notice"
+        opened = inbox.open_ask_index(entries, NOT_LOOKED_INTO) if notice else None
+        if notice and opened is None:
+            opened = len(entries)
+            journal.append({"asked": NOT_LOOKED_INTO, "token": NOT_LOOKED_INTO, "options": {}, "head": None, "source": "engine"})
+            entries = journal.read()
+        known = entries[opened + 1:] if opened is not None else entries
+        for one in found:
+            record = {"not_looked_into": {"location": one.location, "seen": one.seen, "why": one.why}, "because": one.because, "role": role,
+                      "reference": reference, "source": "engine"}
+            if not any({key: entry.get(key) for key in record} == record for entry in known):
+                journal.append(record)
+
+
+def notice_text(records, repository, lines):
+    """The output of the notice: how many distinct findings (same location, seen and why) the `records` of journal 0 hold, and one line each, cut after `lines`."""
+    distinct = {}
+    for entry in records:
+        found = entry["not_looked_into"]
+        distinct.setdefault((found["location"], found["seen"], found["why"]), entry)
+    count = len(distinct)
+    head = f"{count} finding of {repository} was not looked into:" if count == 1 else f"{count} findings of {repository} were not looked into:"
+    rows = [f"- {location} | {seen} | {why} — {entry['because']} ({entry['role']} of {entry['reference']})" for (location, seen, why), entry in distinct.items()]
+    return "\n".join([head, *rows[:lines], *([f"… and {len(rows) - lines} more"] if len(rows) > lines else [])])

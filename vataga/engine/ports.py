@@ -5,7 +5,7 @@ Nothing is kept between decisions: `read_facts` asks again each time. Every acti
 looks whether it is already done (a status already set, a PR already open, a PR already merged at that head).
 """
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Protocol
 
 from ..ports.tracker import TrackerError
 
@@ -26,11 +26,13 @@ class StaleHead(Exception):
 
 
 class IncompleteRead(Exception):
-    """A paged read could not be finished: what was read is not the whole, so no decision is made on it."""
+    """A paged read could not be finished: what was read is not the whole, so no decision is made on it. `rate_limited_until`: the time the
+    source named when a refusal for the rate cut the read (epoch seconds), else None."""
+    rate_limited_until = None
 
 
 class NotFetched(Exception):
-    """A git call without a fetch (ADR 0016 decision 4) wanted a commit or a branch the local refs do not hold; `ref` is what a fetch must bring."""
+    """A git call without a fetch wanted a commit or a branch the local refs do not hold; `ref` is what a fetch must bring."""
 
     def __init__(self, ref, message=""):
         super().__init__(message or f"{ref} is not fetched")
@@ -43,7 +45,7 @@ class RemoteMoved(Exception):
 
 
 class PushRefused(Exception):
-    """The remote refuses the push whatever the head (a protected branch); nothing was pushed."""
+    """The remote refuses the push though its head is the expected one (a protected branch, a hook); nothing was pushed."""
     write = "none"
 
 
@@ -147,7 +149,7 @@ class Mention:
 @dataclass(frozen=True)
 class Facts:
     task: Task | None           # None for a reference that is no task (a PR, a mention, an epic)
-    head: str | None            # the head commit of the task's PR, else of its branch; None without a branch
+    head: str | None            # a task's: the commit of its local branch, else the head of the remote one; any other reference's: the head of its PR, else of its branch; None without a branch
     base: str                   # the PR's base branch, else the repository's
     pr: int | None              # the PR's number
     checks: str                 # one of CHECKS, for `head`
@@ -184,6 +186,14 @@ class Facts:
     origin_epic: str | None = None  # the epic of the origin task when the reference recorded it; None: not recorded
     branch: str | None = None       # a task's branch: the journal's name, else a fresh restart's new name, else the title's (`works_on.round_of`); None for a reference that is no task
     folder: str | None = None       # the folder of the task's worktree for the round it is in (`Git.folder(number, n)`); None for a reference that is no task
+    remote_head: str | None = None      # the head of a task's remote branch; None with none (and for a local workflow)
+    steps_left: int = 0         # steps of the task's plan not done (0 without a plan)
+    step_tries: int = 0         # worker runs given the current step in this round since its last passed step tests
+    steps_bound: bool = False   # the round's uncounted visits of the worker are below the plan's steps times `steps.tries`
+    steps_tries: int = 0        # the setting `steps.tries` (read for a workflow that names a fact of steps)
+    pr_open: bool = False          # the PR of `pr` is open (`pr` also names a merged or a closed one)
+    engine_commit: str = ""    # the commit of the code the serving process runs (set by `run.read`; "" outside a daemon or a core)
+    now: str = ""                # when the facts were read, ISO (set by `run.read`)
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
     def __post_init__(self):
@@ -218,7 +228,7 @@ class MergePlan:
 
 @dataclass(frozen=True)
 class Kept:
-    """What `Git.keep_work` made of the files a run left in no commit (ADR 0004 decision 6, ADR 0019)."""
+    """What `Git.keep_work` made of the files a run left in no commit."""
     commit: str | None                    # None when only new files were left
     paths: int                            # how many files the commit changes
     left: tuple[str, ...]                 # the new files that are in `ref`
@@ -277,10 +287,23 @@ class Tracker(Protocol):
 
 
 class Answers(Protocol):
-    """Optional on a tracker or a host (ADR 0016 decision 4): what a list read answers of the single reads."""
+    """Optional on a tracker or a host: what a list read answers of the single reads."""
     def lists(self) -> list[tuple[str, tuple]]: ...                 # list methods a pass calls besides the workflows' (a plugin's board, relations)
     def answers(self, method: str, args: tuple, result) -> dict[tuple[str, tuple], object]: ...
                                                                      # the single reads `method(*args)` having answered `result` answers: `{(method, args): value}`
+
+
+class Metered(Protocol):
+    """Optional on a tracker or a host whose transport counts its own requests; one that is not is spent per port call."""
+    def set_meter(self, meter: "Meter") -> None: ...                  # the transport reports every request it makes to `meter`
+
+
+class Meter(Protocol):
+    """What a `Metered` transport calls, `method` the HTTP method and `reads` whether the request only reads."""
+    def __call__(self, method: str, reads: bool) -> None: ...       # before each request: returns, or raises `RateLimited` and the request is not sent; never waits
+    def seen(self, status: int, headers: dict) -> None: ...         # after each answer, header names in lower case: keeps what is left of the rate, ends a busy
+    def unchanged(self, method: str, reads: bool) -> None: ...      # after an answer that proves the request wrote nothing (a 4xx, a refusal for the rate) and only
+                                                                     # then: with no answer or a 5xx the request stays counted as a change of its write
 
 
 class CodeHost(Protocol):
@@ -324,10 +347,12 @@ class Git(Protocol):
     def prepare(self, branch: str, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # the folder of the worktree of `branch` (made at `folder`, started from `base`; `base_from` remote | local; `git fetch` only when `fetch`); created only when missing
     def branches(self, pattern: str, where: str, fetch: bool) -> list[tuple[str, int]]: ...   # (name, commit unix time) of the branches matching `pattern` on the remote or the local ones
     def branch_head(self, branch: str, where: str) -> str | None: ...   # the commit of a local or remote-tracking branch, no worktree involved
+    def local_head(self, branch: str) -> str | None: ...              # the commit of the local branch of a task, its head; None without the branch
     def worktree_of(self, branch: str) -> str | None: ...             # the folder of the branch's worktree; None without one
     def worktree(self, branch: str, folder: str, start: str, fetch: bool = True) -> str: ...   # the folder of the branch's worktree, made at `folder` from `start` when missing
     def checkout_detached(self, start: str, folder: str, fetch: bool = True) -> tuple[str, str]: ...   # `(folder, commit)`: a detached worktree at the head of the ref `start`
     def sync_branch(self, folder: str, branch: str, fetch: bool) -> str: ...      # the worktree `folder` (no tracked file changed) fast-forwarded to the remote `branch`: synced | current | diverged | missing
+    def take_in(self, folder: str, branch: str, last: str | None) -> tuple[str, str | None]: ...   # fetches the remote branch and takes it into the worktree; `last` is the head the engine pushed last, None before its first push; ("missing" | "current" | "forward" | "merged" | "conflict" | "rewritten" | "dropped", the remote head it read)
     def ensure_branch(self, name: str, start: str, publish: bool) -> bool: ...   # the epic branch at `start` when missing (`publish`: on the remote, which is then the source of truth); True when made. The caller holds the integration lock
     def commit(self, branch: str) -> str | None: ...                  # the local HEAD of the branch's worktree; None without a worktree
     def status_outside(self, folder: str, keep: str) -> list[str]: ...   # the paths `git status --porcelain --untracked-files=all` lists outside the directory `keep`
@@ -335,12 +360,14 @@ class Git(Protocol):
     # None when HEAD is not `branch`. Commits, with the engine's identity, the changes of tracked files and what is staged, and ends an open merge. Writes the other new files
     # (ignored ones and `.vataga/` aside) as a commit into the local `ref` and leaves them in the folder. A new folder that is a repository of its own is not kept.
     # Raises KeepFailed(why) with nothing committed: an unmerged file, a file git cannot read, an added line that starts with `<<<<<<<` or `>>>>>>>`, a hook
+    def discard(self, folder: str, found: list[str] = ()) -> int: ...      # restores the tracked files and removes the untracked ones, `.vataga/` and ignored files aside; the `found` paths, dirty before the run, stay; how many paths
     def clean(self, folder: str, keep: list[str]) -> list[str]: ...   # removes the untracked, not ignored files of `folder` outside the paths `keep` (git clean -fd); the paths removed
     def base_ahead(self, branch: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> int: ...   # how many commits the base has that `branch` has not
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch
     def merge_base(self, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # merged | conflict (the conflict is left in the folder for an agent)
     def clean_merge(self, commit: str, first: str, second: str) -> bool: ...   # `commit` has exactly these parents in this order, and the tree of `git merge-tree --write-tree first second`
-    def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushUnknown
+    def unpushed(self, branch: str) -> bool: ...     # the local `branch` has a commit the remote lacks (False without the branch); no worktree needed, no fetch
+    def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushRefused when the remote refuses over the expected head, PushUnknown
     def remove(self, branch: str | None, folder: str) -> None: ...    # removes the worktree of `branch` (else at `folder`) and the local branch; a detached worktree has `branch` None
     def conflict(self, branch: str) -> bool: ...                      # a merge is open in the branch's worktree (`MERGE_HEAD`), resolved or not
     def outgoing(self, folder: str, expected_remote_head: str | None) -> list[str]: ...   # the texts a push would publish (branch, commit messages)
@@ -441,8 +468,16 @@ def _stack(tracker, host, git, number, default, stack=True, wait=True, epic=None
     return chosen, (tuple(sorted(held)) if wait else ()), True
 
 
+def remote_head_of(host, pr, branch):
+    """The head of the remote branch `branch` whose pull request is `pr`, None with none. An open or merged pull request names it (a merged one also when
+    the branch is deleted); a closed one stays at the head it was closed on, so the branch is read."""
+    if pr is not None and pr.state in ("open", "merged"):
+        return pr.head
+    return host.branch_head(branch) if branch else None
+
+
 def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, host_checks=True, wait=None,
-               target=None, base_from="remote", fetch=True, epic=None, subject=None, stack_in_epic=False, branch_of=None, begun_on=None):
+               target=None, base_from="remote", fetch=True, epic=None, subject=None, stack_in_epic=False, branch_of=None, begun_on=None, local_head=False):
     """The facts of task `number` and of the PR of `branch` (None: the task has no branch yet), read now. `stack`: a task
     not begun yet is based on the branch of the blocker whose open PR holds the heads of the other blockers' open PRs; a begun one
     keeps its base (the setting `stack_on_blockers`); `wait` (default: as `stack`)
@@ -451,12 +486,16 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
     `base_from` and `fetch` go to every git call that reads the base (not to the ancestry read of stacking: a head not fetched yet is not held). `epic`: the task is delivered into its epic's branch (epics.Route).
     `subject`: an epic read already (a reference to an epic: `number` is not asked of the tracker's tasks).
     `stack_in_epic`: a member of an epic is based on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch).
-    `branch_of`: the name of a blocker's branch (see `stacking`)."""
+    `branch_of`: the name of a blocker's branch (see `stacking`). `local_head`: the head is the commit of the local branch where there is one (a task's),
+    and the checks are asked for only once that commit is pushed."""
     task = subject if subject is not None else tracker.task(number)
     if base_from == "local":
         return local_facts(tracker, task, branch, base, git, target, epic, stack if wait is None else wait)
     pr = host.pr_for_branch(branch) if branch else None
-    head = pr.head if pr else (host.branch_head(branch) if branch else None)
+    remote = remote_head_of(host, pr, branch)
+    head = pr.head if pr else remote
+    if local_head and branch:
+        head = (git.local_head(branch) if git else None) or remote or head
     default = target if target is not None else (base or host.default_branch())
     if epic is not None and epic.target:
         default = epic.target
@@ -466,7 +505,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
         wanted = pr.base
     own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,
-                 pr=pr.number if pr else None, checks=host.checks(head) if head and host_checks else "none",
+                 pr=pr.number if pr else None, pr_open=bool(pr and pr.state == "open"), checks=host.checks(head) if head and host_checks and (not local_head or head == remote) else "none", remote_head=remote,
                  closed=task.state == "closed",
                  base_ahead=git.base_ahead(branch, own, base_from, fetch) if git and branch and own else 0,
                  conflict=git.conflict(branch) if git and branch else False, wanted=wanted, blocked=blocked,

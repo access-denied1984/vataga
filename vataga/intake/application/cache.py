@@ -1,4 +1,4 @@
-"""What a write does to the cache, and what the API shows of a pulled task (`docs/adr/0016-a-source-reads-within-its-budget.md` decisions 5, 6)."""
+"""What a write does to the cache, and what the API shows of a pulled task."""
 from vataga.intake.domain.cache import Key
 
 TRACKER_LISTS = ("queue", "open_labelled", "mentions")

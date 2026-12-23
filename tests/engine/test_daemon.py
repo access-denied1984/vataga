@@ -162,6 +162,10 @@ class FakeGit:
     def fork_point(self, base, head): return "fork"
     def clean_merge(self, commit, first, second): return False
     def commit(self, branch): return None
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def branch_head(self, branch, where): return None
+    def unpushed(self, branch): return False
+    def holds(self, commit): return True
     def text_at(self, rev, path): return None
     def conflict(self, branch): return False
     def commits_ahead(self, branch, base=None, base_from="remote"): return None
@@ -2687,7 +2691,11 @@ class Remote:
         git(self.work, "checkout", "-b", "main")
         (self.work / "vataga").mkdir()
         (self.work / "vataga" / "__init__.py").write_text("")
-        git(self.work, "add", "vataga/__init__.py")
+        (self.work / "vataga" / "engine").mkdir()
+        (self.work / "vataga" / "engine" / "__init__.py").write_text("")
+        (self.work / "vataga" / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
+        (self.work / "vataga" / "shipped.py").write_text("DIR = None\n")
+        git(self.work, "add", "vataga")
         git(self.work, "commit", "-m", "one")
         git(self.work, "push", "origin", "main", "main:release")
         self.first = git(self.work, "rev-parse", "HEAD")
@@ -3586,8 +3594,10 @@ def test_what_cannot_be_told_is_charged_to_the_step_whose_recover_raised(machine
         run.recover(SimpleNamespace(entries=journal.read(), token=""))
 
     machine.behaviour = recovering
-    machine.daemon().tick()
-    assert [e["error"] for e in machine.journal(1).read() if "error" in e] == ["worker"]
+    found = machine.daemon(checkout=SimpleNamespace(head=lambda: "c1", folder=None))
+    found.tick()
+    [error] = [e for e in machine.journal(1).read() if "error" in e]
+    assert error["error"] == "worker" and error["engine"] == found.started_at == "c1"
 
 
 class StopFlow:

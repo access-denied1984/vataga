@@ -15,6 +15,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+from ..intake.domain.budget import REFUSED_FOR
 from ..ports.tracker import TrackerError
 from . import agents, guard, settings
 from .ports import (Comment, Epic, IncompleteRead, Mention, MissingLabels, NotifyError, Pr, PushRefused, QueueEntry, RemoteMoved, StaleHead, Task, Thread,
@@ -23,7 +24,7 @@ from .settings_view import redact, secrets
 
 LOG = print                     # where the process's stderr lines and the bridge's notes go (the daemon sets its own)
 PROTOCOL = 1
-KINDS = ("not_found", "incomplete", "missing_labels", "stale_head", "remote_moved", "refused", "unsupported", "transient", "other")
+KINDS = ("not_found", "incomplete", "missing_labels", "stale_head", "remote_moved", "refused", "unsupported", "transient", "rate_limited", "other")
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "adapters" / "schema"
 EVENTS = ("changed", "tap")     # the methods a process may send without an id (C4)
 MASK = "***"
@@ -32,9 +33,18 @@ MASK = "***"
 class AdapterError(Exception):
     """What an adapter (or the bridge speaking to it) failed with: `kind` is one of `KINDS`, `adapter` its name."""
 
-    def __init__(self, message, kind="other", adapter="", names=()):
+    def __init__(self, message, kind="other", adapter="", names=(), until=None):
         super().__init__(message)
-        self.kind, self.adapter, self.names = kind, adapter, list(names)
+        self.kind, self.adapter, self.names, self.until = kind, adapter, list(names), until      # `until`: `rate_limited` only, epoch seconds
+
+
+def adapter_error(method, error, adapter):
+    """The `AdapterError` of the `error` object a process answered `method` with."""
+    data = error.get("data") if isinstance(error.get("data"), dict) else {}
+    names = [name for name in data.get("labels", []) if isinstance(name, str)] if isinstance(data.get("labels"), list) else []
+    until = data.get("until")
+    until = until if isinstance(until, (int, float)) and not isinstance(until, bool) and until > 0 else None
+    return AdapterError(f"{method}: {error.get('message', 'failed')}", data.get("kind") if data.get("kind") in KINDS else "other", adapter, names, until)
 
 
 class HostError(Exception):
@@ -175,6 +185,8 @@ class Process:
         cls = RAISES[port][error.kind if error.kind in KINDS else "other"]
         raised = cls([self.scrub(name) for name in error.names]) if cls is MissingLabels else cls(self.scrub(error))
         raised.kind, raised.adapter = error.kind, self.name
+        if error.kind == "rate_limited":        # never slept on: the account is busy until then
+            raised.rate_limited_until = error.until if error.until is not None else time.time() + REFUSED_FOR
         return raised
 
     # the program
@@ -343,10 +355,7 @@ class Process:
         finally:
             watchdog.cancel()
         if isinstance(value.get("error"), dict):
-            error = value["error"]
-            data = error.get("data") if isinstance(error.get("data"), dict) else {}
-            names = [name for name in data.get("labels", []) if isinstance(name, str)] if isinstance(data.get("labels"), list) else []
-            raise AdapterError(f"{method}: {error.get('message', 'failed')}", data.get("kind") if data.get("kind") in KINDS else "other", self.name, names)
+            raise adapter_error(method, value["error"], self.name)
         if "result" not in value:
             self._kill()
             raise AdapterError(f"the adapter {self.name} answered {method} with neither result nor error", "transient", self.name)
@@ -517,7 +526,7 @@ class _Raw(threading.local):
 
 
 def _listed(self, port, decoders):
-    """`lists` and `answers` of a proxy (ADR 0016): only for an adapter that listed them at `hello`; the others are no attributes, so a caller asks
+    """`lists` and `answers` of a proxy: only for an adapter that listed them at `hello`; the others are no attributes, so a caller asks
     `getattr(port, "answers", None)`."""
     def lists():
         return [(one["method"], tuple(one["args"])) for one in self.process.call(port, "lists", {})]

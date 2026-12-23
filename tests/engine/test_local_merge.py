@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from vataga.engine import adapter_agent, inbox, run, settings, works_on
+from tests.engine.answering import answer as answer_of
 from vataga.engine.journal import state_root
 from vataga.engine.adapters import git as git_module
 from vataga.engine.decisions import Ask, End, Step, Wait
@@ -178,11 +179,10 @@ def test_a_conflict_writes_nothing_and_merge_base_then_conflicts_in_the_tasks_wo
     before = sh(repo, "rev-parse", "master")
     real, engine.git = engine.git, Stale(engine.git)
     outcome = base.engine_step(engine)
-    assert outcome.decision == Step("merge locally") and outcome.result is None       # aborted: no entry of the step
+    assert outcome.decision == Step("merge locally") and outcome.result == "behind"       # the target is taken in at `merge base`
     assert sh(repo, "rev-parse", "master") == before and merges(repo) == []
-    assert any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
+    assert not any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
     engine.git = real
-    assert base.engine_step(engine).decision == Step("merge locally")      # still nothing written
     assert git.merge_base(folder, "master", "local", False) == "conflict" and git.conflict(BRANCH)      # the merge of the base conflicts in the task's worktree, as today
 
 
@@ -669,7 +669,7 @@ def test_an_untracked_file_the_worker_left_is_taken_out_by_the_engine_before_the
     engine.agent.leave = "left.txt"
     seen = drive_until(engine, ("checks", "passed"))
     assert ("checks", "changed") not in seen
-    [kept] = [e for e in entries(tmp_path) if e.get("kept") == "worker"]       # the second run of the worker left it again: the engine keeps it out of the branch (ADR 0019)
+    [kept] = [e for e in entries(tmp_path) if e.get("kept") == "worker"]       # the second run of the worker left it again: the engine keeps it out of the branch
     assert kept["left"] == ["left.txt"] and not checks_entry(tmp_path, "started").get("cleaned")
 
 
@@ -954,7 +954,7 @@ def test_what_the_owner_reads_and_answers_asks_no_code_host(tmp_path, monkeypatc
     status, detail = api.get_task(server, {"ref": "demo#7"}, {}, b"")
     assert status == 200 and detail["pr"] is None
     assert api.get_tasks(server, {}, {}, b"")[0] == 200 and api.get_inbox(server, {}, {}, b"")[0] == 200
-    outcome = inbox.answer(engine, refs_of(engine, "7"), "yes")                         # the yes: `merge locally` runs on it
+    outcome = answer_of(engine, refs_of(engine, "7"), "yes")                         # the yes: `merge locally` runs on it
     assert base.label(outcome) == ("merge locally", "ok")
 
 
@@ -963,7 +963,7 @@ def test_the_no_check_question_is_answerable_without_the_code_host(tmp_path, mon
     drive_until(engine, "stop")
     [item] = inbox.listing(engine.state, lambda repository: engine)
     assert item.step == "checks" and item.pr is None
-    outcome = inbox.answer(engine, refs_of(engine, "7"), "stop")
+    outcome = answer_of(engine, refs_of(engine, "7"), "stop")
     assert outcome.decision.reason if hasattr(outcome.decision, "reason") else True
 
 
@@ -991,14 +991,14 @@ def test_pinned_round_without_requires_asks_owner_once(tmp_path, monkeypatch, wo
 def test_answering_pinned_approval_resumes_same_write(tmp_path, monkeypatch, world):   # noqa: F811
     repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
     base.engine_step(engine)
-    assert base.label(inbox.answer(engine, base.TASK, "yes")) == ("merge locally", "ok")
+    assert base.label(answer_of(engine, base.TASK, "yes")) == ("merge locally", "ok")
     assert sh(repo, "rev-parse", "master") != before
 
 
 def test_pinned_approval_yes_and_stop_through_inbox(tmp_path, monkeypatch, world):   # noqa: F811
     repo, engine, before = pinned_local(tmp_path, monkeypatch, world)
     base.engine_step(engine)
-    outcome = inbox.answer(engine, base.TASK, "stop")
+    outcome = answer_of(engine, base.TASK, "stop")
     assert outcome.decision == End("stopped by the owner")  # this graph has no `stop` end node
     assert sh(repo, "rev-parse", "master") == before
 

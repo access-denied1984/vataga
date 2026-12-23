@@ -1,4 +1,4 @@
-"""What the API shows of a pulled repository's tasks, and what the front door writes for the core (`docs/adr/0015-work-is-pulled-under-a-lease.md`)."""
+"""What the API shows of a pulled repository's tasks, and what the front door writes for the core."""
 from datetime import datetime
 
 import pytest

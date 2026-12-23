@@ -10,7 +10,7 @@ import tomllib
 from vataga.engine import settings
 
 CONDITIONS = ("when", "until", "done_when", "again_when", "starts_when")
-NODE_CALLS = "data|result|visits|passed|visited|stale|stands|came_from|limit_reached|role_answers|after_abort"
+NODE_CALLS = "data|result|visits|passed|visited|stale|stands|came_from|limit_reached|role_answers|after_abort|aborted"
 CALL = re.compile(rf"\b({NODE_CALLS}|fired)\(((?:'[^']*'|\s*,\s*)+)\)")     # the functions whose arguments are ids of nodes (`fired`: of interrupts)
 QUOTED = re.compile(r"'([^']*)'")
 
@@ -239,7 +239,7 @@ def engine_journal(tmp_path, monkeypatch, renamed):
         if isinstance(decision, End):
             break
         if isinstance(decision, Wait) and decision.step == ids["owner yes on merge"]:
-            change = f"fork..{world.remote[world.branch]}"       # what the yes counts for (ADR 0018): the fake git forks every head at "fork"
+            change = f"fork..{world.remote[world.branch]}"       # what the yes counts for: the fake git forks every head at "fork"
             journal.append({"step": decision.step, "result": "yes", "head": world.remote[world.branch], "source": "owner",
                             "payload": change, "per": {"change": change}})
     else:

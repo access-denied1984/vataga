@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from vataga.engine import agents, inbox, run
+from tests.engine.answering import answer as answer_of
 from vataga.engine.agent import FINISHED
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.scheme import parse
@@ -34,7 +35,9 @@ def started(node, token, handle, **more):
 
 
 def make(tmp_path, script=None):
-    return build(tmp_path, script or {}, workflow=SchemeFlow(scheme(), None, False))
+    world, agent, engine = build(tmp_path, script or {}, workflow=SchemeFlow(scheme(), None, False))
+    world.branched = True       # the scheme has no step `branch`: the local branch is there from the start, its head the same for both branches
+    return world, agent, engine
 
 
 def test_unfinished_is_keyed_by_node_and_token():
@@ -192,7 +195,7 @@ def held_scheme(other):
 
 def held(tmp_path, other):
     world, agent, engine = build(tmp_path, {}, workflow=SchemeFlow(held_scheme(other), None, False))
-    engine.git.branch_head = lambda branch, where=None: "h"      # the target head the `push target` of `merge` publishes
+    engine.git.branch_head = lambda branch, where=None: None if branch == world.branch else "h"      # the target head the `push target` of `merge` publishes
     return world, agent, engine
 
 
@@ -216,5 +219,5 @@ def test_a_held_write_records_the_question_of_another_branch_once(tmp_path):
 def test_stop_at_a_branch_approval_ends_the_round_at_the_stop_end(tmp_path):
     _, _, engine = held(tmp_path, {"kind": "ask", "options": ["yes"], "passes": ["yes"], "auto_yes": "merge_method"})
     run.step(engine, TASK)
-    assert inbox.answer(engine, TASK, "stop").decision == End("stop")       # as a scheme's `stop` option, not the owner's Stop action
+    assert answer_of(engine, TASK, "stop").decision == End("stop")       # as a scheme's `stop` option, not the owner's Stop action
     assert not [e for e in task_journal(tmp_path).read() if e.get("action") == "stop"]

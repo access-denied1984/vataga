@@ -9,6 +9,7 @@ from pathlib import Path
 
 from vataga.engine import providers, run, settings
 from vataga.engine.adapters import git as adapter
+from vataga.engine.adapters.github import statuses_of
 from vataga.engine.agent import FINISHED, UNKNOWN
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.ports import Epic, MergePlan, Pr, Task
@@ -36,10 +37,12 @@ class World:
     checks_result: str = "passed"
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
     local: dict = field(default_factory=dict)       # {branch: the commit the worktree holds}; `local-<branch>` when absent
+    commits: dict = field(default_factory=dict)     # {branch: commits its roles made so far}
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
     removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
     started_from: dict = field(default_factory=dict)  # {branch: what its worktree was made from: the remote branch of its name when there is one, else the base}
+    asked: list = field(default_factory=list)       # (number, event) of every status the tracker was asked for
     filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
     parents: dict = field(default_factory=dict)     # {part: the task it is a part of}
     epic_ids: dict = field(default_factory=dict)    # {task: the id of its epic} where the tracker keeps epics apart from tasks
@@ -60,6 +63,8 @@ class World:
     threads: dict = field(default_factory=dict)     # {PR number: the Thread values of its review threads}
     made: dict = field(default_factory=dict)        # {branch: the commit its worktree made since the last push}; without one the worktree holds the pushed head
     merges: dict = field(default_factory=dict)      # {merge commit `merge_base` made: the commit it was made on}
+    task_bodies: dict = field(default_factory=dict)  # {number: the body the tracker shows}; "body" when absent
+    task_labels: dict = field(default_factory=dict)  # {number: the labels the tracker shows}; none when absent
 
 
 class Tracker(Numbered):
@@ -71,7 +76,8 @@ class Tracker(Numbered):
     def __init__(self, w): self.w = w
 
     def task(self, number):
-        return Task(number, self.w.titles.get(number, f"task {number}"), self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", "body")
+        return Task(number, self.w.titles.get(number, f"task {number}"), self.w.states.get(number, "open"), self.w.labels.get(number, "queue"), f"https://t/{number}", self.w.task_bodies.get(number, "body"),
+                    labels=tuple(self.w.task_labels.get(number, ())))
 
     def queue_candidates(self):
         parts = [self.task(n) for n in self.w.states if n >= 100
@@ -93,9 +99,15 @@ class Tracker(Numbered):
         return Epic(str(id), found.title, found.state, found.status, found.url, found.body)
 
     def mentions(self, me, since): return []
-    statuses = {"queue": "queue"}
+    loaded = staticmethod(lambda: LOADED)      # the settings of the engine over this tracker (`build` points it there)
+
+    @property
+    def statuses(self):
+        """The statuses the settings map, the one source; `queue` is there also when they map none. An event they do not map shows under its own name."""
+        return {"queue": "queue", **statuses_of(self.loaded(), REPOSITORY)}
 
     def set_status(self, number, event):
+        self.w.asked.append((number, event))
         self.w.states.setdefault(number, "open")
         self.w.blockers.setdefault(number, [])
         self.w.labels[number] = self.statuses.get(event, event)
@@ -200,6 +212,11 @@ class Host:
         return True
 
 
+def commit_name(folder, branch, count):
+    """The name of commit `count` of `branch`: a task's first one is short; an epic's worktree is no `sp-`."""
+    return f"head-{number_of(folder)}" if count == 1 and str(folder).rsplit("/", 1)[-1].startswith("sp-") else f"head-{branch}-{count}"
+
+
 class Git:
     """A git that keeps its worktrees by branch name: a folder holds the branch it was prepared for, and a push publishes that branch."""
 
@@ -221,6 +238,8 @@ class Git:
     def keep_work(self, folder, branch, message, ref):      # the fake's folder is a repository of its own, on its first branch
         own = subprocess.run(["git", "-C", folder, "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
         return adapter.keep_work(folder, own, message, ref)
+
+    def discard(self, folder, found=()): return adapter.discard(folder, found)
 
     def integration_lock(self, wait):
         import contextlib
@@ -257,6 +276,9 @@ class Git:
 
     def merge_base(self, folder, base=None, *_):
         self.w.merged_bases.append((folder.rsplit("/", 1)[1], base))
+        if Path(folder, ".git").exists():      # git refuses a merge over changes of tracked files
+            changed = subprocess.run(["git", "-C", folder, "status", "--porcelain", "--untracked-files=no"], check=True, capture_output=True, text=True).stdout
+            assert not changed, f"merge base over a dirty worktree: {changed}"
         branch = self.w.worktrees.get(str(folder))
         if self.w.ahead.get((branch, base)):        # a base that has nothing new makes no commit
             made = f"merge-{len(self.w.merges) + 1}"
@@ -271,13 +293,9 @@ class Git:
         branch = self.w.worktrees.get(str(folder))
         if branch is None:
             branch = f"feat/sp-{number_of(folder)}/x"
-        made = self.w.made.pop(branch, None)        # what was made is published: the worktree holds the remote head again
-        self.w.local.pop(branch, None)
+        made, held = self.w.made.pop(branch, None), self.w.local.pop(branch, None)      # what was made is published: the worktree holds the remote head again
         count = self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
-        if made in self.w.merges:
-            head = made
-        else:       # a task's first head has a short name; an epic's worktree is no `sp-`
-            head = f"head-{number_of(folder)}" if count == 1 and str(folder).rsplit("/", 1)[-1].startswith("sp-") else f"head-{branch}-{count}"
+        head = held or made or commit_name(folder, branch, count)      # a push publishes the commit it holds, under the same name
         self.w.remote[branch] = head
         if (pull := self.w.prs.get(branch)) is not None and pull.state == "open":       # its pull request shows the head pushed
             self.w.prs[branch] = replace(pull, head=head)
@@ -309,7 +327,14 @@ class Git:
     def sync_branch(self, folder, branch, fetch): return "current"
     def take_in(self, folder, branch, last): return "current", self.w.remote.get(branch)
 
-    def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)
+    def branch_head(self, branch, source="remote"):
+        if source != "local":
+            return self.w.remote.get(branch)
+        kept = branch in self.w.made or branch in self.w.local or branch in self.w.worktrees.values()       # there is a local branch
+        return self.commit(branch) if kept else self.w.remote.get(branch)
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def unpushed(self, branch): return bool(self.w.made.get(branch) or self.w.local.get(branch))
+    def holds(self, commit): return True
     def fetch(self, *refs): pass
     def clean_merge(self, commit, first, second): return self.w.merges.get(commit) == first
     def fork_point(self, base, head):
@@ -401,7 +426,8 @@ class Agent:
             verdict, data = "failed", {"reason": "the client refused the session"}
             failure = {"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": "no such session"}
         if verdict == "done" and (branch := self.w.worktrees.get(str(folder))):       # a role that hands its work over has committed it
-            self.w.made[branch] = f"local-{branch}-{len(self.starts)}"
+            count = self.w.commits[branch] = self.w.commits.get(branch, 0) + 1
+            self.w.made[branch] = commit_name(folder, branch, count)
         if effect := self.effects.get((role, subject, run)):
             effect(self.w)
         if Path(folder).is_dir():       # a role's own files, as a real one leaves them: the engine's folder, outside what it is blamed for
@@ -442,9 +468,11 @@ def build(tmp_path, verdicts=None, loaded=LOADED, titles=None, world=None, paren
     `parents`: the tracker has the optional read `parent_of`; `apart`: its epics are no tasks."""
     world = world if world is not None else World()
     world.titles.update(titles or {})
-    engine = run.Engine(loaded, REPOSITORY, (ApartTracker if apart else ParentTracker if parents else Tracker)(world), Host(world), Git(world, tmp_path), Agent(world, verdicts),
+    tracker = (ApartTracker if apart else ParentTracker if parents else Tracker)(world)
+    engine = run.Engine(loaded, REPOSITORY, tracker, Host(world), Git(world, tmp_path), Agent(world, verdicts),
                         state=tmp_path / "state", choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
     engine.command = Command(world)
+    tracker.loaded = lambda: engine.loaded
     return world, engine
 
 

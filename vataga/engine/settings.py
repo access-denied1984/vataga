@@ -15,13 +15,14 @@ import re
 import socket
 import string
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
-from . import machine_file
+from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
 from .checks import CHECKS, TABLE as RERUN_TABLE
@@ -60,11 +61,12 @@ HUB_URL_PATTERN = (r"^(?:|https://(?:[A-Za-z0-9._~-]+|\[" + IPV6_PATTERN + r"\])
 
 class SettingsError(Exception):
     """A setting the layers do not allow. `path` is the dotted name of the leaf, `key` its TOML key (C0), `repository` the
-    repository whose merged settings it failed in."""
+    repository whose merged settings it failed in. `own` is the repository whose own settings caused it, when `path` does not say so."""
 
     def __init__(self, message, path=None, key=None, repository=None):
         super().__init__(message)
         self.path, self.key, self.repository = path, key, repository
+        self.own = None
 
 
 class NotHandedOver(SettingsError, ValueError):
@@ -142,7 +144,7 @@ QUESTIONS = Table({
     "answered_by": Leaf("str", description="`owner`: every question of a task (a role's `ask_owner` or `escalate`, a round limit) is the owner's. The name of a role of `roles.*`: that role answers first; only what it escalates, or a question of a kind in `always_owner`, reaches the owner."),
     "always_owner": Leaf("list", empty=True, description="The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."),
     "claims": Leaf("list", empty=True, description="The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."),
-    "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question (ADR 0011)."),
+    "continue_ids": Leaf("list", empty=True, description="The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."),
     "history_answer_max": Leaf("int", minimum=100, description="Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."),
     "no_progress_roles": Leaf("list", empty=True, description="The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."),
     "authorities": Each(Leaf("str", enum=("approval", "decision"), description="The authority of the ask node of this name, in every workflow: an `approval` is the owner's alone, a `decision` goes to `answered_by`. An ask a gated action names is an approval whatever is said here; every other ask not listed is a decision.")),
@@ -154,6 +156,7 @@ RULES = Table({
     "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
     "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
     "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
+    "wait_notice_after": Leaf("int", minimum=60, description="Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."),
 })
 
 # `repository_defaults.checks` and `repositories.<r>.checks`: how the failed tests of a check command are read and run again (docs/engine-settings.md, "checks").
@@ -190,6 +193,17 @@ CARDS = Table({
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
+# `repository_defaults.approvals` and `repositories.<r>.approvals`: whether each of these writes waits for the owner's yes.
+APPROVAL_WRITES = ("push", "push target", "post review", "reply in threads", "resolve threads")
+APPROVAL_TABLE = Table({write: Leaf("str", machine=True, own=False, enum=("owner", "none"),
+                                    description=f"`owner`: `{write}` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself.")
+                        for write in APPROVAL_WRITES})
+
+# `repository_defaults.steps` and `repositories.<r>.steps`: a task worked step by step.
+PLAN_STEPS = Table({
+    "tries": Leaf("int", minimum=1, description="Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."),
+})
+
 # `repository_defaults.qa` and `repositories.<r>.qa`: the walk of the scenarios by the role `qa` (docs/engine-settings.md, "qa").
 QA = Table({
     "label": Leaf("str", description="The task label that sends a task to the role `qa` once the review and the checks passed. Schemes read it as `setting('qa.label')`."),
@@ -202,6 +216,8 @@ FINDINGS = Table({
     "label": Leaf("str", description="The label of the source `tracker label`: an open issue that carries it and holds a finding is a finding."),
     "file": Leaf("str", empty=True, description="The Markdown list the source `file` reads, one finding per item `file:line | what was seen | why it looks wrong` (relative to the repository's `path`); empty: none."),
     "role": Leaf("str", description="The role that checks a finding and proposes its outcome."),
+    "not_looked_into": Leaf("str", enum=("notice", "journal"), description="What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."),
+    "notice_lines": Leaf("int", minimum=1, description="The findings the notice `findings not looked into` lists before `… and <n> more`."),
     "outcomes": Table({
         "allowed": Leaf("list", empty=True, description="The outcomes a finding may end in."),
         "needs_owner": Leaf("list", empty=True, description="The allowed outcomes that wait for the owner's yes."),
@@ -276,9 +292,9 @@ def _names(description="", **more):
     return Leaf("list", empty=True, description=description, **more)
 
 
-FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")     # decision 2 of ADR 0009; `lost` is ADR 0004's
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client", "lost")
 
-# `[run_failures.<kind>]`: what a run that ended for this cause does (docs/adr/0009-a-run-says-why-it-ended.md, decision 2).
+# `[run_failures.<kind>]`: what a run that ended for this cause does.
 RUN_FAILURE = Table({
     "closes": Leaf("str", enum=("provider", "model", "nothing"), description="What a run that ended so holds when its adapter gave no scope: its provider, its model or nothing."),
     "lasts": Leaf("str", enum=("time", "released", "step"), description="How long the hold lasts: `time` (until the reset time, else `pause` seconds), `released` (until the owner releases it) or `step` (the further starts of the step)."),
@@ -501,6 +517,8 @@ SPEC = Table({
                     description="Who sends the owner's notifications: nobody, the own bot, the Hermes bot, or the adapter `process:<name>` (`[adapters.<name>]`)."),
         "notify": Leaf("list", empty=True),                                  # what is sent: `all`, a step name, `gave up`
         "quiet_hours": Leaf("list", empty=True),                             # windows "HH:MM-HH:MM" (local time) in which nothing is sent; held until they end
+        "digest": Leaf("list", empty=True),                                  # the notices that go into the digest, by the name of the notice
+        "digest_at": Leaf("list", empty=True),                               # the times the digest is sent, local: "HH:MM", or "Mon HH:MM" for one weekday
         "max_age": Leaf("int", minimum=1),                                   # seconds: Mini App initData older than this is refused
         "poll_timeout": Leaf("int", minimum=1, maximum=50),                  # seconds one long poll of the own bot's `getUpdates` waits for a tap
         "token_file": Leaf("str", machine=True),                             # the bot token (the Mini App's initData is checked against it)
@@ -552,10 +570,15 @@ SPEC = Table({
         "skills": Leaf("list", empty=True),             # the practices the role is told to load (names in the skill set)
         "check": Leaf("str", description="The result check of the role: a key of the registry `CHECKS` (checks.py); unset: none."),
         "tools": Leaf("list", machine=True, own=True, empty=True, description="The tools the role is given: keys of `tools.TOOLS`."),
-        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
+        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
     "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key
+        "budget": Table({
+            "requests": Leaf("int", minimum=1, description="Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."),
+            "window": Leaf("int", minimum=1, description="Seconds of the window `requests` counts in."),
+            "writes_reserve": Leaf("int", minimum=0, description="Requests of a window only writes may use: a read is sent only while more than this many are free. Must be below `requests`."),
+        }),
         "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
         "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
         "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
@@ -645,7 +668,7 @@ SPEC = Table({
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
         "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
         "start_record_wait": Leaf("int", minimum=0, description="Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."),
-        "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause) before the owner is asked `<step>: gave up`; such a run is no failure."),
+        "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; such a run is no failure."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)
         "code_ref": Leaf("str", machine=True, empty=True, description="The branch or tag of `daemon.code_repository` the daemon runs; empty: the repository's base."),
@@ -654,6 +677,7 @@ SPEC = Table({
     }),
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
+        "approvals": APPROVAL_TABLE,
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
         "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
@@ -664,7 +688,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
-        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."),
         "folder": _text(),              # the task's worktree folder name, with {number}
         "remote": _text(),              # the git remote the base is read from and branches are pushed to
         "base_order": BASE_ORDER,
@@ -690,6 +714,7 @@ SPEC = Table({
         RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
+        "steps": PLAN_STEPS,
         "qa": QA,
         "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
         "stack_on_blockers": Leaf("bool"),  # a task branches from the blocker whose open PR holds the other blockers' open PRs; retargeted when it merges
@@ -730,6 +755,7 @@ SPEC = Table({
         "base_date_pattern": Leaf("str", empty=True, description="A regular expression with the named groups `day`, `month` and optionally `year`: the key `name date` of `base_order` reads a branch name by it."),
         "delivery": Leaf("str", machine=True, own=False),
         "merge_without_owner": Leaf("bool", machine=True, own=False),
+        "approvals": APPROVAL_TABLE,
         "token_file": Leaf("str", machine=True),
         "require_up_to_date": Leaf("bool", description="true: a merge needs the target's head in the head it merges; a head that lacks it is `behind` and the target is merged in again first."),
         "merge_message": Leaf("str", description="The message of a local merge commit and of a merge the engine pushes: {number} and {title} of the task."),
@@ -755,6 +781,7 @@ SPEC = Table({
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
+        "steps": PLAN_STEPS,
         "qa": QA,
         "pr_body": _text(),
         "review_authors": Leaf("authors", description='Whose PRs `pr review` takes: "everyone" (all but me) or a list of logins; a PR that requests my review is taken whoever wrote it.'),
@@ -769,7 +796,7 @@ SPEC = Table({
         "branch_fallback": Leaf("str", description="The branch name when the task's title gives no slug (a letter outside a-z, or no letter at all): {number} of the task."),
         "branch_restart": Leaf("str", description="The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."),
         "restart_note": Leaf("str", description="The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."),
-        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run (ADR 0004, ADR 0019)."),
+        "kept_message": Leaf("str", description="The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."),
         "folder": _text(),
         "worktrees": Leaf("str", machine=True),   # the directory of the worktrees; unset: "<repository folder>-worktrees" beside it
         "remote": _text(),
@@ -1183,6 +1210,8 @@ class Settings:
         self.repo = repo
         self.segments = segments if segments is not None else {path: tuple(path.split(".")) for path in values}
         self.renamed = renamed if renamed is not None else []      # (file, old key) read as the new key; the daemon logs each once per load
+        self.broken = {}            # {repository: SettingsError}: whose workflows do not load; only a load of that repository refuses them
+        self.dropped_workflows = set()      # the names of the broken workflow tables a load left out of the merge
         self.problems = []          # the errors of a scheme workflow after the first (which `check` raises)
         self.warnings = []          # the warnings of the scheme check: `scheme_check.Problem`s
 
@@ -1206,7 +1235,7 @@ class Settings:
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
 
     def source_value(self, adapter, key):
-        """`sources.<adapter>.<key>`, else `sources.default.<key>` (ADR 0016)."""
+        """`sources.<adapter>.<key>`, else `sources.default.<key>`."""
         return self.value(f"sources.{adapter}.{key}", self.value(f"sources.default.{key}"))
 
     def provider_value(self, provider, key):
@@ -1392,38 +1421,55 @@ class Settings:
                 self.fail(f"repositories.{repository}.stack_in_epic", "is true, which needs merge_method = \"merge\" (squash and rebase rewrite the blocker's commits, "
                           "so a stacked pull request conflicts after the blocker merges)", repository)
 
+    def checked_repositories(self):
+        """The repositories whose workflows the check goes over: all but the `broken` ones."""
+        return [name for name in self.names("repositories") if name not in self.broken]
+
+    @contextmanager
+    def own_errors(self, repository):
+        """Around a check of what `repository` sees. The check of no repository goes first, so what fails here and has settings of the
+        repository to come from is that repository's error, also when the key it names is a global one."""
+        try:
+            yield
+        except SettingsError as error:
+            own = (f"repositories.{repository}.enabled_workflows", f"repositories.{repository}.folder")
+            if repository and any(path in own or path.startswith(f"repositories.{repository}.workflows.") for path in self.values):
+                error.own = repository
+            raise
+
     def check_works_on(self):
         """A workflow's `works_on` is an entry of `WORKS_ON`, its `starts_from` a `SOURCES` entry that yields it, its `folder` ends with `{id}`
         and starts unlike every other workflow's folder and the repository's."""
         from . import refs
         from .works_on import SOURCES, WORKS_ON      # works_on reads settings through refs
-        for repository in ["", *self.names("repositories")]:
-            starts = {}
-            for workflow in refs.workflow_names(self, repository):
-                value = lambda key: self.workflow_value(repository, workflow, key)
-                path = lambda key: (f"repositories.{repository}.workflows.{workflow}.{key}"
-                                    if f"repositories.{repository}.workflows.{workflow}.{key}" in self.values else f"workflows.{workflow}.{key}")
-                works_on, source = value("works_on"), value("starts_from")
-                if works_on is not None and works_on not in WORKS_ON:
-                    self.fail(path("works_on"), f"is {works_on!r}, which is not one of: {', '.join(WORKS_ON)}")
-                if source is not None and source not in SOURCES:
-                    self.fail(path("starts_from"), f"is {source!r}, which is not one of: {', '.join(SOURCES)}")
-                if works_on is not None and source is not None and SOURCES[source].yields != works_on:
-                    self.fail(path("starts_from"), f"names the source {source!r}, which yields {SOURCES[source].yields!r}, not {works_on!r} (works_on of {workflow})")
-                if (folder := value("folder")) is not None:
-                    start, found, _ = folder.partition("{id}")
-                    if not found or folder != start + "{id}" or "{" in start:
-                        self.fail(path("folder"), f"must be a text ending with {{id}} and no other placeholder: {folder!r}")
-                    starts[workflow] = start
-            self.check_enabled(repository)
-            if repository:
-                self.check_host(repository)
-            own = (self.repository_value(repository, "folder") or "").partition("{number}")[0] if repository else ""
-            for workflow, start in starts.items():
-                clash = [other for other, taken in {**starts, "the repository's folder": own}.items()
-                         if other != workflow and taken and (start.startswith(taken) or taken.startswith(start))]
-                if clash:
-                    self.fail(f"workflows.{workflow}.folder", f"starts like the folder of {clash[0]}: {start!r}")
+        for repository in ["", *self.checked_repositories()]:
+            with self.own_errors(repository):
+                starts = {}
+                for workflow in refs.workflow_names(self, repository):
+                    value = lambda key: self.workflow_value(repository, workflow, key)
+                    path = lambda key: (f"repositories.{repository}.workflows.{workflow}.{key}"
+                                        if f"repositories.{repository}.workflows.{workflow}.{key}" in self.values else f"workflows.{workflow}.{key}")
+                    works_on, source = value("works_on"), value("starts_from")
+                    if works_on is not None and works_on not in WORKS_ON:
+                        self.fail(path("works_on"), f"is {works_on!r}, which is not one of: {', '.join(WORKS_ON)}")
+                    if source is not None and source not in SOURCES:
+                        self.fail(path("starts_from"), f"is {source!r}, which is not one of: {', '.join(SOURCES)}")
+                    if works_on is not None and source is not None and SOURCES[source].yields != works_on:
+                        self.fail(path("starts_from"), f"names the source {source!r}, which yields {SOURCES[source].yields!r}, not {works_on!r} (works_on of {workflow})")
+                    if (folder := value("folder")) is not None:
+                        start, found, _ = folder.partition("{id}")
+                        if not found or folder != start + "{id}" or "{" in start:
+                            self.fail(path("folder"), f"must be a text ending with {{id}} and no other placeholder: {folder!r}")
+                        starts[workflow] = start
+                self.check_enabled(repository)
+                if repository:
+                    self.check_host(repository)
+                own = (self.repository_value(repository, "folder") or "").partition("{number}")[0] if repository else ""
+                for workflow, start in starts.items():
+                    clash = [other for other, taken in {**starts, "the repository's folder": own}.items()
+                             if other != workflow and taken and (start.startswith(taken) or taken.startswith(start))]
+                    if clash:
+                        self.fail(path("folder"), f"starts like the folder of {clash[0]}: {start!r}")
 
     def check_findings(self):
         """`findings.sources` names sources of `SOURCES` that yield `finding`; `findings.outcomes.needs_owner` lists allowed outcomes only."""
@@ -1474,9 +1520,9 @@ class Settings:
 
     def check_enabled_names(self):
         """Every name in an `enabled_workflows` list is a workflow: of the settings or of the repository's own tables. A name in
-        `repository_defaults.enabled_workflows` that only some repositories define is kept."""
+        `repository_defaults.enabled_workflows` that only some repositories define is kept, the `broken` ones included."""
         from . import refs
-        repositories = self.names("repositories")
+        repositories = self.checked_repositories()
         for repository in repositories:
             path = f"repositories.{repository}.enabled_workflows"
             known = refs.workflow_names(self, repository)
@@ -1484,7 +1530,7 @@ class Settings:
                 if name not in known:
                     self.fail(path, f'names "{name}", which is no workflow')
         path = "repository_defaults.enabled_workflows"
-        known = {name for repository in ["", *repositories] for name in refs.workflow_names(self, repository)}
+        known = self.dropped_workflows | {name for repository in ["", *self.names("repositories")] for name in refs.workflow_names(self, repository)}
         for name in self.values.get(path, ([], None))[0]:
             if name not in known:
                 self.fail(path, f'names "{name}", which is no workflow')
@@ -1519,6 +1565,9 @@ class Settings:
             for window in self.value(key, []):
                 if not WINDOW.fullmatch(window) or any(int(h) > 23 or int(m) > 59 for h, m in re.findall(r"(\d\d):(\d\d)", window)):
                     self.fail(key, f"has {window!r}, which is not a window of hours and minutes like \"22:00-07:00\"")
+        for moment in self.value("telegram.digest_at", []):
+            if not notify.DIGEST_TIME.fullmatch(moment):
+                self.fail("telegram.digest_at", f"has {moment!r}, which is not a time like \"09:00\" or \"Mon 09:00\"")
 
     def check_web(self):
         for key in ("web.page", "web.api_url"):
@@ -1589,6 +1638,7 @@ class Settings:
         self.check_answered_by()
         self.check_no_progress_roles()
         self.check_pulled()
+        self.check_budgets()
         self.check_rules()
         self.check_role_effort()
         self.check_live_check()
@@ -1599,8 +1649,9 @@ class Settings:
         from . import agent_hooks
         agent_hooks.check(self)
         from . import refs, runtimes        # both read settings      # refs reads settings
-        for repository in ["", *self.names("repositories")]:
-            refs.prefixes(self, repository)
+        for repository in ["", *self.checked_repositories()]:
+            with self.own_errors(repository):
+                refs.prefixes(self, repository)
         providers = self.provider_names()
         for role in self.names("roles"):
             path = f"roles.{role}.models"
@@ -1635,7 +1686,7 @@ class Settings:
                 self.fail("report.models.producers", f"names {role!r}, which is not a role")
         for workflow in self.names("workflows"):
             self.check_workflow(workflow, "")
-        for repository in self.names("repositories"):
+        for repository in self.checked_repositories():
             own = {name for path, parts in self.segments.items() if parts[:2] == ("repositories", repository) and parts[2:3] == ("workflows",)
                    for name in parts[3:4]}
             for workflow in [*self.names("workflows"), *sorted(own - set(self.names("workflows")))]:
@@ -1713,7 +1764,7 @@ class Settings:
 
     def check_pulled(self):
         """A pulled repository is handed over (`engine = "new"`), and no runner is on for it: until #1297 the fleet's leases and the core's
-        never hold one repository (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 1 and 10)."""
+        never hold one repository."""
         for repository in self.names("repositories"):
             path = f"repositories.{repository}.core"
             if self.values.get(path, (None,))[0] != PULLED:
@@ -1721,7 +1772,17 @@ class Settings:
             if not handed_over(self, repository):
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
             if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
-                self.fail(path, f'= "{PULLED}" needs the leases of the hub (docs/adr/0015-work-is-pulled-under-a-lease.md decision 10)', repository)
+                self.fail(path, f'= "{PULLED}" needs the leases of the hub', repository)
+
+    def check_budgets(self):
+        """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""
+        for adapter in self.names("sources"):
+            requests, reserve = (self.source_value(adapter, f"budget.{key}") for key in ("requests", "writes_reserve"))
+            if requests is not None and reserve is not None and reserve >= requests:
+                path = next((p for p in (f"sources.{adapter}.budget.writes_reserve", "sources.default.budget.writes_reserve") if p in self.values),
+                            f"sources.{adapter}.budget.writes_reserve")
+                self.fail(path, f"is {reserve} but sources.{adapter}.budget.requests is {requests}: the reserve must be below the requests, "
+                                f"or no read of source {adapter} could be sent")
 
     def check_answered_by(self):
         """`questions.answered_by` is `owner` or the name of a role of `roles.*`; the error names the path, the key and the repository."""
@@ -1808,7 +1869,7 @@ class Settings:
 
     def check_adapters(self):
         """A repository's `tracker` or `code_host` of the form `process:<name>` names an adapter that has a `command`."""
-        for repository in self.names("repositories"):
+        for repository in self.checked_repositories():
             for key in ("tracker", "code_host"):
                 value = self.repository_value(repository, key) or ""
                 name = value.partition(":")[2] if value.startswith("process:") else None
@@ -2025,9 +2086,27 @@ def require_handed_over(loaded, repository):
                             f"(set repositories.{repository}.engine = \"{HANDED}\" in {loaded.files[MACHINE]})")
 
 
-def load(repository=None, machine_file=None, machine_text=None, *, shipped=None):
-    """The merged settings for `repository` (None: no repository layer). With `machine_text` the machine layer is that text, not
-    the file's."""
+def _workflows_of(error):
+    """The repository whose workflows `error` is about (its tables, the list of the enabled ones, the host they need), None for any other."""
+    if error.own:
+        return error.own
+    path = error.path or ""
+    if error.repository and (path.startswith("workflows.") or path == f"repositories.{error.repository}.code_host"):
+        return error.repository
+    found = re.match(r"repositories\.([^.]+)\.(workflows|enabled_workflows)\b", path)
+    return found[1] if found else None
+
+
+def of_workflows(error, repository):
+    """Whether `error`, raised by the load of `repository`, is about its workflows: such a repository stops alone."""
+    return (error.path or "").startswith("workflows.") or _workflows_of(error) == repository
+
+
+def load(repository=None, machine_file=None, machine_text=None, *, shipped=None, others_stop=False):
+    """The merged settings for `repository` (None: no repository layer). With `machine_text` the machine layer is that text, not the file's.
+
+    With `others_stop` (the engine at work), workflows of another repository that do not load stop that one only: they are in
+    `broken`, and this load goes on. Without it the load refuses them (a check of the settings)."""
     if machine_file is None:
         machine_file = Path.home() / ".config" / "vataga" / "machine.toml"
     if shipped is None:
@@ -2035,6 +2114,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     shipped = Path(shipped)
     machine_file = Path(machine_file)
     machine_path = engine_file(machine_file)
+    broken, dropped = {}, set()
     if machine_text is not None:
         try:
             machine_table = tomllib.loads(machine_text)
@@ -2042,7 +2122,20 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
             raise SettingsError(f"{machine_path}: not valid TOML: {error}") from error
     else:
         machine_table = _read(machine_path) if machine_path.is_file() else {}
-    machine_values = flatten(machine_table, SPEC, MACHINE, machine_path)
+    while True:
+        try:
+            machine_values = flatten(machine_table, SPEC, MACHINE, machine_path)
+            break
+        except SettingsError as error:
+            name = _workflows_of(error)
+            if not others_stop or name is None or name == repository or name in broken:
+                raise
+            broken[name] = error        # another repository's tables: this load goes on without them
+            others = machine_table["repositories"]
+            if isinstance(tables := others[name].get("workflows"), dict):
+                dropped.update(tables)
+            own = {key: value for key, value in others[name].items() if key not in ("workflows", "enabled_workflows")}
+            machine_table = {**machine_table, "repositories": {**others, name: own}}
     hub_url = machine_values.get("hub.url", "")
     repo = None if hub_url else settings_repo(machine_file)
     layers = [(SHIPPED, shipped / "defaults.toml")]
@@ -2082,8 +2175,17 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None)
     fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
     found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,
                      known_providers=known.read(machine_file.parent) if fleet_on else None, renamed=renamed)
-    found.check()
-    return found
+    found.broken, found.dropped_workflows = broken, dropped
+    while True:
+        try:
+            found.check()
+            return found
+        except SettingsError as error:
+            name = _workflows_of(error)
+            if not others_stop or name is None or name == repository or name in found.broken:
+                raise
+            found.broken[name] = error      # a workflow of another repository: it stops that one only
+            found.problems, found.warnings = [], []
 
 
 def machine_name(loaded):

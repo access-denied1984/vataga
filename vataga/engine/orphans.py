@@ -26,7 +26,7 @@ from . import processes
 
 LOG = logging.getLogger("vataga.orphans")
 GONE_SINCE, LOCK, WATCHER = "gone_since", "lock", "watcher.lock"      # `lock` is the file the daemon holds while it serves
-CORE = "core"           # the empty file of a run's folder that says the core holds its task: the daemon's death stops no such run (ADR 0015 decision 9)
+CORE = "core"           # the empty file of a run's folder that says the core holds its task: the daemon's death stops no such run
 GIVE_UP = 30                                                # seconds after SIGKILL that the watcher waits for a run to be gone
 POLL = 1
 
@@ -145,7 +145,7 @@ def watch(machine_file, state=None, interval=10, roots=None, clock=time.time, sl
                 seen = None
             try:
                 if loaded is None or seen != stamp:
-                    loaded, stamp = settings.load(None, machine_file, shipped=shipped.DIR), seen
+                    loaded, stamp = settings.load(None, machine_file, shipped=shipped.DIR, others_stop=True), seen
                 stopped = look(directory, roots, loaded.value("daemon.orphan_grace"), loaded.value("daemon.stop_grace"), clock, sleep, stopped)
             except Exception:       # the watcher outlives a settings file being written or a run folder that cannot be read
                 LOG.exception("the watcher could not look")

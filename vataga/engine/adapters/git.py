@@ -17,11 +17,11 @@ from ...adapters.github.git_tools import git as run_git
 from .. import targets
 from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
 
-FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted (ADR 0016 decision 4)
+FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted
 IDENTITY = ("-c", "user.name=vataga", "-c", "user.email=vataga@localhost")   # only when git has none
 # what `git push` writes to stderr when the server took nothing; a failure with none of these may have written
-REJECTIONS = ("! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(stale info)", "(fetch first)",
-              "protected branch", "GH006", "hook declined")
+REMOTE_RULES = ("protected branch", "GH006", "hook declined")     # the remote's own rule: refused, wherever its head is
+REJECTIONS = ("! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(stale info)", "(fetch first)", *REMOTE_RULES)
 
 
 def connect(settings, repository, host=None):
@@ -35,19 +35,27 @@ def connect(settings, repository, host=None):
                       settings.repository_value(repository, "folder"))
 
 
-def status_outside(folder, keep):
-    """The paths `git status --porcelain --untracked-files=all` lists in `folder` outside the directory `keep` (tracked changes too)."""
+def status_entries(folder, keep):
+    """`(path, source)` of each entry `git status --porcelain --untracked-files=all` lists in `folder` outside the directory `keep`; `source` is the path a
+    rename moved it from, else None."""
     out = subprocess.run(["git", "-C", str(folder), "status", "--porcelain", "-z", "--untracked-files=all"],
                          check=True, capture_output=True, text=True).stdout
-    entries, paths = out.split("\0"), []
+    entries, found = out.split("\0"), []
     while entries:
         entry = entries.pop(0)
         if len(entry) < 4:
             continue
-        if entry[0] in "RC":        # a rename or copy is followed by the path it came from
-            entries.pop(0)
-        paths.append(entry[3:])
-    return [path for path in paths if path != keep.rstrip("/") and not path.startswith(keep.rstrip("/") + "/")]
+        source = None
+        if "R" in entry[:2] or "C" in entry[:2]:        # a rename or copy is followed by the path it came from
+            came_from = entries.pop(0)
+            source = came_from if "R" in entry[:2] else None
+        found.append((entry[3:], source))
+    return [(path, source) for path, source in found if path != keep.rstrip("/") and not path.startswith(keep.rstrip("/") + "/")]
+
+
+def status_outside(folder, keep):
+    """The paths `git status --porcelain --untracked-files=all` lists in `folder` outside the directory `keep` (tracked changes too)."""
+    return [path for path, _ in status_entries(folder, keep)]
 
 
 def under(path, keep):
@@ -86,6 +94,34 @@ def markers(diff):
     return any(line.startswith(("+<<<<<<<", "+>>>>>>>")) for line in diff.splitlines())
 
 
+def discard(folder, found=(), keep=".vataga"):
+    """The module-level `GitAdapter.discard`: see the port."""
+    entries = [(path, source) for path, source in status_entries(folder, keep)
+               if path not in found and not path.endswith("/")]      # `dir/`: an untracked repository of its own, which stays (as `git clean` leaves it)
+    paths = [path for path, _ in entries]
+    if not paths:
+        return 0
+    if not found:
+        subprocess.run(["git", "-C", str(folder), "reset", "-q", "--hard"], check=True, capture_output=True, text=True)      # also ends an open merge
+        clean(folder, [keep])
+        return len(paths)
+    sources = [source for _, source in entries if source is not None and source not in found]      # a rename took them away
+    for path in paths + sources:      # the paths that were dirty before the run stay as they are
+        held = subprocess.run(["git", "-C", str(folder), "cat-file", "-e", f"HEAD:{path}"], capture_output=True).returncode == 0
+        if held:
+            subprocess.run(["git", "--literal-pathspecs", "-C", str(folder), "checkout", "-q", "HEAD", "--", path], check=True, capture_output=True, text=True)
+        else:
+            subprocess.run(["git", "--literal-pathspecs", "-C", str(folder), "rm", "-qrf", "--cached", "--ignore-unmatch", "--", path], check=True, capture_output=True, text=True)
+            target = Path(folder) / path
+            if target.is_symlink() or not target.is_dir():      # a repository the run staged leaves the index; its folder stays
+                target.unlink(missing_ok=True)
+            for parent in Path(path).parents:
+                if str(parent) == "." or not (Path(folder) / parent).is_dir() or any((Path(folder) / parent).iterdir()):
+                    break
+                (Path(folder) / parent).rmdir()
+    return len(paths)
+
+
 def keep_work(folder, branch, message, ref):
     """The module-level `GitAdapter.keep_work`: see the port."""
     def git(*args, env=None, check=True):
@@ -107,7 +143,7 @@ def keep_work(folder, branch, message, ref):
         try:
             if parent:
                 git("read-tree", parent, env=env)
-            added = git("add", "--", *new, env=env, check=False)
+            added = git("--literal-pathspecs", "add", "--", *new, env=env, check=False)
             if added.returncode:
                 raise KeepFailed(f"git cannot read a file: {added.stderr.strip()[-200:]}")
             tree = git("write-tree", env=env).stdout.strip()
@@ -201,6 +237,10 @@ class GitAdapter:
         done = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "--verify", "-q", ref], capture_output=True, text=True)
         return done.stdout.strip() if done.returncode == 0 else None
 
+    def local_head(self, branch):
+        """The commit of the local branch `branch`; None without it."""
+        return self.branch_head(branch, "local")
+
     def worktree_of(self, branch):
         """The folder of the worktree `branch` is checked out in; None without one."""
         folder = self._worktrees().get(branch)
@@ -242,6 +282,40 @@ class GitAdapter:
         except subprocess.CalledProcessError:       # an untracked file the remote head has too: git refuses and touches nothing
             return "diverged"
         return "synced"
+
+    def take_in(self, folder, branch, last):
+        """the remote branch read now and taken into the worktree `folder`, before a push. `(answer, remote head)`; the head is None when the branch is gone.
+        `last` is the head the engine pushed last (None before its first push). `missing`: no remote branch (nothing is touched); `rewritten`: the worktree holds `last`
+        and the remote does not; `dropped`: the remote holds it and the worktree does not (nothing is touched in both); `current`: the worktree has what the remote has;
+        `forward`: the worktree moved forward to the remote head; `merged`: the remote head merged into the worktree; `conflict`: that merge is open in the folder."""
+        found = run_git(folder, "ls-remote", self.remote, f"refs/heads/{branch}").split()
+        ref = f"refs/remotes/{self.remote}/{branch}"
+        if not found:
+            subprocess.run(["git", "-C", str(self.repo), "update-ref", "-d", ref], capture_output=True)
+            return "missing", None
+        self.fetch(f"+refs/heads/{branch}:{ref}")
+        remote = run_git(folder, "rev-parse", ref).strip()
+        head = run_git(folder, "rev-parse", "HEAD").strip()
+        if self._unfinished(folder):
+            return "conflict", remote
+        if last:
+            ours, theirs = self._ancestor(last, head), self._ancestor(last, remote)
+            if ours and not theirs:
+                return "rewritten", remote
+            if theirs and not ours:
+                return "dropped", remote
+        if self._ancestor(remote, head):
+            return "current", remote
+        if self._ancestor(head, remote):
+            run_git(folder, "merge", "--ff-only", ref)
+            return "forward", remote
+        try:
+            run_git(folder, *self._identity(), "merge", "--no-edit", ref)
+        except subprocess.CalledProcessError:
+            if self._unfinished(folder):
+                return "conflict", remote
+            raise
+        return "merged", remote
 
     def worktree(self, branch, folder, start, fetch=True):
         """The folder of the worktree of `branch`: the one it has already (wherever it is), else `folder` made on it, from the remote
@@ -346,6 +420,9 @@ class GitAdapter:
     def keep_work(self, folder, branch, message, ref):
         return keep_work(folder, branch, message, ref)
 
+    def discard(self, folder, found=()):
+        return discard(folder, found)
+
     def base_ahead(self, branch, base=None, base_from="remote", fetch=True):
         if not self._exists(f"refs/heads/{branch}"):      # no branch yet: nothing to be behind
             return 0
@@ -358,6 +435,13 @@ class GitAdapter:
         branch holds. None when no worktree has the branch. Nothing is fetched."""
         if not self.worktree_of(branch):
             return None
+        return self._lacking(branch, base, base_from)
+
+    def unpushed(self, branch):
+        """Whether the local `branch` has a commit the remote lacks (`commits_ahead`); False without the branch. No worktree is needed, nothing is fetched."""
+        return self._exists(f"refs/heads/{branch}") and self._lacking(branch) > 0
+
+    def _lacking(self, branch, base=None, base_from="remote"):
         remote = f"refs/remotes/{self.remote}/{branch}"
         if self._exists(remote):
             since = [f"^{remote}"]
@@ -430,7 +514,7 @@ class GitAdapter:
         try:     # no force of any kind: git itself refuses a push that is not a fast-forward
             run_git(folder, "push", self.remote, f"HEAD:refs/heads/{branch}")
         except subprocess.CalledProcessError as error:
-            raise RemoteMoved(f"{branch}: the push was refused: {rejection(branch, error)[-200:]}") from error
+            raise self._rejected(folder, branch, expected_remote_head, rejection(branch, error)) from error
         return True
 
     # ---- delivery into a target branch: every write to a target runs under the integration lock
@@ -596,16 +680,20 @@ class GitAdapter:
         try:
             run_git(self.repo, "push", f"--force-with-lease=refs/heads/{name}:{expected or ''}", self.remote, f"{source}:refs/heads/{name}")
         except subprocess.CalledProcessError as error:
-            text = rejection(name, error)
-            if "protected branch" in text or "GH006" in text or "hook declined" in text:
-                raise PushRefused(f"{name}: the remote refuses direct pushes: {text[-200:]}") from error
-            found = subprocess.run(["git", "-C", str(self.repo), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
-            if found.returncode == 0:
-                seen = found.stdout.split()[0] if found.stdout.split() else None
-                if seen == (expected or None):     # the ref is what the push expected: the remote refused for a reason of its own
-                    raise PushRefused(f"{name}: the remote refused the push: {text[-200:]}") from error
-            raise RemoteMoved(f"{name}: the push was refused: {text[-200:]}") from error
+            raise self._rejected(self.repo, name, expected, rejection(name, error)) from error
         return True
+
+    def _rejected(self, cwd, name, expected, text):
+        """What a push of `name` over `expected` that the server rejected with `text` raises: PushRefused when `text` names a rule of the remote, or
+        the remote branch still holds `expected` (the remote refused for a reason of its own); RemoteMoved when it holds another head. A failed
+        read raises its error."""
+        if any(line in text for line in REMOTE_RULES):
+            return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
+        found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
+        found.check_returncode()
+        if (found.stdout.split() or [None])[0] == (expected or None):
+            return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
+        return RemoteMoved(f"{name}: the push was refused: {text[-200:]}")
 
     def remove(self, branch, folder):
         """Remove the worktree of `branch` (else at `folder`) and the local `branch`; a detached worktree has `branch` None."""
