@@ -20,8 +20,8 @@ jobs:
           ref: develop
           fetch-depth: 0
       # The newest finished run decides; a cancelled one says nothing. `master` is only fast-forwarded: a commit it has and
-      # `develop` lacks fails the push. A push with this token starts no workflow, so `release` is moved here and the pages
-      # and the checks of `master` (their results are the cache a new branch starts from) are started by name.
+      # `develop` lacks fails the push. A push with this token starts no workflow, so `release` is moved here and the pages are
+      # started by name.
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -42,4 +42,3 @@ jobs:
           git merge --no-ff -m "Release ${sha:0:8}" "$sha"
           git push origin HEAD:refs/heads/release
           gh workflow run pages.yml --ref master
-          gh workflow run pr.yml --ref master
