@@ -3,12 +3,15 @@ import re
 import subprocess
 
 # only what git and ssh say themselves: what a hook or a server prints may quote any of the phrases below
-OWN_LINES = re.compile(r"^(fatal:|error: RPC failed|ssh:|kex_exchange_identification:|Connection (closed|reset) by |\S+: Permission denied \(publickey)")
+OWN_LINES = re.compile(r"^(fatal:|error: RPC failed|ssh:|kex_exchange_identification:|client_loop:|Connection (closed|reset) by |Connection timed out during banner|"
+                       r"Connection to \S+ port \d+ timed out|Timeout, server \S+ not responding|\S+: Permission denied \(publickey)")
 RULES = ("protected branch", "GH006", "hook declined")      # the remote's own rule refused the one push
 NOT_SENT = ("Could not resolve host", "Failed to connect to", "Couldn't connect to server", "Connection refused", "ssh: connect to host",
-            "Network is unreachable", "No route to host")
+            "Network is unreachable", "No route to host", "Could not resolve proxy", "Resolving timed out", "SSL connection timeout",
+            "timed out during banner exchange")
 CUT_OFF = ("Connection timed out", "Operation timed out", "Connection reset by", "Connection closed by", "SSL_ERROR_SYSCALL",
-           "TLS connection was non-properly terminated")
+           "TLS connection was non-properly terminated", "unexpected eof while reading", "Empty reply from server", "Operation too slow",
+           "was not closed cleanly", "transfer closed with", "Broken pipe", "not responding")
 LOGIN = ("Authentication failed", "Permission denied (publickey", "could not read Username")
 READS = ("ls-remote", "fetch")
 

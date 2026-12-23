@@ -257,12 +257,6 @@ def transient_in_a_row(entries, step):
     return found
 
 
-def transient_reason(error):
-    """The reason of the failure of a service that `error` is, else None."""
-    found = run.service_error(error)
-    return None if found is None else found.reason
-
-
 def transient_retry_at(entries, step, reason, now, poll, reset):
     """When a step that met a failure of a service is tried again: a rate limit after GitHub's `reset`, anything else after a backoff that
     doubles with each error in a row, from `poll` up to an hour."""

@@ -1364,13 +1364,16 @@ def lost_run(ctx, step, handle, why, stop):
 
 def host_failures(ctx, head):
     """The `data` of checks the code host calls failed: what failed there, which the worker's history tells it. A host that has no
-    `failed_checks` (not a method of the port: only GitHub's has it) or cannot be read now still gives a reason: the result stands."""
+    `failed_checks` (not a method of the port: only GitHub's has it) or refuses the read still gives a reason: the result stands. A failure of
+    the service is raised (`service_error`)."""
     read = getattr(ctx.host, "failed_checks", None)
     if read is None:
         return {"reason": f"the checks of {head} failed on the code host"}
     try:
         return {"failed": read(head)}
     except Exception as error:
+        if service_error(error):
+            raise
         return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
 
 

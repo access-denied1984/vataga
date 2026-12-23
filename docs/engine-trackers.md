@@ -420,7 +420,7 @@ A hook installed before `issue_dependencies` was listed does not get that event 
 
 With the webhook on, the daemon polls the repository only every `daemon.webhook_poll_interval`; at its start, and when the clock jumped
 more than twice that interval since the last poll, every repository is polled at once (cheap with the ETag cache).
-A failed step does not wait for that poll: it is tried again after `daemon.poll_interval` (a transient GitHub error after its backoff).
+A failed step does not wait for that poll: it is tried again after `daemon.poll_interval` (a step that met a failure of a service, after its backoff).
 
 Per workflow: `starts_from_now` (only what is newer than the first poll; `mention`) and `takes_slot` (false: takes no
 `queue.parallel` slot; `mention`).

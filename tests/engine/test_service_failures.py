@@ -1,12 +1,13 @@
 """Whether the service failed or refused one thing: the `reason` of the adapters' errors, and the wait of a step that met a failure."""
 import subprocess
 from http.client import IncompleteRead
+from types import SimpleNamespace
 
 import pytest
 
 from vataga.adapters.github import git_tools
 from vataga.adapters.github.issues_transport import GitHubError, Transport
-from vataga.engine import daemon
+from vataga.engine import daemon, run
 from vataga.engine.adapters.git import rejection
 from vataga.engine.ports import PushUnknown
 
@@ -21,6 +22,12 @@ def raising(error):
     return fetch
 
 
+def reason_of(error):
+    """The reason of the failure of a service that `error` is, else None."""
+    found = run.service_error(error)
+    return None if found is None else found.reason
+
+
 def failure(fetch, method="PUT"):
     with pytest.raises(GitHubError) as raised:
         Transport(lambda: "t", fetch=fetch).send(method, "/x", {})
@@ -33,7 +40,7 @@ def failure(fetch, method="PUT"):
 def test_a_status_says_whether_the_service_failed(status, reason):
     error = failure(answering(status))
     assert error.reason == reason
-    assert (daemon.transient_reason(error) is not None) == (reason in ("transient", "rate_limited", "login"))
+    assert (reason_of(error) is not None) == (reason in ("transient", "rate_limited", "login"))
 
 
 @pytest.mark.parametrize("error", [ConnectionRefusedError(), TimeoutError(), IncompleteRead(b"")])
@@ -75,11 +82,23 @@ def failed_git(monkeypatch, stderr, command="push"):
     ("remote: Internal Server Error\n ! [remote rejected] a -> a (Internal Server Error)", "transient", "unknown"),
     ("fatal: Authentication failed for 'https://h/r/'", "login", "none"),
     ("git@h: Permission denied (publickey).\nfatal: Could not read from remote repository.", "login", "none"),
+    ("fatal: unable to access 'https://h/r/': SSL connection timeout", "transient", "none"),
+    ("fatal: unable to access 'https://h/r/': Resolving timed out after 5000 milliseconds", "transient", "none"),
+    ("fatal: unable to access 'https://h/r/': Could not resolve proxy: p", "transient", "none"),
+    ("Connection timed out during banner exchange\nConnection to 192.0.2.1 port 22 timed out\nfatal: Could not read from remote repository.", "transient", "none"),
+    ("fatal: unable to access 'https://h/r/': Empty reply from server", "transient", "unknown"),
+    ("fatal: unable to access 'https://h/r/': Operation too slow. Less than 1000 bytes/sec transferred the last 60 seconds", "transient", "unknown"),
+    ("error: RPC failed; curl 92 HTTP/2 stream 0 was not closed cleanly: CANCEL (err 8)", "transient", "unknown"),
+    ("error: RPC failed; curl 18 transfer closed with outstanding read data remaining", "transient", "unknown"),
+    ("error: RPC failed; curl 56 OpenSSL SSL_read: error:0A000126:SSL routines::unexpected eof while reading", "transient", "unknown"),
+    ("error: RPC failed; curl 55 Send failure: Broken pipe", "transient", "unknown"),
+    ("Timeout, server h not responding.\nfatal: Could not read from remote repository.", "transient", "unknown"),
+    ("client_loop: send disconnect: Broken pipe\nfatal: Could not read from remote repository.", "transient", "unknown"),
 ])
 def test_a_git_call_says_that_the_remote_failed(monkeypatch, stderr, reason, write):
     error = failed_git(monkeypatch, stderr)
     assert (error.reason, error.write) == (reason, write)
-    assert daemon.transient_reason(error) == reason
+    assert reason_of(error) == reason
 
 
 @pytest.mark.parametrize("stderr", [
@@ -91,7 +110,7 @@ def test_a_git_call_says_that_the_remote_failed(monkeypatch, stderr, reason, wri
     "fatal: not a git repository",
 ])
 def test_what_git_cannot_tell_is_a_failure_of_the_task(monkeypatch, stderr):
-    assert daemon.transient_reason(failed_git(monkeypatch, stderr)) is None
+    assert reason_of(failed_git(monkeypatch, stderr)) is None
 
 
 def test_a_read_that_is_cut_off_wrote_nothing(monkeypatch):
@@ -102,14 +121,14 @@ def test_a_push_that_was_not_sent_is_not_unknown(monkeypatch):
     error = failed_git(monkeypatch, "fatal: unable to access 'u': Could not resolve host: h")
     with pytest.raises(PushUnknown) as raised:
         rejection("a", error)
-    assert raised.value.write == "none" and daemon.transient_reason(raised.value) == "transient"
+    assert raised.value.write == "none" and reason_of(raised.value) == "transient"
 
 
 def test_a_push_cut_off_is_unknown_and_a_failure_of_the_service(monkeypatch):
     error = failed_git(monkeypatch, "remote: Internal Server Error\n ! [remote rejected] a -> a (Internal Server Error)")
     with pytest.raises(PushUnknown) as raised:
         rejection("a", error)
-    assert daemon.transient_reason(raised.value) == "transient"
+    assert reason_of(raised.value) == "transient"
 
 
 def test_the_wait_of_a_service_backs_off_and_names_the_source():
@@ -129,3 +148,15 @@ def test_a_rate_limit_is_waited_for_until_its_time():
 
 def test_an_error_of_the_task_is_no_wait():
     assert daemon.service_wait([], GitHubError("no", 403, "scope"), "push", "", now=0, poll=10, reset=0) is None
+
+
+@pytest.mark.parametrize("error, raised", [(GitHubError("down", 502, "transient"), True), (GitHubError("no", 403, "scope"), False)])
+def test_what_failed_is_not_read_while_the_host_is_down(error, raised):
+    def failed_checks(head):
+        raise error
+    ctx = SimpleNamespace(host=SimpleNamespace(failed_checks=failed_checks))
+    if raised:
+        with pytest.raises(GitHubError):
+            run.host_failures(ctx, "abc")
+    else:
+        assert "what failed was not read" in run.host_failures(ctx, "abc")["reason"]
