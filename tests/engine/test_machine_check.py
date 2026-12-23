@@ -257,3 +257,15 @@ def test_a_refused_login_in_the_poll_takes_nothing_and_clears_when_the_poll_work
     machine.time += 61
     found.tick()
     assert machine.calls == [1] and notices(machine) == []
+
+
+def test_relative_path_entry_cannot_prove_a_program_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin:bin")
+    assert machine_check.checks(repository_with(tmp_path, "task-local-program-xyz"), "demo") == []
+
+
+def test_lookup_shell_that_cannot_start_is_no_cause(tmp_path, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError("sh")
+    monkeypatch.setattr(machine_check.subprocess, "run", unavailable)
+    assert machine_check.checks(repository_with(tmp_path, "no-such-program-xyz"), "demo") == []

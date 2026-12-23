@@ -93,7 +93,12 @@ def _runs(program):
     """Whether the shell that runs the check finds `program`: a keyword, a builtin or a program."""
     if os.path.isabs(program):
         return os.access(program, os.X_OK)
-    return subprocess.run(["sh", "-c", 'command -v "$1"', "sh", program], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+    try:
+        found = subprocess.run(["sh", "-c", 'command -v "$1"', "sh", program], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+    except OSError:
+        return True
+    # A relative PATH entry is resolved in the task folder, which is unknown here.
+    return found or any(not os.path.isabs(part) for part in os.get_exec_path())
 
 
 def checks(loaded, repository):
