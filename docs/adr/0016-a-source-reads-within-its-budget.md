@@ -4,6 +4,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 `0015-work-is-pulled-under-a-lease.md`: what the core knows of the outside world, and how it learns it. It applies to
 the repositories the core serves. In decisions 4 to 6 `0018-the-target-is-taken-in-once.md` adds the answer "no checks"
 and how old the target may be when it is taken in and at a merge.
+Decision 4 was made more exact on 23 December 2026 (#1449): a restart that keeps the branch reads it before the round begins.
 The notice of decision 7 and `sources.notice_after` are replaced by `0024-a-service-that-does-not-answer-is-one-problem.md`.
 
 ## Context
