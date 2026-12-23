@@ -131,7 +131,7 @@ def _each_runs(scene):
     world = scene.update
     world.agent.finish(scene.handle)
     for _ in range(3):
-        world.advance(6)
+        world.advance(world.poll_interval + 1)
         world.core.tick()
         world.running.tick()
         quiet(world)

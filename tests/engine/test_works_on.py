@@ -82,9 +82,12 @@ def drive(engine, ref, count):
     return [run.step(engine, ref) for _ in range(count)]
 
 
+BEGUN = [{"step": "take task", "result": "ok", "source": "engine"}]
+
+
 def test_the_task_entry_reads_todays_facts_plus_title_and_url(tmp_path):
     world, agent, engine = base.build(tmp_path, SCRIPT)
-    found = WORKS_ON["task"].facts(engine, TASK, [])
+    found = WORKS_ON["task"].facts(engine, TASK, BEGUN)      # a task that has not begun has no branch to read (ADR 0016)
     today = ports.read_facts(engine.tracker, engine.host, NUMBER, world.branch, None, engine.git, True, True, True)
     assert found == replace(today, title="calc: add power", url="https://t/7", branch=world.branch, folder=engine.git.folder(NUMBER))
     assert WORKS_ON["task"].branch(engine, found) == world.branch
@@ -292,7 +295,7 @@ def read_with(tmp_path, monkeypatch, reads):
     real = run.workflow_of
     monkeypatch.setattr(run, "workflow_of", lambda e, r: type("F", (), {"__getattr__": lambda s, n: getattr(real(e, r), n),
                                                                           "reads": lambda s, fact: fact in reads})())
-    return world, WORKS_ON["task"].facts(engine, TASK, [])
+    return world, WORKS_ON["task"].facts(engine, TASK, BEGUN)
 
 
 def test_not_read_when_no_expression_names_touched(tmp_path, monkeypatch):

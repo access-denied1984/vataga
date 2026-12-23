@@ -14,8 +14,9 @@ from pathlib import Path
 
 from ...adapters.github.git_tools import git as run_git
 from .. import targets
-from ..ports import LockTimeout, MergePlan, PushRefused, PushUnknown, RemoteMoved
+from ..ports import LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
 
+FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted (ADR 0016 decision 4)
 IDENTITY = ("-c", "user.name=vataga", "-c", "user.email=vataga@localhost")   # only when git has none
 # what `git push` writes to stderr when the server took nothing; a failure with none of these may have written
 REJECTIONS = ("! [rejected]", "! [remote rejected]", "(non-fast-forward)", "(stale info)", "(fetch first)",
@@ -90,6 +91,14 @@ class GitAdapter:
     def exists(self, branch):
         """Whether the remote holds the branch `branch` now (`ls-remote`)."""
         return bool(run_git(self.repo, "ls-remote", self.remote, f"refs/heads/{branch}").strip())
+
+    def holds(self, commit):
+        """Whether the local repository holds the commit `commit`; no request is made."""
+        return self._exists(f"{commit}^{{commit}}")
+
+    def tracked(self, branch):
+        """Whether the remote-tracking refs the last fetch left hold `branch`; no request is made."""
+        return self._exists(f"refs/remotes/{self.remote}/{branch}")
 
     def _worktrees(self):
         found, current = {}, None
@@ -215,16 +224,24 @@ class GitAdapter:
         else:
             run_git(folder, "checkout", "--no-track", "-b", branch, known)
 
-    def checkout_commit(self, fetch_ref, commit, folder):
+    def checkout_commit(self, fetch_ref, commit, folder, fetch=True):
         """A detached worktree at exactly `commit`, which `git fetch <remote> <fetch_ref>` brought (a PR's `pull/<N>/head`, a fork's too);
-        ValueError when the ref does not hold that commit."""
+        ValueError when the ref does not hold that commit. Without `fetch` the commit is checked against the ref the git source's pass fetched it
+        into (`refs/vataga/fetched/<fetch_ref>`); `NotFetched` when no pass has brought that ref or the ref does not hold the commit yet."""
         target = self._folder_of(folder)
         if target.is_dir() and run_git(target, "rev-parse", "HEAD").strip() == commit:
             return str(target)
-        run_git(self.repo, "fetch", self.remote, fetch_ref)
-        fetched = run_git(self.repo, "rev-parse", "FETCH_HEAD").strip()
+        if fetch:
+            run_git(self.repo, "fetch", self.remote, fetch_ref)
+            fetched = run_git(self.repo, "rev-parse", "FETCH_HEAD").strip()
+        else:
+            if not self._exists(f"{FETCHED}/{fetch_ref}"):
+                raise NotFetched(fetch_ref)
+            fetched = run_git(self.repo, "rev-parse", f"{FETCHED}/{fetch_ref}").strip()
         held = subprocess.run(["git", "-C", str(self.repo), "merge-base", "--is-ancestor", commit, fetched], capture_output=True)
         if held.returncode != 0:
+            if not fetch:       # the pass's ref is older than the commit: the next pass brings it
+                raise NotFetched(fetch_ref)
             raise ValueError(f"{fetch_ref} does not hold the commit {commit}")
         if target.is_dir():
             run_git(target, "checkout", "--detach", commit)
