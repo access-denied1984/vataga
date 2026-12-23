@@ -120,7 +120,7 @@ def test_one_notice_lists_every_newer_run(tmp_path):
     for handle in ("one", "two"):
         folder(tmp_path / "agents", handle, NEWER)
         run.newer_run(context(engine, []), handle)
-    last = inbox.open_ask(notices(engine))
+    last = inbox.open_ask_of(notices(engine), run.NEWER_RUNS_TOKEN)
     assert "one" in last["reason"] and "two" in last["reason"]
     assert len(notices(engine)) == 2
 
@@ -134,31 +134,34 @@ def test_the_notice_is_closed_when_no_task_waits_on_a_newer_run(tmp_path):
     daemon = Daemon.__new__(Daemon)
     daemon.loaded_of = lambda repository: pytest.fail("no stands here")
     daemon.close_newer(engine)
-    assert inbox.open_ask(notices(engine))
+    assert inbox.open_ask_of(notices(engine), run.NEWER_RUNS_TOKEN)
     shutil.rmtree(home)
     daemon.close_newer(engine)
     daemon.close_newer(engine)
-    assert inbox.open_ask(notices(engine)) is None
+    assert inbox.open_ask_of(notices(engine), run.NEWER_RUNS_TOKEN) is None
     assert [e.get("result") for e in notices(engine)] == [None, "taken over"]
+    assert notices(engine)[-1]["token"] == run.NEWER_RUNS_TOKEN
 
 
-def test_closing_the_newer_notice_keeps_the_refusal_it_was_put_on(tmp_path):
-    from vataga.engine.daemon import NOT_UPDATED, Daemon
+def test_closing_the_newer_notice_leaves_the_refusal_open_and_never_asks_it_again(tmp_path):
+    from vataga.engine.daemon import NOT_UPDATED, NOT_UPDATED_TOKEN, Daemon
     engine = engine_of(tmp_path)
     home = folder(tmp_path / "agents", "h", NEWER)
     Journal("alpha", 1, engine.state).append({"started": "worker", "handle": "h", "source": "engine"})
-    Journal("alpha", 0, engine.state).append({"asked": NOT_UPDATED, "options": {}, "head": "x", "reason": "r", "source": "daemon"})
+    Journal("alpha", 0, engine.state).append({"asked": NOT_UPDATED, "token": NOT_UPDATED_TOKEN, "options": {}, "head": "x", "reason": "r", "source": "daemon"})
     run.newer_run(context(engine, []), "h")
     shutil.rmtree(home)
     daemon = Daemon.__new__(Daemon)
     daemon.close_newer(engine)
-    assert inbox.open_ask(notices(engine))["asked"] == NOT_UPDATED
+    assert inbox.open_ask_of(notices(engine), NOT_UPDATED_TOKEN)["asked"] == NOT_UPDATED
+    assert inbox.open_ask_of(notices(engine), run.NEWER_RUNS_TOKEN) is None
+    assert [e.get("asked") for e in notices(engine)].count(NOT_UPDATED) == 1
 
 
 def test_closing_a_notice_of_several_newer_runs_keeps_the_refusal_under_it(tmp_path):
-    from vataga.engine.daemon import NOT_UPDATED, Daemon
+    from vataga.engine.daemon import NOT_UPDATED, NOT_UPDATED_TOKEN, Daemon
     engine = engine_of(tmp_path)
-    Journal("alpha", 0, engine.state).append({"asked": NOT_UPDATED, "options": {}, "head": "x", "reason": "r", "source": "daemon"})
+    Journal("alpha", 0, engine.state).append({"asked": NOT_UPDATED, "token": NOT_UPDATED_TOKEN, "options": {}, "head": "x", "reason": "r", "source": "daemon"})
     homes = []
     for handle in ("h1", "h2"):
         homes.append(folder(tmp_path / "agents", handle, NEWER))
@@ -167,5 +170,6 @@ def test_closing_a_notice_of_several_newer_runs_keeps_the_refusal_under_it(tmp_p
         shutil.rmtree(home)
     daemon = Daemon.__new__(Daemon)
     daemon.close_newer(engine)
-    assert inbox.open_ask(notices(engine))["asked"] == NOT_UPDATED
-    assert not [e for e in notices(engine)[3:] if e.get("asked") == run.NEWER_RUNS]
+    assert inbox.open_ask_of(notices(engine), NOT_UPDATED_TOKEN)["asked"] == NOT_UPDATED
+    assert inbox.open_ask_of(notices(engine), run.NEWER_RUNS_TOKEN) is None
+    assert [e.get("asked") for e in notices(engine)].count(NOT_UPDATED) == 1

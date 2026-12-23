@@ -60,7 +60,7 @@ Feature: An update of the daemon
 
   Rule: Each notice of the daemon is listed and closed on its own
 
-    @target @task-1240
+    @task-1240
     Scenario Outline: A refused update and the runs of a newer release are two notices
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       And the daemon gave the notice of <first> and then the notice of <second>
@@ -72,7 +72,7 @@ Feature: An update of the daemon
         | a refused update | newer runs       |
         | newer runs       | a refused update |
 
-    @target @task-1240
+    @task-1240
     Scenario Outline: An update that goes through closes only its notice
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       And the daemon gave the notice of <first> and then the notice of <second>
@@ -100,14 +100,14 @@ Feature: An update of the daemon
         | a refused update | newer runs       |
         | newer runs       | a refused update |
 
-    @target @task-1240
+    @task-1240
     Scenario: The owner's seen closes one notice of the daemon and leaves the other
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       And the daemon gave the notice of a refused update and then the notice of newer runs
       When the owner answers the notice of newer runs with "seen"
       Then the inbox shows only the notice of a refused update
 
-    @target @task-1240
+    @task-1240
     Scenario Outline: The end of each cause closes its notice, also under the notice of newer runs
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       And the daemon gave the notice of <kind> and then the notice of newer runs
@@ -121,7 +121,7 @@ Feature: An update of the daemon
         | a paused read             |
         | a queue that stands still |
 
-    @target @task-1240
+    @task-1240
     Scenario: The hub's refusal asked again under the notice of newer runs stays one notice
       Given the worker of task 1 runs with a state whose format is newer than this release knows
       And the daemon gave the notice of a refused machine and then the notice of newer runs
@@ -137,7 +137,7 @@ Feature: An update of the daemon
       When no task waits on a run of a newer release any more
       Then the inbox shows no notice of the daemon
 
-    @target @task-1240
+    @task-1240
     Scenario Outline: The notice of a pause an earlier daemon gave is closed once reads go on
       Given <who> gave the notice of a paused read
       When the daemon reads with no pause
@@ -148,7 +148,7 @@ Feature: An update of the daemon
         | an earlier daemon                     |
         | an earlier release without a token    |
 
-    @target @task-1240
+    @task-1240
     Scenario: The notice of a still queue an earlier daemon gave is closed once a step starts
       Given an earlier daemon gave the notice of a queue that stands still
       When a step of the repository starts
