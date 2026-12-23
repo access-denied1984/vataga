@@ -38,8 +38,11 @@ class Account:
 
     def __call__(self, method: str, reads: bool) -> None:
         """The meter: a request is about to be sent. A request inside a gated call is a write's, whatever its method; one that changes something
-        is counted for the call, so that the gate knows whether a refusal after it left part of the write done."""
+        is counted after acceptance, so that the gate knows whether a refusal left part of the write done."""
         self.spend("write" if context.writing() else "read")
+
+    def changed(self, method: str, reads: bool) -> None:
+        """A changing request was accepted by the source."""
         if not reads and method != "GET":
             context.count_change()
 

@@ -167,6 +167,8 @@ class Transport:
             raise self.failure(f"{method} {path}: HTTP {status}{': ' + detail if detail else ''}", status, reason,
                                unsure(method, reads) if status >= 500 else "none",
                                until_of(status, reply, self.stats.clock()) if reason == "rate_limited" else None)
+        if self.meter is not None and getattr(self.meter, "changed", None) is not None:
+            self.meter.changed(method, reads)
         try:
             found = (json.loads(raw) if raw else None), reply
         except ValueError:

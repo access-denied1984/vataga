@@ -45,7 +45,9 @@ def test_the_requests_of_a_gated_call_that_change_something_are_counted(store):
         meter("POST", True)         # a GraphQL query
         assert context.call_changes() == 0
         meter("PATCH", False)
+        meter.changed("PATCH", False)
         meter("POST", False)
+        meter.changed("POST", False)
         assert context.call_changes() == 2
 
 

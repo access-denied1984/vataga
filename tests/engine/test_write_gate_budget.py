@@ -132,3 +132,29 @@ def test_a_rate_refusal_of_the_read_before_the_write_settles_it_as_untouched():
         engine.tracker.close(3, "completed")
     assert writer.settled == [(writer.ops[0][0].id, "failed", None)]
     assert len(reads) == 2 and not [c for c in calls if c[0] == "close"]
+
+@pytest.mark.parametrize('prior_change', [False, True])
+def test_transport_rate_refusal_settles_only_before_a_successful_change(tmp_path, prior_change):
+    from vataga.adapters.github.issues_transport import GitHubError, Transport
+    from vataga.intake.adapters.account import Account
+    from vataga.intake.adapters.store import FactStore
+
+    store = FactStore(tmp_path / 'facts.db')
+    answers = iter([(200, {}, b'{}')] * int(prior_change) + [(429, {'retry-after': '60'}, b'{}')])
+    transport = Transport(lambda: 'token', fetch=lambda *args: next(answers))
+    transport.meter = Account(store, 'github:account', clock=lambda: 100)
+    writer = Writer()
+    engine, _ = wrapped(writer)
+
+    def close(*args):
+        if prior_change:
+            transport.send('PATCH', '/first')
+        transport.send('PATCH', '/second')
+
+    engine.tracker.inner.close = close
+    try:
+        with pytest.raises(GitHubError):
+            engine.tracker.close(3, 'completed')
+        assert writer.settled == ([] if prior_change else [(writer.ops[0][0].id, 'failed', None)])
+    finally:
+        store.close()

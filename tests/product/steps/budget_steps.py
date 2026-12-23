@@ -71,6 +71,8 @@ class Wire:
                 self._log.append(Request(self._kind, name, http, reads, context.writing()))
                 if name in self._stages:
                     done = self._stages[name][index](self._port, *args, **kwargs)
+                if self.meter is not None:
+                    self.meter.changed(http, reads)
             return done if name in self._stages else found(*args, **kwargs)
         return call
 
