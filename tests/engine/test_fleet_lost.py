@@ -57,7 +57,7 @@ def test_a_lost_machine_asks_once_across_ticks_and_a_restart(world):
     daemon.fleet.tick(daemon)
     [ask] = asks.open(world.state)
     assert ask["kind"] == "lost" and ask["reference"] == REF and ask["machines"] == ["beta"]
-    assert set(ask["options"]) == {"wait", "stop", "move:alpha", "move:gamma"}      # delta is offline
+    assert set(ask["options"]) == {"wait", "stop"}
     lease = store.leases(world.state)[REF]
     assert ask["lease"] == {"id": lease.id, "seq": lease.seq} and ask["id"].startswith(f"{lease.id}.")
     again = world.daemon()
@@ -139,7 +139,7 @@ def test_a_stale_ask_is_refused_and_stays_open(world):
     ask, qid = ask_of(world, daemon)
     store.drop_lease(world.state, REF)
     store.grant(world.state, REF, "beta", TERM)         # the task moved meanwhile: a new lease of the same reference
-    for option in ("wait", "stop", "move:alpha"):
+    for option in ("wait", "stop"):
         with pytest.raises(inbox.AnswerError, match="stale"):
             inbox.ANSWERERS["fleet"](daemon, qid, option, None)
     assert [row["id"] for row in asks.open(world.state)] == [ask["id"]]
@@ -165,27 +165,6 @@ def test_stop_marks_the_lease_releasing_and_queues_release_for_the_return(world)
     assert asks.open(world.state) == [] and [one.kind for one in store.pending(world.state, "beta")] == ["release"]
 
 
-def test_move_runs_the_move_with_the_stored_count(world, monkeypatch):
-    daemon = started(world)
-    store.touch_machine(world.state, "beta", "synthetic-beta", {"ahead": {REF: {"count": 2, "at": SEEN}}})
-    ask, qid = ask_of(world, daemon)
-    calls = []
-    monkeypatch.setattr(type(daemon.fleet), "move", lambda self, d, engine, ref, target, seen: calls.append((ref.text(), target, seen)) or (200, {"ok": True}))
-    inbox.ANSWERERS["fleet"](daemon, qid, "move:gamma", None)
-    assert calls == [(REF, "gamma", 2)] and asks.open(world.state) == []
-
-
-def test_a_move_the_hub_refuses_leaves_the_ask_open(world, monkeypatch):
-    daemon = started(world)
-    ask, qid = ask_of(world, daemon)
-    monkeypatch.setattr(type(daemon.fleet), "move", lambda *args: (409, {"error": "ahead changed"}))
-    with pytest.raises(inbox.AnswerError, match="ahead changed"):
-        inbox.ANSWERERS["fleet"](daemon, qid, "move:gamma", None)
-    assert [row["id"] for row in asks.open(world.state)] == [ask["id"]]
-
-
-# each option through the API and through a bot tap
-
 def by_api(daemon, world, request, qid, option):
     server = api.Server(daemon, daemon.loaded, ports=(0, 0))
     start_hub(server)
@@ -210,17 +189,6 @@ def test_wait_closes_the_ask_through_either_way(world, request, way):
 
 
 @pytest.mark.parametrize("way", [by_api, by_tap])
-def test_move_runs_the_move_through_either_way(world, request, monkeypatch, way):
-    daemon = started(world)
-    store.touch_machine(world.state, "beta", "synthetic-beta", {"ahead": {REF: {"count": 4, "at": SEEN}}})
-    ask, qid = ask_of(world, daemon)
-    calls = []
-    monkeypatch.setattr(type(daemon.fleet), "move", lambda self, d, engine, ref, target, seen: calls.append((target, seen)) or (200, {"ok": True}))
-    assert way(daemon, world, request, qid, "move:gamma")
-    assert calls == [("gamma", 4)] and asks.open(world.state) == []
-
-
-@pytest.mark.parametrize("way", [by_api, by_tap])
 def test_stop_through_either_way_and_release_comes_first_on_return(world, request, way):
     daemon = started(world)
     ask, qid = ask_of(world, daemon)
@@ -233,13 +201,3 @@ def test_stop_through_either_way_and_release_comes_first_on_return(world, reques
     assert answer["leases"] == {}           # nothing is leased to it to start
 
 
-def test_a_move_answered_after_the_task_left_leaves_no_wrong_close(world, monkeypatch):
-    daemon = started(world)
-    ask, qid = ask_of(world, daemon)
-
-    def gone(self, d, engine, ref, target, seen):
-        asks.close(world.state, ask["id"], "gone")      # the change the move made closed the ask already
-        return 200, {"ok": True}
-    monkeypatch.setattr(type(daemon.fleet), "move", gone)
-    inbox.ANSWERERS["fleet"](daemon, qid, "move:gamma", None)
-    assert asks.open(world.state) == []

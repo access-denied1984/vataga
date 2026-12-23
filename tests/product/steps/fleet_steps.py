@@ -120,6 +120,34 @@ def _no_model(scene):
     assert "beta no model for role" in scene.daemon.fleet_waits["demo#3"]
 
 
+@given("beta holds the lease of a task")
+def _beta_leased(scene):
+    scene.machine.tracker.add(1)
+    scene.daemon = scene.machine.daemon()
+    scene.daemon.tick()
+    assert store.leases(scene.machine.state)[scene.hub_tests.REF].machine == "beta"
+
+
+@when('the owner runs "vataga machine move" for the task')
+def _runs_move(scene):
+    from vataga import cli
+    try:
+        scene.exit = cli.main(["--config", str(scene.machine.machine), "machine", "move", scene.hub_tests.REF, "alpha"])
+    except SystemExit as error:
+        scene.exit = error.code
+
+
+@then("there is no such command")
+def _no_command(scene):
+    from vataga.engine import api
+    assert scene.exit == 2 and ("POST", "/api/task/move") not in api.ROUTES
+
+
+@then("beta still holds the lease of the task")
+def _still_beta(scene):
+    assert store.leases(scene.machine.state)[scene.hub_tests.REF].machine == "beta"
+
+
 # The former hub: alpha is a daemon of its own in a separate process, beta is the promoted hub in this one
 
 def start_former(scene, request):

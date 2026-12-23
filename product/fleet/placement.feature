@@ -22,7 +22,7 @@ Feature: A machine takes its tasks
       When the hub loads its settings
       Then they are refused with "repositories.app.on: a runner takes tasks only of a repository that says core = \"pull\""
 
-    @target @task-1297
+    @task-1297
     Scenario: A task cannot be moved to another machine by hand
       Given the hub and the runner beta are on for a repository
       And beta holds the lease of a task

@@ -448,28 +448,6 @@ def switch(server, query, headers, body):
     return api.guarded(server, {}, work)
 
 
-def move(server, query, headers, body):
-    """`POST /api/task/move {ref, machine, ahead_seen}` (C15): the owner moves a leased task to `machine`, which starts it at once.
-    `409` when the old machine's last reported commits ahead differ from `ahead_seen` (with the count), or `machine` is not in the
-    task's set; `404` for an unknown reference. The old machine is released, whether it is online or not."""
-    given = asked(body) or {}
-    text, target, seen = (given.get(key) for key in ("ref", "machine", "ahead_seen"))
-    if not (isinstance(text, str) and isinstance(target, str) and type(seen) is int and seen >= 0):
-        return 400, {"error": "expected {ref: str, machine: str, ahead_seen: int}"}
-    try:
-        engine, ref = api.locate(server, text)
-    except api.UnknownRepository as error:
-        return 404, {"error": str(error)}
-    except ValueError as error:
-        return 400, {"error": str(error)}
-    if not isinstance(server.daemon.fleet, hub.Hub):
-        return 409, {"error": "this machine is not a hub"}
-    try:
-        return server.daemon.fleet.move(server.daemon, engine, ref, target, seen)
-    except (*UNREADABLE, write_ledger.Moved, write_ledger.LedgerError) as error:
-        return 503, {"error": f"the task is not moved: {error}"}
-
-
 def get_machine_settings(server, query, headers, body):
     """`GET /api/machines/{m}/settings?section=`: the hub's own as `GET /api/settings`; another machine's own answer to `settings.get`."""
     name = headers[":name"]
@@ -542,7 +520,7 @@ def ensure_self(loaded, state):
 HUB_ROUTES.update({("POST", "/api/hub/take"): take, ("POST", "/api/hub/renew"): renew, ("POST", "/api/hub/done"): done,
                    ("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result,
                    ("POST", "/api/hub/write"): write, ("POST", "/api/hub/term"): term_notice, ("POST", "/api/hub/write-outcome"): write_outcome})
-api.ROUTES.update({("POST", "/api/hub/promote"): promote, ("POST", "/api/task/move"): move, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
+api.ROUTES.update({("POST", "/api/hub/promote"): promote, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
                    ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch,
                    ("GET", "/api/machines/{m}/settings"): get_machine_settings, ("POST", "/api/machines/{m}/update"): update_machine,
                    ("PUT", "/api/machines/{m}/settings"): put_machine_settings})

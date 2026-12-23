@@ -71,7 +71,7 @@ def close(state, id, option) -> bool:
 def answer(daemon, qid, option, text=None):
     """`inbox.ANSWERERS["fleet"]`: the owner's answer to `fleet:<id>`; it is recorded, and the daemon looks at its inbox again.
     An answer to a `lost` ask acts only while the lease the ask names is the current lease of its reference (else `stale`):
-    `wait` closes it, `move:<m>` is the C15 move with the count ahead the ask kept, `stop` marks the lease `releasing` and queues
+    `wait` closes it, `stop` marks the lease `releasing` and queues
     `release` for the machine (taken first when it returns). An action that is refused leaves the ask open."""
     from .. import inbox        # the inbox imports this module
     from ..journal import state_root
@@ -91,8 +91,8 @@ def answer(daemon, qid, option, text=None):
 
 
 def _act(daemon, state, row, option):
-    from .. import inbox, refs
-    from . import claims, hub
+    from .. import inbox
+    from . import claims
     reference, named = row["reference"], row["lease"]
 
     def current():
@@ -109,17 +109,3 @@ def _act(daemon, state, row, option):
             if lease.releasing is None:
                 store.set_lease(state, replace(lease, releasing=store.now_text()))
                 store.enqueue(state, lease.machine, "release", {"reference": reference})
-    elif option.startswith("move:"):
-        current()
-        if not isinstance(daemon.fleet, hub.Hub):
-            raise inbox.AnswerError("this machine is not a hub")
-        try:
-            ref = refs.parse(daemon.loaded, reference)
-        except ValueError as error:
-            raise inbox.AnswerError(str(error)) from error
-        engine = daemon.engine(ref.repository)
-        if engine is None:
-            raise inbox.AnswerError(f"no repository {ref.repository}")
-        status, body = daemon.fleet.move(daemon, engine, ref, option[len("move:"):], row.get("ahead", 0))
-        if status != 200:
-            raise inbox.AnswerError(body.get("error") or f"the task is not moved ({status})")

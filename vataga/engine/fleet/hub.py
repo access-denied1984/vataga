@@ -302,27 +302,11 @@ class Hub:
         for lease, machine in self.lost_leases():
             before = {row["id"] for row in asks.open(self.state)}
             id = asks.ensure(self.state, "lost", lease.reference, [machine.name], {"id": lease.id, "seq": lease.seq},
-                             machine.last_seen or machine.joined_at, self.lost_options(daemon, lease, machines),
+                             machine.last_seen or machine.joined_at, {"wait": f"Wait for {lease.machine} to come back", "stop": "Stop the task"},
                              (machine.ahead.get(lease.reference) or {}).get("count", 0))
             changed |= id not in before and any(row["id"] == id for row in asks.open(self.state))
         if changed:
             daemon.inbox_changed = True
-
-    def lost_options(self, daemon, lease, machines):
-        """`wait`, `stop` and `move:<m>` for each online machine the settings let run the task."""
-        options = {"wait": f"Wait for {lease.machine} to come back", "stop": "Stop the task"}
-        try:
-            ref = refs.parse(self.loaded, lease.reference)
-            engine = daemon.engine(ref.repository)
-            roles = self.roles_models(engine, ref, daemon) if engine is not None else {}
-            candidates = self.model_candidates(engine, roles) if engine is not None else []
-            permitted = placement.permitted_for(self.loaded, self.name, ref, roles, candidates) if engine is not None else []
-        except (ValueError, SettingsError, OSError):
-            return options
-        for name in permitted:
-            if name != lease.machine and (name == self.name or name in machines and channel.online(machines[name], self.loaded)):
-                options[f"move:{name}"] = f"Move the task to {name}"
-        return options
 
     def dispatch_remote(self, daemon):
         """A woken task leased to a runner is woken there (`wake`, one pending for each); a lease this hub started whose runner does
@@ -490,94 +474,15 @@ class Hub:
                 return Hold(str(error))
             return granted if isinstance(granted, Hold) else chosen
 
-    def move(self, daemon, engine, ref, target, ahead_seen):
-        """C15: the owner moves the leased task `ref` to `target`: `(status, body)` of `POST /api/task/move`. One step under
-        `claims.admission`, so two moves cannot interleave; nothing is changed by an answer other than 200."""
-        reference = ref.text()
-        roles = self.roles_models(engine, ref, daemon)
-        if target not in placement.permitted_for(engine.loaded, self.name, ref, roles):
-            return 409, {"error": f"{target} may not run {ref.repository}"}
-        with claims.admission(self.state):
-            lease = store.leases(self.state).get(reference)
-            machines = store.machines(self.state)
-            if lease is None:
-                return (409, {"error": f"{reference} is not leased"}) if reference in daemon.known else (404, {"error": f"no task {reference}"})
-            old = lease.machine
-            if target not in machines:
-                return 409, {"error": f"{target} has not joined"}
-            candidates = self.model_candidates(engine, roles)
-            if roles and target not in placement.permitted_for(engine.loaded, self.name, ref, roles, candidates):
-                candidate = next((item for item in candidates if item.name == target), None)
-                role = placement.missing_role(roles, candidate.models if candidate is not None else frozenset())
-                return 409, {"error": f"no model for role {role} on {target}"}
-            if old == target:
-                return 409, {"error": f"{reference} is on {target} already"}
-            seen = machines[old].ahead.get(reference) if old in machines else None
-            if (seen["count"] if seen else 0) != ahead_seen:
-                return 409, {"error": "ahead changed", "ahead": seen["count"] if seen else 0, "as_of": seen["at"] if seen else None}
-            others = sorted(key for key in claims.holders(self.state, reference) if key not in (old, target))
-            if others:
-                return 409, {"error": f"{reference} is claimed by {', '.join(others)}"}
-            if (incident := loss.blocked(self.state, target)) is not None:
-                return 409, {"error": f"{target} is being lost: {incident}"}
-            reconcile.moved(self.state, engine.loaded, self.name, old, reference)
-            claims.release(self.state, reference, old)
-            claims.clear_released(self.state, reference, target)
-            store.drop_lease(self.state, reference, holder=old)
-            term = self.term()
-            reason = None
-            try:
-                granted = admission.grant_if_clear(self.state, reference, target, term)
-                if isinstance(granted, Hold):
-                    reason = granted.reason
-                elif old == self.name and (busy := self.stop_local(engine, ref)):
-                    reason = busy
-                else:
-                    # the start first and the release last: a failed enqueue never leaves a release queued for a machine
-                    # whose lease is restored; a release that fails after the start was queued voids that start
-                    started = None
-                    if target != self.name:
-                        started = store.enqueue(self.state, target, "start", {"reference": reference, "term": list(term),
-                                                                              "lease": {"id": granted.id, "seq": granted.seq}})
-                    if old != self.name:        # queued even for a machine that is away: it takes `release` first when it returns
-                        try:
-                            store.enqueue(self.state, old, "release", {"reference": reference})
-                        except BaseException:
-                            if started is not None:
-                                store.withdraw(self.state, started.id, self.loaded.value("hub.result_keep"))
-                            raise
-            except BaseException:
-                self.undo_move(reference, old, target, term)
-                raise
-            if reason is not None:
-                self.undo_move(reference, old, target, term)
-                return 409, {"error": reason}
-            if target == self.name:
-                daemon.add(ref, "leased")
-                daemon.wake(reference, "leased")
-        return 200, {"ok": True, "lease": {"machine": target, "seq": granted.seq}}
-
-    def undo_move(self, reference, old, target, term):
-        """A move that failed after the old lease was dropped: the old machine holds the task again, so the answer's "nothing
-        is changed" holds (the lease gets a new id and seq)."""
-        try:
-            claims.clear_released(self.state, reference, old)
-            store.drop_lease(self.state, reference, holder=target)
-            if reference not in store.leases(self.state):
-                store.grant(self.state, reference, old, term)
-        except Exception:       # the original failure is the one to report; the next reconcile repairs a lease left out
-            pass
-
     def stop_local(self, engine, ref):
-        """The hub was the old machine: what runs of the task here is stopped (the daemon signals it and ends the stop); no step starts
-        after, for the lease is another machine's. A reason when the stop could not be taken (the step lock is busy): the move is
-        then undone and refused, so the task never runs on both machines."""
+        """The task is kept on another machine: what runs of it here is stopped (the daemon signals it and ends the stop). A reason when
+        the stop could not be taken (the step lock is busy): it is tried again, so the task never runs on both machines."""
         from .. import inbox
         try:
             inbox.stop_task(engine, ref)
         except inbox.AnswerError as error:
             if str(error) == "busy":
-                return f"{ref.text()} is busy: try the move again"
+                return f"{ref.text()} is busy: the stop is tried again"
             # otherwise nothing runs, or a stop is already recorded
         return None
 
@@ -624,11 +529,6 @@ class Hub:
                                              if model.partition(":")[0] in engine.loaded.names("providers")))
         # A task begun here stays here (it is adopted, never started twice): only this machine is a candidate for it.
         return placement.choose(engine.loaded, self.name, ref, roles, [here] if begun else [here, *self.runners()])
-
-    def model_candidates(self, engine, roles):
-        models = frozenset(model for choices in roles.values() for model in choices
-                           if model.partition(":")[0] in engine.loaded.names("providers"))
-        return [placement.Candidate(self.name, True, frozenset(), 0, models), *self.runners()]
 
     def runners(self):
         """The joined runners as candidates: online (C9), the repositories, the models (`provider:model` of a provider that is
