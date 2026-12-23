@@ -137,3 +137,8 @@ _live("setup", "string", lambda facts: facts.setup_mark,
 _live("blocked_reason", "string", lambda facts: ports.blocked_reason(facts.blocked))
 _live("threads", "string", lambda facts: per.work_digest(facts.needs_work),
       per=PerKind(now=per.PER["threads"], recorded=per.PER["threads"].recorded_value))
+_live("fork", "string", nullable=True, ports=("git.fork_point",), cost=Cost(1, _POLL))                          # works_on.task_facts: `git merge-base <base> <head>`, read when a `per` of the workflow names `change`
+_live("change", "string", lambda facts: per.change_value(facts, []),
+      per=PerKind(now=per.PER["change"], recorded=per.PER["change"].recorded_value))
+_live("own_commit", "string", lambda facts: per.own_commit_value(facts, []), nullable=True,
+      per=PerKind(now=per.PER["own_commit"], recorded=per.PER["own_commit"].recorded_value))

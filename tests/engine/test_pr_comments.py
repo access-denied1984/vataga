@@ -64,6 +64,8 @@ class Git:
     def status_outside(self, folder, keep): return []
     def clean(self, folder, keep): return []
     def base_ahead(self, branch, base=None, *_): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
 
 

@@ -9,7 +9,7 @@ from vataga.engine import api, providers, report, run, settings, store
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 
-from tests.engine.test_run import LOADED, NUMBER, SCRIPT, build, drive, engine_step, journal
+from tests.engine.test_run import LOADED, NUMBER, SCRIPT, build, drive, engine_step, journal, owner_yes
 
 TZ = timezone(timedelta(hours=1))
 SHIPPED = run.flow_of_settings(LOADED, "task")
@@ -17,9 +17,9 @@ SHIPPED = run.flow_of_settings(LOADED, "task")
 
 def merged_world(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
+    drive(engine, 18)
     head = world.remote[world.branch]
-    journal(tmp_path).append({"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
+    owner_yes(tmp_path, head)
     return world, engine
 
 

@@ -256,6 +256,19 @@ def test_approved_by_must_dominate():
     assert at(run(t), NODE + "push", "approved_by")
 
 
+def test_an_edge_guarded_by_stands_of_the_ask_passes_the_ask():
+    """ADR 0018: a gate lets an answer that still holds go on to the write, so the write is reached through the ask's own answer."""
+    t = approval_table(ask_on_path=False)
+    t["nodes"]["owner yes on push"]["options"] = ["yes", "no"]
+    t["nodes"]["owner yes on push"]["passes"] = ["yes"]
+    t["nodes"]["gate"] = {"kind": "xor", "next": "owner yes on push"}
+    t["edges"]["review: go"]["to"] = "gate"
+    t["edges"]["gate: stands"] = {"from": "gate", "to": "push", "when": "stands('owner yes on push')"}
+    assert not at(run(t), NODE + "push", "approved_by")
+    t["edges"]["gate: stands"]["when"] = "result('gate') == 'x'"
+    assert at(run(t), NODE + "push", "approved_by")
+
+
 def test_approved_by_is_not_required_when_the_scheme_lacks_the_ask():
     t = approval_table(ask_on_path=False)
     del t["edges"]["ask: yes"], t["edges"]["w2"]
