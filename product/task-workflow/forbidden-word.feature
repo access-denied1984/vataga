@@ -1,6 +1,6 @@
 Feature: A forbidden word
   The machine has a list of words that no public repository may hold. The roles are told them, and the engine checks each
-  text before it is written (docs/adr/0021-the-scheme-says-what-a-failure-does.md, decision 6).
+  text before it is written.
 
   Rule: A role is told the words before it writes
 

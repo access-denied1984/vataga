@@ -1,5 +1,4 @@
-"""What is spent from an account's budget, and what a refusal makes of the account (`docs/adr/0016-a-source-reads-within-its-budget.md`
-decisions 3 and 7). Nothing waits: a request with no room is refused with the time it may come again."""
+"""What is spent from an account's budget, and what a refusal makes of the account. Nothing waits: a request with no room is refused with the time it may come again."""
 from vataga.intake.domain.budget import Budget, RateLimited, source_of
 
 

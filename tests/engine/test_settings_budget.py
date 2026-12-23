@@ -1,4 +1,4 @@
-"""`sources.<adapter>.budget` (ADR 0016, Contract: Settings)."""
+"""`sources.<adapter>.budget` (Contract: Settings)."""
 import pytest
 
 from vataga import shipped

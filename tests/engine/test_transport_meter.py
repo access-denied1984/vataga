@@ -1,5 +1,4 @@
-"""The transport spends every request from the account's budget where it sends it, and a refusal for the rate carries the time it names
-(ADR 0016 decisions 3 and 7)."""
+"""The transport spends every request from the account's budget where it sends it, and a refusal for the rate carries the time it names."""
 import json
 
 import pytest

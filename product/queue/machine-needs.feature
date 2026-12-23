@@ -1,6 +1,5 @@
 Feature: What the machine needs
-  The engine checks what the runs need, mends it by the command of the settings, and tells the owner once when it cannot
-  (docs/adr/0025-the-machine-is-kept-ready.md).
+  The engine checks what the runs need, mends it by the command of the settings, and tells the owner once when it cannot.
 
   Rule: What is missing is mended before a task fails on it
 

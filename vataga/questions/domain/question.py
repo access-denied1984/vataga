@@ -1,4 +1,4 @@
-"""A role's question and which question is valid (`docs/adr/0003-a-question-reaches-whoever-can-answer-it.md`, decision 4).
+"""A role's question and which question is valid.
 
 A role writes its question in the free `data` of its result, under whatever keys it chose, as an object or as text that holds one.
 """

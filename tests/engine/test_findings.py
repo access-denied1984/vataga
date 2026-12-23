@@ -573,7 +573,7 @@ def test_an_ended_finding_with_no_task_covers_nothing(tmp_path):
     assert entered
 
 
-# ---- a finding entered again (docs/adr/0012: a test that fails on the base is entered again when the first finding is done)
+# ---- a finding entered again (a test that fails on the base is entered again when the first finding is done)
 
 def records_of(engine, ref):
     return [e for e in Journal(REPOSITORY, ref.name(), engine.state).read() if "finding" in e]
@@ -630,7 +630,7 @@ def test_the_version_of_a_finding_is_the_count_of_its_records(tmp_path):
     assert findings.of_command(engine, "finding test", None) == [(ref, "2")]
 
 
-# ---- a finding that restates a failed test of its task's checks is not entered (docs/adr/0014, decision 1)
+# ---- a finding that restates a failed test of its task's checks is not entered
 
 FAILURES_FROM = r"^(?:FAILED|ERROR) (\S+?)(?: - .*)?$"
 PLACE_FROM = r"^(?P<file>[^:\s]+)::(?P<name>[^\[\s]+)"
@@ -737,7 +737,7 @@ def test_a_reference_with_no_check_has_no_failed_test(tmp_path):
     assert len(new) == 1 and restated == []
 
 
-# ---- one place is one finding (docs/adr/0014, decisions 2 and 3)
+# ---- one place is one finding
 
 TARGET = "origin/main"
 PLACES = {"tests/a.py": TESTS_FILE}

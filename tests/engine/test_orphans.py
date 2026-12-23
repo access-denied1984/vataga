@@ -237,7 +237,7 @@ def test_spawn_marks_the_watcher(tmp_path, monkeypatch):
 
 
 def test_a_run_the_core_marked_is_no_candidate_of_the_watcher(tmp_path):
-    """ADR 0015 decision 9: the core's runs outlive the daemon, so the watcher of the daemon's death leaves them alone."""
+    """the core's runs outlive the daemon, so the watcher of the daemon's death leaves them alone."""
     for name in ("daemons", "cores"):
         home = tmp_path / name
         home.mkdir()

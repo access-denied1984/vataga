@@ -670,7 +670,7 @@ def test_an_untracked_file_the_worker_left_is_taken_out_by_the_engine_before_the
     engine.agent.leave = "left.txt"
     seen = drive_until(engine, ("checks", "passed"))
     assert ("checks", "changed") not in seen
-    [kept] = [e for e in entries(tmp_path) if e.get("kept") == "worker"]       # the second run of the worker left it again: the engine keeps it out of the branch (ADR 0019)
+    [kept] = [e for e in entries(tmp_path) if e.get("kept") == "worker"]       # the second run of the worker left it again: the engine keeps it out of the branch
     assert kept["left"] == ["left.txt"] and not checks_entry(tmp_path, "started").get("cleaned")
 
 

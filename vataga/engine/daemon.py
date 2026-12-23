@@ -100,7 +100,7 @@ GAVE_UP = "gave up"
 RATE_LIMITED = "GitHub rate limit"
 IDLE = "the queue stands still"
 RULES_WAIT = "rules-wait:"            # the notice of a long wait for the tracker: token `rules-wait:<journal>:<index of the wait>`
-HELD = "held"                       # the notice of a hold (ADR 0009, decision 5): `held: <key>: <kind> until <time>`, token `hold:<key>`
+HELD = "held"                       # the notice of a hold: `held: <key>: <kind> until <time>`, token `hold:<key>`
 RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartForceExitStatus=75` of the unit starts it again
 NOT_UPDATED = "daemon: cannot update"
 NOT_UPDATED_TOKEN = "update"
@@ -1866,7 +1866,7 @@ class Daemon:
             self.inbox_changed = True
 
     def watch_holds(self):
-        """Once per tick, per repository: the notices of the holds in journal 0 (ADR 0009, decision 5). A hold of a kind with `notice = "held"`
+        """Once per tick, per repository: the notices of the holds in journal 0. A hold of a kind with `notice = "held"`
         has one while a begun step of the repository waits for a pool of its provider; one of `notice = "always"` while it closes a model some
         role lists. A notice is opened once per hold (the `at` of the hold, kept as `since`): one the owner has seen is not opened again; it
         closes by itself when no longer wanted. Each has the token `hold:<key>`, beside the daemon's other notices."""
@@ -1883,8 +1883,7 @@ class Daemon:
                 self.log(f"engine: {repository}: the notices of the holds were not kept: {error}")
 
     def watch_rules_waits(self, now):
-        """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds
-        (ADR 0010, decision 3). Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
+        """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds. Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
         across restarts and after `seen`; it closes when its own journal says the wait is over. A journal the watch pass of this tick
         looked at is not looked at again: what a step wrote since is seen at the next tick."""
         self.looks, self.pass_looks = self.pass_looks, {}
@@ -2546,7 +2545,7 @@ def unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
 
 def core_unit_text(machine_file, loaded=None, python=None, path=None, clone=None):
     """The user systemd unit of the core (`vataga engine core`), made as the daemon's: it restarts on failure and on the exit 75 of an update,
-    and leaves the runs of its tasks going when it stops (`docs/adr/0015-work-is-pulled-under-a-lease.md`)."""
+    and leaves the runs of its tasks going when it stops."""
     return service_text(machine_file, "core", "vataga engine core: steps the repositories that are pulled", loaded, python, path, clone)
 
 

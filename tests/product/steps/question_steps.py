@@ -19,7 +19,7 @@ RUNS = 6
 
 
 def worked(scene):
-    """The worker commits in every run before it asks: a question of a worker that did no work is no progress (ADR 0011), not a question held to its shape."""
+    """The worker commits in every run before it asks: a question of a worker that did no work is no progress, not a question held to its shape."""
     for run in range(RUNS):
         ctx_of(scene).engine.agent.effects[("worker", 1, run)] = lambda world, run=run: world.local.__setitem__(BRANCH, f"local-{run + 2}")
 

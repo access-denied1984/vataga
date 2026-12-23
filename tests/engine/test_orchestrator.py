@@ -515,7 +515,7 @@ def test_the_kind_of_the_result_that_led_to_an_ask_is_read(data, goes_to):
 
 
 def test_a_push_refused_again_and_again_is_the_orchestrators_twice_and_then_the_owners(tmp_path):
-    """ADR 0021: `push: refused` goes to the answering role at most twice in a round; `retry` pushes again and never runs the worker."""
+    """`push: refused` goes to the answering role at most twice in a round; `retry` pushes again and never runs the worker."""
     script = {"worker": [("done", {})], "orchestrator": [("answer", {"option": "retry", "text": "push it again"})] * 3}
     world, agent, engine = orchestrated(tmp_path, script)
 

@@ -1,4 +1,4 @@
-"""A question with no work and no decision is no progress (`docs/adr/0011-a-run-that-did-no-work-is-no-question.md`, decision 1)."""
+"""A question with no work and no decision is no progress."""
 from dataclasses import dataclass
 
 from .question import ID_KEYS, _holder, _json_in, raw_options

@@ -1,4 +1,4 @@
-"""`push` waits for the pull request to show the head it pushed, and says `not shown` after `APPEAR_WAIT` seconds (ADR 0018, decision 9)."""
+"""`push` waits for the pull request to show the head it pushed, and says `not shown` after `APPEAR_WAIT` seconds."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 

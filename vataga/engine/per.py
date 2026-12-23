@@ -35,7 +35,7 @@ class Per:
 
 
 def clean_merges(journal):
-    """`{commit: data}` of the merges of the base the engine itself made and found clean (ADR 0018, decision 4): its own entries carry `clean_of`, `base_commit`
+    """`{commit: data}` of the merges of the base the engine itself made and found clean: its own entries carry `clean_of`, `base_commit`
     and `fork` besides the merge `commit`. What a role wrote does not count."""
     found = {}
     for entry in journal:

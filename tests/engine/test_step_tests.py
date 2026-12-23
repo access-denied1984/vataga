@@ -1,4 +1,4 @@
-"""The action `step tests` over the shared fake world (ADR 0013, decision 3): the seams the feature examples do not reach. The task is stepped until
+"""The action `step tests` over the shared fake world: the seams the feature examples do not reach. The task is stepped until
 the first result of `step tests`, with a rerun command the test answers for."""
 from types import SimpleNamespace
 

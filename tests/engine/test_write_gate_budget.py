@@ -1,4 +1,4 @@
-"""The gate and a write the budget refuses (ADR 0016 decision 7): `writing()` and `call_changes()` of the write context, and the settlement of a
+"""The gate and a write the budget refuses: `writing()` and `call_changes()` of the write context, and the settlement of a
 write refused by the meter."""
 import pytest
 

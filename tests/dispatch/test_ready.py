@@ -1,4 +1,4 @@
-"""An event makes a task ready once, and a step's outcome decides what comes next (`docs/adr/0015-work-is-pulled-under-a-lease.md` decisions 4 to 6)."""
+"""An event makes a task ready once, and a step's outcome decides what comes next."""
 import pytest
 
 from vataga.dispatch.adapters.store import Store

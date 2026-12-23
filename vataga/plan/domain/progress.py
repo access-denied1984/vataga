@@ -1,4 +1,4 @@
-"""Which steps of a plan are done, and which is next (`docs/adr/0013`, decision 3). No I/O here: `holds` says whether the head holds a commit."""
+"""Which steps of a plan are done, and which is next. No I/O here: `holds` says whether the head holds a commit."""
 from dataclasses import dataclass
 from typing import Callable
 

@@ -1,4 +1,4 @@
-"""Which known finding covers a place (docs/adr/0014-a-finding-is-entered-once-per-place.md, decisions 2 and 3)."""
+"""Which known finding covers a place."""
 from dataclasses import dataclass
 
 

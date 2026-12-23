@@ -452,7 +452,7 @@ def test_the_step_epic_branch_chooses_the_pair_makes_the_branch_and_is_skipped_o
 
 
 def _entries(*pairs, head="h"):
-    """Entries of the steps; what counts for the change (ADR 0018: the fake facts have no fork, so the change is `..<head>`) records it."""
+    """Entries of the steps; what counts for the change (the fake facts have no fork, so the change is `..<head>`) records it."""
     per = {"reviewer": {"change": f"..{head}"}, "push": {"change": f"..{head}", "own_commit": None}, "owner yes on merge": {"change": f"..{head}"}}
     return [{"step": step, "result": result, "head": head, **({"per": per[step]} if step in per else {})} for step, result in pairs]
 

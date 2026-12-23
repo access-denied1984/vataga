@@ -1,4 +1,4 @@
-"""Steps of the `@task-1191` examples: the three adapters say the failure kind of a run that ended without a result (ADR 0009 decisions 1, 6 and 7).
+"""Steps of the `@task-1191` examples: the three adapters say the failure kind of a run that ended without a result.
 
 Each example runs the adapter of the worker of task 1 over a fake provider and reads the run the way the engine reads it: through
 `AdapterAgent.result`, which turns the adapter's `outcome.json` into the `AgentResult` (`vataga/engine/adapter_agent.py`). A Hermes turn is
