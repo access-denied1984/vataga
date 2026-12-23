@@ -222,6 +222,8 @@ class Git:
         own = subprocess.run(["git", "-C", folder, "branch", "--show-current"], check=True, capture_output=True, text=True).stdout.strip()
         return adapter.keep_work(folder, own, message, ref)
 
+    def discard(self, folder): return adapter.discard(folder)
+
     def integration_lock(self, wait):
         import contextlib
         return contextlib.nullcontext()

@@ -86,6 +86,15 @@ def markers(diff):
     return any(line.startswith(("+<<<<<<<", "+>>>>>>>")) for line in diff.splitlines())
 
 
+def discard(folder, keep=".vataga"):
+    """The module-level `GitAdapter.discard`: see the port."""
+    paths = status_outside(folder, keep)
+    if paths:
+        subprocess.run(["git", "-C", str(folder), "reset", "-q", "--hard"], check=True, capture_output=True, text=True)      # also ends an open merge
+        clean(folder, [keep])
+    return len(paths)
+
+
 def keep_work(folder, branch, message, ref):
     """The module-level `GitAdapter.keep_work`: see the port."""
     def git(*args, env=None, check=True):
@@ -342,6 +351,9 @@ class GitAdapter:
 
     def keep_work(self, folder, branch, message, ref):
         return keep_work(folder, branch, message, ref)
+
+    def discard(self, folder):
+        return discard(folder)
 
     def base_ahead(self, branch, base=None, base_from="remote", fetch=True):
         if not self._exists(f"refs/heads/{branch}"):      # no branch yet: nothing to be behind

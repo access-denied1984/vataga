@@ -118,6 +118,11 @@ def held(scene, reference=f"{REPOSITORY}#1"):
 
 @then("the inbox holds no question of task 1 but the owner's yes on merge")
 def _only_the_yes(scene):
+    if getattr(scene, "update", None) is not None:      # the lost-run examples
+        from tests.product.steps.lost_steps import context
+        held_by = [(item["ref"], item["step"], item["question"]) for item in application.list_inbox(context(scene.update)) if item["ref"] == "alpha#1"]
+        assert held_by == [("alpha#1", "owner yes on merge", None)], held_by
+        return
     assert held(scene) == [(f"{REPOSITORY}#1", "owner yes on merge")]
     assert [item["question"] for item in application.list_inbox(scene.ctx)] == [None]
 

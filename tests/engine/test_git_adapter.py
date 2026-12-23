@@ -691,6 +691,26 @@ def test_keep_work_leaves_ignored_files_the_engine_folder_and_a_repository_of_it
     assert run(folder, "for-each-ref", "refs/vataga") == ""
 
 
+def test_discard_restores_tracked_files_removes_untracked_ones_and_counts_them(world):
+    git, folder = kept_world(world)
+    (Path(run(folder, "rev-parse", "--git-common-dir")) / "info").mkdir(exist_ok=True)
+    with (Path(run(folder, "rev-parse", "--git-common-dir")) / "info" / "exclude").open("a") as out:
+        out.write("*.pyc\n.vataga\n")
+    (Path(folder) / "a.txt").write_text("changed\n")
+    (Path(folder) / "staged.py").write_text("s\n")
+    run(folder, "add", "staged.py")
+    (Path(folder) / "sub").mkdir()
+    (Path(folder) / "sub" / "new.log").write_text("n\n")
+    (Path(folder) / "x.pyc").write_text("x")
+    (Path(folder) / ".vataga").mkdir()
+    (Path(folder) / ".vataga" / "result.json").write_text("{}")
+    assert git.discard(folder) == 3
+    assert run(folder, "status", "--porcelain", "--untracked-files=all") == ""
+    assert (Path(folder) / "x.pyc").exists() and (Path(folder) / ".vataga" / "result.json").exists() and not (Path(folder) / "sub").exists()
+    assert (Path(folder) / "a.txt").read_text() != "changed\n"
+    assert git.discard(folder) == 0
+
+
 def test_keep_work_adds_to_the_ref_and_makes_no_commit_for_new_files_alone(world):
     git, folder = kept_world(world)
     (Path(folder) / "one.txt").write_text("1\n")

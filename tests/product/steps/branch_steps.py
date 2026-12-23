@@ -206,6 +206,9 @@ def _old_journal(scene, name):
 
 @when("the engine steps task 1")
 def _step_once(scene):
+    if getattr(scene, "update", None) is not None:      # the lost-run examples: the daemon of the update world
+        from tests.product.steps.lost_steps import steps_until_it_waits
+        return steps_until_it_waits(scene.update)
     ref = Ref(REPOSITORY, "task", "1", "")
     for _ in range(10):
         run.step(scene.ctx.engine, ref)
