@@ -1087,7 +1087,8 @@ from their journals (`docs/adr/0015-work-is-pulled-under-a-lease.md`).
 |---|---|---|
 | `core.step_timeout` | 1800 | Seconds after which a step in flight is hung (at least 60): its slot is freed, its lease kept and renewed, and one inbox notice `step <node> of <reference> hung for <m> min` tells the owner until the step ends. A thread is never killed. |
 | `core.spare_threads` | 4 | Threads of the core's pool beyond `queue.parallel` (at least 1), for the discovery passes and for hung steps. |
-| `core.watch_interval` | 1 | Seconds between the core's looks at the settings files and at the runs of the tasks it holds (at least 1). |
+| `core.watch_interval` | 1 | Seconds between the core's looks at the settings files, at the `exit` files of the runs of the tasks it holds and at their leaders (at least 1). |
+| `core.run_check_interval` | 30 | Seconds between the core's looks at the leaders of the runs of the tasks it holds (at least 5): a run whose leader is gone with no `exit` file has ended, and its task is stepped to record it lost. |
 | `core.events_keep` | 10000 | The events the core's store keeps (at least 100); the oldest go first. |
 
 The core's store (`<state>/core/core.db`) holds no truth: a store that is gone is made again from the journals, and a restart of the core

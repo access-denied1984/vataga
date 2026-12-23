@@ -411,6 +411,7 @@ SPEC = Table({
         "step_timeout": Leaf("int", minimum=60, description="Seconds after which a step in flight on the core is hung: its slot is freed, its lease kept, the owner told."),
         "spare_threads": Leaf("int", minimum=1, description="Threads of the core's pool beyond `queue.parallel`, for passes, timed jobs and hung steps."),
         "watch_interval": Leaf("int", minimum=1, description="Seconds between the core's looks at the settings files and at the checkout's `HEAD`."),
+        "run_check_interval": Leaf("int", minimum=5, description="Seconds between the core's looks at the leaders of the runs of the tasks it holds: a run whose leader is gone with no `exit` has ended."),
         "events_keep": Leaf("int", minimum=100, description="The events the core's store keeps; the oldest go first."),
     }),
     "writes": Table({

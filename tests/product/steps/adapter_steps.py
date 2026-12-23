@@ -19,7 +19,7 @@ from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
 from vataga.agents import protocol
-from vataga.engine import adapter_agent, settings
+from vataga.engine import adapter_agent, processes, settings
 from tests.agents.fake_gateway import FakeGateway
 
 ROOT = Path(__file__).resolve().parents[3]           # the repository root: tests/product/steps/adapter_steps.py
@@ -96,7 +96,7 @@ class WorkerRun:
 
     def kill(self) -> None:
         """SIGKILL the adapter and its processes: the engine runs the adapter in its own session, so a hard kill leaves no `exit` file."""
-        process = self.agent.children[self.handle]
+        process = processes.LEADERS[self.handle]
         os.killpg(os.getpgid(process.pid), signal.SIGKILL)
 
     def wait_finished(self, timeout: float = 30) -> dict:

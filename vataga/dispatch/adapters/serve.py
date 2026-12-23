@@ -27,7 +27,7 @@ from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
-from vataga.engine import daemon, inbox, queue_tree, refs, run, settings, take, webhooks, works_on
+from vataga.engine import daemon, inbox, processes, queue_tree, refs, run, settings, take, webhooks, works_on
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
 from vataga.engine.ports import Epic, QueueEntry
@@ -123,6 +123,8 @@ class Core:
         self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
+        self.next_run_check = 0.0
+        self.watching, self.reported, self.reaped = {}, {}, set()      # the runs of the held tasks: reference -> {handle: kind of run}; the handles whose end was an event; the leaders reaped
         self.pulled = set(self.pulled_in(self.loaded))
         self.turns, self.guard = ThreadPoolExecutor(max_workers=1, thread_name_prefix="core-turn"), threading.Lock()
         self.exit_code, self.pooled = None, None        # `pooled`: the repository whose journal 0 holds the notice that every thread is hung
@@ -147,10 +149,18 @@ class Core:
         lost = renew_leases(self.store, self.executor, held, lambda reference: NO_GENERATION, now)
         for item in lost:
             self.log(f"core: the lease of {item.reference} is lost")
+        self.watch_all()
         for lease in self.store.leases():
             if lease.executor == self.executor:
                 self.look_at_runs(lease.reference, now, 1)      # a run it held may have ended while no core ran
         self.log(f"core started: epoch {self.executor.epoch}, repositories {', '.join(sorted(self.pulled)) or 'none'}")
+
+    def watch_all(self):
+        """The runs of every task of the pulled repositories are watched: a core that starts finds the runs an earlier one left."""
+        for reference, entries in self.journals(self.pulled):
+            engine = self.engine(reference.rpartition("#")[0])
+            if engine is not None:
+                self.watch(reference, entries)
 
     def journals(self, repositories):
         """`(reference, entries)` of every journal of the repositories."""
@@ -249,6 +259,7 @@ class Core:
         added = self.pulled - before
         if added:
             restore(self.store, self.journals(added), bool(loaded.value("hub.port")), now)
+            self.watch_all()
         for repository in sorted(self.pulled - added):
             events.record_event(self.store, "settings", repository, None, {}, now)
         self.log("core: the settings changed: every task is ready")
@@ -261,6 +272,9 @@ class Core:
             self.unmark(reference)
             self.flying.pop(reference, None)
         events.release(self.store, repository)
+        for reference in [r for r in self.watching if r.rpartition("#")[0] == repository]:
+            self.reaped -= self.watching.pop(reference).keys()
+            self.reported.pop(reference, None)
         self.next_pass.pop(repository, None)
         self.log(f"core: {repository} is the daemon's again")
 
@@ -432,6 +446,7 @@ class Core:
                 self.flying[reference] = running
             else:
                 self.flying.pop(reference, None)
+            self.watch(reference, entries)
             self.mark(reference, flight.engine, flight.ref)
             events.settle(self.store, flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
 
@@ -533,6 +548,64 @@ class Core:
         for reference in list(self.flying):
             if reference not in self.flights:
                 self.look_at_runs(reference, now, self.flying[reference])
+        fired = self.look_at_ends(now)
+        if now >= self.next_run_check:
+            self.next_run_check = now + self.value("core.run_check_interval")
+            self.check_runs(now, fired)
+
+    def watch(self, reference, entries):
+        """The runs the journal says are unfinished are the runs of the held task: their folders (of the engine the core has then) are what it
+        looks at."""
+        found = runs.handled(entries)
+        self.reaped -= self.watching.get(reference, {}).keys() - found.keys()
+        if found:
+            self.watching[reference] = found
+            self.reported[reference] = self.reported.get(reference, set()) & found.keys()
+        else:
+            self.watching.pop(reference, None)
+            self.reported.pop(reference, None)
+
+    def run_ended(self, reference, handle, now, why):
+        """The end of the run `handle` of a task is an event; a task whose step is in flight is not touched (the step sees the run itself and
+        its harvest looks at the runs again)."""
+        if reference in self.flights:
+            return False
+        self.reported.setdefault(reference, set()).add(handle)
+        self.reaped.discard(handle)
+        events.run_ended(self.store, reference, now)
+        self.log(f"core: {reference}: a run ended ({why})")
+        return True
+
+    def look_at_ends(self, now):
+        """The ends of runs the core sees at once: the `exit` file of a run's folder, and a leader of `processes.LEADERS` that exited (it is
+        reaped, so it is no zombie, whichever engine object started it). Returns the `(reference, handle)` of the runs it made events of."""
+        fired = set()
+        watched = self.runs_watched()
+        mine = {handle for _, handle, _ in watched}
+        self.reaped = (self.reaped | set(processes.reap_leaders())) & mine    # only the watched runs are kept: the set cannot grow without bound
+        for reference, handle, home in watched:
+            if handle in self.reported.get(reference, ()) or not (handle in self.reaped or runs.exited(home)):
+                continue
+            if self.run_ended(reference, handle, now, "exit" if runs.exited(home) else "leader exited"):
+                fired.add((reference, handle))
+        return fired
+
+    def check_runs(self, now, fired):
+        """The run check, every `core.run_check_interval` seconds: a run of a held task whose leader is gone with no `exit` has ended too."""
+        for reference, handle, home in self.runs_watched():
+            if (reference, handle) not in fired and runs.leader_gone(home) and self.run_ended(reference, handle, now, "leader gone"):
+                fired.add((reference, handle))
+
+    def runs_watched(self):
+        """`(reference, handle, folder)` of every run of a held task, the folder as the engine of the repository keeps it now."""
+        found = []
+        for reference, kinds in list(self.watching.items()):
+            engine = self.engine(reference.rpartition("#")[0])
+            for handle, kind in kinds.items():
+                home = runs.run_home(engine, kind, handle) if engine is not None else None
+                if home is not None:
+                    found.append((reference, handle, home))
+        return found
 
     def look_at_runs(self, reference, now, before):
         """Count the running agents of a held task; when fewer than `before` the end of a run is an event."""
