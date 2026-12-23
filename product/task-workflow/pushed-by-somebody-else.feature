@@ -4,7 +4,7 @@ Feature: A commit somebody else pushed to the branch of a task
 
   Rule: The commits of both sides stay
 
-    @target @task-1336
+    @task-1336
     Scenario: Both sides have new commits
       Given task 1 is in a real git repository, which merges without the owner
       And the checks of task 1 fail 1 time
@@ -15,7 +15,7 @@ Feature: A commit somebody else pushed to the branch of a task
       And the worker of task 1 was run 2 times
       And the last review of task 1 read the commit of somebody else
 
-    @target @task-1336
+    @task-1336
     Scenario: The branch is gone from the remote
       Given task 1 is in a real git repository, which merges without the owner
       And the checks of task 1 fail 1 time
@@ -26,7 +26,7 @@ Feature: A commit somebody else pushed to the branch of a task
 
   Rule: A conflict with a commit of somebody else goes to the worker
 
-    @target @task-1336
+    @task-1336
     Scenario: The worker puts both changes together
       Given task 1 is in a real git repository, which merges without the owner
       And the checks of task 1 fail 1 time
@@ -48,7 +48,7 @@ Feature: A commit somebody else pushed to the branch of a task
 
   Rule: Commits taken out of the branch are a question
 
-    @target @task-1336
+    @task-1336
     Scenario: Somebody else takes the commits of the engine out of the branch
       Given task 1 is in a real git repository, which merges without the owner
       And the checks of task 1 fail 1 time
@@ -58,7 +58,7 @@ Feature: A commit somebody else pushed to the branch of a task
       And the branch of task 1 still ends with the commit of somebody else
       And the worker of task 1 was run 2 times
 
-    @target @task-1336
+    @task-1336
     Scenario: The task goes on when its folder follows the branch written anew
       Given task 1 is in a real git repository, which merges without the owner
       And the checks of task 1 fail 1 time
@@ -71,7 +71,7 @@ Feature: A commit somebody else pushed to the branch of a task
       Then task 1 is merged into the target
       And the last review of task 1 read the commit of somebody else
 
-    @target @task-1336
+    @task-1336
     Scenario: The worker takes its pushed commits out
       Given task 1 is in a real git repository, which merges without the owner
       And the checks of task 1 fail 1 time

@@ -22,7 +22,7 @@ from vataga.engine.adapters.git import clean, status_outside
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
-from vataga.engine.ports import Pr, RemoteMoved, StaleHead, Task
+from vataga.engine.ports import Pr, PushRefused, RemoteMoved, StaleHead, Task
 from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine import schemes
@@ -57,6 +57,7 @@ class World:
         self.threads = []
         self.target_head, self.contained, self.parents, self.commits_in_pr = "m0", True, None, 1
         self.contains_calls, self.parent_calls = [], []
+        self.take_in_answer, self.take_in_commit, self.take_ins = None, None, []     # what `take_in` answers, the head it leaves the worktree at, and the `last` it was given
 
     def pr(self, branch):
         if self.pr_number is None:
@@ -173,6 +174,14 @@ class Git:
     def clean(self, folder, keep): return clean(folder, keep)
 
     def remove(self, branch, folder): self.w.cleanups += 1
+
+    def take_in(self, folder, branch, last):
+        remote = self.w.remote.get(branch)
+        self.w.take_ins.append(last)
+        if self.w.take_in_commit:
+            self.w.local = self.w.take_in_commit
+        self.w.conflict = self.w.conflict or self.w.take_in_answer == "conflict"      # the merge is left open in the folder
+        return self.w.take_in_answer or ("missing" if remote is None else "current"), remote
 
     def push(self, folder, expected_remote_head):
         remote = self.w.remote.get(self.w.branch)
@@ -416,14 +425,20 @@ def test_a_worker_that_fails_in_every_round_asks_the_owner_at_its_round_limit(tm
     assert asked.decision == Ask("worker: round limit", {"one more round": "", "stop": ""}) and world.remote.get(world.branch) is None
 
 
-def test_a_push_over_a_moved_remote_is_push_moved_and_the_worker_runs_again_not_a_crash(tmp_path):
+def test_a_remote_that_moves_between_the_read_and_the_push_is_push_moved_and_push_runs_again_not_a_crash(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
     drive(engine, 4)
-    world.remote[world.branch] = "someone-else"
+    pushes = []
+    def moves(folder, expected):
+        pushes.append(expected)
+        if len(pushes) == 1:
+            raise RemoteMoved("moved")
+        world.remote[world.branch] = world.local
+    engine.git.push = moves
     assert label(engine_step(engine)) == ("worker", "done")
     done = engine_step(engine)
     assert label(done) == ("push", "moved") and "moved" in journal(tmp_path).read()[-1]["data"]["reason"]
-    assert engine_step(engine).decision == Step("worker")
+    assert label(engine_step(engine)) == ("push", "ok") and len(pushes) == 2
 
 
 def test_a_new_head_after_the_owner_yes_sends_the_task_back_to_the_review(tmp_path):
@@ -576,6 +591,7 @@ def test_a_base_conflict_is_resolved_by_the_worker_in_the_worktree_and_then_merg
     resolver = agent.started[2]
     assert resolver["role"] == "worker" and resolver["folder"] == str(tmp_path / "sp-7")
     assert "unfinished merge" in resolver["prompt"] and "conflict" in resolver["prompt"]
+    assert "merge of the base" in resolver["prompt"] and "somebody else" not in resolver["prompt"]
     assert world.remote[world.branch] == "c2"                       # the resolution is pushed by the step `push`
     assert any(e.get("aborted") == "merge base" for e in journal(tmp_path).read())
 
@@ -1644,3 +1660,111 @@ def test_close_replaced_pr_closes_the_open_pr_of_every_replaced_branch():
     prs["a-r2"] = None
     assert run.host_close_replaced_pr(ctx(twice, "a-r3"), None).result == "none"
     assert run.host_close_replaced_pr(ctx([named("a")], "a"), None).result == "none"
+
+
+# ---- `push` with `take_in` (ADR 0020)
+
+def taking_in(tmp_path, script=SCRIPT, nodes=PUSHING):
+    """The chain up to a push that takes in what the remote branch has."""
+    chain = flow(*nodes, per={"commit": ("push",)})
+    chain = with_node(chain, replace(chain.scheme.nodes["push"], args={"take_in": True}))
+    world, agent, engine = build(tmp_path, script, workflow=chain)
+    pushes = []
+    engine.git.push = lambda folder, expected: pushes.append(expected) or world.remote.__setitem__(world.branch, world.local)
+    return world, engine, pushes
+
+
+def test_a_push_that_takes_in_goes_over_the_remote_head_it_read_not_an_earlier_one(tmp_path):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    world.remote[world.branch] = "r9"
+    assert label(engine_step(engine)) == ("push", "ok") and pushes == ["r9"] and world.take_ins == [None]
+
+
+def test_a_branch_gone_from_the_remote_is_pushed_again(tmp_path):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    assert label(engine_step(engine)) == ("push", "ok") and pushes == [None]
+
+
+def test_a_remote_that_is_ahead_is_taken_in_and_nothing_is_pushed(tmp_path):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    world.remote[world.branch], world.take_in_answer, world.take_in_commit = "r9", "forward", "r9"
+    assert label(engine_step(engine)) == ("push", "ok") and pushes == []
+    taken = [e for e in journal(tmp_path).read() if e.get("step") == "push"][0]
+    assert taken["data"] == {"commit": "r9", "taken": True} and taken["head"] == "r9"
+
+
+def test_a_merge_of_the_remote_branch_is_pushed_over_the_head_taken_in(tmp_path):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    world.remote[world.branch], world.take_in_answer, world.take_in_commit = "r9", "merged", "m1"
+    assert label(engine_step(engine)) == ("push", "ok") and pushes == ["r9"] and world.remote[world.branch] == "m1"
+
+
+def test_a_merge_the_owner_did_not_say_yes_to_is_changed(tmp_path):
+    world, engine, pushes = taking_in(tmp_path, nodes=APPROVED)
+    drive(engine, 5)
+    answer(tmp_path, commit="c1")
+    world.remote[world.branch], world.take_in_answer, world.take_in_commit = "r9", "merged", "m1"
+    assert label(engine_step(engine)) == ("push", "changed") and pushes == []
+
+
+@pytest.mark.parametrize("answer", ["rewritten", "dropped"])
+def test_a_branch_taken_out_on_one_side_is_a_result_that_names_both_heads_and_pushes_nothing(tmp_path, answer):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    world.remote[world.branch], world.take_in_answer = "r9", answer
+    assert label(engine_step(engine)) == ("push", answer) and pushes == []
+    entry = [e for e in journal(tmp_path).read() if e.get("step") == "push"][0]
+    assert entry["data"]["remote"] == "r9" and entry["data"]["commit"] == "c1"
+
+
+def test_a_conflict_with_the_remote_branch_aborts_the_step_and_is_left_open(tmp_path):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    world.remote[world.branch], world.take_in_answer = "r9", "conflict"
+    engine_step(engine)
+    assert pushes == [] and any(e.get("aborted") == "push" for e in journal(tmp_path).read())
+
+
+def test_the_head_the_engine_pushed_last_is_the_mark_of_take_in(tmp_path):
+    world, engine, pushes = taking_in(tmp_path, nodes=(*PUSHING, "task status: done"))
+    drive(engine, 5)
+    world.local = "c5"
+    assert label(engine_step(engine)) == ("push", "ok")
+    assert world.take_ins == [None, "c1"]
+
+
+def refusing(folder, expected):
+    raise PushRefused("the remote refused the push: hook declined")
+
+
+def test_a_push_that_takes_in_and_is_refused_is_refused_and_a_question(tmp_path):
+    world, engine, pushes = taking_in(tmp_path)
+    drive(engine, 4)
+    engine.git.push = refusing
+    assert label(engine_step(engine)) == ("push", "refused")
+    assert "hook declined" in journal(tmp_path).read()[-1]["data"]["reason"]
+    assert isinstance(engine_step(engine).decision, Ask)
+
+
+def test_a_refused_push_without_take_in_is_moved(tmp_path):
+    chain = flow(*PUSHING, per={"commit": ("push",)})
+    chain = with_node(chain, replace(chain.scheme.nodes["push"], args={}))
+    world, agent, engine = build(tmp_path, SCRIPT, workflow=chain)
+    drive(engine, 4)
+    engine.git.push = refusing
+    assert label(engine_step(engine)) == ("push", "moved")
+
+
+def test_a_conflict_with_what_somebody_else_pushed_is_resolved_by_the_worker_who_is_told_so(tmp_path):
+    world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {})]})
+    drive(engine, 5)                                                  # the worker is done; the push is next
+    world.remote[world.branch], world.take_in_answer = "r9", "conflict"
+    engine_step(engine)
+    assert world.conflict and any(e.get("aborted") == "push" for e in journal(tmp_path).read())
+    assert label(engine_step(engine)) == ("worker", "started")
+    assert "merge of the commits somebody else pushed to the branch" in agent.started[-1]["prompt"]
+    assert "somebody else" not in agent.started[0]["prompt"]
