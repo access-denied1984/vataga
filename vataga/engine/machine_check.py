@@ -6,8 +6,9 @@ command and the interpreter of the agents' hooks exist). Each failure is a `Caus
 one, tells the owner once per cause, and takes tasks again when the cause is gone at a later poll.
 """
 import os
+import re
 import shlex
-import shutil
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -68,24 +69,55 @@ def disk(loaded, places):
     return found
 
 
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+PLAIN = re.compile(r"[A-Za-z0-9_.+/][A-Za-z0-9_.+/-]*")     # a name or a path the shell takes as it is written
+SPANS = ("$(", "`", "${", *";&|<>()")       # in an assignment: its end, or the next command, cannot be told from the words
+
+
+def _program(command):
+    """The word of `command` that names its program, after the assignments; None when it cannot be told."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    for word in words:
+        start = lexer.instream.tell()
+        lexer.get_token()
+        raw = command[start:lexer.instream.tell()].lstrip()
+        if not ASSIGNMENT.match(raw):
+            # a relative path is found from the task's folder, which is not known here
+            return word if PLAIN.fullmatch(word) and (os.sep not in word or os.path.isabs(word)) else None
+        if word.startswith("PATH=") or any(part in word for part in SPANS):
+            return None
+    return None
+
+
 def _runs(program):
-    return os.access(program, os.X_OK) if os.sep in program else shutil.which(program) is not None
+    """Whether the shell that runs the check finds `program`: a keyword, a builtin or a program."""
+    if os.path.isabs(program):
+        return os.access(program, os.X_OK)
+    try:
+        found = subprocess.run(["sh", "-c", 'command -v "$1"', "sh", program], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+    except OSError:
+        return True
+    # A relative PATH entry is resolved in the task folder, which is unknown here.
+    return found or any(not os.path.isabs(part) for part in os.get_exec_path())
 
 
 def checks(loaded, repository):
     """A cause for the interpreter of the agents' hooks when it is gone, and for the program of the repository's `check` command when it
-    is not on `PATH` (only when the checks run the command here: `checks_from` is `command` or `both`)."""
+    is surely missing (only when the checks run the command here: `checks_from` is `command` or `both`)."""
     found = []
     if not os.access(sys.executable, os.X_OK):
         found.append(Cause("checks:interpreter", f"the interpreter of the hooks, {sys.executable}, is gone"))
     command = loaded.repository_value(repository, "check")
     if command and loaded.repository_value(repository, "checks_from") in ("command", "both"):
-        try:
-            words = shlex.split(command)
-        except ValueError:
-            words = []
-        if words and not _runs(words[0]):
-            found.append(Cause(f"checks:{Path(words[0]).name}", f"the check command of {repository} cannot run: {words[0]} is not installed"))
+        program = _program(command)
+        if program and not _runs(program):
+            found.append(Cause(f"checks:{Path(program).name}", f"the check command of {repository} cannot run: {program} is not installed"))
     return found
 
 
