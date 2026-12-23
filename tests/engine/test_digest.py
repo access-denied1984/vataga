@@ -5,7 +5,7 @@ import pytest
 
 from vataga.engine import notify, settings
 from vataga.engine.ports import NotifyError
-from tests.engine.test_notify import SET_UP, Recorder, item, load as load_settings, machine
+from tests.engine.test_notify import SET_UP, Recorder, ask, item, load as load_settings, machine
 from tests.engine.test_telegram_bot import Api
 from vataga.engine.adapters.telegram_bot import BotNotify
 
@@ -130,25 +130,6 @@ def test_a_long_digest_is_cut_into_messages_that_name_every_finding(tmp_path, se
     assert len(closed) == 30 and all(any(f"finding-{n}:" in title for title in phone.titles) for n in range(30))
 
 
-def test_failed_digest_is_retried_by_daemon_without_another_change(machine):
-    from vataga.engine.journal import Journal
-
-    class Flaky(Phone):
-        def send(self, found, open_url):
-            if not hasattr(self, 'failed'):
-                self.failed = True
-                raise NotifyError('down')
-            return super().send(found, open_url)
-
-    journal = Journal('demo', '0', machine.state)
-    journal.append({'asked': 'filed: finding-1: defect', 'options': {}, 'since': '2026-01-05T08:00:00+00:00'})
-    daemon = machine.daemon(notifier=Flaky())
-    daemon.now = lambda: MONDAY
-    daemon.notify_owner()
-    daemon.notify_owner()
-    assert len(daemon.notifier.sends) == 1
-
-
 def test_relayed_filed_notice_closes_on_its_own_machine(machine):
     from vataga.engine import inbox
     from vataga.engine.journal import Journal
@@ -221,20 +202,59 @@ def test_quiet_hours_hold_the_retry_of_a_digest(tmp_path, sent):
     assert len(sent.pending()) == 1
 
 
-def test_a_refused_filed_notice_sent_by_itself_is_tried_again_by_the_daemon(machine):
+class Refused(Phone):
+    """Refuses every notice until `down` is cleared, and counts the tries; a question goes through."""
+
+    down, tries = True, 0
+
+    def send(self, found, open_url):
+        if found.get("kind") == "notice":
+            self.tries += 1
+            if self.down:
+                raise NotifyError("down")
+        return super().send(found, open_url)
+
+
+@pytest.mark.parametrize("keys", ["", "digest = []\n"], ids=["a digest", "a filed notice by itself"])
+def test_a_refused_notice_is_tried_again_only_after_the_poll_interval(machine, keys):
     from vataga.engine.journal import Journal
 
-    class Flaky(Phone):
-        def send(self, found, open_url):
-            if not hasattr(self, "failed"):
-                self.failed = True
-                raise NotifyError("down")
-            return super().send(found, open_url)
+    Journal("demo", "0", machine.state).append({"asked": "filed: finding-1: defect", "options": {}, "since": "2026-01-05T08:00:00+00:00"})
+    machine.set(SET_UP.replace("owners = [42]\n", "owners = [42]\n" + keys))
+    daemon = machine.daemon(notifier=Refused())
+    daemon.now = lambda: MONDAY
+    interval = daemon.value("daemon.poll_interval")
+    daemon.notify_owner()
+    lines = daemon.sent.path.read_text()
+    assert daemon.notifier.tries == 1
+
+    daemon.notify_owner()                       # nothing changed
+    daemon.inbox_changed = True                 # a journal changed, or the poll ran
+    daemon.notify_owner()
+    daemon.now = lambda: MONDAY.replace(day=6)  # the next time of the digest came
+    machine.time += interval - 1
+    daemon.notify_owner()
+    assert daemon.notifier.tries == 1 and daemon.sent.path.read_text() == lines
+
+    machine.time += 1                           # the interval has passed: no other change is needed
+    daemon.notify_owner()
+    daemon.notify_owner()
+    assert daemon.notifier.tries == 2
+
+    daemon.notifier.down = False
+    machine.time += interval
+    daemon.notify_owner()
+    assert daemon.notifier.tries == 3 and daemon.sent.pending() == []
+
+
+def test_a_question_is_sent_at_once_while_a_refused_notice_waits(machine):
+    from vataga.engine.journal import Journal
 
     Journal("demo", "0", machine.state).append({"asked": "filed: finding-1: defect", "options": {}, "since": "2026-01-05T08:00:00+00:00"})
-    machine.set(SET_UP.replace("owners = [42]\n", "owners = [42]\ndigest = []\n"))
-    daemon = machine.daemon(notifier=Flaky())
+    daemon = machine.daemon(notifier=Refused())
     daemon.now = lambda: MONDAY
     daemon.notify_owner()
+    ask(machine)
+    daemon.inbox_changed = True
     daemon.notify_owner()
-    assert len(daemon.notifier.sends) == 1
+    assert [qid for qid, _ in daemon.notifier.sends] == ["demo#5@0"] and daemon.notifier.tries == 1

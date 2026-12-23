@@ -327,9 +327,9 @@ def deliver_filed(loaded, notifier, sent, item):
     return True
 
 
-def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: True, since=lambda qid: None, told=lambda qid: None):
+def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: True, since=lambda qid: None, told=lambda qid: None, hold=False):
     """One pass: send what is due, send again what start left `sending`, send the digest, close the buttons of answered questions.
-    False when a digest or a notice `filed` was refused and waits for the next pass.
+    False when a digest or a notice `filed` was refused; with `hold`, neither is tried (the caller waits after a refusal).
     `since(qid)`: when the notice `qid` was opened (it goes into the first digest after that); `told(qid)`: close the notice `filed`."""
     if not ready(loaded):
         return
@@ -344,7 +344,7 @@ def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: Tr
     held = {notice for notices in unsent.values() for notice in notices}       # they go out with their digest, or not yet
     failed = False
     for item in todo:
-        if in_digest(loaded, item) or item["qid"] in held:
+        if in_digest(loaded, item) or item["qid"] in held or (hold and is_filed(item)):
             continue
         try:
             if not is_filed(item):
@@ -361,12 +361,12 @@ def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: Tr
             sent.mark_closed(qid)
         elif not quiet(loaded, now):
             digests.append((still, qid))
-    slot = last_digest(loaded.value("telegram.digest_at", []), now)
+    slot = None if hold else last_digest(loaded.value("telegram.digest_at", []), now)
     if slot is not None:
         waiting = [item for item in due(loaded, items, known, now) if item["qid"] not in held
                    and in_digest(loaded, item) and (opened := since(item["qid"])) is not None and local(opened) <= slot]
         digests += [(chunk, None) for chunk in chunks(waiting)]
-    for notices, qid in digests:
+    for notices, qid in [] if hold else digests:
         try:
             delivered = deliver_digest(loaded, notifier, sent, notices, qid)
         except NotifyError as error:

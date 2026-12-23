@@ -566,6 +566,7 @@ class Daemon:
         self.sent = notify.Sent(state)
         self.digest_seen = None         # `(the last time of the digest, quiet hours)` the notifications were last looked at with
         self.inbox_changed = True       # a journal changed (or the daemon just started): the open questions are looked at again
+        self.refused_until = None       # `clock` before which no digest and no notice `filed` is sent: one was refused
         self.polled = False
         self.stored = store.load(state, log)    # `store.Stored`: what the last daemon read, shown until this one reads it again
         self.written = self.stored              # what facts.json holds
@@ -2415,13 +2416,16 @@ class Daemon:
 
     def notify_owner(self):
         """After a tick that saw a journal change or a poll, or when a time of the digest or an end of the quiet hours has come: tell the
-        owner of the questions due (`notify.due`) and of the notices of the digest, once each."""
+        owner of the questions due (`notify.due`) and of the notices of the digest, once each. A refused digest or notice `filed` is
+        tried again no sooner than `daemon.poll_interval` later; questions do not wait for it."""
         if not self.fleet.notifies() or not notify.ready(self.loaded):
             return
         now = self.now()
         clock = (notify.last_digest(self.value("telegram.digest_at"), now), notify.quiet(self.loaded, now))
         if clock != self.digest_seen:
             self.digest_seen, self.inbox_changed = clock, True
+        if self.refused_until is not None and self.clock() >= self.refused_until:
+            self.refused_until, self.inbox_changed = None, True
         if not self.inbox_changed:
             return
         self.connect_notifier()
@@ -2430,9 +2434,10 @@ class Daemon:
         self.inbox_changed = False
         try:
             completed = notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
-                       self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told)
+                       self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told,
+                       hold=self.refused_until is not None)
             if completed is False:
-                self.inbox_changed = True
+                self.refused_until = self.clock() + self.value("daemon.poll_interval")
         except (NotifyError, OSError) as error:
             self.log(f"engine: notifications: {error}")
 
