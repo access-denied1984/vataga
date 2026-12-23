@@ -1,5 +1,5 @@
 Feature: A machine joins the hub
-  A hub hands work to runners. The owner makes a join code on the hub and gives it to a machine once.
+  Runners take work from a hub. The owner makes a join code on the hub and gives it to a machine once.
 
   Rule: A join code lets one machine join
 
