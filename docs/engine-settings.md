@@ -53,7 +53,7 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
 - The check is `scheme_check.check` (the same one the scheme's own tests use): an edge to a node that does not exist is an error in every layer,
   the shipped one included. The first error stops the load; the others are in `Settings.problems`, the warnings in `Settings.warnings`.
 - A workflow has `steps` or `nodes`, not both: setting both is an error naming both keys (until the old format is gone).
-- A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error. A file edit that breaks only one repository's workflows is taken, and stops that repository (see "Settings that do not load"). A PUT that would break them is refused.
+- A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error. A file edit that breaks only one repository's workflows is taken, and stops that repository (see "Settings that do not load"). A PUT that would break them, or that leaves them broken, is refused.
 - `options` of an `ask` node are at most three, each of one to three words.
 - A `command` node runs `run`, a program and its arguments, in the task's worktree; no shell parses them. The words `{folder}`, `{branch}`,
   `{head}`, `{ref}`, `{file:PATH}` (the file's content) and `{env:NAME}` are replaced; another `{word}`, or a `NAME` that `env` does not list,

@@ -1211,6 +1211,7 @@ class Settings:
         self.segments = segments if segments is not None else {path: tuple(path.split(".")) for path in values}
         self.renamed = renamed if renamed is not None else []      # (file, old key) read as the new key; the daemon logs each once per load
         self.broken = {}            # {repository: SettingsError}: whose workflows do not load; only a load of that repository refuses them
+        self.dropped_workflows = set()      # the names of the broken workflow tables a load left out of the merge
         self.problems = []          # the errors of a scheme workflow after the first (which `check` raises)
         self.warnings = []          # the warnings of the scheme check: `scheme_check.Problem`s
 
@@ -1519,7 +1520,7 @@ class Settings:
 
     def check_enabled_names(self):
         """Every name in an `enabled_workflows` list is a workflow: of the settings or of the repository's own tables. A name in
-        `repository_defaults.enabled_workflows` that only some repositories define is kept."""
+        `repository_defaults.enabled_workflows` that only some repositories define is kept, the `broken` ones included."""
         from . import refs
         repositories = self.checked_repositories()
         for repository in repositories:
@@ -1529,7 +1530,7 @@ class Settings:
                 if name not in known:
                     self.fail(path, f'names "{name}", which is no workflow')
         path = "repository_defaults.enabled_workflows"
-        known = {name for repository in ["", *repositories] for name in refs.workflow_names(self, repository)}
+        known = self.dropped_workflows | {name for repository in ["", *self.names("repositories")] for name in refs.workflow_names(self, repository)}
         for name in self.values.get(path, ([], None))[0]:
             if name not in known:
                 self.fail(path, f'names "{name}", which is no workflow')
@@ -2113,7 +2114,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None,
     shipped = Path(shipped)
     machine_file = Path(machine_file)
     machine_path = engine_file(machine_file)
-    broken = {}
+    broken, dropped = {}, set()
     if machine_text is not None:
         try:
             machine_table = tomllib.loads(machine_text)
@@ -2131,6 +2132,8 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None,
                 raise
             broken[name] = error        # another repository's tables: this load goes on without them
             others = machine_table["repositories"]
+            if isinstance(tables := others[name].get("workflows"), dict):
+                dropped.update(tables)
             own = {key: value for key, value in others[name].items() if key not in ("workflows", "enabled_workflows")}
             machine_table = {**machine_table, "repositories": {**others, name: own}}
     hub_url = machine_values.get("hub.url", "")
@@ -2172,7 +2175,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None,
     fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
     found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,
                      known_providers=known.read(machine_file.parent) if fleet_on else None, renamed=renamed)
-    found.broken = broken
+    found.broken, found.dropped_workflows = broken, dropped
     while True:
         try:
             found.check()

@@ -485,3 +485,17 @@ def test_the_cli_does_not_answer_over_another_settings_error(machine, tmp_path, 
     assert answer_of_the_notice(machine, tmp_path, monkeypatch) == 1
     assert "queue.parallel" in capsys.readouterr().err
     assert len(Journal("alpha", 0).read()) == 1
+
+
+@pytest.mark.parametrize("own", ['works_on = "nonsense"', "bogus = 1"], ids=["check", "flatten"])
+def test_a_name_listed_by_default_that_only_a_stopped_repository_defines_is_kept(machine, own):
+    machine.set(f'[repositories.alpha.workflows.x]\n{own}\n[repository_defaults]\nenabled_workflows = ["task", "x"]\n')
+    for repository in (None, "beta"):
+        assert list(machine.load(repository, others_stop=True).broken) == ["alpha"]
+
+
+def test_a_name_listed_by_default_that_no_repository_defines_refuses_every_load(machine):
+    machine.set('[repositories.alpha.workflows.x]\nbogus = 1\n[repository_defaults]\nenabled_workflows = ["task", "y"]\n')
+    for repository in (None, "beta"):
+        with pytest.raises(settings.SettingsError, match='"y"'):
+            machine.load(repository, others_stop=True)
