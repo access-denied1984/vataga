@@ -3,7 +3,6 @@
 A real `Daemon` over the threaded fake world. The engine's clock is the world's, which begins at the real time so that the age of a
 failure (measured from the `at` of its journal entry) is the time the test lets pass.
 """
-import time
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -53,7 +52,6 @@ def until_it_waits(world, number=1, done=lambda: False):
         size = len(entries)
         if quiet >= 4:
             return
-        time.sleep(0.01)
     raise AssertionError(f"the task did not settle: {journal(world, number).read()[-10:]}")
 
 
@@ -177,7 +175,6 @@ def _waits_after_losses(scene, monkeypatch, count):
         if len(lost) == count and any(e.get("aborted") == "worker" and e.get("handle") == worker_starts(world)[-1]
                                       for e in journal(world).read()):
             break
-        time.sleep(0.01)
     until_it_waits(world)
     assert sum(1 for e in journal(world).read() if e.get("aborted") == "worker" and e.get("lost")) == count, journal(world).read()
     assert len(worker_starts(world)) == count, journal(world).read()
