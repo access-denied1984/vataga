@@ -116,7 +116,7 @@ def _orchestrator_notices(scene, location, seen, why):
 @when(parsers.parse('the owner adds the finding "{location}" with "{seen}" and "{why}"'))
 def _owner_adds(scene, location, seen, why):
     scene.ctx = world_of(scene)
-    findings.enter(scene.ctx.engine, findings.make(location, seen, why))
+    findings.enter(scene.ctx.engine, findings.make(location, seen, why), by_owner=True)
 
 
 def entered(scene):

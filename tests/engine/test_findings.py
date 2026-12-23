@@ -643,6 +643,9 @@ class Texts:
     def __init__(self, files):
         self.files, self.asked = files, []
 
+    def commit(self, branch):
+        return None
+
     def text_at(self, rev, path):
         self.asked.append((rev, path))
         return self.files.get(path)
@@ -681,7 +684,7 @@ def test_a_finding_at_a_failed_test_is_not_entered_and_is_told_with_the_test(tmp
     items = [dict(location="tests/a.py:12", seen="it fails", why="slow"), dict(location="tests/a.py:25", seen="test_t2 builds twice", why="the fixture")]
     new, problems, restated = findings.enter_all(engine, items, task=1, seen_at="c1", failed=["tests/a.py::test_t1"])
     assert restated == [("tests/a.py:12", "tests/a.py::test_t1")] and problems == [] and len(new) == 1 and len(entered(engine)) == 1
-    assert engine.git.asked == [("c1", "tests/a.py"), ("c1", "tests/a.py")]
+    assert [asked for asked in engine.git.asked if asked[0] == "c1"] == [("c1", "tests/a.py")] * 3       # each item: the check, then its place
 
 
 def test_a_finding_that_names_a_failed_test_in_its_words_is_not_entered_whatever_its_file(tmp_path):
@@ -691,11 +694,11 @@ def test_a_finding_that_names_a_failed_test_in_its_words_is_not_entered_whatever
     assert new == [] and restated == [("docs/x.md:5", "tests/a.py::test_t1")] and entered(engine) == []
 
 
-def test_with_no_failed_test_no_file_is_read_and_nothing_is_restated(tmp_path):
+def test_with_no_failed_test_nothing_is_restated_and_the_place_is_read_where_the_role_saw_it(tmp_path):
     engine = world_of(tmp_path)
     engine.git = Texts({})
     new, _, restated = findings.enter_all(engine, [RECORD], seen_at="c1")
-    assert len(new) == 1 and restated == [] and engine.git.asked == []
+    assert len(new) == 1 and restated == [] and ("c1", "vataga/engine/run.py") in engine.git.asked
 
 
 def test_a_file_that_cannot_be_read_leaves_the_line_as_the_place(tmp_path):
@@ -732,3 +735,181 @@ def test_a_reference_with_no_check_has_no_failed_test(tmp_path):
     ctx = noticing(tmp_path, [])
     new, _, restated = run.enter_noticed(ctx, {"noticed": [dict(location="tests/a.py:12", seen="test_t1 fails", why="slow")]})
     assert len(new) == 1 and restated == []
+
+
+# ---- one place is one finding (docs/adr/0014, decisions 2 and 3)
+
+TARGET = "origin/main"
+PLACES = {"tests/a.py": TESTS_FILE}
+
+
+class Revs:
+    """A git that reads `{rev: {path: text}}`; `asked` keeps what it was asked."""
+
+    def __init__(self, revs):
+        self.revs, self.asked = revs, []
+
+    def text_at(self, rev, path):
+        self.asked.append((rev, path))
+        return self.revs.get(rev, {}).get(path)
+
+
+def on_target(engine, files=PLACES, **revs):
+    engine.git = Revs({TARGET: files, **revs})
+    return engine
+
+
+def first_entry(engine, ref):
+    return next(entry for entry in Journal(REPOSITORY, ref.name(), engine.state).read() if "finding" in entry)
+
+
+def test_an_entered_finding_keeps_its_place_and_the_digest_of_the_place_on_the_target(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    ref, _ = findings.enter(engine, record(location="tests/a.py:12"))
+    entry = first_entry(engine, ref)
+    assert entry["place"] == "tests/a.py::test_t1" and len(entry["digest"]) == 12 and "engine_test" not in entry
+
+
+def test_a_place_the_target_does_not_hold_has_no_digest(tmp_path):
+    engine = on_target(world_of(tmp_path), {})
+    ref, _ = findings.enter(engine, record(location="tests/a.py:12"))
+    entry = first_entry(engine, ref)
+    assert entry["place"] == "tests/a.py:12" and entry["digest"] is None
+
+
+def test_a_target_nobody_can_name_leaves_no_digest(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    engine.host.default_branch = lambda: (_ for _ in ()).throw(findings.TrackerError("host down"))
+    ref, _ = findings.enter(engine, record(location="tests/a.py:12"))
+    entry = first_entry(engine, ref)
+    assert entry["place"] == "tests/a.py:12" and entry["digest"] is None
+
+
+def test_the_place_is_read_where_the_role_saw_the_file(tmp_path):
+    moved = "\n" * 30 + TESTS_FILE
+    engine = on_target(world_of(tmp_path), seen={"tests/a.py": moved})
+    ref, _ = findings.enter(engine, record(location="tests/a.py:42"), seen_at="seen")
+    entry = first_entry(engine, ref)
+    assert entry["place"] == "tests/a.py::test_t1"
+    assert entry["digest"] == findings.intake.digest_of("tests/a.py", TESTS_FILE, findings.intake.Place("tests/a.py", "test_t1", 0), [])     # the target's text
+
+
+def test_a_finding_in_the_place_of_an_open_finding_is_not_entered(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    first, _ = findings.enter(engine, record(location="tests/a.py:12"))
+    ref, entered = findings.enter(engine, record(location="tests/a.py:19", seen="the same test, in other words"))
+    assert not entered and finding_journals(engine) == [first.name()]
+    [link] = [e for e in Journal(REPOSITORY, first.name(), engine.state).read() if "covered" in e]
+    assert link["covered"] == ref.name() and link["location"] == "tests/a.py:19"
+
+
+@pytest.mark.parametrize("second", ["tests/a.py:25", "tests/a.py:5"])
+def test_a_finding_in_another_place_of_the_file_is_entered(tmp_path, second):
+    engine = on_target(world_of(tmp_path))
+    findings.enter(engine, record(location="tests/a.py:12"))
+    assert findings.enter(engine, record(location=second))[1]
+
+
+def test_a_finding_the_owner_adds_is_entered_at_a_covered_place(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    findings.enter(engine, record(location="tests/a.py:12"))
+    assert findings.enter(engine, record(location="tests/a.py:19"), by_owner=True)[1]
+    assert len(finding_journals(engine)) == 2
+
+
+def test_a_finding_that_ended_with_nothing_filed_covers_nothing_at_its_place(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    filed(engine, record(location="tests/a.py:12"), tasks=())
+    assert findings.enter(engine, record(location="tests/a.py:19"))[1]
+
+
+def test_a_finding_that_ended_with_an_open_task_covers_its_place(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    filed(engine, record(location="tests/a.py:12"))
+    assert not findings.enter(engine, record(location="tests/a.py:19"))[1]
+
+
+def test_a_finding_restarted_after_it_ended_is_open_again(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    ref = filed(engine, record(location="tests/a.py:12"), tasks=())
+    Journal(REPOSITORY, ref.name(), engine.state).append({"restart": True, "source": "owner"})
+    assert not findings.enter(engine, record(location="tests/a.py:19"))[1]
+
+
+def test_the_place_a_finding_was_entered_at_is_read_once_per_marker(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    findings.enter(engine, record(location="tests/a.py:12"))
+    engine.git.asked.clear()
+    findings.enter(engine, record(location="tests/a.py:12"))
+    assert engine.git.asked == []
+
+
+def old_journal(engine, finding, **extra):
+    """The journal of `finding` as it was written before places were recorded: its record has neither `place` nor `digest`."""
+    from dataclasses import asdict
+    ref = refs.of_name(engine.loaded, REPOSITORY, f"finding-{findings.marker(finding)}")
+    Journal(REPOSITORY, ref.name(), engine.state, first={"workflow": "finding test", "source": "engine"}).append(
+        {"finding": asdict(finding), "marker": findings.marker(finding), "source": "command", **extra})
+    return ref
+
+
+def test_a_journal_with_no_place_gets_it_when_it_is_read_as_a_cover(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    ref = old_journal(engine, record(location="tests/a.py:12"))
+    assert not findings.enter(engine, record(location="tests/a.py:19"))[1]
+    [put] = [e for e in Journal(REPOSITORY, ref.name(), engine.state).read() if e.get("backfilled")]
+    assert put["place"] == "tests/a.py::test_t1" and len(put["digest"]) == 12
+
+
+def test_a_journal_is_backfilled_once(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    ref = old_journal(engine, record(location="tests/a.py:12"))
+    findings.enter(engine, record(location="tests/a.py:19"))
+    findings.enter(engine, record(location="tests/a.py:18"))
+    assert len([e for e in Journal(REPOSITORY, ref.name(), engine.state).read() if e.get("backfilled")]) == 1
+
+
+def test_only_the_journals_of_the_file_of_the_item_are_backfilled(tmp_path):
+    engine = on_target(world_of(tmp_path), {**PLACES, "b.py": "x = 1\n"})
+    other = old_journal(engine, record(location="b.py:1"))
+    findings.enter(engine, record(location="tests/a.py:19"))
+    assert [e for e in Journal(REPOSITORY, other.name(), engine.state).read() if "place" in e] == []
+
+
+def test_the_backfilled_place_of_a_finding_of_a_test_is_the_place_of_the_test(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    ref = old_journal(engine, record(location="tests/a.py:1", seen="`tests/a.py::test_t2` passed when run again"))
+    assert not findings.enter(engine, record(location="tests/a.py:26"))[1]
+    [put] = [e for e in Journal(REPOSITORY, ref.name(), engine.state).read() if e.get("backfilled")]
+    assert put["place"] == "tests/a.py::test_t2"
+
+
+def test_the_engine_finding_of_a_test_is_at_the_place_of_the_test_not_of_its_location(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    place = findings.intake.place_of_test("tests/a.py::test_t1", PLACE_FROM)
+    first, _ = findings.enter(engine, record(location="tests/a.py:1", seen="t1 flaky"), place=place, engine_test=True)
+    assert first_entry(engine, first)["place"] == "tests/a.py::test_t1" and first_entry(engine, first)["engine_test"] is True
+    other = findings.intake.place_of_test("tests/a.py::test_t2", PLACE_FROM)
+    assert findings.enter(engine, record(location="tests/a.py:1", seen="t2 flaky"), place=other, engine_test=True)[1]
+
+
+def test_the_engine_finding_of_a_test_is_covered_by_an_open_finding_of_its_place(tmp_path):
+    engine = on_target(world_of(tmp_path))
+    findings.enter(engine, record(location="tests/a.py:12"))
+    place = findings.intake.place_of_test("tests/a.py::test_t1", PLACE_FROM)
+    assert not findings.enter(engine, record(location="tests/a.py:1", seen="t1 flaky"), place=place, engine_test=True)[1]
+
+
+# ---- `findings.places`
+
+@pytest.mark.parametrize("regex, message", [("(unclosed", "regular expression"), ("no group", "group")])
+def test_a_regex_of_places_that_is_no_regex_or_has_no_group_stops_the_load(tmp_path, regex, message):
+    with pytest.raises(settings.SettingsError, match=message):
+        world_of(tmp_path, SCHEME + f'[repository_defaults.findings.places]\n"*.js" = "{regex}"\n')
+
+
+def test_the_places_of_a_file_are_the_regexes_whose_glob_matches_its_path(tmp_path):
+    engine = world_of(tmp_path, SCHEME + '[repository_defaults.findings.places]\n"web/*.js" = "(js)"\n"*.rb" = "(rb)"\n')
+    assert findings.patterns_for(engine, "web/deep/a.js") == ["(js)"] and findings.patterns_for(engine, "x.rb") == ["(rb)"] and findings.patterns_for(engine, "a.py") == []
+    (tmp_path / "shipped").mkdir()
+    assert findings.patterns_for(world_of(tmp_path / "shipped"), "app/a.ts") != []

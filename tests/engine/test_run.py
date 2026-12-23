@@ -149,6 +149,7 @@ class Git:
         subprocess.run(["git", "init", "-q", folder], check=True)
         return folder
 
+    def text_at(self, rev, path): return None
     def base_ahead(self, branch, base=None, *_): return 0
 
     def contains(self, ancestor, head, fetch):
