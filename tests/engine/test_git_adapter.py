@@ -206,6 +206,25 @@ def test_a_rejection_of_a_remote_that_did_not_move_is_refused_not_moved(world, m
         assert caught.value.write == "none"
 
 
+
+def test_rejected_push_with_unreadable_remote_does_not_report_moved(world, monkeypatch):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    calls = pushes(git, folder)
+    push_fails_with(monkeypatch, "! [remote rejected] x -> x (some rule)\n")
+    real_run = git_adapter.subprocess.run
+
+    def unreadable(args, **kwargs):
+        if "ls-remote" in args and not kwargs.get("check"):
+            return subprocess.CompletedProcess(args, 1, "", "remote unavailable")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(git_adapter.subprocess, "run", unreadable)
+    for call in calls:
+        with pytest.raises(subprocess.CalledProcessError):
+            call()
+
 def test_a_local_ref_git_cannot_write_raises_its_error_and_a_moved_one_is_moved(world):
     repo, origin, git = world
     old = run(repo, "rev-parse", "master")

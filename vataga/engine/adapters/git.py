@@ -638,9 +638,10 @@ class GitAdapter:
 
     def _rejected(self, cwd, name, expected, text):
         """What a push of `name` over `expected` that the server rejected with `text` raises: PushRefused when the remote branch still holds `expected`
-        (the remote refused for a reason of its own), RemoteMoved when it holds another head or cannot be read."""
+        (the remote refused for a reason of its own), RemoteMoved when it holds another head. A failed read raises its error."""
         found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
-        if found.returncode == 0 and (found.stdout.split() or [None])[0] == (expected or None):
+        found.check_returncode()
+        if (found.stdout.split() or [None])[0] == (expected or None):
             return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         return RemoteMoved(f"{name}: the push was refused: {text[-200:]}")
 
