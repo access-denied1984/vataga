@@ -5,9 +5,9 @@ from functools import partial
 
 from pytest_bdd import given, parsers, then
 
-from tests.product.steps.role_failed_steps import agent_of, script
-
 from vataga.engine import providers
+
+from tests.product.steps.role_failed_steps import agent_of, script
 from tests.product.steps.workflow_steps import BRANCH, ctx_of, journal, settings_of
 
 DONE = ("done", {})

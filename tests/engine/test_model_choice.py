@@ -128,7 +128,7 @@ def test_the_second_choice_keeps_the_tools_lacked(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "capability_lacks", lambda ctx, role=None: None)       # the client's own closures are tested in test_capability_lacks
     seen = []
 
-    def choose(role, loaded, now, lacks=None):
+    def choose(role, loaded, now, lacks=None, demote=()):
         seen.append(lacks)
         return providers.Pick("claude:sonnet")
 
