@@ -68,8 +68,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
      reviewer. A setting of the provider can withhold them.
    - The engine's own check of every outside write stays the last one. When it finds a word, the text goes back to the role
      that wrote it, with the place and the word. After two such returns the ask goes to the answering role, then to the owner.
-   - Missing skills are a failure as any other: decision 3 holds the task. An answering role that cannot start waits for its
-     model like any role.
+   - Missing skills are a need of the machine (ADR 0025). An answering role that cannot start waits for its model like any role.
 7. **A workflow that does not load stops its repository, not the engine.** The others go on, and the owner gets one notice
    that names the problem. The settings of the machine itself are checked before an update restarts the engine: the old
    one stays when the new one could not load them.
@@ -84,7 +83,7 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 |---|---|---|
 | `failures_in_row` | int | failures of the step that failed last: raised, refused, or `failed` of a node tagged `retries` |
 | `aborts_in_row` | int | the same for runs that ended for a cause outside the model (ADR 0009), `lost` included |
-| `failure_cause` | string | `error`, `refused`, `missing skills`, or the failure kind; `""` with no failure |
+| `failure_cause` | string | `error`, `refused`, or the failure kind; `""` with no failure |
 | `failure_age` | int | seconds since that failure |
 | `failed_on` | string | the engine's commit it happened on; `""` in an entry made before this ADR |
 | `engine_commit` | string | the commit the serving process runs |

@@ -44,12 +44,6 @@ Feature: A step that keeps failing
       And task 1 waits for repair
 
     @target @task-wait
-    Scenario: A worker without its skills makes its task wait for repair
-      Given the skills of the worker are not installed
-      When the daemon steps task 1 until it waits
-      Then task 1 waits for repair for "missing skills"
-
-    @target @task-wait
     Scenario: A lost run is not tried again by another commit of the engine
       Given task 1 waits for repair after its worker was lost 5 times
       When the engine starts on another commit
