@@ -8,8 +8,8 @@ A daemon runs the code of the ref `daemon.code_ref` (a machine whose daemon foll
 To deploy a fix, push it onto that branch. At its next poll the daemon sees the ref's commit moved (`git ls-remote`) and:
 
 1. stops starting steps (no new step, in any repository);
-2. waits for the steps in flight and for the agents and commands of runs to end, at most `daemon.update_wait` seconds (shipped
-   `120`) from the moment it saw the code move; a step still in flight then is cut off, and a run is not waited for beyond that;
+2. waits for the steps in flight, at most `daemon.update_wait` seconds (shipped `120`) from the moment it saw the code move; a
+   step still in flight then is cut off. Agents and commands of runs are not waited for: they outlive the restart;
 3. brings its clone to the ref (a branch is fast-forwarded);
 4. exits with code 75.
 
@@ -20,9 +20,9 @@ a diverged branch, a missing ref), the daemon keeps running its commit and the i
 
 ## After a restart
 
-A restarted daemon wakes every task. It steps the tasks of a repository about one minute apart, not all at once, so a task late
-in `queue.order` is stepped later than it was before the restart. Expect a delay of about a minute for each task ahead of it;
-the order itself does not change.
+A restarted daemon wakes every task, but does not step them all at once: it spreads the restored tasks over
+`daemon.quiet_poll_interval` (shipped `300` seconds), so a task late in `queue.order` is stepped later than it was before the
+restart. Observed, the tasks of a repository are stepped roughly a minute apart; the order itself does not change.
 
 ## Reading the daemon's state
 
@@ -44,10 +44,11 @@ journals) instead; they hold what the daemon read last, with the time of each re
 
 ## A stacked task waiting on a blocker with an open PR
 
-A task that is stacked on a blocker (`stack_in_epic`) waits while the blocker's PR is open and not merged. It shows as:
+A single blocker with an open PR is stacked on: the task starts from the blocker's branch. `facts.blocked` holds only blockers
+with no open PR, or whose open PR the chosen base does not contain; the task waits on those. It shows as:
 
-- in `vataga engine tasks`, the step `wait` with the reason `blocked by #N` (`#N, #M` for several blockers), and the same line
-  repeated at each step in the journal: `wait blocked by #N`, again and again;
+- in `vataga engine tasks`, the row's step `blocked by #N` (`#N, #M` for several blockers, as built by `blocked_reason`);
+- in the daemon's log (the system journal, not the task journal), the line `wait blocked by #N`, repeated again and again;
 - in `<state>/daemon/facts.json`, under `references` → the task's reference → `facts` → `blocked`: the list of blocker numbers.
 
 This is not a stuck task: it moves when the blocker's PR merges (or the blocker closes). Look at the blocker `#N` instead: its PR,
