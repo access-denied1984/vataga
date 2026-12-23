@@ -114,6 +114,84 @@ def _waits(scene):
     waits_for_repair(scene.update)
 
 
+# ---- a repository that wants to be asked
+
+ASK = "step failed"
+ASKS = f"""
+[workflows.task.interrupts."step fails"]
+to = "{ASK}"
+[workflows.task.nodes."wait for repair"]
+disabled = true
+[workflows.task.nodes."{ASK}"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+[workflows.task.edges."{ASK}: stop"]
+from = "{ASK}"
+to = "stop"
+"""
+TO_THE_ORCHESTRATOR = f"""
+[workflows.task.edges."{ASK}: orchestrator"]
+from = "{ASK}"
+to = "orchestrator"
+when = "role_answers('{ASK}') && visits('{ASK}') < 2"
+"""
+
+
+@given('the settings lead the interrupt "step fails" of the workflow task to an ask')
+def _asks(scene):
+    world_of(scene, engine_extra=ASKS)
+
+
+@given('the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers')
+def _asks_the_orchestrator(scene):
+    world_of(scene, engine_extra=ASKS + TO_THE_ORCHESTRATOR, repository_extra='questions = {answered_by = "orchestrator"}\n')
+
+
+def orchestrator_starts(world):
+    return [handle for role, number, handle in world.agent.starts if role == "orchestrator" and number == 1]
+
+
+@given("the orchestrator cannot be started")
+def _cannot_start(scene, monkeypatch):
+    agent = scene.update.agent
+    start, scene.refused_starts = agent.start, []
+
+    def refusing(spec, handle=None, **options):
+        if spec.role != "orchestrator":
+            return start(spec, handle=handle, **options)
+        scene.refused_starts.append(handle)
+        raise RuntimeError("no orchestrator")
+    monkeypatch.setattr(agent, "start", refusing)
+
+
+@given(parsers.parse('the step "{step}" of task 1 raised 3 times and works again'))
+def _raised_and_works(scene, monkeypatch, step):
+    world = scene.update
+    broken(scene, monkeypatch, step)
+    until_it_waits(world, done=lambda: bool(orchestrator_starts(world)))
+    assert failed_runs(world, step) == 3 and orchestrator_starts(world), journal(world).read()
+    scene.works = True
+
+
+def orchestrator_answers(scene, option):
+    """The run of the orchestrator that is going ends with `option`."""
+    world = scene.update
+    [handle] = orchestrator_starts(world)
+    world.agent.results[handle] = {"verdict": "answer", "data": {"option": option, "text": "try it again"}, "session": "s"}
+    world.agent.finish(handle)
+    until_it_waits(world, done=lambda: passed(world, "push"))
+
+
+@then("the inbox holds that ask of task 1 once")
+def _holds_the_ask(scene):
+    entries = journal(scene.update).read()
+    assert [e["asked"] for e in inbox.open_asks(entries)] == [ASK], entries
+    assert not [e for e in entries if "repair" in e], entries
+    if hasattr(scene, "refused_starts"):
+        assert len(scene.refused_starts) == 1, entries
+
+
 # ---- a slot
 
 @given("one task may run at a time")

@@ -27,7 +27,7 @@ Feature: A step that keeps failing
       When the daemon steps task 2 until it waits
       Then the worker of task 2 was run 1 time
 
-    @target @task-1469
+    @task-1469
     Scenario: A repository that wants to be asked is asked
       Given the settings lead the interrupt "step fails" of the workflow task to an ask
       And the step "push" of task 1 raises in every run
@@ -55,7 +55,7 @@ Feature: A step that keeps failing
       Given one read of task 1 failed 3 times, and a read worked after each of them
       Then the condition "failures_in_row == 0" holds for task 1
 
-    @target @task-1469
+    @task-1469
     Scenario: An ask the interrupt leads to is the owner's when the orchestrator cannot start
       Given the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers
       And the orchestrator cannot be started
@@ -63,7 +63,7 @@ Feature: A step that keeps failing
       When the daemon steps task 1 until it waits
       Then the inbox holds that ask of task 1 once
 
-    @target @task-1469
+    @task-1469
     Scenario: The orchestrator tries a failing step again
       Given the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers
       And the step "push" of task 1 raised 3 times and works again

@@ -61,6 +61,8 @@ class Replay:
         self._fired: dict[str, int] = {}
         self._aborted: set[str] = set()      # nodes aborted since their previous entry
         self._abort_open = ""                # the node of the last `aborted` while no result has followed it
+        from .scheme_check import failure_asks      # scheme_check imports this module
+        self._failure_asks = failure_asks(scheme)
         self._owners = self._tokens()
         self._walk()
 
@@ -112,6 +114,9 @@ class Replay:
                 continue
             if node is None:
                 continue
+            if node in self._failure_asks and self._normal(entry).get("result") == RETRY:
+                self._put_back(node, entry)
+                continue
             if entry.get("action") == RETRY:
                 node = retry_target(self.scheme, node)
                 self._cut(node)
@@ -126,7 +131,9 @@ class Replay:
                 self._fired[via] = self._fired.get(via, 0) + 1
                 continue
             seen = self._normal(entry)
-            if "answers" in seen:      # the answering role ran for one question: what was walked since its last one stays
+            if seen.get("answers") in self._failure_asks:      # it leaves with its question's `retry`: nothing it covers is dropped
+                pass
+            elif "answers" in seen:      # the answering role ran for one question: what was walked since its last one stays
                 self.path = [visit for visit in self.path if visit.node != node]
             else:
                 self._cut(node)
@@ -136,6 +143,16 @@ class Replay:
             if not seen.get("uncounted"):      # a visit by an edge that does not count is on the path, not among the visits
                 self._visits[node] = self._visits.get(node, 0) + 1
             self._answered(node)
+
+    def _put_back(self, ask, entry):
+        """`retry` of an ask a failure leads to: the path is as it was before the question. The answering role's retry counts as a visit
+        of the ask, the owner's does not."""
+        self.path = [visit for visit in self.path if visit.entry.get("answers") != ask]
+        self._aborted.clear()
+        self._abort_open = ""
+        if entry.get("source") != "owner":
+            self._visits[ask] = self._visits.get(ask, 0) + 1
+        self._answered(ask)
 
     @staticmethod
     def _stops_a_write(entry) -> bool:

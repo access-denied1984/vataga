@@ -17,6 +17,7 @@ skips this limit check.
 """
 from dataclasses import replace
 
+from ..dispatch.application import failures
 from ..questions import application as questions
 from . import cel, journal_facts  # noqa: F401  (registers the journal facts)
 from .agent import FAILED
@@ -26,12 +27,11 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
-from .scheme_check import RUNS, _names, answers_questions, is_route
+from .scheme_check import FAILURE_COUNTS, RUNS, _names, answers_questions, failure_asks, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
 # what a condition may read and still be decided without reading the facts of the task: the failures of the journal, and the engine's commit
-FAILURE_COUNTS = frozenset({"failures_in_row", "aborts_in_row"})
 JOURNAL_ALONE = FAILURE_COUNTS | {"failure_cause", "failure_age", "failed_on", "words_in_row", "engine_commit"}
 
 
@@ -122,6 +122,13 @@ def _held(journal, token=""):
     return None
 
 
+def standing_question(scheme, entries):
+    """`(asked entry, left to the owner)` of the standing question of an ask a failure leads to, else None."""
+    if not (asks := failure_asks(scheme)):
+        return None
+    return failures.standing_question(entries, asks, {id for id, node in scheme.nodes.items() if answers_questions(node)})
+
+
 class _Chain:
     """The decision from a position, with whether it is a question."""
 
@@ -179,6 +186,10 @@ class _Chain:
         """The token arrives at the ask `node`: the answering role runs for it while the ask's edge to that role holds and the role has
         visits left, else the owner is asked; once the role has run for it and left it open, the owner is."""
         latest = self.r.path[-1].entry if self.r.path else {}
+        standing = standing_question(self.scheme, self.r.entries)
+        if standing and standing[0]["asked"] == node and standing[1]:
+            self.question = True
+            return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
         if latest.get("answers") == node:
             return self._owners_question(node, latest)
         env = Env(self.facts, self.r, node)
@@ -392,6 +403,11 @@ def decide(scheme, facts, journal, live):
     if asked := _held(journal):
         return [asked]
     chain = _Chain(scheme, facts, r)
+    if standing := standing_question(scheme, entries):      # it holds the task, however old the failure is
+        name, left = standing[0]["asked"], standing[1]
+        if not left and r.path and r.path[-1].entry.get("answers") == name:
+            return [chain.leave(r.path[-1].node)]
+        return [chain._asked(name)]
     if not r.path:
         ahead = chain.enter(scheme.start)
         ended = False

@@ -552,6 +552,47 @@ A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
 New rounds of the shipped workflows do not read the two settings; the daemon's log says so once where a file sets them.
 
+### A repository that wants to be asked
+
+The shipped workflows ask nobody. A repository points the interrupt at an ask of its own, for each workflow it wants this in:
+
+```toml
+[workflows.task.interrupts."step fails"]
+to = "step failed"
+
+[workflows.task.nodes."wait for repair"]      # nothing leads to it now, and a node nothing reaches stops the load
+disabled = true
+
+[workflows.task.nodes."step failed"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."step failed: stop"]    # the default edge of the ask; `retry` follows no edge
+from = "step failed"
+to = "stop"
+```
+
+The question holds the task until it is answered, also after the hour and after the engine runs another commit. `retry` puts the
+task back where it was, so the failed step is tried at once; three more failures ask again. The ask must offer `retry` for a role to
+be able to answer it.
+
+To give the question to the answering role first, the repository names that role (`questions.answered_by`) and adds the route:
+
+```toml
+[repositories.<r>.questions]
+answered_by = "orchestrator"
+
+[workflows.task.edges."step failed: orchestrator"]
+from = "step failed"
+to = "orchestrator"
+when = "role_answers('step failed') && visits('step failed') < 2"
+```
+
+The question is written before the role is started, and the owner may answer it first. When the role cannot be started the owner
+has it; when the role raises, is refused, is lost, returns `failed` or escalates, or the facts of the task cannot be read, it is the
+owner's and the role is not started again for it. A `retry` of the role counts as a visit of the ask, the owner's does not.
+
 ## `agents.<a>.program` and the adapter run settings
 
 An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude`, `codex` and `hermes`:
@@ -905,7 +946,8 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 The routes are edges that read the settings through the facts `role_answers(node)` and `came_from(node, previous)`; the node
 `orchestrator` is a role node. In a workflow that has such an edge, every decision ask needs one of its own
 (`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>') && visits('<ask>') < 2"`), and an ask of your own added to a shipped workflow
-needs it too; without it the load stops.
+needs it too; without it the load stops. The exception is an ask a failing step leads to (see "A repository that wants to be asked"):
+it needs no route.
 
 Every route reads `visits`, which bounds how often the role is asked; past the bound the owner is asked. The load stops on a route
 that reads none. The shipped routes of an ask hold while `visits('<ask>') < 2`, those of a role's question while
