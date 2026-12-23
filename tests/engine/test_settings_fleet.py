@@ -14,7 +14,7 @@ def load(tmp_path, text="", repository=None):
 
 def test_h1_keys_shipped_values(tmp_path):
     loaded = load(tmp_path)
-    expected = {"machine.name": "", "hub.url": "", "hub.port": 0, "hub.token_file": "hub-token", "hub.poll_wait": 25, "hub.retry_wait": 5, "hub.lease_ttl": 120, "hub.follow": False, "hub.join_code_ttl": 600, "hub.update_requires_checks": True, "hub.result_keep": 200, "hub.relay_wait": 20}
+    expected = {"machine.name": "", "hub.url": "", "hub.port": 0, "hub.token_file": "hub-token", "hub.poll_wait": 25, "hub.retry_wait": 5, "lease.ttl": 120, "hub.follow": False, "hub.join_code_ttl": 600, "hub.update_requires_checks": True, "hub.result_keep": 200, "hub.relay_wait": 20}
     for key, value in expected.items():
         assert loaded.value(key) == value
     for key in ("repositories.owner/app.machines", "repositories.owner/app.prefer", "repositories.owner/app.on", "repositories.owner/app.workflows.w.machines", "roles.worker.machines", "providers.p.account"):
@@ -164,3 +164,11 @@ def test_schema_and_loader_reject_trailing_newline(tmp_path, table, key, value, 
     with pytest.raises(settings.SettingsError):
         load(tmp_path, f'[{table}]\n{key}={json.dumps(value)}')
     assert not jsonschema.Draft202012Validator(settings.schema()).is_valid(document)
+
+
+@pytest.mark.parametrize("text, ttl", [("", 120), ("[hub]\nlease_ttl = 77\n", 77), ("[lease]\nttl = 30\n", 30),
+                                       ("[hub]\nlease_ttl = 77\n[lease]\nttl = 30\n", 30)])
+def test_the_old_hub_lease_ttl_is_read_as_lease_ttl_while_it_is_set(tmp_path, text, ttl):
+    (tmp_path / "machine.toml").write_text("")
+    (tmp_path / "engine.toml").write_text(text)
+    assert settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR).value("lease.ttl") == ttl

@@ -44,7 +44,7 @@ def online(machine, loaded):
         return True
     if machine.last_seen is None:
         return False
-    window = loaded.value("hub.lease_ttl") + loaded.value("hub.poll_wait")
+    window = loaded.value("lease.ttl") + loaded.value("hub.poll_wait")
     return clock.elapsed() - SEEN.get(machine.name, BOOT) <= window
 
 

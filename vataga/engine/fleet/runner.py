@@ -484,10 +484,10 @@ class Runner:
     # the clock rule (C9)
 
     def cut_off(self, loaded):
-        """The last successful poll was sent more than `hub.lease_ttl` ago (sleep counts), or none was yet, or the hub refused the machine."""
+        """The last successful poll was sent more than `lease.ttl` ago (sleep counts), or none was yet, or the hub refused the machine."""
         if self.revoked or self.sent is None:
             return True
-        return clock.elapsed() - self.sent > loaded.value("hub.lease_ttl")
+        return clock.elapsed() - self.sent > loaded.value("lease.ttl")
 
     # what lives across restarts
 
@@ -839,7 +839,7 @@ class Runner:
             self.drained.wait(self.loaded.value("hub.poll_wait"))
             # The hub's long-poll wait is independent of our timeout and lease TTL.
             # Poll immediately at the hub, and pace heartbeats locally instead.
-            delay = min(self.loaded.value("hub.poll_wait"), self.loaded.value("hub.lease_ttl") / 2)
+            delay = min(self.loaded.value("hub.poll_wait"), self.loaded.value("lease.ttl") / 2)
             self.fresh.wait(delay)
             self.fresh.clear()
 

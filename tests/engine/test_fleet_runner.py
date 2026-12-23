@@ -169,7 +169,7 @@ def test_cut_off_from_clock_after_sleep(world, ticking):
     assert fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")      # no poll yet: cut off
     fleet.sent = ticking.at
     assert fleet.place(daemon, reference, True, 1) == Here()
-    ticking.at += daemon.value("hub.lease_ttl")
+    ticking.at += daemon.value("lease.ttl")
     assert fleet.place(daemon, reference, True, 1) == Here()
     ticking.at += 1                                                             # one sleep, far past the ttl, at once
     assert fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
@@ -207,7 +207,7 @@ def test_exclusive_holds_cut_off_too(tmp_path, monkeypatch, hub, ticking):
     found = World(tmp_path, hub, BASE.replace('["alpha", "beta"]', '["beta"]'))
     daemon = found.daemon()
     reference = lease(found, daemon)
-    daemon.fleet.sent = ticking.at - daemon.value("hub.lease_ttl") - 1
+    daemon.fleet.sent = ticking.at - daemon.value("lease.ttl") - 1
     assert daemon.fleet.place(daemon, reference, True, 1) == Hold("hub unreachable")
 
 
@@ -261,7 +261,7 @@ def test_start_dispatches_leased_first_step_after_cutoff_clears(world, ticking, 
     reference = f"{REPOSITORY}#1"
     world.machine.tracker.add(1)
     answer = {"commands": [command("start", reference=reference, term=[3, "alpha"])]}
-    daemon.fleet.answers.put(("answer", (answer, ticking.at - daemon.value("hub.lease_ttl") - 1)))
+    daemon.fleet.answers.put(("answer", (answer, ticking.at - daemon.value("lease.ttl") - 1)))
     daemon.tick()
     assert reference in daemon.fleet.leases
     assert daemon.fleet.results[0]["outcome"] == "ok"
@@ -465,7 +465,7 @@ def test_delayed_poll_answer_uses_send_time(world, ticking, monkeypatch):
 
     def delayed(*args, **kwargs):
         response = real(*args, **kwargs)
-        ticking.at += daemon.value("hub.lease_ttl") + 1
+        ticking.at += daemon.value("lease.ttl") + 1
         return response
 
     monkeypatch.setattr(runner_.urllib.request, "urlopen", delayed)
@@ -519,7 +519,7 @@ def test_large_hub_wait_keeps_shared_lease_alive(world, hub, ticking, monkeypatc
     reference = lease(world, daemon)
     fleet = daemon.fleet
     original = fleet.loaded.value
-    monkeypatch.setattr(fleet.loaded, "value", lambda path: {"hub.request_timeout": 1, "hub.lease_ttl": 10}.get(path, original(path)))
+    monkeypatch.setattr(fleet.loaded, "value", lambda path: {"hub.request_timeout": 1, "lease.ttl": 10}.get(path, original(path)))
     hub.delay = 30  # The hub's independent poll wait exceeds both timeout and lease TTL.
     fleet.start(daemon)
     until(daemon, lambda: fleet.sent is not None, seconds=3)

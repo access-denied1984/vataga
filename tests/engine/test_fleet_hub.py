@@ -294,7 +294,7 @@ def test_a_restarted_hub_starts_again_once_per_ttl_while_the_runner_lists_no_lea
     runner.poll(answer=False)
     restarted.tick()
     assert starts(machine) == []                                  # inside the TTL
-    ttl = restarted.loaded.value("hub.lease_ttl")
+    ttl = restarted.loaded.value("lease.ttl")
     monkeypatch.setattr(channel, "moment", lambda: now + timedelta(seconds=ttl))
     restarted.tick()
     restarted.tick()

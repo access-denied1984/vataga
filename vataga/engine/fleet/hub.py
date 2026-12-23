@@ -320,7 +320,7 @@ class Hub:
                 if lease is not None and lease.machine != self.name and lease.releasing is None:
                     channel.tell_wake(self.state, lease.machine, reference, daemon.woken.pop(reference))
             sent = channel.dispatched(self.state)
-            now, ttl = channel.moment(), timedelta(seconds=self.loaded.value("hub.lease_ttl"))
+            now, ttl = channel.moment(), timedelta(seconds=self.loaded.value("lease.ttl"))
             for lease in leases.values():
                 runner = machines.get(lease.machine)
                 if (lease.id in sent and runner is not None and lease.machine != self.name and lease.releasing is None

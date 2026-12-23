@@ -410,7 +410,7 @@ SPEC = Table({
         "poll_wait": Leaf("int", minimum=1, own=True),
         "retry_wait": Leaf("int", minimum=1, own=True),
         "request_timeout": Leaf("int", minimum=1, own=True),
-        "lease_ttl": Leaf("int", minimum=10),
+        "lease_ttl": Leaf("int", minimum=10, description="The old name of `lease.ttl`, read as it while it is set."),
         "follow": Leaf("bool", own=True),
         "join_code_ttl": Leaf("int", minimum=60),
         "update_requires_checks": Leaf("bool"),
@@ -2168,6 +2168,8 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None,
                 raise SettingsError(f"{file}: {path} is this machine's own key; the hub may not send it", path, key)
             values[path] = (value, layer)
             history.setdefault(path, []).append((layer, value))
+    if "hub.lease_ttl" in values and values["lease.ttl"][1] == SHIPPED:
+        values["lease.ttl"] = values["hub.lease_ttl"]
     from .fleet import known        # the fleet package imports settings
     fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
     found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,
