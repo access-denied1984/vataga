@@ -138,7 +138,7 @@ Feature: A task worked step by step
 
   Rule: Each step chooses its model by its size
 
-    @target @task-1238
+    @task-1238
     Scenario: A small step goes to the model the machine keeps for small steps
       Given the worker may run on "alpha:one" and "beta:two", in that order
       And a model rule removes "alpha:one" when the size is not "s"

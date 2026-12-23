@@ -55,8 +55,18 @@ def permitted_for(loaded, hub: str, ref: Ref, roles: list[str] | dict, candidate
     return permitted
 
 
+class EveryStep(list):
+    """The models of a role whose run may be given one of several steps: `each` holds the list of every such run and a machine
+    must offer a model of each. As a list it is all of them, first run first (what the hub offers and what `rank_models` reads)."""
+
+    def __init__(self, each):
+        super().__init__(dict.fromkeys(model for models in each for model in models))
+        self.each = each
+
+
 def missing_role(roles_models, models):
-    return next((role for role, choices in roles_models.items() if not any(model in models for model in choices)), None)
+    return next((role for role, choices in roles_models.items()
+                 if not all(any(model in models for model in one) for one in getattr(choices, "each", (choices,)))), None)
 
 
 @dataclass(frozen=True)
@@ -104,13 +114,11 @@ def choose(loaded, hub: str, ref: Ref, roles_models: dict[str, list[str]], candi
         elif repository not in candidate.repositories:
             why = "no clone"
         else:
-            for role, models in roles_models.items():
-                if not any(model in candidate.models for model in models):
-                    why = f"no model for role {role}"
-                    break
-            else:
-                if candidate.slots_free <= 0:
-                    why = "no free slot"
+            role = missing_role(roles_models, candidate.models)
+            if role is not None:
+                why = f"no model for role {role}"
+            elif candidate.slots_free <= 0:
+                why = "no free slot"
         if why:
             passed.append(f"{name} {why}")
         else:
