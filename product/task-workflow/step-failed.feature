@@ -77,6 +77,13 @@ Feature: A step that keeps failing
       When the owner answers task 1 with "retry"
       Then the step "push" of task 1 passes
 
+    @target @task-wait
+    Scenario: A conflict is the worker's and not a failure
+      Given the target and task 1 change the same line
+      And the worker of task 1 does not finish the merge in its first 3 runs for it
+      When the daemon steps task 1 until it waits
+      Then the worker of task 1 was run 4 times for the conflict
+
   Rule: A task that waits for repair is tried again by itself
 
     @target @task-wait

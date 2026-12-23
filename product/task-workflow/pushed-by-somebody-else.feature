@@ -18,7 +18,7 @@ Feature: A commit somebody else pushed to the branch of a task
     @target @task-1336
     Scenario: The branch is gone from the remote
       Given task 1 is in a real git repository, which merges without the owner
-      And the reviewer sends task 1 back 1 time
+      And the checks of task 1 fail 1 time
       And somebody else deletes the branch of task 1 during run 2 of its worker
       When the engine steps task 1 until it waits
       Then task 1 is merged into the target
@@ -51,7 +51,7 @@ Feature: A commit somebody else pushed to the branch of a task
     @target @task-1336
     Scenario: Somebody else takes the commits of the engine out of the branch
       Given task 1 is in a real git repository, which merges without the owner
-      And the reviewer sends task 1 back 1 time
+      And the checks of task 1 fail 1 time
       And somebody else writes the branch of task 1 anew during run 2 of its worker
       When the engine steps task 1 until it waits
       Then the inbox holds a question about the push of task 1
@@ -61,7 +61,7 @@ Feature: A commit somebody else pushed to the branch of a task
     @target @task-1336
     Scenario: The task goes on when its folder follows the branch written anew
       Given task 1 is in a real git repository, which merges without the owner
-      And the reviewer sends task 1 back 1 time
+      And the checks of task 1 fail 1 time
       And somebody else writes the branch of task 1 anew during run 2 of its worker
       When the engine steps task 1 until it waits
       And the owner puts the folder of task 1 on the remote branch
@@ -74,7 +74,7 @@ Feature: A commit somebody else pushed to the branch of a task
     @target @task-1336
     Scenario: The worker takes its pushed commits out
       Given task 1 is in a real git repository, which merges without the owner
-      And the reviewer sends task 1 back 1 time
+      And the checks of task 1 fail 1 time
       And the worker of task 1 writes its branch anew in run 2
       When the engine steps task 1 until it waits
       Then the inbox holds a question about the push of task 1

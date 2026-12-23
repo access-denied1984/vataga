@@ -85,6 +85,8 @@ The scheme decides where a result goes, and the owner is what is left over, in c
 | `engine_commit` | string | the commit the serving process runs |
 
 - A transient error of the code host counts in neither, as today; the core marks it as the daemon does.
+- A conflict is no failure. The abort that leaves a merge open for a role is marked `"conflict": true` and counts in neither:
+  it goes to the worker, bounded by `fired('conflict') >= 5`.
 - The entries `error` and `aborted` gain `"engine": "<commit>"`; `error` also `"at": "<file>:<line>"` (ADR 0022).
 
 ### Scheme
@@ -132,7 +134,7 @@ when = "result == 'ask_owner' && role_answers('worker') && result != 'no progres
 
 | Workflow | Results |
 |---|---|
-| `task` | `branch: no target`; `checks: none`; `push`, `push base`: `not shown`; `merge`: `closed`, `refused`, `unchecked` |
+| `task` | `branch: no target`; `checks: none`; `push: not shown`; `merge`: `closed`, `refused`, `unchecked` |
 | `task local` | `branch: no target`; `checks: none`; `merge locally: checkout not updated` |
 | `epic` | `epic branch: no target`; `checks`: `base moved`, `failed`, `none`; `push: not shown`; `merge` as in `task` |
 | `epic local` | `epic branch: no target`; `checks` as in `epic`; `merge locally: checkout not updated` |

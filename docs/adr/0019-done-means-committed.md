@@ -3,6 +3,7 @@
 Status: accepted when the owner merges the pull request that adds this file. It changes how the work of a run is kept
 (`Git.keep_work`, `kept_message`, the entry `kept`) in `0004-work-survives-the-daemon.md`, and what counts as a try of a
 step in `0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md`.
+The order in decision 3 (the push before the review) is changed by `0023-a-branch-is-pushed-after-its-review.md`.
 
 ## Context
 

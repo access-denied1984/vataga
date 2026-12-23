@@ -125,3 +125,4 @@ added here first.
 | **digest** | one message to the owner's phone with the notices `telegram.digest` lists, sent at the times of `telegram.digest_at`; they stand in the inbox meanwhile | the tasks five findings filed, and two tasks that wait for repair | — |
 | **approval** | the owner's yes to a write, which no role can give for him; a setting says for each such write whether it is needed | the merge of a pull request with `merge_without_owner = false` | — |
 | **repair** | the finding the engine enters for a failure of its own code, and the tasks that finding files | a finding at the line that raised in `push` | — |
+| **resolution** | what the worker made of a conflict with the target: the difference between the merge git makes by itself and what was committed; it is reviewed without the rest of the task (`docs/adr/0023-a-branch-is-pushed-after-its-review.md`) | the line of the target the worker dropped in `f.py` | — |
