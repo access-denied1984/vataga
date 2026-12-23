@@ -210,7 +210,7 @@ def test_approved_commit_follows_the_approves_key_of_the_node(tmp_path, approves
     text = PROBE.replace(node, f'{node}approves = "{approves}"\n')
     world, agent, engine = probe(tmp_path, text)
     target = {"head": "t1"}
-    engine.git.branch_head = lambda branch, where: target["head"]
+    engine.git.branch_head = lambda branch, where: target["head"] if branch != world.branch else world.local if where == "local" else world.remote.get(branch)
     to_the_merge_ask(engine)
     asked = inbox.open_ask(journal(engine))
     assert asked["commit"] == commit

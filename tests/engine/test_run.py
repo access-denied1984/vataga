@@ -46,6 +46,7 @@ class World:
         self.tmp = tmp_path
         self.status, self.closed = "ready", False
         self.local, self.remote, self.merged = "c0", {}, False
+        self.branched = False       # there is a local branch of the task
         self.pr_number, self.created, self.checks_result = None, 0, "passed"
         self.statuses, self.merges, self.crash = [], 0, None
         self.commits = 0
@@ -148,13 +149,21 @@ class Git:
     def prepare(self, branch, folder, base=None, *_):
         Path(folder).mkdir(exist_ok=True)
         subprocess.run(["git", "init", "-q", folder], check=True)
+        self.w.branched = True
         return folder
 
+    def unpushed(self, branch): return self.w.local != "c0" and self.w.local != self.w.remote.get(branch)
+    def holds(self, commit): return True
+    def worktree_of(self, branch): return None
     def text_at(self, rev, path): return None
     def base_ahead(self, branch, base=None, *_): return 0
     def fork_point(self, base, head): return "fork"
     def sync_branch(self, folder, branch, fetch): return "current"
-    def branch_head(self, branch, where): return self.w.remote.get(branch)
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def branch_head(self, branch, where):
+        if where == "local" and self.w.branched and branch == self.w.branch:
+            return self.w.local
+        return self.w.remote.get(branch)
     def clean_merge(self, commit, first, second): return False
 
     def contains(self, ancestor, head, fetch):
@@ -291,12 +300,12 @@ def engine_step(engine):
 
 def test_a_task_goes_from_take_to_done_through_a_no_go_review(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    seen = [label(o) for o in drive(engine, 18)]
+    seen = [label(o) for o in drive(engine, 16)]
     assert seen == [("take task", "ok"), ("branch", "ok"), ("close replaced PR", "none"),
-                    ("worker", "started"), ("worker", "done"), ("push", "ok"),
+                    ("worker", "started"), ("worker", "done"),
                     ("reviewer", "started"), ("reviewer", "no_go"),
-                    ("worker", "started"), ("worker", "done"), ("push", "ok"),
-                    ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push base", "ok"),
+                    ("worker", "started"), ("worker", "done"),
+                    ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push", "ok"),
                     ("checks", "passed"), ("open PR", "ok")]
     asked = engine_step(engine)
     assert asked.decision == Wait("owner yes on merge")
@@ -326,7 +335,7 @@ def test_every_step_is_recorded_before_and_after_with_the_head(tmp_path):
     assert names.index("take task") < names.index("branch") and entries[1] == take[0]       # the start comes first, after taking the branch
     assert entries[0]["run"] == "taken" and entries[0]["branch"] == world.branch and take[0]["branch"] == world.branch
     worker = [e for e in entries if e.get("step") == "worker"][0]
-    assert worker["result"] == "done" and worker["head"] is None and worker["data"]["commit"] == "c1"     # nothing is pushed by it
+    assert worker["result"] == "done" and worker["head"] == "c0" and worker["data"]["commit"] == "c1"     # nothing is pushed by it
     assert world.remote.get(world.branch) is None
     assert worker["source"] == "role" and worker["session"] == "s-" + agent.started[0]["handle"]
 
@@ -343,7 +352,7 @@ def test_the_next_worker_is_told_what_the_reviewer_found(tmp_path):
 
 def test_a_crash_after_open_pr_before_the_journal_write_opens_no_second_pr(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 17)
+    drive(engine, 15)
     world.crash = "open_pr"
     with pytest.raises(Crash):
         engine_step(engine)
@@ -426,8 +435,8 @@ def test_a_worker_that_fails_in_every_round_asks_the_owner_at_its_round_limit(tm
 
 
 def test_a_remote_that_moves_between_the_read_and_the_push_is_push_moved_and_push_runs_again_not_a_crash(tmp_path):
-    world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 4)
+    world, agent, engine = build(tmp_path, {"worker": [("done", {})], "reviewer": [("go", {})]})
+    drive(engine, 9)                                                  # reviewed and the target taken in; the push is next
     pushes = []
     def moves(folder, expected):
         pushes.append(expected)
@@ -435,7 +444,6 @@ def test_a_remote_that_moves_between_the_read_and_the_push_is_push_moved_and_pus
             raise RemoteMoved("moved")
         world.remote[world.branch] = world.local
     engine.git.push = moves
-    assert label(engine_step(engine)) == ("worker", "done")
     done = engine_step(engine)
     assert label(done) == ("push", "moved") and "moved" in journal(tmp_path).read()[-1]["data"]["reason"]
     assert label(engine_step(engine)) == ("push", "ok") and len(pushes) == 2
@@ -583,11 +591,11 @@ def test_a_crash_before_the_agent_knew_its_handle_starts_one_agent_under_a_new_h
 
 def test_a_base_conflict_is_resolved_by_the_worker_in_the_worktree_and_then_merge_base_goes_on(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]})
-    drive(engine, 9)
+    drive(engine, 8)
     world.merge_conflict = True        # the target is taken in after the review
-    seen = [label(o) for o in drive(engine, 9)]
-    assert seen == [("merge base", None), ("worker", "started"), ("worker", "done"), ("push", "ok"),       # the merge the worker finished is no clean one: pushed, reviewed again
-                    ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push base", "ok")]
+    seen = [label(o) for o in drive(engine, 8)]
+    assert seen == [("merge base", None), ("worker", "started"), ("worker", "done"),     # the merge the worker finished is no clean one: reviewed again
+                    ("reviewer", "started"), ("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push", "ok")]
     resolver = agent.started[2]
     assert resolver["role"] == "worker" and resolver["folder"] == str(tmp_path / "sp-7")
     assert "unfinished merge" in resolver["prompt"] and "conflict" in resolver["prompt"]
@@ -604,7 +612,7 @@ def test_an_ordinary_worker_is_not_told_about_a_merge(tmp_path):
 
 def test_a_conflict_the_worker_cannot_resolve_goes_to_the_owner_at_the_conflict_round_limit(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("done", {})] + [("failed", {"reason": "no"})] * 5, "reviewer": [("go", {})]})
-    drive(engine, 9)
+    drive(engine, 8)
     world.merge_conflict = True
     assert label(engine_step(engine)) == ("merge base", None)
     for _ in range(5):
@@ -624,13 +632,13 @@ def merging_without_the_owner(tmp_path, script=SCRIPT):
 
 def test_merge_without_owner_passes_the_owner_step_by_itself_with_no_inbox_entry(tmp_path):
     world, agent, engine = merging_without_the_owner(tmp_path)
-    drive(engine, 18)
+    drive(engine, 16)
     assert label(engine_step(engine)) == ("owner yes on merge", "yes")
     assert label(engine_step(engine)) == ("merge", "ok") and world.merged
     entries = journal(tmp_path).read()
     owner = [{k: v for k, v in e.items() if k != "at"} for e in entries if e.get("step") == "owner yes on merge"]
     assert owner == [{"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "setting",
-                      "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "own_commit": world.local}}]
+                      "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "remote_head": world.local}}]
     assert not any("asked" in e for e in entries)
 
 
@@ -642,9 +650,10 @@ def test_merge_without_owner_off_waits_for_the_owner(tmp_path):
 
 def test_merge_without_owner_does_not_skip_review_and_checks_on_a_new_head(tmp_path):
     world, agent, engine = merging_without_the_owner(tmp_path, {**SCRIPT, "reviewer": SCRIPT["reviewer"] + [("go", {})]})
-    drive(engine, 18)
+    drive(engine, 16)
     assert label(engine_step(engine)) == ("owner yes on merge", "yes")
-    world.remote[world.branch] = "newhead"          # a push after the setting's yes: taken in, then reviewed again
+    world.remote[world.branch] = "newhead"          # somebody else's push after the setting's yes: taken in, then reviewed again
+    world.take_in_answer, world.take_in_commit = "forward", "newhead"
     assert label(engine_step(engine)) == ("push", "ok")
     assert label(engine_step(engine)) == ("reviewer", "started") and not world.merged
 
@@ -681,8 +690,8 @@ def command_engine(tmp_path, command, checks_from="command", script=None):
 
 
 def to_checks(engine):
-    seen = [label(engine_step(engine)) for _ in range(16)]
-    assert seen[-4:] == [("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push base", "ok")]
+    seen = [label(engine_step(engine)) for _ in range(14)]
+    assert seen[-4:] == [("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push", "ok")]
 
 
 def finish(engine, limit=200):
@@ -829,15 +838,15 @@ def test_the_checks_field_carries_the_command_and_only_the_last_lines_of_its_tai
 
 def test_a_new_head_writes_the_body_once_and_the_same_text_is_not_written_again(tmp_path):
     world, agent, engine = build(tmp_path, {**BODY_SCRIPT, "reviewer": BODY_SCRIPT["reviewer"] * 2})
-    drive(engine, 12)
+    drive(engine, 11)
     engine_step(engine)
     assert world.edits == []                                        # the body the PR was opened with is not written again
-    world.remote[world.branch] = "c9"                               # a new head: its checks and review are not in yet
+    world.local = "c9"                                              # a new head: its checks and review are not in yet
     engine_step(engine)
     assert len(world.edits) == 1 and world.edits[0][0] == 12
     assert "## Checks\nnone" in world.edits[0][1] and "## Review\nnone" in world.edits[0][1]
-    engine_step(engine)                                             # `push` takes the head back to the commit of the task: the text of the first head, written once more
-    assert len(world.edits) == 2 and world.edits[1][1] == world.opened[1]
+    engine_step(engine)                                             # the same head: the same text
+    assert len(world.edits) == 1
 
 
 def test_a_forbidden_word_in_the_body_refuses_the_write(tmp_path):
@@ -1003,7 +1012,7 @@ def test_a_push_waits_for_the_ask_that_approves_it_and_goes_on_the_commit_it_app
     asked = engine_step(engine)
     assert asked.decision == Wait("owner yes on push")
     question = [e for e in journal(tmp_path).read() if "asked" in e][0]
-    assert question["commit"] == "c1" and question["head"] is None
+    assert question["commit"] == "c1" and question["head"] == "c1"
     answer(tmp_path, commit="c1")
     assert label(engine_step(engine)) == ("push", "ok") and world.remote[world.branch] == "c1"
 
@@ -1045,7 +1054,7 @@ def test_a_round_ends_with_what_it_worked_on_and_starts_again_when_that_changed(
     ended = [e for e in journal(tmp_path).read() if "ended" in e]
     assert [(e["ended"], e["again"]) for e in ended] == [("done", "c1")]
     assert engine_step(engine).decision == End("done") and world.cleanups == 1       # nothing changed: no second round
-    world.remote[world.branch] = "c9"                                               # a new head: a new round
+    world.local = "c9"                                                            # a new head: a new round
     assert engine_step(engine).decision == Step("take task")
 
 
@@ -1066,7 +1075,7 @@ def test_a_merge_with_a_target_the_head_lacks_is_behind_and_the_host_is_not_aske
     assert label(engine_step(engine)) == ("merge", "behind")
     assert world.merges == 0 and world.contains_calls == [("m0", world.remote[world.branch], True)]
     assert label(engine_step(engine)) == ("merge base", "ok")       # the shipped route: the target is taken in again, then the checks run again
-    assert label(engine_step(engine)) == ("push base", "ok") and world.merges == 0
+    assert label(engine_step(engine)) == ("push", "ok") and world.merges == 0
 
 
 def test_require_up_to_date_false_merges_a_head_that_lacks_the_target(tmp_path):
@@ -1312,13 +1321,13 @@ def test_answer_not_stale_on_setup_only(tmp_path):
     world, agent, engine = setup_engine(tmp_path, "echo prepared")
     drive(engine, 3)
     until_setup_done(engine)
-    asked = {"asked": "worker", "options": {}, "head": None, "commit": world.local, "per": {"setup": sha("echo prepared")}, "source": "role"}
+    asked = {"asked": "worker", "options": {}, "head": world.local, "commit": world.local, "per": {"setup": sha("echo prepared")}, "source": "role"}
     journal(tmp_path).append(asked)
     adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").unlink()                   # setup is stale now, nothing else changed
     ref = TASK
     assert inbox.stale_fact(engine, ref, asked, journal(tmp_path).read()) is None
     world.local = "c-other"
-    assert inbox.stale_fact(engine, ref, asked, journal(tmp_path).read()) == "commit"
+    assert inbox.stale_fact(engine, ref, asked, journal(tmp_path).read()) == "head"
 
 
 def test_setup_before_conflict_route(tmp_path):
@@ -1764,28 +1773,22 @@ def said(tmp_path, ask, result):
     journal(tmp_path).append({"step": ask, "result": result, "head": None, "source": "owner"})
 
 
-@pytest.mark.parametrize("node, before", [("push", 5), ("push base", 14)])
-def test_a_refused_push_of_the_shipped_task_is_a_named_ask_and_never_the_worker(tmp_path, node, before):
+def test_a_refused_push_of_the_shipped_task_is_a_named_ask_and_never_the_worker(tmp_path):
     world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, before)
-    if node == "push base":                  # `merge base` makes a commit of its own: there is something to push
-        engine.git.merge_base = lambda *_: setattr(world, "local", "merged") or "merged"
-        engine.git.clean_merge = lambda *_: True
-        engine.git.branch_head = lambda branch, where: world.remote.get(branch, "base1")
-        assert label(engine_step(engine)) == ("merge base", "ok")
+    drive(engine, 13)                                                 # reviewed, checked against the rules, the target taken in
     engine.git.push = refusing
-    assert label(engine_step(engine)) == (node, "refused")
+    assert label(engine_step(engine)) == ("push", "refused")
     asked = engine_step(engine)
-    assert asked.decision == Ask(f"{node}: refused", {"retry": "", "stop": ""})
+    assert asked.decision == Ask("push: refused", {"retry": "", "stop": ""})
     started = len(agent.started)
-    said(tmp_path, f"{node}: refused", "retry")
-    assert label(engine_step(engine)) == (node, "refused") and len(agent.started) == started
+    said(tmp_path, "push: refused", "retry")
+    assert label(engine_step(engine)) == ("push", "refused") and len(agent.started) == started
     engine_step(engine)
-    said(tmp_path, f"{node}: refused", "stop")
+    said(tmp_path, "push: refused", "stop")
     assert label(engine_step(engine))[0] == "stop" and len(agent.started) == started
 
 
-@pytest.mark.parametrize("workflow, node", [("task", "push"), ("task", "push base"), ("epic", "push"), ("pr comments", "push")])
+@pytest.mark.parametrize("workflow, node", [("task", "push"), ("epic", "push"), ("pr comments", "push")])
 def test_every_shipped_push_leads_a_refusal_to_its_named_ask(workflow, node):
     scheme = LOADED.scheme(REPOSITORY, workflow)
     ask = f"{node}: refused"
@@ -1798,7 +1801,7 @@ def test_every_shipped_push_leads_a_refusal_to_its_named_ask(workflow, node):
 
 def test_a_conflict_with_what_somebody_else_pushed_is_resolved_by_the_worker_who_is_told_so(tmp_path):
     world, agent, engine = build(tmp_path, {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {})]})
-    drive(engine, 5)                                                  # the worker is done; the push is next
+    drive(engine, 9)                                                  # reviewed and the target taken in; the push is next
     world.remote[world.branch], world.take_in_answer = "r9", "conflict"
     engine_step(engine)
     assert world.conflict and any(e.get("aborted") == "push" for e in journal(tmp_path).read())

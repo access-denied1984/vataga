@@ -453,6 +453,15 @@ def _stands_for(edge, ask):
                                     for e in _walk(expr))
 
 
+def _needs_stands(expr, ask):
+    """Whether `expr` can hold only while `stands(<ask>)` holds: the call itself, either side of `&&`, both sides of `||`."""
+    if isinstance(expr, cel.And):
+        return _needs_stands(expr.left, ask) or _needs_stands(expr.right, ask)
+    if isinstance(expr, cel.Or):
+        return _needs_stands(expr.left, ask) and _needs_stands(expr.right, ask)
+    return isinstance(expr, cel.Call) and expr.name == "stands" and any(isinstance(a, cel.Lit) and a.value == ask for a in expr.args)
+
+
 def _dominated(scheme, ask, target):
     """Whether every path from start to `target` passes `ask`: without the ask the target is unreachable. An edge guarded by `stands(<ask>)` passes it."""
     out = {id: [] for id in scheme.nodes}
@@ -460,6 +469,26 @@ def _dominated(scheme, ask, target):
         if e.from_ in out and e.from_ != ask and not _stands_for(e, ask):
             out[e.from_].append(e.to)
     return target not in _reach([scheme.start], out)
+
+
+def _published_unreviewed(scheme, live, err):
+    """Nothing a role wrote is published before its review. No path leads from a role that writes code to a node tagged `publishes` without
+    passing a node tagged `pr_review`, where the workflow has one; an edge whose guard needs `stands(<that node>)` to hold passes it."""
+    nodes = scheme.nodes
+    reviews = {id for id, node in nodes.items() if "pr_review" in node.tags}
+    if not reviews:
+        return
+    out = {id: [node.on_limit] if node.on_limit else [] for id, node in nodes.items()}
+    for e in scheme.edges:
+        guard = _parsed(e.when) if e.when else None
+        if e.from_ in out and not any(_needs_stands(guard, review) for review in reviews):
+            out[e.from_].append(e.to)
+    out.update({id: [] for id in reviews})
+    writers = [id for id, node in nodes.items() if node.kind == "role" and not _unresolved(node, live) and live.writes_code(role_of(node, live))]
+    for id in sorted(_reach([target for writer in writers for target in out[writer]], out)):
+        if "publishes" in nodes[id].tags:
+            err(f"workflows.{scheme.name}.nodes.{id}", "tags",
+                f"{id} publishes and a role that writes code reaches it without passing the review ({', '.join(sorted(reviews))})")
 
 
 def answers_questions(node):
@@ -724,6 +753,7 @@ def check_semantic(scheme, live, host_supports=None):
     _branches(scheme, live, err)
     _authorities(scheme, live, err)
     _routes(scheme, live, err)
+    _published_unreviewed(scheme, live, err)
 
     if host_supports is not None:
         for path, key, method in _host_methods(scheme):
