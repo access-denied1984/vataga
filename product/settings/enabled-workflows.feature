@@ -57,13 +57,13 @@ Feature: The workflows a repository runs
 
   Rule: A wrong list stops the load
 
-    @target @task-1164
+    @task-1164
     Scenario: A name that is no workflow stops the load
       Given the machine's settings list "task" and "tsak" in the enabled_workflows of repository "acme/app"
       When the settings of repository "acme/app" are loaded
       Then the load stops naming repositories.acme/app.enabled_workflows and "tsak"
 
-    @target @task-1164
+    @task-1164
     Scenario: A list in the table of a repository's own workflows names the key of the list
       Given the machine's settings list "task" in the workflows of repository "acme/app"
       When the settings of repository "acme/app" are loaded
@@ -76,7 +76,7 @@ Feature: The workflows a repository runs
       When the settings of repository "acme/app" are loaded
       Then the load stops naming repository_defaults.workflows and repository_defaults.enabled_workflows
 
-    @target @task-1164
+    @task-1164
     Scenario: A name in repository_defaults that one repository defines is kept
       Given the machine's settings define the workflow "nightly" of repository "acme/app"
       And they list "task" and "nightly" in repository_defaults.enabled_workflows
