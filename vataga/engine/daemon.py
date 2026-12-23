@@ -589,6 +589,7 @@ class Daemon:
         self.commands_ended = {}     # reference -> the handles of its unfinished commands that ended, each told once
         self.cache, self.discovered = {}, count()
         self.ran = {}                # reference -> the engine its last step was started with: it records the step if the repository stops meanwhile
+        self.connected = {}          # repository -> its last engine: the agents of a repository that stops meanwhile are counted through it
         self.unloaded = {}           # the repositories whose settings did not load at the last try
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
@@ -715,12 +716,16 @@ class Daemon:
                 if settings.handed_over(loaded, repository):
                     close_unloaded(repository, self.state, "daemon")
                 self.report_renames(loaded.renamed)
-                self.cache[repository] = self.connect(loaded, repository)
+                self.cache[repository] = self.connected[repository] = self.connect(loaded, repository)
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 if not isinstance(error, settings.SettingsError) or str(error) != said:     # settings that do not load are logged once
                     self.log(f"engine: {repository}: {error}")
                 return None
         return self.cache[repository]
+
+    def engine_of_runs(self, repository):
+        """The engine the runs of the repository are looked at through, for counting only: its last one when its settings no longer load."""
+        return self.engine(repository) or self.connected.get(repository)
 
     def served(self):
         """The repositories the daemon serves: those handed over to the engine (`engine = "new"`); the old code serves the rest. The API, its routes
@@ -1640,7 +1645,12 @@ class Daemon:
             if not self.fleet.here(reference) or self.failed_migration(reference):
                 continue
             engine = self.engine(known.repository)
-            if known.ended or reference in self.busy or engine is None:
+            if known.ended or reference in self.busy:
+                continue
+            if engine is None:      # the repository stopped: its agents hold their slots until they end, nothing else is done
+                if reference in self.flying and (last := self.engine_of_runs(known.repository)) is not None:
+                    if count := agents_running(last, self.handles_in(last, reference, known.ref)):
+                        now[reference] = count
                 continue
             handles = self.handles_in(engine, reference, known.ref)
             known.tokens = max(known.tokens, len(handles))      # a restarted daemon has stepped nothing: each unfinished start is a branch
@@ -1668,7 +1678,7 @@ class Daemon:
                 for h in self.handles_in(e, reference, known.ref)}
         pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}
         for name, journal_name in Journal.all(self.state):      # a pulled repository's runs wait for the core to record them
-            if name in pulled:
+            if name in pulled or name in self.unloaded:      # nor is a stopped one's run recorded yet
                 keep |= set(handles_of(Journal(name, journal_name, self.state).read()))
         for engine in engines.values():
             pending = getattr(engine.agent, "pending_scrubs", None)
@@ -1777,7 +1787,9 @@ class Daemon:
     def takes_slot(self, reference):
         """Whether a step of the reference holds one of `queue.parallel`'s slots (its workflow's `takes_slot`)."""
         ref = self.known[reference].ref
-        return self.loaded_of(ref.repository).workflow_value(ref.repository, ref.workflow, "takes_slot", True)
+        engine = self.engine_of_runs(ref.repository)
+        loaded = engine.loaded if engine is not None else self.loaded
+        return loaded.workflow_value(ref.repository, ref.workflow, "takes_slot", True)
 
     def held_slots(self, repository=None):
         """The slots taken (`repository`: only by its references): one per running agent, one a step holds from its dispatch

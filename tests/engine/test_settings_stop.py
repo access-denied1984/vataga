@@ -12,9 +12,10 @@ import pytest
 
 from vataga import cli, shipped
 from vataga.dispatch.adapters.serve import Core
-from vataga.engine import api, daemon, settings, settings_view
+from vataga.engine import api, daemon, refs, settings, settings_view
 from vataga.engine.fleet import routes
 from vataga.engine.journal import Journal
+from vataga.dispatch.adapters.store import Store
 from vataga.engine.writes import scopes
 
 REPOSITORIES = ('[repositories.alpha]\nengine = "new"\ntracker = "fake:alpha"\n'
@@ -31,8 +32,10 @@ def machine(tmp_path, monkeypatch):
         file, state = tmp_path / "machine.toml", tmp_path / "state"
         logs = []
 
-        def set(self, extra=""):
-            (tmp_path / "engine.toml").write_text(REPOSITORIES + extra)
+        def set(self, extra="", pulled=False):
+            """`pulled`: the core serves alpha."""
+            repositories = REPOSITORIES.replace('"fake:alpha"\n', '"fake:alpha"\ncore = "pull"\n') if pulled else REPOSITORIES
+            (tmp_path / "engine.toml").write_text(repositories + extra)
 
         def load(self, repository=None, **kw):
             return settings.load(repository, self.file, shipped=shipped.DIR, **kw)
@@ -260,3 +263,115 @@ def test_the_code_is_followed_when_its_repository_does_not_load(machine, ref):
         found.moved_to = "due"
         found.update_code()                               # nor is an update made
         assert found.exit_code is None
+
+
+# ---- the agents of a repository that stops while they run
+
+class Agents:
+    """An agent runner whose runs the test ends."""
+
+    def __init__(self, root):
+        self.root, self.running, self.scrubbed, self.pending = root, set(), [], []
+
+    def poll(self, handle):
+        return daemon.RUNNING if handle in self.running else daemon.FINISHED
+
+    def home(self, handle):
+        return self.root / handle
+
+    def pending_scrubs(self):
+        return self.pending
+
+    def scrub(self, handle, values):
+        self.scrubbed.append(handle)
+        return True
+
+
+def with_a_running_agent(machine, kind):
+    """A daemon or a core that counts one running agent of alpha#1; `(it, the agents)`."""
+    agents = Agents(machine.file.parent / "runs")
+    agents.running.add("a1")
+
+    def connect(loaded, repository):
+        return SimpleNamespace(loaded=loaded, repository=repository, state=machine.state, agent=agents, command=agents)
+
+    machine.set(pulled=kind == "core")
+    journal = Journal("alpha", 1, machine.state)
+    journal.append({"workflow": "task", "source": "engine"})
+    journal.append({"started": "worker", "handle": "a1"})
+    if kind == "daemon":
+        found = daemon.Daemon(machine.file, state=machine.state, connect=connect, log=machine.logs.append)
+        found.add(refs.parse(found.loaded_of("alpha"), "alpha#1"), "test")
+        found.watch_commands()
+    else:
+        found = Core(machine.file, state=machine.state, connect=connect, log=machine.logs.append, clock=lambda: 0.0)
+        found.store = Store(machine.state / "core.db", ttl=60, keep=10)
+        found.watch("alpha#1", journal.read())
+        found.look_at_runs("alpha#1", 0, 0)
+    assert found.held_slots() == 1
+    return found, agents
+
+
+@pytest.mark.parametrize("kind", ["daemon", "core"])
+def test_the_running_agents_of_a_stopped_repository_hold_their_slots_until_they_end(machine, kind):
+    found, agents = with_a_running_agent(machine, kind)
+    machine.set(BROKEN, pulled=kind == "core")
+    read_again(found)
+    assert found.engine("alpha") is None
+
+    def look():
+        if kind == "daemon":
+            found.watch_commands()
+        else:
+            found.look_at_runs("alpha#1", 1, found.flying.get("alpha#1", 0))
+
+    look()
+    assert found.held_slots() == 1
+    if kind == "core":
+        assert [handle for _, handle, _ in found.runs_watched()] == ["a1"]
+    agents.running.clear()
+    look()
+    assert found.held_slots() == 0
+    if kind == "core":
+        found.shutdown()
+
+
+@pytest.mark.parametrize("kind", ["daemon", "core"])
+def test_a_slotless_workflow_stays_slotless_when_its_repository_stops(machine, kind):
+    machine.set("[repositories.alpha.workflows.task]\ntakes_slot = false\n")
+    agents = Agents(machine.file.parent / "runs")
+    connect = lambda loaded, repository: SimpleNamespace(loaded=loaded)
+    found = (daemon.Daemon if kind == "daemon" else Core)(machine.file, state=machine.state, connect=connect, log=machine.logs.append)
+    assert found.engine("alpha") is not None
+    ref = refs.parse(found.loaded_of("alpha"), "alpha#1")
+    machine.set(BROKEN)
+    read_again(found)
+    if kind == "daemon":
+        found.known["alpha#1"] = SimpleNamespace(repository="alpha", ref=ref)
+        assert found.takes_slot("alpha#1") is False
+    else:
+        assert found.takes_slot("alpha", ref) is False
+        found.shutdown()
+
+
+def test_the_core_keeps_the_stop_of_a_task_while_its_repository_does_not_load(machine):
+    found, _agents = with_a_running_agent(machine, "core")
+    machine.set(BROKEN, pulled=True)
+    read_again(found)
+    found.rounds.add("alpha#1")
+    found.finish_rounds()
+    assert found.rounds == {"alpha#1"}
+    found.shutdown()
+
+
+def test_the_leftover_scrub_keeps_the_runs_of_a_stopped_repository(machine):
+    machine.set(BROKEN)
+    agents = Agents(machine.file.parent / "runs")
+    agents.pending = ["a1", "old"]
+    Journal("alpha", 1, machine.state).append({"started": "worker", "handle": "a1"})
+    found = daemon.Daemon(machine.file, state=machine.state, log=machine.logs.append,
+                          connect=lambda loaded, repository: SimpleNamespace(loaded=loaded, repository=repository, state=machine.state, agent=agents))
+    found.add(refs.parse(found.loaded_of("beta"), "beta#1"), "test")
+    assert found.engine("alpha") is None
+    found.scrub_leftovers()
+    assert agents.scrubbed == ["old"]
