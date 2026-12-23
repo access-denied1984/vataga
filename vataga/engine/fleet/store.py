@@ -202,13 +202,24 @@ def grant(state, reference, machine, term) -> Lease:
             if held["machine"] != machine:
                 raise LeaseTaken(reference, held["machine"])
             return lease_of(held)
-        seq = read(root, "lease-seq.json", {"next": 1})["next"]
-        write(root, "lease-seq.json", {"next": seq + 1})       # first: a crash leaves a gap, never a number used twice
+        seq = take_seq(root)
         at = now_text()
         lease = Lease(reference, machine, tuple(term), at, at, id=uuid.uuid4().hex, seq=seq)
         rows[reference] = lease_row(lease)
         write(root, "leases.json", rows)
         return lease
+
+
+def take_seq(root) -> int:
+    """The next number of a grant, under the store's lock: it lives outside the core's store, so it rises across a lost one."""
+    seq = read(root, "lease-seq.json", {"next": 1})["next"]
+    write(root, "lease-seq.json", {"next": seq + 1})       # first: a crash leaves a gap, never a number used twice
+    return seq
+
+
+def next_seq(state) -> int:
+    with locked(state) as root:
+        return take_seq(root)
 
 
 def renew(state, machine, references, at) -> None:

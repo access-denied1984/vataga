@@ -35,7 +35,7 @@ Feature: A task is stepped under a lease
 
   Rule: A hub whose store was lost grants nothing until the leases could be renewed
 
-    @target @task-1297
+    @task-1297
     Scenario: A hub that made its store again lets the runners renew first
       Given the runner beta holds the lease of task 1 with the generation (1, "alpha", 5)
       And the store of the hub alpha is removed and a new core starts on alpha
@@ -87,7 +87,7 @@ Feature: A task is stepped under a lease
       Then beta holds the lease of task 1 and steps it
       And the writer of app has raised its fence to the lease's generation
 
-    @target @task-1297
+    @task-1297
     Scenario: The hub's executor takes its tasks from the same leases as a runner
       Given the hub alpha and the runner beta are on for the repository
       And tasks 1 and 2 are ready

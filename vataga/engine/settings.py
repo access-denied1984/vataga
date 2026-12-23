@@ -1763,16 +1763,13 @@ class Settings:
                 self.fail(path, f"names the tool {parts[3]!r}, which is not one of {', '.join(TOOLS)}")
 
     def check_pulled(self):
-        """A pulled repository is handed over (`engine = "new"`), and no runner is on for it: until #1297 the fleet's leases and the core's
-        never hold one repository."""
+        """A pulled repository is handed over (`engine = "new"`)."""
         for repository in self.names("repositories"):
             path = f"repositories.{repository}.core"
             if self.values.get(path, (None,))[0] != PULLED:
                 continue
             if not handed_over(self, repository):
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
-            if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
-                self.fail(path, f'= "{PULLED}" needs the leases of the hub', repository)
 
     def check_budgets(self):
         """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""

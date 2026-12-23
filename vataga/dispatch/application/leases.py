@@ -7,16 +7,16 @@ from typing import Callable
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Lost, Taken, renew, take
 
 
-def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank=None) -> list[Lease]:
+def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank=None, may: Callable[[str], bool] | None = None) -> list[Lease]:
     """The ready tasks due by `now`, the earliest first (or in the order `rank` gives the due ones), that the executor may hold: at most
-    `free[repository]` of each repository. A task another executor holds, or took in the meantime, is left. A hub whose store was made
+    `free[repository]` of each repository, and only those `may` allows it. A task another executor holds, or took in the meantime, is left. A hub whose store was made
     again grants nothing until `grants_after` (decision 4): every runner that holds a lease renews it first."""
     taken: list[Lease] = []
     left = dict(free)
     if now < float(store.meta("grants_after") or 0):
         return taken
     for item in (rank or list)(store.ready(now)):
-        if left.get(item.repository, 0) <= 0:
+        if left.get(item.repository, 0) <= 0 or may is not None and not may(item.reference):
             continue
         with store.transaction() as tx:
             held = tx.lease(item.reference)

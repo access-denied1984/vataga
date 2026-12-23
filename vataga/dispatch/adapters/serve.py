@@ -21,7 +21,7 @@ from pathlib import Path
 
 from vataga import shipped
 from vataga.dispatch.adapters.store import NO_GENERATION, Store
-from vataga.dispatch.adapters import runs
+from vataga.dispatch.adapters import hub, runs
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import renew_leases, take_ready
@@ -32,6 +32,7 @@ from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
 from vataga.engine.adapters import github
 from vataga.engine.agent import FAILED
+from vataga.engine.writes import context
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.journal import Journal, state_root
 from vataga.engine.ports import Epic, QueueEntry
@@ -156,7 +157,11 @@ class Core:
         """Take the epoch, open the store, make it again from the journals when it is gone, and take back the leases of the machine's earlier
         epochs at once (holding the lock proves no earlier core runs)."""
         base = folder(self.state)
-        self.store = Store(base / "core.db", ttl=self.loaded.value("lease.ttl"), keep=self.loaded.value("core.events_keep"))
+        state = self.state if self.state is not None else state_root()
+        self.store = Store(base / "core.db", ttl=self.loaded.value("lease.ttl"), keep=self.loaded.value("core.events_keep"),
+                           **({"generation": hub.generations(state, self.loaded)} if hub.is_hub(self.loaded) else {}))
+        if hub.is_hub(self.loaded):
+            context.set_generation_source(self.generation_of)       # a step's writes carry its lease's generation
         self.intake = open_intake(base / "core.db", self.clock, self.log)
         now = self.clock()
         self.store.connection().execute("DELETE FROM hung")     # the threads of an earlier epoch died with its process
@@ -197,7 +202,13 @@ class Core:
             found.append((ref.text(), Journal(repository, name, self.state).read()))
         return found
 
+    def generation_of(self, reference):
+        lease = self.store.lease(reference)
+        return lease.generation if lease is not None and lease.executor == self.executor else NO_GENERATION
+
     def shutdown(self):
+        if hub.is_hub(self.loaded):
+            context.set_generation_source(None)
         self.pool.shutdown(wait=False)
         self.turns.shutdown(wait=False)
         if self.store is not None:
@@ -520,7 +531,12 @@ class Core:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None and self.may_start(repository)}
-        for lease in take_ready(self.store, self.executor, free, now, rank=self.unheld_rank):
+        on_hub = hub.is_hub(self.loaded)
+        may = (lambda reference: hub.may_take(self.loaded, self.machine, reference)) if on_hub else None
+        taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may)
+        if on_hub:
+            hub.raise_fences(self.state, self.loaded, taken, self.log)
+        for lease in taken:
             self.start_step(lease, now)
 
     def start_step(self, lease, now):
