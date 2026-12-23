@@ -55,6 +55,11 @@ def test_the_branch_and_the_folder_of_a_task_are_facts_that_cost_no_request():
                for name in ("branch", "folder"))
 
 
+def test_pr_open_is_a_live_bool_fact_read_from_the_attribute():
+    assert FACTS["pr_open"].type == "bool" and "host.pr_for_branch" in FACTS["pr_open"].ports
+    assert FACTS["pr_open"].read(facts(pr_open=True)) is True and FACTS["pr_open"].read(facts(pr_open=False)) is False
+
+
 def test_live_facts_read_the_attribute():
     sample = facts(base_ahead=2, commit="c1", reviewed=True)
     assert FACTS["head"].read(sample) == "h1" and FACTS["base_ahead"].read(sample) == 2

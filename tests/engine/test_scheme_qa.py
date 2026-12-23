@@ -36,15 +36,18 @@ def test_stand_steps_surround_qa(workflow, base, extra):
     assert interpret.decide(scheme, found, journal, LIVE)[0].step == "owner yes on merge"
 
 
+RECORDED = CHECKED + [e("open PR", "ok", "h1"), e("review status", "ok", "h1", "engine")]
+
+
 def test_task_with_qa_label_visits_qa_after_open_pr():
     assert decide(qa_facts(**PR), CHECKED) == ("Step", "qa")
     assert decide(qa_facts(pr=None), CHECKED) == ("Step", "open PR")
-    assert decide(qa_facts(**PR), CHECKED + [e("open PR", "ok", "h1")]) == ("Step", "qa")
+    assert decide(qa_facts(**PR), RECORDED) == ("Step", "qa")
 
 
 def test_task_without_label_skips_qa():
+    assert decide(qa_facts(OTHER, **PR), RECORDED) == ("Wait", "owner yes on merge")
     assert decide(qa_facts(OTHER, **PR), CHECKED) == ("Wait", "owner yes on merge")
-    assert decide(qa_facts(OTHER, **PR), CHECKED + [e("open PR", "ok", "h1")]) == ("Wait", "owner yes on merge")
 
 
 def test_a_pass_goes_on_to_the_owner():

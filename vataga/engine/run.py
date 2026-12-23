@@ -568,7 +568,7 @@ def run_add_tasks(ctx, node):
                 if str(blocker) not in map(str, ctx.tracker.blockers(number)):
                     raise RuntimeError(f"the blocker #{blocker} was not read back")
             current = ctx.tracker.task(number)
-            moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "done")} - {None}
+            moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "review", "done")} - {None}
             if not (found and moved_on):
                 with context.item(f"{index} status"):
                     ctx.tracker.set_status(number, event)
@@ -675,6 +675,10 @@ def run_close_finding(ctx, node):
 
 
 def run_set_status(ctx, node):
+    """`args.optional`: an event the repository's `statuses` do not map is skipped, the tracker is not asked for it."""
+    event = ctx.args["status"]
+    if ctx.args.get("optional") and not ctx.loaded.value(f"repositories.{ctx.engine.repository}.statuses.{event}", ""):
+        return Done("ok", {"skipped": True})
     ctx.works.set_status(ctx.engine, ctx.facts, ctx.args["status"])
     return Done("ok")
 
