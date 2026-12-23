@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 from collections import OrderedDict, deque
 
+from ...intake.domain.budget import until_of
 from ...ports.tracker import TrackerError
 
 API = "https://api.github.com"
@@ -24,12 +25,13 @@ REASONS = ("missing", "scope", "invalid", "rate_limited", "transient", "unsuppor
 
 
 class GitHubError(TrackerError):
-    """A provider failure with its class (`reason`, one of `REASONS`) and whether it may have written (`write`)."""
+    """A provider failure with its class (`reason`, one of `REASONS`) and whether it may have written (`write`). A refusal for the rate
+    (`rate_limited`) carries `rate_limited_until`, the time the source takes requests again (epoch seconds): never slept on (ADR 0016 decision 7)."""
 
-    def __init__(self, message, status=None, reason="transient", write="none"):
+    def __init__(self, message, status=None, reason="transient", write="none", rate_limited_until=None):
         super().__init__(message, status)
         assert reason in REASONS, reason
-        self.reason, self.write = reason, write
+        self.reason, self.write, self.rate_limited_until = reason, write, rate_limited_until
 
 
 def urlopen_fetch(method, url, headers, body):
@@ -121,6 +123,7 @@ class Transport:
         self.token, self.fetch, self.api, self.size = token, fetch or urlopen_fetch, api.rstrip("/"), size
         self.cache_entries, self.stats = cache_entries, stats or Stats()
         self.cache, self.cache_lock = OrderedDict(), threading.Lock()       # url -> (etag, body, headers): the last answer of each GET
+        self.meter = None       # `meter(method, reads)` is called before each request and may raise `RateLimited`; `meter.seen(status, headers)` after it, `meter.unchanged(method, reads)` on a 4xx
 
     def redact(self, text):
         token = self.token()
@@ -130,8 +133,8 @@ class Transport:
         return {"Authorization": f"Bearer {self.token()}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "vataga"}
 
-    def failure(self, text, status=None, reason="transient", write="none"):
-        return GitHubError(self.redact(text), status, reason, write)
+    def failure(self, text, status=None, reason="transient", write="none", until=None):
+        return GitHubError(self.redact(text), status, reason, write, until)
 
     def send(self, method, path, body=None, query=None, reads=False):
         url = path if path.startswith("https://") else self.api + path
@@ -144,20 +147,28 @@ class Transport:
         cached = self.cached(url) if method == "GET" else None
         if cached:
             headers["If-None-Match"] = cached[0]
+        if self.meter is not None:
+            self.meter(method, reads)       # a request the budget has no room for is not sent: `RateLimited`
         try:
             status, reply, raw = self.fetch(method, url, headers, data)
         except (OSError, ValueError) as error:
             self.stats.record("error")
             raise self.failure(f"{method} {path}: the server is not reachable ({type(error).__name__})",
                                write=unsure(method, reads)) from None
+        if self.meter is not None and getattr(self.meter, "seen", None) is not None:
+            self.meter.seen(status, reply)
         if status == 304 and cached:
             self.stats.record("304", reply)
             return (json.loads(cached[1]) if cached[1] else None), {**cached[2], **reply}      # a 304 may leave out the `Link` of the page
         self.stats.record("200" if 200 <= status < 300 else "error", reply)
         if not 200 <= status < 300:
             detail = message_of(raw)
-            raise self.failure(f"{method} {path}: HTTP {status}{': ' + detail if detail else ''}", status,
-                               classify(status, reply, detail), unsure(method, reads) if status >= 500 else "none")
+            reason = classify(status, reply, detail)
+            if status < 500 and self.meter is not None and getattr(self.meter, "unchanged", None) is not None:
+                self.meter.unchanged(method, reads)
+            raise self.failure(f"{method} {path}: HTTP {status}{': ' + detail if detail else ''}", status, reason,
+                               unsure(method, reads) if status >= 500 else "none",
+                               until_of(status, reply, self.stats.clock()) if reason == "rate_limited" else None)
         try:
             found = (json.loads(raw) if raw else None), reply
         except ValueError:
@@ -194,7 +205,9 @@ class Transport:
                 chunk, headers = self.send("GET", url, query=query)
             except TrackerError as error:
                 if incomplete and page:
-                    raise incomplete(f"GET {path}: page {page + 1} cannot be read ({error}); the list is incomplete") from error
+                    cut = incomplete(f"GET {path}: page {page + 1} cannot be read ({error}); the list is incomplete")
+                    cut.rate_limited_until = getattr(error, "rate_limited_until", None)
+                    raise cut from error
                 raise
             if not isinstance(chunk, list):
                 raise self.failure(f"GET {path}: a list was expected")
@@ -221,7 +234,11 @@ class Transport:
 
     def graphql(self, query, variables, write=False):
         """The `data` of a GraphQL answer; for a mutation (`write`) every failure has an unknown effect."""
-        data, _ = self.send("POST", "/graphql", {"query": query, "variables": variables}, reads=not write)
+        data, reply = self.send("POST", "/graphql", {"query": query, "variables": variables}, reads=not write)
         if not isinstance(data, dict) or data.get("errors") or not isinstance(data.get("data"), dict):
-            raise self.failure("POST /graphql: the answer has errors or no data", write="unknown" if write else "none")
+            errors = data.get("errors") if isinstance(data, dict) else None
+            limited = bool(errors) and (reply.get("x-ratelimit-remaining") == "0"        # GitHub answers its GraphQL limit inside a 200
+                                        or any(isinstance(error, dict) and error.get("type") == "RATE_LIMITED" for error in errors))
+            raise self.failure("POST /graphql: the answer has errors or no data", reason="rate_limited" if limited else "transient",
+                               write="unknown" if write else "none", until=until_of(200, reply, self.stats.clock()) if limited else None)
         return data["data"]

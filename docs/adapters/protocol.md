@@ -30,7 +30,7 @@ A secret reaches the program only as a path (`*_file`) or through `env`; no sett
 
 The engine sends `{"jsonrpc": "2.0", "id": n, "method": "<port>.<method>", "params": {...}}`; the program answers with the line that has the
 same `id`: `{"jsonrpc": "2.0", "id": n, "result": ...}` or `{"jsonrpc": "2.0", "id": n, "error": {"code": 1, "message": "...", "data": {"kind": "..."}}}`.
-`kind` is one of `not_found`, `incomplete`, `missing_labels` (a `split` or a `create_task` wanted labels the repository lacks: the names in `error.data.labels`), `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `other`
+`kind` is one of `not_found`, `incomplete`, `missing_labels` (a `split` or a `create_task` wanted labels the repository lacks: the names in `error.data.labels`), `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `rate_limited` (the source refused for the rate: `error.data.until` is when it takes requests again, epoch seconds, else a minute from now; the engine never waits on it), `other`
 (missing: `other`); each port raises the exception its callers catch for it (`bridge.RAISES`). A line without an `id` and with the method
 `changed` or `tap` is an event the program sends on its own.
 

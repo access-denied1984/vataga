@@ -12,7 +12,13 @@ REPOSITORY = "o/r"
 
 class Loaded:
     def source_value(self, source, key):
-        return {"max_age": 900, "poll_interval": 60}[key]
+        return {"max_age": 900, "poll_interval": 60}.get(key)
+
+    def value(self, path, default=None):
+        return default
+
+    def repository_value(self, repository, key):
+        return None
 
 
 class Host:

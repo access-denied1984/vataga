@@ -61,7 +61,7 @@ def hook(state, loaded, repository: str, found, event: str, delivery: str | None
     intake = open_intake(core_file(state), lambda: now, lambda text: None)
     store = opened(state, loaded)
     try:
-        readers = record_hook(intake.store, [trackers.tracker_name(loaded, repository), trackers.host_name(loaded, repository)], scopes_of(found), found.heads)
+        readers = record_hook(intake.store, [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")], scopes_of(found), found.heads)
         known = {reference for reference, *_ in store.refs(repository)}
         named = [f"{repository}#{number}" for number in (*found.tasks, *found.dependencies)]
         body = {"event": event, "delivery": delivery}
