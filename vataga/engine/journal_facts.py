@@ -1,7 +1,8 @@
 """The journal facts a condition may read (spec §6): derived from the replay of the round alone, registered with `kind = "journal"`."""
 from datetime import datetime
 
-from . import failures, rounds, vocabulary
+from ..dispatch.application import failures
+from . import rounds, vocabulary
 from .per import entry_value, new_work
 from .agent import FAILED
 from .fact_registry import Fact, fact, register
@@ -159,7 +160,7 @@ _journal("came_from", "bool", _came_from, ("node", "node"))      # the visit bef
 _journal("limit_reached", "bool", _limit_reached, ("node",))      # the node has used its visits: the return edge to it would take its `on_limit`
 _journal("role_answers", "bool", _role_answers, ("node",))      # the question of the node's latest result is the answering role's (`questions.answered_by`, `questions.always_owner`)
 _journal("setting", "string", lambda r, key: r.live.setting(key), ("setting",), nullable=True)
-_journal("failures_in_row", "int", lambda r: _in_row(r, failures.ALL_BUT_LOST))      # ADR 0021: raised, refused or `failed` of a `retries` node
+_journal("failures_in_row", "int", lambda r: _in_row(r, failures.ALL_BUT_LOST))      # raised, refused or `failed` of a `retries` node
 _journal("aborts_in_row", "int", lambda r: _in_row(r, (failures.LOST,)))      # the same for runs that ended `lost`
 _journal("failure_cause", "string", _failure_cause)      # `error`, `refused` or the failure kind; "" with no failure
 _journal("failure_age", "int", _failure_age, with_facts=True)      # seconds since that failure

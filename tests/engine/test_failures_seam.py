@@ -1,4 +1,4 @@
-"""What the daemon and the core supply to the facts of a failed step (ADR 0021, `Facts`): the commit of the code they run, and the time."""
+"""What the daemon and the core supply to the facts of a failed step: the commit of the code they run, and the time."""
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 

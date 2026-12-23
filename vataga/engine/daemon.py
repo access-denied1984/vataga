@@ -49,7 +49,7 @@ keeps its commit.
 A task whose step fails (is refused, or raises) `daemon.failures` times in a row gets one inbox entry (`<step>: gave up`,
 options retry and stop) and no more tries; before that, a failure is tried again after
 `daemon.poll_interval`, whatever the interval its repository is polled at.
-A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5 (ADR 0021).
+A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5.
 A step that raised a transient GitHub error (a rate limit, a 5xx, a timeout) is no failure: it is tried again after the rate limit's
 reset, or after a backoff that doubles from `daemon.poll_interval` up to an hour; only a permanent error counts towards `daemon.failures`.
 """
@@ -75,9 +75,10 @@ from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import (api, api_json, branches, bridge, chat, events, failures as failures_, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
+from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
+from ..dispatch.application import failures as failed_steps
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -188,14 +189,14 @@ def take_wakes(state):
 
 # ---- the rules the daemon applies
 
-cause_of = failures_.cause_of
+cause_of = failed_steps.cause_of
 
 
 def failures(entries, step, retries=lambda step: True):
     """How many times in a row `step` has failed at the end of the journal: refused (`aborted`), raised (`error`) or a `failed` result. A result
     of the step or an entry of the owner starts the count again; a run that ended for a cause outside the model is not counted
     (`failures.in_row`)."""
-    return failures_.in_row(entries, step, failures_.FAILED_CAUSES, retries)
+    return failed_steps.in_row(entries, step, failed_steps.FAILED_CAUSES, retries)
 
 
 def hold_closes(loaded, key):
@@ -239,7 +240,7 @@ def transient_retry_at(entries, step, reason, now, poll, reset):
 def again_in_a_row(entries, step):
     """How many runs of `step` in a row ended for a cause outside the model at the end of the journal (`failures.in_row`: a refusal of the
     provider and a run refused to resume its session are not counted)."""
-    return failures_.in_row(entries, step, failures_.RUN_CAUSES, lambda step: False)
+    return failed_steps.in_row(entries, step, failed_steps.RUN_CAUSES, lambda step: False)
 
 
 def just_again(entries, step):
@@ -2152,7 +2153,7 @@ class Daemon:
             known.retry_at = outcome.retry_at if known.retry else None     # a wait that is due at a time (checks not shown yet)
         elif lost:
             pass
-        elif outcome.result is None or (outcome.result == FAILED and run.retries_of(engine, known.ref)(decision.name)):
+        elif outcome.result is None or (outcome.result == FAILED and run.retries_of(engine, known.ref, entries)(decision.name)):
             self.fail(reference, decision.name, outcome.note or outcome.result or "refused")      # refused, or a step the registry has tried again: counted
         else:
             self.wake(reference, "next step")
@@ -2199,7 +2200,7 @@ class Daemon:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
                 entries = journal.read()
                 lost = just_again(entries, step)
-                found = again_in_a_row(entries, step) if lost else failures(entries, step, run.retries_of(engine, known.ref))
+                found = again_in_a_row(entries, step) if lost else failures(entries, step, run.retries_of(engine, known.ref, entries))
                 if found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
                     head = head_in(entries)
                     journal.append({"asked": f"{step}: {GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})

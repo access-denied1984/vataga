@@ -569,19 +569,19 @@ class Core:
         if transient:
             retry_at = daemon.transient_retry_at(journal.read(), name, transient, now, self.value("daemon.poll_interval"), github.STATS.reset)
             return run.Outcome(Step(name), None, repr(error), retry_at=retry_at)
-        lost = daemon.just_again(journal.read(), name)
         if self.give_up(flight, journal, name, repr(error)):
             return run.Outcome(Ask(name, {}), None, "gave up")
-        return run.Outcome(Step(name), None, repr(error)) if not lost else run.Outcome(Step(name), "lost", "lost run", more=True)
+        return run.Outcome(Step(name), None, repr(error))
 
     def count_refusal(self, flight, outcome):
         """A step that was refused or lost, or a `failed` result of a node tagged `retries`, is counted as `Daemon.settle` counts it."""
         decision = outcome.decision
-        if not isinstance(decision, Step) or not (outcome.result is None or (outcome.result == FAILED
-                                                  and run.retries_of(flight.engine, flight.ref)(decision.name))):
+        if not isinstance(decision, Step) or outcome.result not in (None, FAILED):
             return outcome
         journal = Journal(flight.ref.repository, flight.ref.name(), self.state)
         entries = journal.read()
+        if outcome.result == FAILED and not run.retries_of(flight.engine, flight.ref, entries)(decision.name):
+            return outcome
         lost = outcome.result is None and daemon.just_again(entries, decision.name)
         if self.give_up(flight, journal, decision.name, outcome.note or outcome.result or "refused"):
             return run.Outcome(Ask(decision.name, {}), None, "gave up")
@@ -589,16 +589,20 @@ class Core:
 
     def give_up(self, flight, journal, name, reason):
         """At `daemon.failures` failures of the step in a row (`daemon.lost_limit` runs of it that ended outside the model) the owner is asked;
-        True when the question was written now."""
-        entries = journal.read()
-        lost = daemon.just_again(entries, name)
-        count = daemon.again_in_a_row(entries, name) if lost else daemon.failures(entries, name, run.retries_of(flight.engine, flight.ref))
-        if count < self.value("daemon.lost_limit" if lost else "daemon.failures") or daemon.gave_up(entries):
+        True when the question was written now. Nothing is written while a step or an answer holds the task."""
+        try:
+            with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
+                entries = journal.read()
+                lost = daemon.just_again(entries, name)
+                count = daemon.again_in_a_row(entries, name) if lost else daemon.failures(entries, name, run.retries_of(flight.engine, flight.ref, entries))
+                if count < self.value("daemon.lost_limit" if lost else "daemon.failures") or daemon.gave_up(entries):
+                    return False
+                head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
+                journal.append({"asked": f"{name}: {daemon.GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
+                self.log(f"core: {flight.lease.reference}: {name} failed {count} times in a row: in the inbox")
+                return True
+        except inbox.AnswerError:       # busy: the next failure of the step asks
             return False
-        head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
-        journal.append({"asked": f"{name}: {daemon.GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
-        self.log(f"core: {flight.lease.reference}: {name} failed {count} times in a row: in the inbox")
-        return True
 
     # ---- a step that hangs
 

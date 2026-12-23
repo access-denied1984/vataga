@@ -6,7 +6,7 @@ import pytest
 
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.application.ready import record_event
-from vataga.engine import refs
+from vataga.engine import inbox, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
 from vataga.engine.journal import Journal
@@ -104,6 +104,20 @@ def test_a_lost_run_is_run_again_at_once_until_the_lost_bound_asks_the_owner(wor
     assert [e["asked"] for e in entries if "asked" in e] == ["worker: gave up"]
 
 
+def test_the_core_asks_nothing_while_an_answer_holds_the_task(world, monkeypatch):
+    found = world(fake=raises)
+    value = found.core.value
+    monkeypatch.setattr(found.core, "value", lambda key: 0 if key == "inbox.answer_wait" else value(key))      # the setting's least is 1 s
+    journal = Journal("alpha", 1, found.state)
+    for _ in range(found.core.value("daemon.failures")):
+        journal.append({"error": "worker", "reason": "boom", "source": "core"})
+    flight = SimpleNamespace(lease=SimpleNamespace(reference="alpha#1"), ref=refs.of_name(found.core.loaded, "alpha", "1"), engine=found.core.engine("alpha"))
+    with inbox.step_lock(journal, 0):
+        assert not found.core.give_up(flight, journal, "worker", "boom")
+    assert not [e for e in journal.read() if "asked" in e]
+    assert found.core.give_up(flight, journal, "worker", "boom")
+
+
 def test_a_ready_task_waits_while_the_slots_are_full_and_goes_in_the_order_of_its_class(world):
     found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False), queue={"parallel": 1})
     found.world.labels[1] = "backlog"
@@ -128,7 +142,6 @@ def test_a_task_that_a_hook_names_is_stepped_even_when_no_pass_found_it(world):
 
 
 def test_with_every_thread_hung_the_core_starts_no_step_and_the_notice_says_so(world):
-    from vataga.engine import inbox
     found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False), queue={"parallel": 1}, engine_extra="[core]\nspare_threads = 1\n")
     found.world.labels[1] = "backlog"
     for number in (2, 3, 4):

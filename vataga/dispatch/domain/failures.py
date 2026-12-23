@@ -1,13 +1,13 @@
-"""What the journal says of a step that failed (`docs/adr/0021-the-scheme-says-what-a-failure-does.md`, decision 2): the one count the facts of the
+"""What the journal says of a step that failed (raised, refused, lost): the one count the facts of the
 conditions, the daemon and the core read. Pure.
 
 A failure is a step that raised (`error`), was refused or lost (`aborted`) or has a `failed` result of a node tagged `retries`. A failure of a
-service (a transient error of an adapter, a run its provider refused) and a conflict are none; a round pinned before the ADR (registry below 5)
+service (a transient error of an adapter, a run its provider refused) and a conflict are none; a round pinned with a registry below 5
 still counts a conflict, so that its `gave up` bounds a conflict met again. A count ends with a result of the same step or with
 an entry of the owner; the entries `started`, `waiting`, `note`, `notice`, `repair`, `released`, `asked` and `ended` change nothing."""
-FORBIDDEN_WORD = "forbidden word"      # the result of a role run whose text holds one (ADR 0021, decision 6)
+FORBIDDEN_WORD = "forbidden word"      # the result of a role run whose text holds one
 ERROR, REFUSED, LOST = "error", "refused", "lost"
-SERVICE_KINDS = ("limit", "unavailable", "auth")      # a run its provider refused: ADR 0024
+SERVICE_KINDS = ("limit", "unavailable", "auth")      # a run its provider refused
 RUN_CAUSES = (LOST, "too large", "no result", "client")      # a run that ended outside the model, the service's refusals aside
 FAILED_CAUSES = (ERROR, REFUSED)      # what `daemon.failures` bounds
 ALL_BUT_LOST = (ERROR, REFUSED, *(cause for cause in RUN_CAUSES if cause != LOST))      # `failures_in_row`
@@ -22,7 +22,7 @@ def cause_of(entry):
 
 
 def _counts_conflicts(entries):
-    """Whether the round's pin is older than ADR 0021: its conditions have no other bound of a conflict than `gave up`."""
+    """Whether the round's pin is older than registry 5: its conditions have no other bound of a conflict than `gave up`."""
     pinned = next((e["scheme"] for e in reversed(entries) if isinstance(e.get("scheme"), dict) and "body" in e["scheme"]), None)
     return pinned is not None and pinned["registry"] < CONFLICT_REGISTRY
 

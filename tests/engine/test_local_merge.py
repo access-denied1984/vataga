@@ -179,7 +179,7 @@ def test_a_conflict_writes_nothing_and_merge_base_then_conflicts_in_the_tasks_wo
     before = sh(repo, "rev-parse", "master")
     real, engine.git = engine.git, Stale(engine.git)
     outcome = base.engine_step(engine)
-    assert outcome.decision == Step("merge locally") and outcome.result == "behind"       # the target is taken in at `merge base` (ADR 0021)
+    assert outcome.decision == Step("merge locally") and outcome.result == "behind"       # the target is taken in at `merge base`
     assert sh(repo, "rev-parse", "master") == before and merges(repo) == []
     assert not any(e.get("aborted") == "merge locally" for e in entries(tmp_path))
     engine.git = real

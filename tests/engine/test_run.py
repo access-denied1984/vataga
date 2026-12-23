@@ -1803,7 +1803,7 @@ def test_a_conflict_with_what_somebody_else_pushed_is_resolved_by_the_worker_who
     engine_step(replace(engine, commit="c1"))
     assert world.conflict
     [abort] = [e for e in journal(tmp_path).read() if e.get("aborted") == "push"]
-    assert abort["conflict"] is True and abort["engine"] == "c1"      # ADR 0021: no failure, and the engine it happened on
+    assert abort["conflict"] is True and abort["engine"] == "c1"      # no failure, and the engine it happened on
     assert label(engine_step(engine)) == ("worker", "started")
     assert "merge of the commits somebody else pushed to the branch" in agent.started[-1]["prompt"]
     assert "somebody else" not in agent.started[0]["prompt"]

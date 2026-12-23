@@ -82,7 +82,7 @@ def test_lost_runs_are_no_failures():
     ([{"step": "reviewer", "result": "go"}], 2),
     ([{"error": "worker"}], 2),                                     # a raise is no result of the step
     ([{"step": "worker", "result": "failed"}], 1),
-    ([{"aborted": "worker", "reason": "refused"}], 2),              # nor is a refusal (ADR 0021)
+    ([{"aborted": "worker", "reason": "refused"}], 2),              # nor is a refusal
     ([{"step": "worker", "result": "retry", "source": "owner"}], 1),
 ])
 def test_the_row_of_lost_runs(between, found):

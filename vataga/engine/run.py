@@ -151,7 +151,7 @@ class Aborted:
     until: str | None = None    # when that hold ends (ISO time); None: until the owner lets it go, or only for the step
     session: str | None = None  # the session of the refused run, which the run that starts again may resume
     stage: str | None = None    # "resume": the client refused the session to resume; nothing is held and the step starts afresh
-    conflict: bool = False      # a merge left open for a role: no failure (ADR 0021)
+    conflict: bool = False      # a merge left open for a role: no failure
 
 
 @dataclass(frozen=True)
@@ -3521,9 +3521,13 @@ def read(engine, ref, entries=None):
     return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
 
 
-def retries_of(engine, ref):
-    """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries`."""
+def retries_of(engine, ref, entries):
+    """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries` in the scheme of the round of `entries` (its
+    pin, as the facts of the conditions read it; no question is written here)."""
     flow = workflow_of(engine, ref)
+    found = pin.pin_of(entries)
+    if engine.workflow is None and isinstance(flow, SchemeFlow) and found is not None and pin.refusal(found) is None:
+        flow = SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
     return lambda step: "retries" in flow.tags(step)
 
 

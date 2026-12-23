@@ -1,12 +1,15 @@
-"""The facts of ADR 0021 about a step that failed: counted from the journal by `vataga.engine.failures`."""
+"""The facts about a step that failed: counted from the journal by `vataga.dispatch.application.failures`."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import daemon, failures
+from vataga.dispatch.application import failures
+from vataga.engine import daemon, pin, run
+from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.fact_registry import FACTS
 from vataga.engine.replay import Replay
+from vataga.engine.scheme import parse
 
 NOW = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -99,7 +102,7 @@ def test_the_daemon_counts_with_the_same_function():
 
 @pytest.mark.parametrize("registry, expected", [(4, 2), (5, 0)])
 def test_a_round_under_an_older_pin_still_counts_a_conflict_towards_gave_up(registry, expected):
-    """ADR 0021: such a round keeps `gave up`, and its conditions ask a conflict again only after it."""
+    """Such a round keeps `gave up`, and its conditions ask a conflict again only after it."""
     pin = {"scheme": {"registry": registry, "name": "epic", "digest": "d", "body": {}}}
     entries = [pin, aborted("merge base", conflict=True), aborted("merge base", conflict=True)]
     assert daemon.failures(entries, "merge base") == expected
@@ -112,3 +115,15 @@ def test_a_node_is_aborted_until_a_result_follows(after, expected):
                                     "base conflict": SimpleNamespace(kind="ask", on_limit="", resets=())}, interrupts=())
     replayed = Replay(scheme, [aborted("merge base", conflict=True), *after], None)
     assert FACTS["aborted"].read(replayed, "merge base") is expected
+
+
+@pytest.mark.parametrize("pinned, now", [(["retries"], []), ([], ["retries"])], ids=["tagged in the pin", "tagged since the pin"])
+def test_the_retries_tag_is_read_from_the_pin_of_the_round(monkeypatch, pinned, now):
+    """The daemon and the core count a `failed` result by the scheme the facts of the conditions read."""
+    def scheme(tags):
+        nodes = {"push": {"kind": "ask", "options": ["yes"], "tags": tags}, "done": {"kind": "end", "reason": "done"}}
+        return parse("task", {"start": "push", "nodes": nodes, "edges": {"go": {"from": "push", "to": "done"}}, "interrupts": {}})
+    monkeypatch.setattr(run, "workflow_of", lambda engine, ref: SchemeFlow(scheme(now), None, False))
+    engine, ref = SimpleNamespace(workflow=None), SimpleNamespace(workflow="task")
+    assert run.retries_of(engine, ref, [{"scheme": pin.pin_record(scheme(pinned))}])("push") is bool(pinned)
+    assert run.retries_of(engine, ref, [])("push") is bool(now)

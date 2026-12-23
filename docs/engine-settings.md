@@ -484,7 +484,7 @@ runs of one step in a row that ended again for a cause outside the model (lost, 
 failure) the inbox says `<step>: gave up`; a result of the step, or an answer of the owner, starts the count again. A result of
 another step does not. A transient error of the code host, a run its provider refused (`limit`, `unavailable`, `auth`) and a
 merge conflict are counted by neither limit. The daemon and the core count the same way, with the function behind the facts
-`failures_in_row` and `aborts_in_row` (`docs/adr/0021-the-scheme-says-what-a-failure-does.md`).
+`failures_in_row` and `aborts_in_row`.
 
 When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
 records `error`, which counts towards `daemon.failures`.
