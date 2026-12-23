@@ -28,7 +28,7 @@ REFERENCE = "alpha#1"
 NODE = "run it"
 COMMAND_NODE = ('[workflows.task.nodes."close replaced PR"]\nnext = "run it"\n'
                 '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "300"]\nrepeat = "safe"\n'
-                'passes = ["ok"]\nnext = "merge base"\n')
+                'passes = ["ok"]\nnext = "worker"\n')
 
 
 @pytest.fixture(autouse=True)

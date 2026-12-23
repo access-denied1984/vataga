@@ -316,7 +316,7 @@ class Row:
 ### Outcome (`vataga/engine/run.py`)
 
 `Outcome` gains `retry_at: float | None = None`: a wait that is due at that time (a busy source, ADR 0016). `retry`
-keeps its meaning for the daemon.
+keeps its meaning for the daemon. An action that waits sets it through `Pending.retry_at` (ADR 0018).
 
 ### Process (`vataga/dispatch/adapters/serve.py`, `vataga/cli.py`, `vataga/engine/daemon.py`, `vataga/engine/api.py`)
 

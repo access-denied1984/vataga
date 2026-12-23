@@ -19,7 +19,7 @@ from vataga.engine.daemon import NOT_UPDATED, RESTART_CODE
 from vataga.engine.journal import Journal
 from tests.engine import shell_agent
 from tests.product.patience import WAIT
-from tests.product.update_world import UpdateWorld
+from tests.product.update_world import UpdateWorld, before_worker
 
 
 def world_of(scene, repositories=("alpha",)):
@@ -45,6 +45,14 @@ def drive(world, predicate, what, timeout=WAIT):
 def recorded(world, repository, number, step="worker", result="done"):
     entries = world.daemon.journal(world.engine(repository), world.ref(repository, number)).read()
     return any(e.get("step") == step and e.get("result") == result for e in entries)
+
+
+def at_the_worker(world, repository, number):
+    """Whether the last step the task recorded is one that leads to its worker."""
+    engine = world.engine(repository)
+    entries = world.daemon.journal(engine, world.ref(repository, number)).read()
+    last = next((e["step"] for e in reversed(entries) if e.get("step") and e.get("result")), None)
+    return last in before_worker(engine.loaded, engine.repository)
 
 
 def worker_runs(world, repository, number):
@@ -179,9 +187,8 @@ def _two_repositories_at_their_worker(scene):
     world.block_worker_step("alpha", 1)
     world.block_worker_step("beta", 2)
     drive(world, lambda: ("alpha#1" in world.daemon.busy and "beta#2" in world.daemon.busy
-                         and recorded(world, "alpha", 1, "merge base", "ok")
-                         and recorded(world, "beta", 2, "merge base", "ok")),
-          "both worker steps to be in flight and both tasks at their merge base")
+                         and at_the_worker(world, "alpha", 1) and at_the_worker(world, "beta", 2)),
+          "both worker steps to be in flight and both tasks at the step before their worker")
     assert world.running.exit_code is None
 
 
