@@ -4,6 +4,7 @@ Status: accepted when the owner merges the pull request that adds this file. It 
 `0001-a-design-is-a-pull-request.md` (the `Tasks` table) and decision 4 of `0006-a-task-is-cut-by-whoever-files-it.md`
 (whoever files a task also writes its plan and its size), and decision 1 of ADR 0006 ("the worker does the task it is
 given, whole": a planned task is given to it one step at a time).
+A step's `done` with files in no commit is `not committed` before decision 2 looks at it (`0019-done-means-committed.md`).
 
 ## Context
 

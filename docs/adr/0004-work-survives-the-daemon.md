@@ -3,6 +3,8 @@
 Status: accepted when the owner merges the pull request that adds this file.
 Its contract "Notices" is changed by `0017-a-notice-of-a-repository-stands-on-its-own.md`: each notice of the daemon
 has its own token.
+Its `Git.keep_work` and its entry `kept` also serve a role that said `done` with files in no commit
+(`0019-done-means-committed.md`).
 
 ## Context
 
@@ -228,6 +230,7 @@ def discard(self, folder: str) -> int: ...
 {"error": "<node>", "reason": "LeftoverUnknown(...)", "source": "daemon", "token": "<t>"}
 ```
 
+A `kept` entry of ADR 0019 also has `"why": "not committed"`; one without `why` is of a lost run.
 `token` is there only for a branch's step, as in every entry `settle` writes (`run.py:2443`). `failures()`
 (`daemon.py:159-170`) skips an `aborted` entry with `lost` and counts an `error` as today. `lost_in_a_row(entries, step) -> int`
 counts the lost entries and stops, as `failures` does, at an entry of the owner. Replay, `outcomes`, `rounds`, `model_use`
