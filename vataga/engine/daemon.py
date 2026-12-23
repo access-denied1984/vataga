@@ -117,7 +117,7 @@ UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # the notice 
 
 
 def tell_unloaded(repository, state, error, source):
-    """The one notice, in journal 0 of the repository, of settings that do not load (ADR 0021 decision 7). One the owner has seen is not written
+    """The one notice, in journal 0 of the repository, of settings that do not load. One the owner has seen is not written
     again; another reason replaces it."""
     notices = Journal(repository, 0, state)
     reason = str(error)
@@ -408,7 +408,7 @@ class Checkout:
 
     def check_settings(self, commit):
         """CannotUpdate when the code of `commit` cannot load the settings of the machine: its own loader reads them, from an export of the
-        commit (ADR 0021 decision 7). Nothing is checked with no `machine_file`."""
+        commit. Nothing is checked with no `machine_file`."""
         if self.machine_file is None:
             return
         top = self.git("rev-parse", "--show-toplevel")

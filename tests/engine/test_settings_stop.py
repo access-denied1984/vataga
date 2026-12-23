@@ -1,4 +1,4 @@
-"""A workflow that does not load stops its repository, not the engine (ADR 0021 decision 7)."""
+"""A workflow that does not load stops its repository, not the engine."""
 import ast
 import json
 import subprocess

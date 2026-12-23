@@ -2155,7 +2155,7 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None,
             name = _workflows_of(error)
             if not others_stop or name is None or name == repository or name in found.broken:
                 raise
-            found.broken[name] = error      # a workflow of another repository: it stops that one only (ADR 0021 decision 7)
+            found.broken[name] = error      # a workflow of another repository: it stops that one only
             found.problems, found.warnings = [], []
 
 
