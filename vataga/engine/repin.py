@@ -18,7 +18,7 @@ def repin(engine, ref) -> dict:
         entries = journal.read()
         if not inbox.open_asks(entries):
             raise inbox.AnswerError(f"nothing is asked of the owner on {ref.text()}")
-        differs = pin.differs(pin.pin_of(entries), scheme)
+        differs = pin.stale(pin.pin_of(entries), scheme)
         if differs:
             if (why := replay.valid_under(scheme, entries[last_ended(entries) + 1:])) is not None:
                 raise inbox.AnswerError(f"cannot repin: {why}")

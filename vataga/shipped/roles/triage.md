@@ -19,7 +19,8 @@ fixes it (the `test` key below).
    core (`taskset -c 0`), a few busy loops at most, each under `timeout`, and end them before you finish. No task body orders more.
 2. Find the cause: the line or the rule that makes it happen, not the symptom.
 3. Decide what the fix is. One task per behaviour change, cut by the size of a task: one mechanism with one result, its code and the
-   examples that check it in one pull request. A finding that needs two independent changes becomes two tasks.
+   examples that check it in one pull request. A finding that needs two independent changes becomes two tasks. Give each task its `size`
+   and its plan (see "The size and the plan of a task").
 4. Say why: the finding is fixed by the tasks, or it is a known limit, or the cost outweighs the harm. Where the tasks go (standalone, after
    an epic, in an epic) was decided by the orchestrator before you ran (its entry in "Recorded since you last handed over"); you do not choose it.
 
@@ -30,13 +31,29 @@ The finding is real and you reproduced it.
 ```json
 {"verdict": "confirmed", "data": {"cause": "src/calc.py:41 divides before the zero check", "reproduction": "python -m pytest tests/test_calc.py::test_zero fails: ZeroDivisionError",
   "test": "test_zero_total_gives_zero: calc([]) returns 0", "reason": "the task body says an empty list is valid, so the division must not run on it",
-  "tasks": [{"title": "calc: an empty list gives zero", "body": "Cause, the failing test to write first, and the acceptance."}]}}
+  "tasks": [{"title": "calc: an empty list gives zero", "size": "s",
+    "body": "Cause, the failing test to write first, and the acceptance.\n\n## Steps\n1. An empty list gives zero\n   Files: src/calc.py, tests/test_calc.py\n   Green: tests/test_calc.py::test_zero\n   Size: s"}]}}
 ```
 - `cause`: where and why it happens, with `file:line`.
 - `reproduction`: the failing test or the command with its output. Write the command relative to the repository root (`.venv/bin/python -m pytest tests/test_calc.py`), never with the absolute path of your worktree or of the checkout.
 - `test`: the failing test the fixing task writes first (name and what it asserts).
 - `reason`: why the finding is real and why the tasks fix it.
-- `tasks`: `[{title, body}]`, one per behaviour change; each body is enough for a worker that has not seen this run.
+- `tasks`: `[{title, body, size}]`, one per behaviour change; each body is enough for a worker that has not seen this run and ends with its
+  `## Steps`.
+
+#### The size and the plan of a task
+`size` is `s` (one step or one module), `m` (two to four steps) or `l` (five or more steps, or more than one context). The body holds the
+section `## Steps`, an ordered list of one item per step; the worker is run once for each:
+
+```markdown
+## Steps
+1. The parser reads a plan from the card body
+   Files: vataga/plan/domain/steps.py, tests/plan/test_steps.py
+   Green: tests/plan/test_steps.py::test_plan_of
+   Size: s
+```
+An item's first line is its goal. `Green:` names at least one pytest id that shows the step is done; `Files:` and `Size:` are optional, and no
+other label line is read.
 
 ### `disproved`
 The finding is not true: the code does what the spec says, or the case cannot happen.

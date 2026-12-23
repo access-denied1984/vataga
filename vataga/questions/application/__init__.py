@@ -39,4 +39,5 @@ def history_of(round_entries, role: str, loaded, repository: str | None = None, 
     `questions.history_answer_max`, the shipped one without a repository)."""
     key = "questions.history_answer_max"
     answer_max = loaded.repository_value(repository, key) if repository else loaded.value(f"repository_defaults.{key}")
-    return history(round_entries, role, loaded.value(f"roles.{role}.passes", []), answer_max, resolve_role)
+    passes = loaded.value(f"roles.{role}.passes", [])
+    return history(round_entries, role, [*passes, "step"] if passes else [], answer_max, resolve_role)      # `step`: a step of a plan was handed over

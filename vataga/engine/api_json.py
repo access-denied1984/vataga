@@ -81,8 +81,9 @@ def queue(loaded, rows, picked=None, repositories=()):
             "repositories": list(repositories), "order": [row.reference for row in rows], "tasks": [task(row) for row in rows], **(picked or {"take": {}, "not_in_order": [], "unresolved": []})}
 
 
-def items(state, engine_of, read=None):
+def items(state, engine_of, read=None, loaded=None):
     """The `ItemJson`s of every open question of a task under `state` (`engine_of(repository)`: its engine, None to skip;
-    `read(reference)`: its stored `Entry`, so that nothing is read from the host)."""
+    `read(reference)`: its stored `Entry`, so that nothing is read from the host; `loaded`: the machine's settings, which cut the notice of findings
+    for a repository the daemon does not serve)."""
     from . import inbox         # the inbox imports run, which is no business of the shapes above
-    return [item(found, found.qid) for found in inbox.listing(state, engine_of, read) if found.qid]
+    return [item(found, found.qid) for found in inbox.listing(state, engine_of, read, loaded) if found.qid]

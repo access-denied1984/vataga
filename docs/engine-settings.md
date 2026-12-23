@@ -661,6 +661,15 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   finding may end in. The orchestrator names one; `[workflows.finding]` refuses any other (`outcome refused`: nothing is made, the owner is asked).
 - `outcomes.needs_owner` (shipped `["attach to epic"]`): the allowed outcomes that wait for the owner's yes (`owner yes on outcome`; `no` ends the
   finding). One that is not in `allowed` stops the load.
+- `not_looked_into` (shipped `"notice"`): what the engine does with a finding nothing looks into (ADR 0008, decision 6): the repository runs no
+  workflow for findings, or the item of a role's `noticed` is refused (no `location`, a location that is not `file:line`, an empty `seen` or `why`, or an
+  item that is no `{location, seen, why}`). The journal of the task notes it (`a finding of <role> was not entered: <why not>`) and journal 0 of the
+  repository records it. With `"notice"` the repository has one open notice, **`findings not looked into`**: its output says how many findings were not
+  looked into since it opened and lists each in one line, `- <location> | <seen> | <why> — <why not> (<role> of <reference>)`, the same finding (location,
+  seen and why) once. The owner answers `seen`, which closes it; the next finding opens a new one that counts from one. The owner's phone is told once per
+  notice, when it opens; a finding added to an open notice changes its output and sends nothing. A finding listed there is not entered later when the
+  workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
+- `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
@@ -728,6 +737,15 @@ when it fails on the head and on the base, and otherwise the task's. Only the ta
 pass and `{check_notes}` of `pr_body` names the others. On the target a flaky test or a base failure is entered once as a finding; a stacked
 task whose blocker's branch fails the test waits (`checks: base moved` ends the wait when the base or the head moves).
 
+## `steps.tries`: a task worked step by step
+
+A task whose body has a section `## Steps` is worked one step per run of the worker (`docs/adr/0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md`).
+After each run the step `step tests` runs the step's `Green:` ids with `repositories.<r>.rerun`, under `checks.outcome_from` and
+`checks.rerun_timeout`; without `rerun` the step is done by its commit.
+
+- `steps.tries` (repository, shipped 2): the runs a step is given before a failed check of its tests spends a round of the worker. A step run within
+  them spends none.
+
 ## `rules`: a task does not change the rules
 
 `repositories.<r>.rules` (also a table of `repository_defaults`) says which files are the repository's rules: the examples of its
@@ -743,6 +761,10 @@ designs (`.feature` files), their glossary, the ADRs. They change only through a
 - `question_kind` (shipped `"product"`): the kind a role marks a question about a wrong rule with. For a repository with
   `paths` set and `questions.answered_by` other than `owner`, the load stops when it is not in `questions.always_owner`
   (the question would not reach the owner).
+- `wait_notice_after` (shipped `600`, at least 60): the seconds a role or the action `rules` waits for the tracker before the
+  inbox shows one notice, `<reference> waits for the tracker`, with the only option `seen`. `seen` dismisses it: the task keeps
+  waiting and is tried again, and no other notice opens for that wait. A wait that ends closes its notice
+  (`docs/adr/0010-a-role-starts-only-after-its-rules-context.md`).
 
 The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
 their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its

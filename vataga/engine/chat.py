@@ -39,6 +39,7 @@ from .settings import SettingsError
 
 QUEUED, SENDING, REPLIED, FAILED = "queued", "sending", "replied", "failed"
 NO_SESSION = "no agent session"
+STOPPED = "stopped"
 OPEN = (QUEUED, SENDING)
 SHOWN = {SENDING: "sent"}           # the page's states: queued | sent | replied | failed
 
@@ -101,7 +102,7 @@ def fold(entries):
     found = {}
     for entry in entries:
         message = found.setdefault(entry["id"], {"id": entry["id"], "text": None, "state": QUEUED, "reply": None, "session": None,
-                                                 "error": None, "entry": None, "handle": None})
+                                                 "error": None, "entry": None, "handle": None, "stopped": False})
         message.update({key: value for key, value in entry.items() if key in message})
     return found
 
@@ -187,6 +188,16 @@ def flushing(box):
         yield
 
 
+@contextmanager
+def settling(box):
+    """Serialize Stop requests with the final result of a sending message."""
+    path = box.path.with_suffix(".settle.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def lack_of(engine, model, permission):
     """Why `model`'s client cannot run a chat turn (`run.capability_lacks`: not usable, a hook of the repository it cannot run, no boundary for a
     run that must be isolated, the Hermes gate), or None."""
@@ -195,17 +206,21 @@ def lack_of(engine, model, permission):
     return lacks(model) if lacks else None
 
 
-def turn(engine, model, session, folder, text, isolate=False, handle=None, started=None):
+def turn(engine, model, session, folder, text, isolate=False, handle=None, started=None, stopped=lambda: False):
     """`(reply, error)` of one message sent as a turn of the adapter's own run that resumes `session`: a `RunSpec` of kind `chat` with the
     permission `chat.permission` and the repository's hooks, started under `handle` (a turn whose run is already known under it is
     not started again, only waited for), polled every `chat.poll_interval` seconds until it has finished. The reply is the last `message`
     event of the run; a client that cannot run the turn, a run that was stopped or failed is the error. `started` is called once the run is
-    known under `handle` (started, or found already running), before the wait: the caller lets go of what only the start needs."""
+    known under `handle` (started, or found already running), before the wait: the caller lets go of what only the start needs.
+    `stopped()` tells whether the owner's Stop was recorded for the turn: a turn so asked is not started, and one asked while `agent.start` ran
+    (the Stop found no run to signal) is stopped once it is known; either way the error is `stopped`."""
     agent, loaded = engine.agent, engine.loaded
     handle = handle or uuid.uuid4().hex
     permission = loaded.value("chat.permission", "read")
     secrets = {}
     if agent.poll(handle) == UNKNOWN:
+        if stopped():
+            return None, STOPPED
         if reason := lack_of(engine, model, permission):
             return None, reason
         try:
@@ -221,8 +236,12 @@ def turn(engine, model, session, folder, text, isolate=False, handle=None, start
             return None, str(error)
     if started:
         started()
+    if stopped():                       # a Stop that came while the run was starting found nothing to signal
+        agent.stop(handle)
     while (found := agent.poll(handle)) == RUNNING:
         time.sleep(loaded.value("chat.poll_interval", 1))
+    if stopped():
+        return None, STOPPED
     if found != FINISHED:
         return None, "the run of the turn is gone"
     done = agent.result(handle, hidden=list(secrets.values())) if secrets else agent.result(handle)
@@ -236,9 +255,16 @@ def turn(engine, model, session, folder, text, isolate=False, handle=None, start
 
 def stop_turns(engine, ref, force=False):
     """The owner's Stop reaches the turns of reference `ref` that run (a `sending` message records its handle; no journal entry lists it):
-    each is stopped as a role's agent is. The states `agent.stop` answered, `[]` with no turn."""
-    return [engine.agent.stop(message["handle"], force) for message in fold(outbox(engine, ref).read()).values()
-            if message["state"] == SENDING and message["handle"]]
+    each is stopped as a role's agent is. The request is recorded in the outbox first (a run that has not started, or a daemon that restarts,
+    still finds it: `turn`). The states `agent.stop` answered, `[]` with no turn."""
+    box, handles = outbox(engine, ref), []
+    with settling(box):
+        for message in fold(box.read()).values():
+            if message["state"] == SENDING and message["handle"]:
+                if not message.get("stopped"):
+                    box.append({"id": message["id"], "stopped": True})
+                handles.append(message["handle"])
+    return [engine.agent.stop(handle, force) for handle in handles]
 
 
 def resuming(engine, ref):
@@ -291,16 +317,20 @@ def flush(engine, ref):
                 try:
                     model, session, folder = inbox.chat_target(engine, ref, message["entry"])
                 except inbox.NoSession:
-                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": NO_SESSION})
-                except inbox.AnswerError as error:
-                    record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": str(error)})
+                    answer, error = None, NO_SESSION
+                except inbox.AnswerError as exc:
+                    answer, error = None, str(exc)
                 else:
                     isolate = isolation.required(engine.loaded, engine.repository)
                     reason = isolation.check(engine.loaded, folder if folder and Path(folder).is_dir() else None) if isolate else None
                     if reason:
                         answer, error = None, f"isolation required for {engine.repository}: {reason}"
                     else:
-                        answer, error = turn(engine, model, session, folder, message["text"], isolate, handle, hold.close)
+                        answer, error = turn(engine, model, session, folder, message["text"], isolate, handle, hold.close,
+                                             lambda: fold(box.read())[message["id"]]["stopped"])
+                with settling(box):
+                    if fold(box.read())[message["id"]]["stopped"]:
+                        answer, error = None, STOPPED
                     record(engine, ref, box, {"id": message["id"], "state": FAILED, "error": error} if error is not None else
                            {"id": message["id"], "state": REPLIED, "reply": answer, "session": session})
             settled.append(get(engine, ref, message["id"]))
