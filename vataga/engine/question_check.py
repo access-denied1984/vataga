@@ -21,17 +21,11 @@ def refusal(ctx, selection):
     return []
 
 
-def _last_result(ctx, role):
-    """The latest result of `role` in the round, or None."""
-    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
-    return next((entry for entry in reversed(ctx.round) if "result" in entry and entries_module.is_role_source(entry)
-                 and entries_module.role_of(entry, roles, renames) == role), None)
-
-
 def prompt(ctx, selection, last_checks, tail_lines):
-    """The problems of the role's last result, when the check refused it."""
-    last = _last_result(ctx, selection["role"])
-    if last is None or last["result"] != INVALID:
+    """The problems of the question the check refused, when the role is run again at once."""
+    last = entries_module.refused_last(ctx.round, ctx.token, selection["role"], INVALID, ctx.loaded.names("roles"),
+                                       entries_module.renames(ctx.entries))
+    if last is None:
         return ""
     lines = "\n".join(f"- {problem}" for problem in last["data"]["problems"])
     return f"\nYour last result was refused, its question is not valid. Ask it again in a valid form, or finish:\n{lines}\n"
