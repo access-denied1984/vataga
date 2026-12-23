@@ -248,7 +248,7 @@ def test_start_entry_records_model_and_effort(tmp_path):
     agent = live_check.EnvAgent(world, base.SCRIPT)
     engine = run.Engine(live_check.machine(tmp_path, '[roles.worker]\neffort = "high"\n'), base.REPOSITORY, base.Tracker(world),
                         base.Host(world), base.Git(world), agent, state=tmp_path / "state",
-                        choose=lambda role, loaded, now, lacks=None: providers.Pick("claude:sonnet"))
+                        choose=lambda role, loaded, now, lacks=None, demote=(): providers.Pick("claude:sonnet"))
     live_check.until_started(engine, "worker")
     entry = next(e for e in base.journal(tmp_path).read() if e.get("started") == "worker" and e.get("runs") == "agent")
     assert (entry["model"], entry["effort"]) == ("claude:sonnet", "high")
@@ -283,7 +283,7 @@ def gate_ctx(tmp_path, do, ask="", requires="", setting="", entries=()):
     git = SimpleNamespace(commit=lambda branch: facts.commit, branch_head=lambda target, where: facts.head)
     journal = GateJournal(entries)
     return SimpleNamespace(flow=SchemeFlow(scheme, live, False), entries=journal, journal=journal, round=journal, loaded=loaded,
-                           engine=SimpleNamespace(repository="demo", git=git), facts=facts, git=git, branch="feat/x", token="", via="", args={}, do="")
+                           engine=SimpleNamespace(repository="demo", git=git), facts=facts, git=git, branch="feat/x", begun=lambda: True, token="", via="", args={}, do="")
 
 
 def asked(ctx):

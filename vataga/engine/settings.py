@@ -196,6 +196,7 @@ QA = Table({
 # `repository_defaults.findings` and `repositories.<r>.findings`: how the findings of a repository are found and decided (docs/engine-settings.md, "findings").
 FINDINGS = Table({
     "sources": Leaf("list", description="The sources the findings are found in: keys of the registry `SOURCES` that yield `finding` (shipped `command`)."),
+    "places": Leaf("table", description="`{glob: regex}`: in a file whose path (from the repository's root; `*` matches `/` too, as `fnmatch`) matches the glob, the place of a finding is the nearest line at or above it that the regex matches, named by the regex's first group that matched. Python and Markdown files have places of their own and ignore it. A layer that sets it replaces the shipped table."),
     "label": Leaf("str", description="The label of the source `tracker label`: an open issue that carries it and holds a finding is a finding."),
     "file": Leaf("str", empty=True, description="The Markdown list the source `file` reads, one finding per item `file:line | what was seen | why it looks wrong` (relative to the repository's `path`); empty: none."),
     "role": Leaf("str", description="The role that checks a finding and proposes its outcome."),
@@ -552,6 +553,11 @@ SPEC = Table({
         "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
+    "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key
+        "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
+        "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
+        "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
+    })),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
@@ -618,6 +624,8 @@ SPEC = Table({
         "quiet_poll_interval": Leaf("int", minimum=1),  # seconds before a task whose facts did not change is read again (poll_interval while they change)
         "http_cache_entries": Leaf("int", minimum=1),   # GitHub answers kept with their ETag for conditional reads (the least recently used one is dropped)
         "idle_notice": Leaf("int", minimum=0),          # seconds a repository with free slots and startable tasks may start nothing before the inbox says the queue stands still (0 = never)
+        "disk_min_mib": Leaf("int", minimum=0, description="MiB free the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."),
+        "inodes_min": Leaf("int", minimum=0, description="Free inodes the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."),
         "rate_reserve": Leaf("int", minimum=0),         # GitHub requests left under which the poll stops reading until the reset time (writes go on)
         "token_lifetime": Leaf("int", minimum=1),       # seconds the code host login token is kept before `gh auth token` is asked again
         "queue_refresh": Leaf("int", minimum=1),        # seconds between two full rebuilds of the queue tree (the epics' snapshots come from it)
@@ -644,7 +652,7 @@ SPEC = Table({
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
-        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`.")
+        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "code_host": Leaf("str", description="Which code host serves the repository: `github`, `forgejo` (the Forgejo at `host_url`), or `process:<name>` (an adapter of `[adapters.<name>]`)."),
         "tracker": _text(),
@@ -706,7 +714,7 @@ SPEC = Table({
         "core": Leaf("str", machine=True, enum=(PULLED,), description="`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."),
         "engine": Leaf("str", machine=True, enum=(HANDED,),   # the handover: the engine serves this repository, the old code leaves it
                        description="`new`: the engine serves this repository and the old code starts no work for it."),
-        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`.")
+        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "public": Leaf("bool", description="true: everything the engine writes outside passes the forbidden-words check."),
         "tracker": _text(),
@@ -1189,6 +1197,10 @@ class Settings:
         """`repositories.<name>.<key>`, else the shipped `repository_defaults.<key>`."""
         return self.value(f"repositories.{repository}.{key}", self.value(f"repository_defaults.{key}"))
 
+    def source_value(self, adapter, key):
+        """`sources.<adapter>.<key>`, else `sources.default.<key>` (ADR 0016)."""
+        return self.value(f"sources.{adapter}.{key}", self.value(f"sources.default.{key}"))
+
     def provider_value(self, provider, key):
         """`providers.<p>.<key>`, else the shipped `provider_defaults.<key>`, else None."""
         return self.value(f"providers.{provider}.{key}", self.value(f"provider_defaults.{key}"))
@@ -1536,6 +1548,7 @@ class Settings:
         self.check_run_failures()
         self.check_base_order()
         self.check_test_place_from()
+        self.check_places()
         self.check_works_on()
         self.check_stack_in_epic()
         self.check_findings()
@@ -1817,6 +1830,19 @@ class Settings:
                 continue
             if not {"file", "name"} <= set(groups):
                 self.fail(path, "needs the groups `file` and `name`")
+
+    def check_places(self):
+        """Every regex of a `findings.places` is a regular expression with a group."""
+        for path in [p for p in self.values if p.endswith("findings.places")]:
+            table = self.values[path][0]
+            for glob, pattern in (table.items() if isinstance(table, dict) else ()):
+                try:
+                    groups = re.compile(pattern).groups
+                except (re.error, TypeError) as error:
+                    self.fail(path, f"holds for {glob!r} what is not a regular expression: {error}")
+                    continue
+                if not groups:
+                    self.fail(path, f"holds for {glob!r} a regular expression with no group: the group names the place")
 
     def check_base_order(self):
         """Every key of a `base_order` is one of `targets.SORT_KEYS`; every `base_date_pattern` is a regular expression."""

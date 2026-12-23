@@ -575,24 +575,27 @@ def test_an_admit_without_a_result_in_time_is_withdrawn(away, monkeypatch):
     assert [command.kind for command in store.pending(away.hub.state, "beta")] == ["settle"]
 
 
-def quick_relay(away, monkeypatch):
-    """The hub stops waiting for the writer after a few seconds, longer than the writer takes to poll."""
-    real = away.hub.hub_loaded.value
-    monkeypatch.setattr(away.hub.hub_loaded, "value", lambda key: 3 if key == "hub.relay_wait" else real(key))
-    return away.relay()
-
-
 def slow_admit(monkeypatch):
-    """The writer admits at once and reports it when the returned event is set."""
-    answer_now, real = threading.Event(), runner_.HANDLERS["admit"]
+    """The writer admits at once; `taken` is set when it has, and it reports only when `answer_now` is set."""
+    answer_now, taken, real = threading.Event(), threading.Event(), runner_.HANDLERS["admit"]
 
     def admit(daemon, args):
         found = real(daemon, args)
+        taken.set()
         answer_now.wait(10)
         return found
 
     monkeypatch.setitem(runner_.HANDLERS, "admit", admit)
-    return answer_now
+    return answer_now, taken
+
+
+def hub_waits_until(away, monkeypatch, taken):
+    """The hub stops waiting for the writer once the writer has taken the admit, not when a clock runs out."""
+    def await_result(state, id, seconds):
+        assert taken.wait(30), "the writer never took the admit"
+
+    monkeypatch.setattr(channel, "await_result", await_result)
+    return away.relay()
 
 
 def withdrawn(state):
@@ -600,9 +603,9 @@ def withdrawn(state):
 
 
 def test_a_grant_answered_after_the_hub_gave_up_is_settled_failed(away, monkeypatch):
-    answer_now = slow_admit(monkeypatch)
+    answer_now, taken = slow_admit(monkeypatch)
     away.start()
-    writer = quick_relay(away, monkeypatch)
+    writer = hub_waits_until(away, monkeypatch, taken)
     assert writer.admit(op((1, "alpha", 1)), REF) == hub_.Unanswered("writer beta has not answered", ())
     assert [found.op.id for found in ledger.open_ops(away.state, APP)] == ["1" * 32]     # taken before the timeout
     answer_now.set()
@@ -613,9 +616,9 @@ def test_a_grant_answered_after_the_hub_gave_up_is_settled_failed(away, monkeypa
 
 def test_a_late_answer_that_granted_nothing_settles_nothing(away, monkeypatch):
     ledger.admit(away.state, op((1, "alpha", 1)), REF)          # an earlier call: possibly sent, so it stays open
-    answer_now = slow_admit(monkeypatch)
+    answer_now, taken = slow_admit(monkeypatch)
     away.start()
-    writer = quick_relay(away, monkeypatch)
+    writer = hub_waits_until(away, monkeypatch, taken)
     assert isinstance(writer.admit(op((1, "alpha", 1)), REF), hub_.Unanswered)
     answer_now.set()
     eventually(lambda: withdrawn(away.hub.state) == [])

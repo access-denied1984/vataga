@@ -245,6 +245,21 @@ notice). The next start of a task of the repository closes it; a stall after tha
 Independent of this setting, a poll that takes longer than `daemon.poll_interval` is logged with its seconds and the
 transport's request counts of the last hour.
 
+## `daemon.disk_min_mib`, `daemon.inodes_min` and the check of the machine
+
+Before a repository takes a task the daemon checks the machine at each poll of the repository (`engine/machine_check.py`):
+
+- the limits of every subscription provider a role lists can be read (a reading that fails is a cause, `limits:<provider>`; a recorded reading younger than `report.reading_reuse` is taken, so the poll of many repositories reads each account once per that time);
+- the tracker's token works (a poll or queue read that fails with a refused login, `Bad credentials` or 401, is the cause `tracker`);
+- the state folder and the temporary folder have `daemon.disk_min_mib` MiB (shipped 512) and `daemon.inodes_min` free inodes
+  (shipped 1000; a file system that counts no inodes is not looked at), and a file can be written in them (`disk:state`, `disk:tmp`); 0 turns a minimum off;
+- the repository's checks can run: the program of its `check` command is on `PATH` (when `checks_from` is `command` or `both`) and
+  the interpreter of the agents' hooks exists (`checks:<program>`, `checks:interpreter`).
+
+While a repository has a cause it starts no new step (a step that is running goes on to its end), and its journal 0 holds one inbox notice
+per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
+and the repository takes tasks again at that poll (up to one poll interval after the cause clears); nothing is to be restarted. Both settings are in the machine and settings layers.
+
 ## `report.reading_reuse`: a recent limit reading is not read again
 
 Before a role starts the engine reads each subscription's limits (`claude -p /usage`, the Codex app-server). The readings are
@@ -637,6 +652,10 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
 - `file` (shipped empty): the Markdown list the source `file` reads, relative to the repository's `path` when not absolute. Each
   item (`- file:line | what was seen | why it looks wrong`) is entered once, by the marker of its record; a re-read enters nothing
   again. Text that is no item, and items that are no finding, are passed over. The workflow that takes them has `starts_from = "file"`.
+- `places` (shipped: the regexes of `*.js`, `*.jsx`, `*.ts` and `*.tsx`): `{glob: regex}`. In a file whose path (from the repository's root; `*` matches `/` too, as
+  `fnmatch`) matches the glob, the place of a finding is the nearest line at or above it that the regex matches, named by the regex's first group that matched; with
+  no entry for the file, or no line matched, the place is the line itself. Python and Markdown files have places of their own and ignore it. A regex that does not
+  compile or has no group stops the load, naming the key. A layer that sets it replaces the shipped table.
 - `role` (shipped `orchestrator`): informational: the role the first node of `[workflows.finding]` names.
 - `outcomes.allowed` (shipped `["standalone", "standalone after epic", "attach to epic", "comment on task", "ask owner"]`): the outcomes a confirmed
   finding may end in. The orchestrator names one; `[workflows.finding]` refuses any other (`outcome refused`: nothing is made, the owner is asked).
@@ -670,10 +689,22 @@ failure (`checks`, below). The failed tests are those of every `checks` result o
 ids `checks.failures_from` finds in the whole output of each command run the step `checks` started. An item restates a test when its **place** is the test's place, or
 when its `seen` or `why` names the test's id or its name (the last part of the place's name) as a whole word. The place of `file:line` is read from the file as the
 role saw it (the commit the run ended on, else the commit of the reference's worktree, else the target): in a Python file the innermost `def`, `async def` or `class`
-that holds the line, named by its qualified name (`file::Outer.inner`); in any other file the line itself. The place of a test id is `checks.test_place_from` over it.
+that holds the line, named by its qualified name (`file::Outer.inner`); in a Markdown file the paragraph that holds the line (the block between blank lines, a heading
+line a block of its own), named by the nearest heading above it and its first line (`file::## Decision / 1. **A failed test`); in another file what `places` says; else
+the line itself (`file:line`). A name that occurs again in a file is numbered from its second occurrence on (`name#2`). The place of a test id is `checks.test_place_from` over it.
 The journal of the reference notes `a finding of <role> was not entered: it restates the failed test <id> of the checks of this task`. A reference with no `checks` step
 (a finding, `pr review`, `mention`), checks that come from the code host, the command `vataga engine finding add` and the findings the engine enters for a test
 (ADR 0012) are checked against no task's tests. The roles `worker`, `reviewer`, `fixer` and `qa` are told that a test that failed in the checks is not `noticed`.
+
+A finding is entered once per place. One at a place that another finding of the repository covers is not entered: no journal is made, no role runs, and the covering
+journal gets a `covered` line (once per finding and day). A finding covers its place while it is open (no `ended` after its last restart) and when it ended with an open
+task filed or named. A finding the owner stopped (`Known.stopped`) covers its place too, until the digest of its place on the target
+differs from the digest it recorded (its code changed on the target); one with no recorded digest does not cover by a stop. The stop-cover does not apply to a
+finding the engine entered for a test (`for_engine_test`). The entry that holds a finding's record keeps its place's key (`place`) and the digest of the place's text on the target when it was entered
+(`digest`: 12 hex digits, or none when the target does not hold the place); a finding the engine entered for a test (ADR 0012) also has `engine_test`, and the place
+of its test, not of its location `<file>:1`. A journal entered before places were recorded gets them the first time it is read as a cover, in one entry
+`{"place", "digest", "backfilled": true}`: its place from its location (the place of the test for a finding of a test), its digest from the target of the day. A finding
+the owner adds himself (`vataga engine finding add`) is entered whatever covers its place.
 
 ## `checks` and `rerun`: a test that fails on the base is not the task's
 

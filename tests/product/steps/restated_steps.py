@@ -116,7 +116,7 @@ def _orchestrator_notices(scene, location, seen, why):
 @when(parsers.parse('the owner adds the finding "{location}" with "{seen}" and "{why}"'))
 def _owner_adds(scene, location, seen, why):
     scene.ctx = world_of(scene)
-    findings.enter(scene.ctx.engine, findings.make(location, seen, why))
+    findings.enter(scene.ctx.engine, findings.make(location, seen, why), by_owner=True)
 
 
 def entered(scene):
@@ -152,10 +152,9 @@ def _no_orchestrator(scene):
 
 @when(parsers.parse('the shipped instructions of the role "{role}" are read'))
 def _read_instructions(scene, role):
-    scene.instructions = (shipped.DIR / "roles" / f"{role}.md").read_text()
+    scene.instructions = " ".join((shipped.DIR / "roles" / f"{role}.md").read_text("utf-8").split())
 
 
 @then("they say that a test that failed in the checks of the task is not noticed")
 def _instructions_say(scene):
-    text = " ".join(scene.instructions.split())
-    assert "A test that failed in the checks of this task is not `noticed`" in text
+    assert "A test that failed in the checks of this task is not `noticed`" in scene.instructions

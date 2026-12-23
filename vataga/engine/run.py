@@ -77,6 +77,7 @@ from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
+from ..intake.domain.cache import NeedsFacts
 
 
 @dataclass
@@ -94,6 +95,7 @@ class Engine:
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
     writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
+    intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
 
     def __post_init__(self):
         if self.choose is providers.choose:          # the readings of the providers are noted under the state
@@ -232,11 +234,17 @@ class Ctx:
         """Whether this reference's workflow reads its base from the local branches: it asks no code host."""
         return self.source()[0] == "local"
 
+    def begun(self):
+        """Whether the round has begun since the last restart: before it, the task has no branch to read (ADR 0016 decision 4)."""
+        return branches.begun_since_restart(self.entries, self.flow.on_end())
+
     def fresh_head(self):
         if self.branch is None:         # a reference with no branch of its own (a PR to review): the head the facts read
             return self.facts.head
         if self.local():
             return self.git.branch_head(self.branch, "local")
+        if not self.begun():
+            return self.facts.head
         pr = self.host.pr_for_branch(self.branch)
         return pr.head if pr else self.host.branch_head(self.branch)
 
@@ -1629,7 +1637,8 @@ def approved_commit(flow, engine, facts, step):
 
 def question(ctx, step, options, source="engine", **more):
     """Record a question for the owner once: not again while its token has taken no step since the same one."""
-    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
+    facts = ctx.facts if ctx.begun() or not ctx.branch else replace(ctx.facts, commit=ctx.git.commit(ctx.branch))     # the question begins the round: later reads see its commit
+    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
     if per := asked_per(ctx):
         entry["per"] = per
     own = [e for e in ctx.entries if entries_module.closing_token(e) == getattr(ctx, "token", "")]
@@ -1938,11 +1947,25 @@ def rules_part(ctx, role: str) -> str:
     return ""
 
 
+def last_result(ctx, role):
+    """The latest result entry of a run of `role` on the reference, or None."""
+    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
+    return next((e for e in reversed(ctx.entries) if "result" in e and entries_module.is_role_source(e) and entries_module.role_of(e, roles, renames) == role), None)
+
+
+def demoted(ctx, role):
+    """The models the choice for `role` leaves for last (ADR 0011, decision 3): the one whose run was the previous run of `role` when that ended
+    as no progress. () otherwise; it is picked again only when no other model of the role is open."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != questions.NO_PROGRESS or not last.get("model"):
+        return ()
+    return (last["model"],)
+
+
 def no_progress_part(ctx, role):
     """The `{no_progress}` part of the prompt (ADR 0011, decision 4): empty, or what the previous run of `role` on the reference ended as when
     that was no progress, which facts held, and that unfinished work is done in the run, not asked about."""
-    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
-    last = next((e for e in reversed(ctx.entries) if "result" in e and entries_module.is_role_source(e) and entries_module.role_of(e, roles, renames) == role), None)
+    last = last_result(ctx, role)
     if last is None or last["result"] != questions.NO_PROGRESS:
         return ""
     facts = "; ".join(last["data"]["facts"])
@@ -2095,7 +2118,7 @@ def role_ready(ctx, step):
         every = providers.plan(role, ctx.loaded, now, state, None, task_facts(ctx, role)).models
         if every and all(step_refusal(refused, model) for model in every):
             return Done("failed", {"reason": f"the request is too large for every model of {role}", "failure": next(iter(refused.values()))})
-    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
+    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role), demote=demoted(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
@@ -2205,7 +2228,7 @@ def enter_noticed(ctx, data):
     steps = check_steps(ctx.flow)
     failed = findings_module.failed_tests(ctx.entries, lambda handle: command_check(ctx).output(handle), repository_value(ctx, "checks.failures_from"), steps) if steps else []
     return findings_module.enter_all(ctx.engine, data["noticed"], task=ctx.task.number if ctx.task is not None else ctx.facts.origin,
-                                     seen_at=revision_seen(ctx, data) if failed else None, failed=failed)
+                                     seen_at=revision_seen(ctx, data), failed=failed, workflow=ctx.flow.name)
 
 
 def enter_remainder(ctx, role, data):
@@ -2266,7 +2289,8 @@ def role_run(ctx, step):
             return stop
         with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
             pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}),
-                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role))
+                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role),
+                                     demote=demoted(ctx, role))
             if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
                 return Pending("model choice changed while preparing; chosen again")
             ctx.rules, ctx.commits = pick.rules, pick.commits
@@ -3160,7 +3184,17 @@ def journal_target(engine, ref, journal, entries):
 
 
 def step(engine, ref):
-    """One step of reference `ref`; returns an `Outcome`."""
+    """One step of reference `ref`; returns an `Outcome`. Behind a cache (`engine.intake`) a step that needs a fact the cache lacks or holds stale
+    waits for the source to read it, wherever the read was made (ADR 0016 decision 6)."""
+    if engine.intake is not None:
+        engine = engine.intake.wrap(engine, ref)
+    try:
+        return step_of(engine, ref)
+    except NeedsFacts as needs:
+        return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+
+
+def step_of(engine, ref):
     journal = Journal(engine.repository, ref.name(), engine.state, first={"workflow": ref.workflow, "source": "engine"})
     with locked(journal.path.with_suffix(".lock")) as free:
         if not free:
