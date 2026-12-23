@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import findings, guard, inbox, refs, run, scheme_check, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Epic
@@ -102,7 +103,7 @@ def settle(engine, ref, limit=60, notices=True):
     for _ in range(limit):
         decision = run.step(engine, ref).decision
         if notices and isinstance(decision, (Ask, Wait)) and decision.step == NOTICE:
-            inbox.answer(engine, ref, "noted")
+            answer_of(engine, ref, "noted")
             continue
         if isinstance(decision, (End, Ask)) or (isinstance(decision, Wait) and decision.step in ASKS):
             return decision
@@ -178,14 +179,14 @@ def test_standalone_after_epic_is_blocked_by_the_epic_and_is_no_member(tmp_path)
 def test_attach_to_epic_waits_for_the_owners_yes_and_then_attaches(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("attach to epic", "the epic's change touches it"), [("confirmed", TRIAGE)])
     assert last == Wait("owner yes on outcome") and engine.tracker.issues == {}      # `findings.outcomes.needs_owner`: nothing is made yet
-    inbox.answer(engine, ref, "yes")
+    answer_of(engine, ref, "yes")
     assert settle(engine, ref) == End("done")
     assert engine.tracker.parents == {100: "E1"} and engine.tracker.edges == {}
 
 
 def test_the_owners_no_makes_nothing_and_ends_the_finding(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("attach to epic"), [("confirmed", TRIAGE)])
-    inbox.answer(engine, ref, "no")
+    answer_of(engine, ref, "no")
     assert settle(engine, ref) == End("stopped") and engine.tracker.issues == {}
 
 
@@ -209,7 +210,7 @@ def test_an_outcome_nobody_knows_is_refused_even_when_listed(tmp_path):
 def test_ask_owner_is_an_owner_item_and_the_owners_answer_files_the_task(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("ask owner", "a product choice"), [("confirmed", TRIAGE)])
     assert isinstance(last, Ask) and last.step == "owner decides place" and engine.tracker.issues == {}
-    inbox.answer(engine, ref, "file standalone")
+    answer_of(engine, ref, "file standalone")
     assert settle(engine, ref) == End("done") and list(engine.tracker.issues) == [100] and engine.tracker.parents == {}
 
 
@@ -396,7 +397,7 @@ def test_with_confirm_owner_the_tasks_wait_for_the_yes_are_shown_one_line_each_a
     assert last == Ask("owner yes on tasks", {"yes": "", "no": ""}) and engine.tracker.issues == {}
     asked = [e for e in Journal(REPOSITORY, ref.name(), engine.state).read() if e.get("asked") == "owner yes on tasks"]
     assert asked[-1]["shows"] == "- run: the retry loop stops"
-    inbox.answer(engine, ref, "yes")
+    answer_of(engine, ref, "yes")
     assert settle(engine, ref, notices=False) == End("done") and list(engine.tracker.issues) == [100] and engine.tracker.parents == {}
     assert NOTICE not in [step for step, _ in steps(engine, ref)]
 
@@ -406,20 +407,20 @@ def test_with_confirm_owner_each_outcome_is_filed_where_it_says_after_the_yes(tm
     text = "[repository_defaults.findings.outcomes]\nneeds_owner = []\n"
     engine, ref, last = run_with(tmp_path, investigate(outcome), [("confirmed", TRIAGE)], text=text, confirm="owner")
     assert isinstance(last, Ask) and last.step == "owner yes on tasks" and engine.tracker.issues == {}
-    inbox.answer(engine, ref, "yes")
+    answer_of(engine, ref, "yes")
     assert settle(engine, ref) == End("done") and engine.tracker.parents == parents and engine.tracker.edges == edges
 
 
 def test_with_confirm_owner_the_owners_no_files_nothing_and_ends_the_finding(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("standalone"), [("confirmed", TRIAGE)], confirm="owner")
-    inbox.answer(engine, ref, "no")
+    answer_of(engine, ref, "no")
     assert settle(engine, ref) == End("stopped") and engine.tracker.issues == {}
 
 
 def test_with_confirm_owner_a_place_the_owner_chose_is_not_asked_twice(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("ask owner"), [("confirmed", TRIAGE)], confirm="owner")
     assert isinstance(last, Ask) and last.step == "owner decides place"
-    inbox.answer(engine, ref, "file standalone")
+    answer_of(engine, ref, "file standalone")
     assert settle(engine, ref, notices=False) == End("done") and list(engine.tracker.issues) == [100]
 
 
@@ -428,7 +429,7 @@ def test_with_confirm_none_the_tasks_are_filed_at_once_and_the_owner_gets_a_noti
     assert list(engine.tracker.issues) == [100]
     assert isinstance(last, (Ask, Wait)) and last.step == NOTICE
     assert ("owner yes on tasks" not in [step for step, _ in steps(engine, ref)])
-    inbox.answer(engine, ref, "noted")
+    answer_of(engine, ref, "noted")
     assert settle(engine, ref, notices=False) == End("done")
 
 

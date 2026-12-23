@@ -784,15 +784,6 @@ def restart_task(engine, ref, keep_branch=False):
     daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
-def answer(engine, ref, option, text=None):
-    """Answer the one open question of reference `ref` (through `answer_qid`) and run one step; its `Outcome`."""
-    qid = sole_qid(ref.text(), journal_of(engine, ref).read())
-    if qid is None:
-        raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
-    answer_qid(engine, qid, option, text)
-    return run.step(engine, ref)
-
-
 def _of(asked):
     """What an owner's retry of a branch's question says: whose it answers (it has no token: it acts on the task)."""
     token = entries_module.token_of(asked)

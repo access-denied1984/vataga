@@ -281,6 +281,8 @@ def run_engine_answer(args):
             qid = args.reference if "@" in args.reference else inbox.sole_qid(args.reference, journal.read())
             if qid is None:
                 raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
+            if args.option is None:
+                raise inbox.AnswerError(f"say which option answers {args.reference}")
             found = inbox.apply_answer(engine, qid, {"option": args.option, "text": args.words or args.text})
             print({True: "settled", False: "still open", None: f"answered {args.reference}"}[found.get("settled")])
             return 0
