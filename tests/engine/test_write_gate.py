@@ -508,7 +508,7 @@ def test_a_held_queue_write_of_the_api_is_answered_409_and_is_taskless():
 # ---- no broad handler swallows a held or refused write
 
 READ_ONLY = {       # `except Exception` whose `try` surrounds no write, or only calls that answer a held one themselves
-    "run.py": set(),
+    "run.py": {"host_failures"},        # reads what failed on the code host
     "works_on.py": {"_blockers", "task_branches"},
     "epics.py": set(),
     "api.py": {"post_answer_tap",       # an owner's answer: the journal, and `run.step`, which catches both

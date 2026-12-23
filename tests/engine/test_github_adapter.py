@@ -141,6 +141,23 @@ def test_checks_a_failed_commit_status_fails():
     assert checks_of(("completed", "success"), state="failure", statuses=1) == "failed"
 
 
+def test_failed_checks_say_which_failed_and_what_they_annotated():
+    rows = [{"id": 1, "name": "tests", "status": "completed", "conclusion": "failure", "html_url": "https://ci/1"},
+            {"id": 2, "name": "lint", "status": "completed", "conclusion": "success", "html_url": "https://ci/2"}]
+    notes = [{"annotation_level": "warning", "message": "Node.js 20 is deprecated"},
+             {"annotation_level": "failure", "message": "FAILED tests/test_a.py::test_x - assert 1 == 2"},
+             {"annotation_level": "failure", "message": "Process completed with exit code 1."}]
+    statuses = [{"context": "old ci", "state": "error", "description": "the build broke", "target_url": "https://ci/3"},
+                {"context": "docs", "state": "success", "description": "", "target_url": None}]
+    _, host, replay = make({("GET", url(f"/commits/{HEAD}/check-runs?per_page=100")): (200, {"total_count": 2, "check_runs": rows}),
+                            ("GET", url(f"/commits/{HEAD}/status")): (200, {"state": "failure", "total_count": 2, "statuses": statuses}),
+                            ("GET", url("/check-runs/1/annotations?per_page=100")): (200, notes)})
+    assert host.failed_checks(HEAD) == [
+        {"name": "tests", "url": "https://ci/1", "says": ["FAILED tests/test_a.py::test_x - assert 1 == 2", "Process completed with exit code 1."]},
+        {"name": "old ci", "url": "https://ci/3", "says": ["the build broke"]}]
+    assert not replay.writes
+
+
 def test_checks_none_when_nothing_reports():
     assert checks_of() == "none"
 

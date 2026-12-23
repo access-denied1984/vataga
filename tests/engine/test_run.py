@@ -716,6 +716,32 @@ def test_checks_from_codehost_never_runs_the_command(tmp_path):
     assert label(engine_step(engine)) == ("checks", "passed") and not (tmp_path / "sp-7" / "ran").exists()
 
 
+def test_failed_checks_of_the_code_host_tell_the_worker_what_failed(tmp_path):
+    script = {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]}
+    world, agent, engine = command_engine(tmp_path, "true", checks_from="codehost", script=script)
+    engine.host.failed_checks = lambda head: [{"name": "tests", "url": "https://ci/1", "says": [f"FAILED test_x at {head}"]}]
+    world.checks_result = "failed"
+    for _ in range(7):
+        engine_step(engine)
+    assert finish(engine).result == "failed"
+    assert label(engine_step(engine)) == ("worker", "started")
+    assert f"FAILED test_x at {world.remote[world.branch]}" in agent.started[-1]["prompt"] and "https://ci/1" in agent.started[-1]["prompt"]
+
+
+def test_failed_checks_nobody_can_name_are_still_told_to_the_worker(tmp_path):
+    script = {"worker": [("done", {}), ("done", {})], "reviewer": [("go", {}), ("go", {})]}
+    world, agent, engine = command_engine(tmp_path, "true", checks_from="codehost", script=script)
+    def unreadable(head):
+        raise OSError("GET /check-runs: HTTP 502")
+    engine.host.failed_checks = unreadable
+    world.checks_result = "failed"
+    for _ in range(7):
+        engine_step(engine)
+    assert finish(engine).result == "failed"
+    assert label(engine_step(engine)) == ("worker", "started")
+    assert "- checks: failed" in agent.started[-1]["prompt"] and "HTTP 502" in agent.started[-1]["prompt"]
+
+
 def test_both_fails_on_the_code_hosts_failure_and_runs_the_command_otherwise(tmp_path):
     world, agent, engine = command_engine(tmp_path, "touch $PWD/ran", checks_from="both")
     world.checks_result = "failed"
