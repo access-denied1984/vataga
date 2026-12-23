@@ -75,7 +75,7 @@ from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
 from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
-               model_use, runtimes, stopping, store, take, watch, webhooks)
+               machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
@@ -492,7 +492,7 @@ def journal_class(entries, on_end, tags):
 class Daemon:
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time,
                  now=datetime.now, log=print, load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, **kw), checkout=None, funnel_run=funnel.execute,
-                 notifier=None, stats=None, fleet=None):
+                 notifier=None, stats=None, fleet=None, machine_check=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
         self.pool = pool or ThreadPoolExecutor(max_workers=32)
         self.clock, self.now, self.log, self.load = clock, now, log, load
@@ -557,6 +557,9 @@ class Daemon:
         self.selected = {}              # repository -> `take.selection` its last find was made by
         self.by_order = set()           # the references last found because `queue.order` named them
         self.started = {}               # repository -> when a step of it last started (or when the daemon first saw it): the idle notice counts from there
+        self.check_machine_with = machine_check or (lambda *args: machine_check_.causes(*args))     # `(loaded, repository, state, now)` -> the causes
+        self.machine_causes = {}        # repository -> the `machine_check.Cause`s of its last check: it takes no task while there are any
+        self.token_causes = {}          # repository -> the cause its last poll showed when the tracker refused the token
         self.idle_open = set()          # the repositories whose journal 0 holds an open `IDLE` notice
         self.epic_snap = dict(self.stored.epics)    # reference of an epic -> `store.EpicEntry` as last shown: kept for `first_read` and `first_seen`, and until the tree holds the epic
         self.epic_where = {}            # reference of an epic -> (repository, the tracker's id of the epic), from the poll's queue read
@@ -954,10 +957,14 @@ class Daemon:
             if due and repository not in force and repository in self.polled_at and now < self.polled_at[repository] + self.poll_interval(repository):
                 continue
             self.polled_at[repository] = now
+            self.check_machine(repository, engine)
+            self.token_causes.pop(repository, None)         # a refusal this poll meets (`note_token`) stands until the next one works
             try:
                 self.poll_repository(repository, engine)
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"engine: {repository}: the poll failed: {error}")
+                self.note_token(repository, error)
+            self.notice_machine(repository, engine)
         self.save_facts()
 
     def facts(self):
@@ -1119,6 +1126,7 @@ class Daemon:
                 entries, members = self.queue_entries(engine, rows, old)
         except Exception as error:      # a tracker may fail in any way: the tree stays
             self.log(f"engine: {repository}: the queue was not read: {error}")
+            self.note_token(repository, error)
             self.queue_rows[repository] = None
             return old
         rebuild = old is None or now >= old.read_at + (self.value("daemon.queue_refresh") or 1800)
@@ -1551,7 +1559,43 @@ class Daemon:
         """`repositories.<repository>.<key>` (`mode`, `schedule`, `parallel`), else `queue.<key>`."""
         return self.loaded_of(repository).value(f"repositories.{repository}.{key}", self.value(f"queue.{key}"))
 
+    def note_token(self, repository, error):
+        """A failed read of the tracker that says its token is refused is a cause (`machine_check.token_cause`): the repository takes nothing."""
+        if (cause := machine_check_.token_cause(error)) is not None:
+            self.token_causes[repository] = cause
+
+    def check_machine(self, repository, engine):
+        """What stops the repository from taking a task, as the machine is now (`machine_check.causes`); a check that fails itself stops nothing."""
+        try:
+            self.machine_causes[repository] = list(self.check_machine_with(engine.loaded, repository, engine.state if engine.state is not None else self.state,
+                                                                           self.now()))
+        except Exception as error:
+            self.machine_causes[repository] = []
+            self.log(f"engine: {repository}: the machine was not checked: {error}")
+
+    def notice_machine(self, repository, engine):
+        """One inbox notice per cause in the repository's journal 0 (token `machine:<key>`), opened once while the cause lasts and closed when it is gone."""
+        wanted = {f"machine:{cause.key}": cause for cause in [*self.machine_causes.get(repository, ()), *filter(None, [self.token_causes.get(repository)])]}
+        try:
+            notices = Journal(repository, 0, engine.state if engine.state is not None else self.state)
+            entries = notices.read()
+            for token, cause in wanted.items():
+                if inbox.open_ask_of(entries, token) is None:
+                    notices.append({"asked": f"the machine is not ready: {cause.text}", "options": {}, "head": None, "reason": f"{repository} takes no task until it is", "token": token,
+                                    "source": "daemon"})
+                    self.log(f"engine: {repository}: the machine is not ready: {cause.text}")
+                    self.inbox_changed = True
+            for ask in inbox.open_asks(entries):
+                token = entries_module.token_of(ask)
+                if token.startswith("machine:") and token not in wanted:
+                    notices.append({"step": "daemon", "result": "cleared", "token": token, "source": "daemon"})
+                    self.inbox_changed = True
+        except OSError as error:
+            self.log(f"engine: {repository}: the notices of the machine were not kept: {error}")
+
     def may_start(self, repository):
+        if self.machine_causes.get(repository) or repository in self.token_causes:
+            return False
         mode = self.repository_queue(repository, "mode")
         return mode == "always" or (mode == "schedule" and in_window(self.now(), self.repository_queue(repository, "schedule")))
 

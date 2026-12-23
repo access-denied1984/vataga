@@ -33,6 +33,14 @@ def fake_hermes_first_on_path(monkeypatch):
     monkeypatch.delenv("FAKE_HERMES_BOARD", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def machine_ready(monkeypatch):
+    """The daemon's check of the machine (`engine/machine_check.py`) finds nothing wrong: no test reads the real limits or the real disk through it.
+    The test of the check itself calls its functions, or hands the daemon its own `machine_check`."""
+    from vataga.engine import machine_check
+    monkeypatch.setattr(machine_check, "causes", lambda *args: [])
+
+
 def node_binary() -> str:
     """The `node` that runs the plugin's JavaScript tests: on PATH, else the newest nvm install (the project check
     runs with a PATH that does not include nvm). Missing node is a failure, not a skip."""

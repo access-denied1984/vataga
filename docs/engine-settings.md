@@ -242,6 +242,21 @@ notice). The next start of a task of the repository closes it; a stall after tha
 Independent of this setting, a poll that takes longer than `daemon.poll_interval` is logged with its seconds and the
 transport's request counts of the last hour.
 
+## `daemon.disk_min_mib`, `daemon.inodes_min` and the check of the machine
+
+Before a repository takes a task the daemon checks the machine at each poll of the repository (`engine/machine_check.py`):
+
+- the limits of every subscription provider a role lists can be read (a reading that fails is a cause, `limits:<provider>`);
+- the tracker's token works (a poll or queue read that fails with a refused login, `Bad credentials` or 401, is the cause `tracker`);
+- the state folder and the temporary folder have `daemon.disk_min_mib` MiB (shipped 512) and `daemon.inodes_min` free inodes
+  (shipped 1000; a file system that counts no inodes is not looked at), and a file can be written in them (`disk:state`, `disk:tmp`); 0 turns a minimum off;
+- the repository's checks can run: the program of its `check` command is on `PATH` (when `checks_from` is `command` or `both`) and
+  the interpreter of the agents' hooks exists (`checks:<program>`, `checks:interpreter`).
+
+While a repository has a cause it starts no new step (a step that is running goes on to its end), and its journal 0 holds one inbox notice
+per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
+and the repository takes tasks again; nothing is to be restarted. Both settings are in the machine and settings layers.
+
 ## `report.reading_reuse`: a recent limit reading is not read again
 
 Before a role starts the engine reads each subscription's limits (`claude -p /usage`, the Codex app-server). The readings are
