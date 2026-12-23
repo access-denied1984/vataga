@@ -1,34 +1,24 @@
 # Fleet clocks
 
-Fleet lease elapsed time uses `CLOCK_BOOTTIME` when available, so time spent asleep counts toward the lease cut-off. On platforms without `CLOCK_BOOTTIME`, it falls back to `time.monotonic()`, which may not count time spent asleep. On those platforms, a sleeping runner may not cut itself off promptly after waking.
+Fleet elapsed time uses `CLOCK_BOOTTIME` when available, so time spent asleep counts toward a runner's cut-off. On platforms without `CLOCK_BOOTTIME`, it falls back to `time.monotonic()`, which may not count time spent asleep. On those platforms, a sleeping runner may not cut itself off promptly after waking.
 
 ## The hub
 
 What a machine is follows from its settings: a runner when `hub.url` is set, else a hub when `hub.port` is above 0, else solo. The kind is read when the daemon starts.
 
-At start the hub records its own machine row and, when there is none, the fleet's first term. It then adopts what its local journals show begun: each such task is leased to the hub, unless another machine has claimed or holds it, which is noted as a conflict.
+At start the hub records its own machine row and, when there is none, the fleet's first term.
 
-A task is stepped on the hub only under the hub's lease. A task with no lease gets one when placement picks the hub and no other machine has begun it; otherwise the daemon logs why it waits. A task leased to another machine is read from that machine's replica.
+The hub's daemon steps the tasks of the repositories that are not pulled, without a lease, and no runner takes them: a `repositories.<name>.on` that names another machine for such a repository is refused. A task of a pulled repository (`core = "pull"`) is stepped under a lease in the core's store (`<state>/core/core.db`), which an executor takes: the hub's own core, or a runner's with `POST /api/hub/take`. A lease lasts `lease.ttl` unless renewed, then the task is ready again. Each grant raises the task's fence at the repository's writer. A task leased to another machine is read from that machine's replica. A hub whose store was made anew grants nothing for `lease.ttl`, so the runners' renewals bring their leases back first.
 
 ## Placement
 
-A task with no lease is placed among the candidates: the hub itself and each joined runner. `repositories.<name>.machines`, the
-roles' `machines`, `on` and `prefer` pick among them (`vataga/engine/fleet/placement.py`). A runner is a candidate only when it
-is online, has the repository in its `capabilities`, offers a model (`provider:model`; an external local provider only while it is up; a managed one only while its own verdict in `capabilities.local` is `open`: not paused, not failed, not inside `retry_after`, slots ignored; the hub's own candidate offers only models of providers declared in its own settings)
-for every role the workflow runs, and reported a free slot in its latest poll. A repository only the hub is `on` for stays local.
-Of the candidates that fit, `placement.rank` (shipped `["prefer", "slots"]`) orders them by its keys in turn: `models`, `prefer`, `slots` (see `docs/engine-settings.md`); the first is picked.
+No task is sent to a machine: an executor asks for work and the hub answers with what that machine may take. `repositories.<name>.machines`, the
+roles' `machines` and `on` say which machines may (`vataga/engine/fleet/placement.py`). A runner also needs a clone of the repository (its `capabilities`), a model
+(`provider:model`; an external local provider only while it is up; a managed one only while its own verdict in `capabilities.local` is `open`: not paused, not failed, not inside `retry_after`, slots ignored; the hub's own candidate offers only models of providers declared in its own settings)
+for every role the workflow runs, and a free slot. A task goes to no other machine while one ahead of it in `prefer` may run it and has a free slot: the hub's free slots are those its leases leave, a runner's are what its latest poll reported while it is online. A machine with an open loss incident is given nothing new.
 
-When a runner is picked, the hub grants it the lease (admission, C3), then queues one `start {reference, term, lease: {id, seq}}`
-for it unless a `start` for that lease id is still unanswered. A task begun on the hub is never started on a runner. Later wakes of
-a task leased to a runner are `wake {reference, why}` commands, one pending for each reference. A lease the hub adopted from a
-runner's own journal gets no `start`.
-
-The hub records each lease it started. When the runner's poll does not list such a lease (after a hub restart, a lost answer),
-its `start` is queued again, at most once per `hub.lease_ttl`.
-
-A task that cannot be placed waits, and the reason is the last Hold: `claimed by <machine>`, `leased to <machine>`,
-`on <machine>`, `<machine> is being lost: <incident>`, or `no machine on for <repository>: <machine> <why>, ...` with `<why>` one of
-`offline`, `off`, `no clone`, `no model for role <role>`, `no free slot`. `GET /api/tasks` and `GET /api/queue` show it as the
+A task of a repository that is not pulled is checked against the same rules with the hub as the only candidate; a task it has begun stays on it whatever is switched afterwards. A task that cannot be placed waits, and the reason is its hold: `no machine on for <repository>: <machine> <why>, ...` with `<why>` one of
+`offline`, `off`, `no clone`, `no model for role <role>`, `no free slot`; a ready task of a pulled repository with no such reason reads `ready since HH:MM: no free slot`. `GET /api/tasks` and `GET /api/queue` show it as the
 task's `hold` (`""` when none).
 
 ## Protected writes
@@ -57,13 +47,13 @@ run are not covered.
 
 ## When the hub is gone
 
-A runner is cut off when no poll succeeded for `hub.lease_ttl`, or none has succeeded since its start, or the hub refused it. It then takes no new task and starts no step: the running step ends, its runs go on, and the next step waits for the hub. A settings file that still sets `hub.fallback` or `hub.on_lost` is refused.
+A runner is cut off when no poll succeeded for `lease.ttl`, or none has succeeded since its start, or the hub refused it. The daemon logs the change. A settings file that still sets `hub.fallback` or `hub.on_lost` is refused.
 
 In a pulled repository (`core = "pull"`) the runner's core (`vataga engine core`) takes its tasks with `POST /api/hub/take`, renews their leases every `lease.ttl / 3` and reports each task it lets go with `POST /api/hub/done`; it reads no source by itself. While the hub does not answer, the step in flight ends, the runs go on, and no step starts after the lease's `until`. A lease the hub answers `lost` stops that task's runs on the runner, which writes nothing in its journal and leaves its worktree. An entry of the owner in a journal the runner replicates makes the task ready at the hub; an answer or a stop the hub records for a task a runner holds is sent to it as a `wake`. When the hub's own executor takes such a task, it first appends what the runner's replica adds to its journal. Not there yet: a runner that takes a task another machine began does not get that machine's journal.
 
 Writes pass the gate as always: a repository whose writer is this machine writes (see "One writer per repository"), another one waits with `writer unreachable`.
 
-On reconnect the poll reports what the runner has begun (`begun_offsets`). The hub adopts those claims and names its leases in each poll answer (`leases`); a task begun here goes on once its lease is there, and until then it waits (`no lease`, and its writes are held). A lease named there that is newer than the one the runner holds (a task whose round ended and was taken anew while cut off) replaces it, and the task is woken; a step begun under the replaced one has its writes held and is tried again. One the hub cannot adopt, because another machine holds it, stays waiting. A `release` from the hub is applied before any further step of that task.
+On reconnect the poll reports what the runner has begun (`begun_offsets`), which the hub keeps as the runner's claims; a loss of the runner reads them (below).
 
 ## Answers to a question on another machine
 
@@ -89,7 +79,7 @@ The owner's message `/providers` lists each managed provider of the fleet (this 
 
 One machine admits every protected outside write of a repository, on its own write ledger. The hub resolves it at first use and keeps it in `<state>/fleet/writers.json`: `repositories.<r>.writer` when set, else the repository's only allowed machine, else the hub. When that rule later names another machine, the writer is handed over (below). Each poll answer carries the resolved table as `writers`, and a runner keeps it in `runner.json`.
 
-A runner asks the hub before each write (`POST /api/hub/write`) and reports how it ended (`POST /api/hub/write-outcome`), each waiting `hub.request_timeout`. The hub admits only an operation of the lease the runner holds now (else `refused`, `superseded`). When the hub cannot be reached or its answer cannot be read, the write is held and nothing is sent.
+A runner asks the hub before each write (`POST /api/hub/write`) and reports how it ended (`POST /api/hub/write-outcome`), each waiting `hub.request_timeout`. The hub admits only an operation of the lease the runner holds now, so of a task of a pulled repository, or a taskless one (else `refused`, `superseded`). When the hub cannot be reached or its answer cannot be read, the write is held and nothing is sent.
 
 When another machine than the hub is the writer, the hub asks it by the commands `admit`, `settle` and `fence`, both for its own writes and for a runner's, and the writer's ledger admits them. Each is waited for up to `hub.relay_wait`; with no result the write is held (`writer <m> has not answered`; a runner gets `pending`). An unanswered `admit` is withdrawn, so a writer that has not taken it never grants it; a grant the writer reports afterwards is settled `failed`, as nothing was sent; `settle` and `fence` stay queued until the writer takes them. A runner polls about every `hub.poll_wait`, so set `hub.relay_wait` above it, and `hub.request_timeout` above `hub.relay_wait`.
 
@@ -103,7 +93,7 @@ A repository hold bars every later admission of the repository on its writer's l
 
 A handover carries every hold. The old writer's `handoff` answer names it (`writer`) and lists the holds of its ledger (`holds`: `incident`, `runner`, `epoch`, `open`), read in the same step as the `handed_over` record; from that record on the old ledger installs no hold and releases none (`writer moved to <m>`, so the caller asks the new writer), and it keeps the holds it had. Before the table names the new writer, and before it is sent `handoff` or the fences, the hub installs each hold there with `hold {repository, incident, runner, epoch, open}`: `open` carries the ids the old writer had open,; any ledger accepts it. The hub moves on only when every acknowledgement is `held` or `already` from the new writer, for that very key and `open`; any other answer, a refusal, an offline writer or a late reply to a command it gave up leaves the old writer in the table and the hold is asked again at the next tick. An answer that does not list its holds as well formed is not used: the old writer is asked again (`already` lists them). The transfer is kept in `<state>/fleet/handoffs.json` (`transfer`), so a restart or a crash resumes it, and installing a hold twice changes nothing. No hold or token is ever released or written by a handover.
 
-A runner is not lost before its holds are in place. `DELETE /api/machines/{m}` (and any lease removal or reassignment that loses a runner) first derives every isolation-required repository the machine may affect, from the settings (`repositories.<r>.machines`, and every required repository under `hub.fallback = "all"`), its leases and every claim recorded for it, never from a report, so a runner that never reported or reported late is covered; a repository that is no longer configured or whose settings cannot be read counts as required. Under the machine's poll lock and the admission the hub persists an incident (`<state>/fleet/incidents.json`: `loss-<id>`, the machine, its last runner epoch or `unreported`, the repositories, each writer's acknowledgement) and its admission barrier: while the incident is open no lease is granted to or adopted for the machine. With no lock held it installs `hold {repository, incident, runner, epoch}` at each repository's writer (the hub's own ledger directly, another machine by command, waiting up to `hub.relay_wait`). Under the same locks again it validates the incident, that the permissions did not grow, that each acknowledgement is of the writer the table names now (`held` or `already`, for this very key) and that no handoff of the repository is pending; only then does the transition run and the incident close. Otherwise the route answers `409 {"error", "retry": true}` and the call is repeated: it resumes the same incident, a crash or an offline writer, a refusal, a late or uncertain reply or a changed writer leaves the machine joined, and no hold is installed twice. Holds are never released by the loss, nor by a movement that follows it. A solo daemon has no runners and is unchanged.
+A runner is not lost before its holds are in place. `DELETE /api/machines/{m}` (and any lease removal or reassignment that loses a runner) first derives every isolation-required repository the machine may affect, from the settings (`repositories.<r>.machines`), its leases and every claim recorded for it, never from a report, so a runner that never reported or reported late is covered; a repository that is no longer configured or whose settings cannot be read counts as required. Under the machine's poll lock and the admission the hub persists an incident (`<state>/fleet/incidents.json`: `loss-<id>`, the machine, its last runner epoch or `unreported`, the repositories, each writer's acknowledgement) and its admission barrier: while the incident is open no lease is granted to the machine. With no lock held it installs `hold {repository, incident, runner, epoch}` at each repository's writer (the hub's own ledger directly, another machine by command, waiting up to `hub.relay_wait`). Under the same locks again it validates the incident, that the permissions did not grow, that each acknowledgement is of the writer the table names now (`held` or `already`, for this very key) and that no handoff of the repository is pending; only then does the transition run and the incident close. Otherwise the route answers `409 {"error", "retry": true}` and the call is repeated: it resumes the same incident, a crash or an offline writer, a refusal, a late or uncertain reply or a changed writer leaves the machine joined, and no hold is installed twice. Holds are never released by the loss, nor by a movement that follows it. A solo daemon has no runners and is unchanged.
 
 Only fences pass to the new writer, not the recorded results of settled operations.
 
