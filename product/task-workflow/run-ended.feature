@@ -256,7 +256,7 @@ Feature: Why a run ended
 
   Rule: The work of an interrupted run goes on in its session
 
-    @target @task-1195
+    @task-1195
     Scenario: A worker held for a rate limit goes on in its session on the next model
       Given the models of the worker are "nous:solar" and then "nous:hermes"
       And the worker of task 1 on "nous:solar" ends with the failure kind "limit" for the model only in the session "s1"
@@ -264,35 +264,35 @@ Feature: Why a run ended
       Then the worker of task 1 is started on "nous:hermes" resuming the session "s1"
       And its prompt says that its last turn was cut off by "limit"
 
-    @target @task-1195
+    @task-1195
     Scenario: A lost worker goes on in its session
       Given the Hermes turn of the worker of task 1 named the session "s1"
       And the process of the worker is killed and leaves no exit code
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started resuming the session "s1"
 
-    @target @task-1195
+    @task-1195
     Scenario: A worker that moves to another adapter starts afresh
       Given the models of the worker are "nous:solar" and then "claude:sonnet"
       And the worker of task 1 on "nous:solar" ends with the failure kind "limit" in the session "s1"
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started on "claude:sonnet" with no session to resume
 
-    @target @task-1195
+    @task-1195
     Scenario: A request too large starts afresh on the next model
       Given the models of the worker are "nous:solar" and then "nous:hermes"
       And the worker of task 1 on "nous:solar" ends with the failure kind "too large" in the session "s1"
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started on "nous:hermes" with no session to resume
 
-    @target @task-1195
+    @task-1195
     Scenario: A resumed session that grew too large is not resumed again
       Given the worker of task 1 on "nous:solar" ended with the failure kind "limit" in the session "s1"
       And its resumed run on "nous:hermes" ended with the failure kind "too large"
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started with no session to resume
 
-    @target @task-1195
+    @task-1195
     Scenario: A session the client will not resume starts afresh once
       Given the worker of task 1 is to resume the session "s1"
       And the client refuses to resume "s1"

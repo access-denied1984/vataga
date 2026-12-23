@@ -282,6 +282,7 @@ def _read(scene):
     scene.result = scene.run.wait_finished()
 
 
+@given("the process of the worker is killed and leaves no exit code")
 @when("the process of the worker is killed and leaves no exit code")
 def _kill(scene):
     scene.run.kill()

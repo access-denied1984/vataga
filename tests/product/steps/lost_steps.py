@@ -225,6 +225,9 @@ def _started_again(scene):
 
 @then("the journal of task 1 holds no failed result of the worker")
 def _no_failed(scene):
+    if getattr(scene, "update", None) is None:      # the engine's fake world (`run_ended_steps`)
+        assert [e for e in journal(scene.ctx).read() if e.get("step") == "worker" and e.get("result") == "failed"] == []
+        return
     before = getattr(scene, "failed_before", 0)
     assert len([e for e in entries(scene.update) if e.get("step") == "worker" and e.get("result") == "failed"]) == before
 

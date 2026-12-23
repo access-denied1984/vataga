@@ -141,6 +141,8 @@ class Aborted:
     cause: str | None = None    # a run that ended for a cause outside the model (ADR 0009): a failure kind, or "lost"; the step runs again
     held: str | None = None     # the key (`<provider>` or `<provider>:<model>`) the refused run closed
     until: str | None = None    # when that hold ends (ISO time); None: until the owner lets it go, or only for the step
+    session: str | None = None  # the session of the refused run, which the run that starts again may resume (ADR 0009, decision 8)
+    stage: str | None = None    # "resume": the client refused the session to resume; nothing is held and the step starts afresh
 
 
 @dataclass(frozen=True)
@@ -1150,6 +1152,15 @@ def values_wait(ctx, env, words=None):
     return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
 
 
+def session_of(ctx, handle):
+    """The session a finished run named (the outcome's, else the adapter's `session` file); None when it named none or cannot be read."""
+    try:
+        session = ctx.agent.result(handle).get("session")
+    except Exception:
+        return None
+    return session if isinstance(session, str) and session else None
+
+
 def lost_run(ctx, step, handle, why, stop):
     """A lost run of `step`: what is left of it is stopped first (`stop(handle, force)`), then the loss is recorded (`Aborted`).
     While it is being stopped: `Pending`, and `force` at the next pass. `LeftoverUnknown`, which leaves the start open so that no
@@ -1157,7 +1168,7 @@ def lost_run(ctx, step, handle, why, stop):
     waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
     state = stop(handle, bool(waited))
     if state == "gone":
-        return Aborted(f"the run was lost: {why}", lost=why, handle=handle, cause="lost")
+        return Aborted(f"the run was lost: {why}", lost=why, handle=handle, cause="lost", session=session_of(ctx, handle))
     if state == "unknown" or any(e.get("forced") for e in waited):
         raise processes.LeftoverUnknown(f"a process of the lost run {handle} is left: it cannot be told apart or stopped")
     if waited:
@@ -2116,6 +2127,31 @@ def role_ready(ctx, step):
     return skills_missing(ctx, step)
 
 
+def resumes(ctx, step):
+    """`(session, prompt)` when the run about to start goes on in the session of the one that was interrupted (ADR 0009, decision 8): the last
+    run of the step since its result ended for a kind with `run_failures.<kind>.resume`, not at the stage `resume`, named a session, and the model
+    now chosen runs through the adapter of the model it ran on. None: it starts afresh."""
+    token, last = getattr(ctx, "token", ""), None
+    entries = [e for e in getattr(ctx, "entries", ()) if entries_module.token_of(e) == token]
+    for entry in reversed(entries):
+        if entry.get("step") == step and "result" in entry:
+            return None
+        if entry.get("aborted") == step and entry.get("cause"):
+            last = entry
+            break
+    kind = last.get("cause") if last else None
+    if last is None or kind not in settings.FAILURE_KINDS or last.get("stage") or not last.get("session") or not ctx.loaded.value(f"run_failures.{kind}.resume"):
+        return None
+    began = next((e for e in entries if e.get("started") == step and e.get("handle") == last.get("handle")), None)
+    if not began or not began.get("model"):
+        return None
+    adapter = lambda model: agents.adapter_name(ctx.loaded, model.partition(":")[0])
+    if adapter(began["model"]) != adapter(ctx.model):
+        return None
+    detail = last.get("reason") or kind
+    return last["session"], ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
+
+
 def step_refusal(refused, model):
     """The failure kind `refused` (from `step_holds`) holds on `model`, by its own key or its provider's as `holds.held` does; else None."""
     return refused.get(model) or refused.get(model.partition(":")[0])
@@ -2307,7 +2343,9 @@ def role_run(ctx, step):
             ctx.journal.append(entry)
             model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
         try:
-            spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, prompt, entry["effort"], ctx.tools)
+            again = resumes(ctx, step)
+            spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, again[1] if again else prompt, entry["effort"], ctx.tools,
+                                  resume=again[0] if again else None)
             ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
             return Done("failed", {"reason": str(error), "failure": CLIENT})
@@ -2397,6 +2435,8 @@ def run_again(ctx, step, info, found, data):
     asks for is written, and the step is recorded `aborted` with the cause, to run again (ADR 0009, decision 4). None for any other failed run."""
     failure = found.get("failure") if isinstance(found.get("failure"), dict) else {}
     kind = failure_kind(failure)
+    if failure.get("stage") == "resume":        # the client would not resume the session: nothing is held, the step starts afresh
+        return Aborted(str(failure.get("detail") or kind), cause=kind, handle=info["handle"], stage="resume")
     if not ctx.loaded.value(f"run_failures.{kind}.again"):
         return None
     model = info.get("model") or ""
@@ -2405,8 +2445,9 @@ def run_again(ctx, step, info, found, data):
                       started=datetime.fromisoformat(began) if began else None)
     key = made.key if made else holds_module.key_of(ctx.loaded, kind, failure.get("scope"), model)
     reason = failure.get("detail") or (data.get("reason") if isinstance(data, dict) else None) or kind
-    return Aborted(str(reason), cause=kind, handle=info["handle"], held=key,
-                   until=made.until.isoformat() if made and made.until else None)
+    session = found.get("session")
+    return Aborted(str(reason), cause=kind, handle=info["handle"], held=key, until=made.until.isoformat() if made and made.until else None,
+                   session=session if isinstance(session, str) and session else None)
 
 
 def role_recover(ctx, step, started):
@@ -2878,6 +2919,7 @@ def settle(ctx, step, found):
         loss = {"lost": found.lost} if found.lost else {}
         ctx.journal.append({"aborted": step, **({"cause": found.cause} if found.cause else {}), **loss,
                             **({"handle": found.handle} if found.handle else {}), **({"held": found.held, "until": found.until} if found.held else {}),
+                            **({"session": found.session} if found.session else {}), **({"stage": found.stage} if found.stage else {}),
                             "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
