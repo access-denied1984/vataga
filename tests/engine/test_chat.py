@@ -197,10 +197,14 @@ def test_a_stop_that_lands_while_the_turn_starts_still_stops_it(tmp_path, hermes
     world, agent, engine = start(tmp_path)
     drive(engine, 6)
     real = adapter_agent.AdapterAgent(engine.loaded, "hermes", tmp_path / "no-runs")
-    stops, begin = [], agent.start
+    stops, live, begin = [], [], agent.start
+    agent.chat_polls = 50                                       # the run is still going when the start returns
 
     def stop(handle, force=False):
         stops.append((handle, len(agent.turns)))
+        if agent.turns and agent.waiting[handle] > 0:           # a run that is going: stopping it ends it
+            live.append(handle)
+            agent.waiting[handle] = 0
         return real.stop(handle, force)
 
     def start_after_a_stop(spec, handle=None, env=None, isolate=False):
@@ -212,6 +216,7 @@ def test_a_stop_that_lands_while_the_turn_starts_still_stops_it(tmp_path, hermes
     assert found["state"] == "failed" and found["error"] == "stopped"
     assert stops[0] == (agent.turns[0]["handle"], 0)           # asked before the start: the run was not there
     assert stops[-1] == (agent.turns[0]["handle"], 1)          # and again once it was
+    assert live == [agent.turns[0]["handle"]]                  # that second call stopped the run while it was going
 
 
 def test_a_turn_asked_to_stop_is_not_started_after_a_restart(tmp_path, hermes):

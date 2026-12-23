@@ -250,7 +250,8 @@ def stop_turns(engine, ref, force=False):
     box, states = outbox(engine, ref), []
     for message in fold(box.read()).values():
         if message["state"] == SENDING and message["handle"]:
-            box.append({"id": message["id"], "stopped": True})
+            if not message.get("stopped"):
+                box.append({"id": message["id"], "stopped": True})
             states.append(engine.agent.stop(message["handle"], force))
     return states
 
