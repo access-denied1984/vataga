@@ -42,7 +42,7 @@ def ctx_of(loaded, engine, round_=(), role="qa"):
     flow = base.flow("up", role)
     flow = base.with_node(flow, replace(flow.scheme.nodes["up"], kind="action", role="", do="stands up", args={"role": role}))
     return SimpleNamespace(engine=engine, loaded=loaded, flow=flow, round=list(round_), model=None, rules=(), commits=(), tools=(),
-                           facts=SimpleNamespace(head=None), journal=SimpleNamespace(read=lambda: [], append=lambda entry: None))
+                           facts=SimpleNamespace(head=None), entries=[], journal=SimpleNamespace(read=lambda: [], append=lambda entry: None))
 
 
 def stands(surfaces):
@@ -92,7 +92,7 @@ def test_role_without_tools_unchanged(home, tmp_path, monkeypatch):
     engine = Engine(tmp_path, lambda kwargs: providers.Pick("hermes:sonnet"))
     ctx = ctx_of(loaded, engine)
     run.role_ready(ctx, "qa")
-    assert [list(call) for call in engine.calls] == [["lacks"]] and ctx.tools == []          # the client's own capabilities
+    assert [list(call) for call in engine.calls] == [["lacks", "demote"]] and ctx.tools == []          # the client's own capabilities
 
 
 def test_surfaces_of_round(home, tmp_path):
@@ -113,7 +113,7 @@ def started_with(tmp_path, text):
     world = base.World(tmp_path)
     agent = ToolAgent(world, base.SCRIPT)
     found = run.Engine(live_check.machine(tmp_path, text), base.REPOSITORY, base.Tracker(world), base.Host(world), base.Git(world), agent,
-                       state=tmp_path / "state", choose=lambda role, loaded, now, lacks=None: providers.Pick("claude:sonnet"))
+                       state=tmp_path / "state", choose=lambda role, loaded, now, lacks=None, demote=(): providers.Pick("claude:sonnet"))
     live_check.until_started(found, "worker")
     return agent.started[0]
 
