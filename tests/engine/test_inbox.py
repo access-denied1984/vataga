@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine.test_history import told
 from vataga.engine import api_json, inbox, run, settings
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.ports import read_facts
@@ -352,7 +353,7 @@ def test_choice_is_retry_with_data(tmp_path):
     assert next_decision(tmp_path, engine) == Step("worker")
     assert entries[-1] == {**entries[-1], "step": "worker", "result": "retry", "action": "retry", "source": "owner",
                            "data": {"option": "worker-runs", "label": "The worker runs the check itself"}}
-    history = run.history(entries, "worker")
+    history = told(entries, "worker")
     assert '"option": "worker-runs"' in history and "The worker runs the check itself" in history
     assert inbox.find(engine, TASK) is None
 

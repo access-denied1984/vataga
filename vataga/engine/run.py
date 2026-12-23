@@ -742,7 +742,9 @@ def git_merge_base(ctx, step):
         return stopped
     remote = remote_head(ctx)
     before = ctx.git.commit(ctx.branch)
-    if ctx.git.merge_base(folder, ctx.facts.base, *ctx.source()) == "conflict":        # left in the folder for the role that the settings route it to
+    with context.at_most(TARGET_AGE):
+        merged = ctx.git.merge_base(folder, ctx.facts.base, *ctx.source())
+    if merged == "conflict":        # left in the folder for the role that the settings route it to
         return Aborted("the base conflicts: the merge is left unfinished in the worktree")
     data = changed(ctx, folder, remote)
     return Done("ok", {**data, **clean_merge_of(ctx, before, data["commit"])})
@@ -1237,6 +1239,7 @@ def host_failures(ctx, head):
         return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
 
 
+TARGET_AGE = 15         # ADR 0018, decision 10: the oldest read of the target, in seconds, that `merge base` and a merge may rest on
 APPEAR_WAIT = 120       # ADR 0018, decision 9: seconds a code host gets to show the checks of a head the engine just pushed
 
 
@@ -1456,7 +1459,8 @@ def merge_one(ctx, step):
     fetch = ctx.source()[1]
     if repository_value(ctx, "merge_via") == "push":
         return host_push_merge(ctx, step, pull, target, head, fetch)
-    old = ctx.host.branch_head(target)
+    with context.at_most(TARGET_AGE):
+        old = ctx.host.branch_head(target)
     if repository_value(ctx, "require_up_to_date") and old and not ctx.git.contains(old, head, fetch):
         return Done("behind", {"target": target, "old": old}, head=head)
     ctx.journal.append({"started": step, "via": "host", "old": old, "target": target, "head": head, "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
@@ -1797,48 +1801,22 @@ def marks(ctx, step):
             **({"per": per} if per else {}), **token}
 
 
-ANSWERED_HEADING = "Recorded since the run whose question you are deciding (your later questions to the owner and the owner's answers included):"
-
-
 def is_engine_entry(entry):
     return entry.get("source") == "engine" or entry.get("origin") == 1
 
 
-def answered_run(journal, mine, k):
-    """Whether the run of the role at `mine[k]` is answered: among the entries after it up to the next index of `mine` (or the
-    end), the first entry that is not an engine entry without `asked` asks the step of the run, after that question an entry
-    with that step and `source: owner` answers it, and every other entry of the interval is an engine entry."""
-    step = journal[mine[k]]["step"]
-    end = mine[k + 1] if k + 1 < len(mine) else len(journal)
-    interval = journal[mine[k] + 1:end]
-    first = next((i for i, e in enumerate(interval) if not is_engine_entry(e) or "asked" in e), None)
-    if first is None or interval[first].get("asked") != step:
-        return False
-    answer = next((i for i in range(first + 1, len(interval)) if interval[i].get("step") == step and interval[i].get("source") == "owner"), None)
-    return answer is not None and all(is_engine_entry(e) for i, e in enumerate(interval) if i != first and i != answer)
-
-
-REFUSED = (question_check.INVALID, answer_check.INVALID)      # a refused result reaches the next prompt of its role through the check, not the history
-
-
-def history(journal, role):
-    """What was recorded since this role last ran (its last entry of `source: role`): the other steps' findings and
-    reasons, and the owner's answers, with their text, to this role's own questions.
-
-    The window reaches back while the runs of the role are answered, from the last one (see `answered_run`): while the run
-    at `mine[k]` is answered, `k -= 1`. The window starts at `mine[k] + 1` (0 when `k < 0`), under the heading of the
-    question being decided when it reaches back, under `Recorded since you last ran` otherwise."""
-    renamed = entries_module.renames(journal)
-    mine = [i for i, e in enumerate(journal) if entries_module.role_of(e, [role], renamed) == role and entries_module.is_role_source(e)]
-    k = len(mine) - 1
-    while k >= 0 and answered_run(journal, mine, k):
-        k -= 1
-    seen = journal[mine[k] + 1:] if k >= 0 else journal
-    heading = ANSWERED_HEADING if k < len(mine) - 1 else "Recorded since you last ran:"
-    lines = [f"- {e['step']}: {e.get('result') or e.get('answer')}" + (f" {json.dumps(e['data'], ensure_ascii=False)}" if e.get("data") else "")
-             for e in seen if e.get("step") and e.get("result") not in REFUSED and (e.get("data") or e.get("source") == "owner")]
-    lines += [line for e in journal[mine[-2] + 1 if len(mine) > 1 else 0:] if (line := kept_line(e))]       # the files the engine kept since the run before the last one: the role is told of its own too
-    return heading + "\n" + "\n".join(lines) + "\n" if lines else ""
+def history(ctx, role):
+    """What the prompt of `role` tells of its round (ADR 0003, decision 7): the owner's answers of the round, then what was recorded since
+    the role last handed over its work. The entries of earlier rounds are not told."""
+    start = last_ended(ctx.entries) + 1
+    renamed = entries_module.renames(ctx.entries)
+    resolve_role = lambda entry: entries_module.role_of(entry, [role], renamed)
+    told = questions.history_of(list(enumerate(ctx.entries))[start:], role, ctx.loaded, ctx.engine.repository, resolve_role)
+    out = ""
+    for heading, lines in (("Decisions of the owner in this round:", told.owner_answers), ("Recorded since you last handed over:", told.since_hand_over)):
+        out += heading + "\n" + "\n".join(lines) + "\n" if lines else ""
+    kept = [line for entry in ctx.entries[start:] if (line := kept_line(entry))]       # the files the engine kept in the round (ADR 0004, decision 6): the role is told of its own too
+    return out + ("Kept by the engine in this round:\n" + "\n".join(kept) + "\n" if kept else "")
 
 
 def kept_line(entry):
@@ -2078,7 +2056,7 @@ def role_prompt(ctx, role, folder, selection=None):
     work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
     rules = rules_part(ctx, role)
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
-                         folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
+                         folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
                          finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
