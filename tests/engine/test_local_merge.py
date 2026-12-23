@@ -150,7 +150,7 @@ def test_the_target_moving_between_the_plan_and_the_swap_is_behind_and_nothing_i
     def moving(cwd, *args):
         if args[0] == "update-ref" and not any(e.get("result") == "behind" for e in entries(tmp_path)):
             tree = real(repo, "rev-parse", "master^{tree}")
-            other = real(repo, "commit-tree", tree, "-p", "master", "-m", "another writer")
+            other = real(repo, *git._identity(), "commit-tree", tree, "-p", "master", "-m", "another writer")
             real(repo, "update-ref", "refs/heads/master", other, real(repo, "rev-parse", "master"))
         return real(cwd, *args)
     monkeypatch.setattr(git_module, "run_git", moving)
