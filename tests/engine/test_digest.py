@@ -5,7 +5,9 @@ import pytest
 
 from vataga.engine import notify, settings
 from vataga.engine.ports import NotifyError
-from tests.engine.test_notify import Recorder, item, load as load_settings, machine
+from tests.engine.test_notify import SET_UP, Recorder, item, load as load_settings, machine
+from tests.engine.test_telegram_bot import Api
+from vataga.engine.adapters.telegram_bot import BotNotify
 
 MONDAY = datetime(2026, 1, 5, 9, 0)
 
@@ -168,3 +170,71 @@ def test_remote_notice_closure_is_queued_once(machine):
     commands = store.pending(machine.state, 'alpha')
     assert len(commands) == 1
     assert commands[0].kind == 'told' and commands[0].args == {'qid': 'demo#0@0'}
+
+
+def two_owners(tmp_path, sent):
+    """The own bot with two owners, the second of whom refuses until `api.failing` is cleared."""
+    api = Api()
+    api.failing = {2}
+    return BotNotify("TOKEN", [1, 2], api, sent, lambda *_: "ok"), api
+
+
+def texts(api, owner):
+    return [payload["text"] for payload in api.of("sendMessage") if payload["chat_id"] == owner]
+
+
+def test_a_partly_sent_digest_is_retried_as_it_was_when_another_notice_joins(tmp_path, sent):
+    loaded, (bot, api) = load(tmp_path), two_owners(tmp_path, sent)
+    assert pass_(loaded, sent, bot, [notice(1)], MONDAY) == []
+    api.failing, api.calls = set(), []
+    assert pass_(loaded, sent, bot, [notice(1), notice(2)], MONDAY) == ["demo#0@1", "demo#0@2"]
+    [first] = texts(api, 1)
+    assert "finding-2" in first and "finding-1" not in first
+    assert ["finding-1" in text for text in texts(api, 2)] == [True, False]
+
+
+def test_a_retried_digest_leaves_out_a_notice_that_was_seen(tmp_path, sent):
+    loaded, (bot, api) = load(tmp_path), two_owners(tmp_path, sent)
+    pass_(loaded, sent, bot, [notice(1), notice(2)], MONDAY)
+    api.failing, api.calls = set(), []
+    assert pass_(loaded, sent, bot, [notice(2)], MONDAY) == ["demo#0@2"]
+    assert texts(api, 1) == []
+    [second] = texts(api, 2)
+    assert "finding-2" in second and "finding-1" not in second
+    assert sent.pending() == []
+
+
+def test_a_pending_digest_with_no_open_notice_left_is_closed(tmp_path, sent):
+    loaded, (bot, api) = load(tmp_path), two_owners(tmp_path, sent)
+    pass_(loaded, sent, bot, [notice(1)], MONDAY)
+    api.calls = []
+    pass_(loaded, sent, bot, [], MONDAY)
+    assert api.of("sendMessage") == [] and sent.pending() == []
+
+
+def test_quiet_hours_hold_the_retry_of_a_digest(tmp_path, sent):
+    loaded, (bot, api) = load(tmp_path), two_owners(tmp_path, sent)
+    pass_(loaded, sent, bot, [notice(1)], MONDAY)
+    api.failing, api.calls = set(), []
+    quiet = load(tmp_path, 'quiet_hours = ["08:00-10:00"]\n')
+    assert pass_(quiet, sent, bot, [notice(1), notice(2)], MONDAY) == [] and api.of("sendMessage") == []
+    assert len(sent.pending()) == 1
+
+
+def test_a_refused_filed_notice_sent_by_itself_is_tried_again_by_the_daemon(machine):
+    from vataga.engine.journal import Journal
+
+    class Flaky(Phone):
+        def send(self, found, open_url):
+            if not hasattr(self, "failed"):
+                self.failed = True
+                raise NotifyError("down")
+            return super().send(found, open_url)
+
+    Journal("demo", "0", machine.state).append({"asked": "filed: finding-1: defect", "options": {}, "since": "2026-01-05T08:00:00+00:00"})
+    machine.set(SET_UP.replace("owners = [42]\n", "owners = [42]\ndigest = []\n"))
+    daemon = machine.daemon(notifier=Flaky())
+    daemon.now = lambda: MONDAY
+    daemon.notify_owner()
+    daemon.notify_owner()
+    assert len(daemon.notifier.sends) == 1

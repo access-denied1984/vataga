@@ -2,8 +2,9 @@
 
 No second store of workflow state: a question is the open `asked` entry of a journal. This module keeps only what was
 *sent*, in `<state>/telegram/sent.jsonl`: one line per fact, `{qid, short, state: sending}` before a send,
-`{qid, short, state: sent, chat, message}` after each owner's message, `{qid, state: closed}` when answered. Delivery is at
-least once: a `sending` without `sent` is sent again on start.
+`{qid, short, state: sent, chat, message}` after each owner's message, `{qid, state: closed}` when answered. A digest's
+`sending` line also holds `notices`, the qids it was made of. Delivery is at least once: a `sending` without `sent` is sent
+again on start.
 """
 import fcntl
 import hashlib
@@ -133,26 +134,32 @@ def in_digest(loaded, item):
     return item.get("kind") == "notice" and name_of(item) in loaded.value("telegram.digest", [])
 
 
+def line_of(item):
+    """The line of a notice in a digest."""
+    return item["step"] if len(item["step"]) <= DIGEST_LINE else item["step"][:DIGEST_LINE - 1] + "\u2026"
+
+
 def chunks(items):
-    """`items` in runs whose lines fit one message, each as `[(item, line)]`."""
+    """`items` in runs whose lines fit one message."""
     found, size = [[]], 0
     for item in items:
-        line = item["step"] if len(item["step"]) <= DIGEST_LINE else item["step"][:DIGEST_LINE - 1] + "\u2026"
-        if found[-1] and size + len(line) + 1 > DIGEST_ROOM:
+        length = len(line_of(item)) + 1
+        if found[-1] and size + length > DIGEST_ROOM:
             found.append([])
             size = 0
-        found[-1].append((item, line))
-        size += len(line) + 1
+        found[-1].append(item)
+        size += length
     return [one for one in found if one]
 
 
-def digest_item(chunk):
-    """The message of a digest, in the shape of an `ItemJson` that offers nothing. Its qid is made of its notices, so that a send that
-    failed for some owners is not repeated to the others."""
-    qids = "\n".join(item["qid"] for item, _ in chunk)
-    repositories = sorted({item["ref"].rpartition("#")[0] for item, _ in chunk})
-    return {"qid": f"{DIGEST}:{hashlib.sha1(qids.encode()).hexdigest()[:16]}", "kind": "notice", "choices": [], "ref": ", ".join(repositories),
-            "branch": None, "title": "\n".join(["Digest", *(line for _, line in chunk)]), "step": DIGEST, "options": [], "pr": None, "output": None,
+def digest_item(items, qid=None):
+    """The message of a digest, in the shape of an `ItemJson` that offers nothing. Its qid is made of its notices; a retry passes the
+    `qid` it was first sent with, so that the owners who got it are not sent it again."""
+    if qid is None:
+        qid = f"{DIGEST}:{hashlib.sha1(chr(10).join(item['qid'] for item in items).encode()).hexdigest()[:16]}"
+    repositories = sorted({item["ref"].rpartition("#")[0] for item in items})
+    return {"qid": qid, "kind": "notice", "choices": [], "ref": ", ".join(repositories),
+            "branch": None, "title": "\n".join(["Digest", *(line_of(item) for item in items)]), "step": DIGEST, "options": [], "pr": None, "output": None,
             "head": None, "workflow": "", "id": "0", "number": None, "question": None, "recommended": None, "reason": None, "machine": "",
             "answer_text": False}
 
@@ -219,16 +226,16 @@ class Sent:
     def short_of(self, qid):
         return next((line["short"] for line in self.lines() if line["qid"] == qid and "short" in line), None)
 
-    def mark_sending(self, qid):
-        """Record that `qid` is about to be sent; its short (the same one when it was recorded before). A short is never
-        reused: 10 hex of `sha1(qid)`, 16 when another qid (open or closed) has them, else all 40."""
+    def mark_sending(self, qid, notices=None):
+        """Record that `qid` is about to be sent (`notices`: the qids a digest is made of); its short (the same one when it was
+        recorded before). A short is never reused: 10 hex of `sha1(qid)`, 16 when another qid (open or closed) has them, else all 40."""
         lines = self.lines()
         short = next((line["short"] for line in lines if line["qid"] == qid and "short" in line), None)
         if short is None:
             digest = hashlib.sha1(qid.encode()).hexdigest()
             taken = {line["short"] for line in lines if "short" in line}
             short = next((digest[:size] for size in SHORTS if digest[:size] not in taken), digest)
-        self.add({"qid": qid, "short": short, "state": "sending"})
+        self.add({"qid": qid, "short": short, "state": "sending", **({"notices": list(notices)} if notices else {})})
         return short
 
     def mark_sent(self, qid, sent):
@@ -257,6 +264,10 @@ class Sent:
         for line in self.lines():
             last[line["qid"]] = line["state"]
         return [qid for qid, state in last.items() if state == "sending"]
+
+    def notices_of(self, qid):
+        """The qids of the notices the digest `qid` was last sent with."""
+        return next((line["notices"] for line in reversed(self.lines()) if line["qid"] == qid and "notices" in line), [])
 
     def of(self, qid):
         """`{qid, short, state, sent: [{chat, message}]}` of the last send of `qid`, or None."""
@@ -292,26 +303,18 @@ def deliver(loaded, notifier, sent, item):
     sent.mark_sent(item["qid"], notifier.send(item, url))
 
 
-def deliver_digest(loaded, notifier, sent, items, log):
-    """One message for the notices of `items` (more when their lines do not fit one). Returns the notices somebody was told of."""
-    told, failed = [], False
-    for chunk in chunks(items):
-        message = digest_item(chunk)
-        qid = message["qid"]
-        try:
-            sent.mark_sending(qid)
-            sent.mark_sent(qid, notifier.send(message, ""))
-        except NotifyError as error:
-            log(f"engine: the digest is not sent: {error}")
-            failed = True
-            continue
-        reached = sent.reached(qid)
-        sent.mark_closed(qid)           # a digest has no buttons: nothing is removed from it later
-        for item, _ in chunk:
-            sent.mark_told(item["qid"]) if reached else sent.mark_sent(item["qid"], [])
-            if reached:
-                told.append(item)
-    return told, failed
+def deliver_digest(loaded, notifier, sent, items, qid=None):
+    """One digest message for the notices of `items`, under `qid` when it is a retry. Returns the notices somebody was told of;
+    a refusal (`NotifyError`) leaves the digest `sending` and is raised."""
+    message = digest_item(items, qid)
+    qid = message["qid"]
+    sent.mark_sending(qid, [item["qid"] for item in items])
+    sent.mark_sent(qid, notifier.send(message, ""))
+    reached = sent.reached(qid)
+    sent.mark_closed(qid)           # a digest has no buttons: nothing is removed from it later
+    for item in items:
+        sent.mark_told(item["qid"]) if reached else sent.mark_sent(item["qid"], [])
+    return items if reached else []
 
 
 def deliver_filed(loaded, notifier, sent, item):
@@ -326,6 +329,7 @@ def deliver_filed(loaded, notifier, sent, item):
 
 def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: True, since=lambda qid: None, told=lambda qid: None):
     """One pass: send what is due, send again what start left `sending`, send the digest, close the buttons of answered questions.
+    False when a digest or a notice `filed` was refused and waits for the next pass.
     `since(qid)`: when the notice `qid` was opened (it goes into the first digest after that); `told(qid)`: close the notice `filed`."""
     if not ready(loaded):
         return
@@ -336,8 +340,11 @@ def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: Tr
             told(item["qid"])
     todo = [by_qid[qid] for qid in sent.pending() if qid in by_qid and not quiet(loaded, now)]
     todo += [item for item in due(loaded, items, known, now) if item not in todo]
+    unsent = {qid: sent.notices_of(qid) for qid in sent.pending() if qid.startswith(f"{DIGEST}:")}
+    held = {notice for notices in unsent.values() for notice in notices}       # they go out with their digest, or not yet
+    failed = False
     for item in todo:
-        if in_digest(loaded, item):
+        if in_digest(loaded, item) or item["qid"] in held:
             continue
         try:
             if not is_filed(item):
@@ -346,12 +353,26 @@ def run(loaded, notifier, sent, items, now, log=print, still_open=lambda qid: Tr
                 told(item["qid"])
         except NotifyError as error:
             log(f"engine: {item['qid']}: not sent: {error}")
-    failed = False
+            failed = failed or is_filed(item)
+    digests = []            # `(notices, qid)`: the unfinished ones first, then the new ones
+    for qid, notices in unsent.items():
+        still = [by_qid[notice] for notice in notices if notice in by_qid]
+        if not still:
+            sent.mark_closed(qid)
+        elif not quiet(loaded, now):
+            digests.append((still, qid))
     slot = last_digest(loaded.value("telegram.digest_at", []), now)
     if slot is not None:
-        waiting = [item for item in due(loaded, items, known, now)
-                   if in_digest(loaded, item) and (opened := since(item["qid"])) is not None and local(opened) <= slot]
-        delivered, failed = deliver_digest(loaded, notifier, sent, waiting, log)
+        waiting = [item for item in due(loaded, items, known, now) if item["qid"] not in held
+                   and in_digest(loaded, item) and (opened := since(item["qid"])) is not None and local(opened) <= slot]
+        digests += [(chunk, None) for chunk in chunks(waiting)]
+    for notices, qid in digests:
+        try:
+            delivered = deliver_digest(loaded, notifier, sent, notices, qid)
+        except NotifyError as error:
+            log(f"engine: the digest is not sent: {error}")
+            failed = True
+            continue
         for item in delivered:
             if is_filed(item):
                 told(item["qid"])
