@@ -1,4 +1,4 @@
-"""The schema of a role's answer as one run of it is held to (docs/adr/0026-a-role-answers-by-a-schema.md).
+"""The schema of a role's answer as one run of it is held to.
 
 `roles.<r>.result_schema` is a schema of the result's `data` for each verdict, merged over the layers by verdict and by property, or one table
 for all verdicts, which replaces what the lower layers hold. The options of the open question are put where a property says `OPTIONS`.

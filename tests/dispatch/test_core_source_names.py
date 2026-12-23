@@ -1,5 +1,5 @@
 """An event of a plugin's repository marks stale what is cached under the plugin's name, the one the intake stores it by, and the pass interval
-is that source's (ADR 0016 decisions 1 and 5)."""
+is that source's."""
 from types import SimpleNamespace
 
 import pytest

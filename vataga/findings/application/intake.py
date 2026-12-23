@@ -1,4 +1,4 @@
-"""The use cases of an item a role noticed (docs/adr/0014-a-finding-is-entered-once-per-place.md)."""
+"""The use cases of an item a role noticed."""
 from ..domain.cover import Known, cover
 from ..domain.place import Place, digest_of, place_of, place_of_test
 from ..domain.restated import restated_test

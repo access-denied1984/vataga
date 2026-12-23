@@ -225,7 +225,7 @@ def test_an_uncounted_edge_from_a_step_or_an_ask_to_a_node_that_runs_is_allowed(
 
 
 def test_a_return_on_a_result_that_follows_a_real_move_needs_no_limit():
-    """`base moved` (docs/adr/0012) only follows a move of the base or the head: its edge is no unbounded loop."""
+    """`base moved` only follows a move of the base or the head: its edge is no unbounded loop."""
     t = table()
     t["nodes"]["gate"] = {"kind": "action", "do": "checks", "passes": ["passed"], "next": "review"}
     t["nodes"]["work"]["next"] = "gate"
@@ -237,7 +237,7 @@ def test_a_return_on_a_result_that_follows_a_real_move_needs_no_limit():
 
 @pytest.mark.parametrize("result", ["behind", "changed"])
 def test_a_return_of_a_merge_on_a_move_of_the_target_needs_no_limit(result):
-    """ADR 0018: `behind` and `changed` of a merge follow a move of the target the merge saw; the same results of another action are loops."""
+    """`behind` and `changed` of a merge follow a move of the target the merge saw; the same results of another action are loops."""
     t = table()
     t["nodes"]["gate"] = {"kind": "action", "do": "merge", "passes": ["ok"], "next": "review"}
     t["nodes"]["work"]["next"] = "gate"
@@ -248,7 +248,7 @@ def test_a_return_of_a_merge_on_a_move_of_the_target_needs_no_limit(result):
 
 
 def test_a_push_that_takes_in_returns_to_itself_on_moved_with_no_limit():
-    """ADR 0020: each turn of `push: moved` needs a new push of somebody else; a push that takes nothing in, or another action, is a loop."""
+    """each turn of `push: moved` needs a new push of somebody else; a push that takes nothing in, or another action, is a loop."""
     t = table()
     t["nodes"]["gate"] = {"kind": "action", "do": "push", "passes": ["ok"], "next": "review", "args": {"take_in": True}}
     t["nodes"]["work"]["next"] = "gate"
@@ -267,7 +267,7 @@ def test_a_push_that_takes_in_returns_to_itself_on_moved_with_no_limit():
     ("", True),                                                       # no edge to the answering role at all
 ])
 def test_a_cycle_through_an_ask_is_bounded_when_the_answering_role_gets_it_a_counted_number_of_times(bound, loop):
-    """ADR 0021, decision 5: the role answers an ask at most N times, past that every turn needs an answer of the owner."""
+    """the role answers an ask at most N times, past that every turn needs an answer of the owner."""
     t = table()
     t["nodes"]["gate"] = {"kind": "action", "do": "push", "passes": ["ok"], "next": "review"}
     t["nodes"]["broke"] = {"kind": "ask", "options": ["retry"]}

@@ -1,5 +1,4 @@
-"""What an event of a source does to the cache: it marks stale what it touched and names the tasks that read it. It reads nothing
-(`docs/adr/0016-a-source-reads-within-its-budget.md` decision 5)."""
+"""What an event of a source does to the cache: it marks stale what it touched and names the tasks that read it. It reads nothing."""
 from vataga.intake.application.cache import answers_for, touched
 
 

@@ -1,5 +1,5 @@
 """A plugin that is refused for the rate says `rate_limited` with the time it may ask again: the bridge raises its port's error carrying
-`rate_limited_until` (ADR 0016 decision 7). No program runs: the line the process answered is parsed by `Process._request`'s error branch."""
+`rate_limited_until`. No program runs: the line the process answered is parsed by `Process._request`'s error branch."""
 import json
 import threading
 from types import SimpleNamespace

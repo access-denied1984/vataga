@@ -1,4 +1,4 @@
-"""What the daemon, the API and the commands tell the core of a pulled repository (`docs/adr/0015-work-is-pulled-under-a-lease.md` decision 2).
+"""What the daemon, the API and the commands tell the core of a pulled repository.
 
 The core's store is SQLite in WAL mode, so another process writes an event into it while the core runs. A task of a repository whose settings say
 `core = "pull"` is told of an answer, a message or a stop by an event; the core makes the task ready, and does the rest.

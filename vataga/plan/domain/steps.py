@@ -1,4 +1,4 @@
-"""The plan of steps a task body carries (`docs/adr/0013-a-task-is-worked-step-by-step-when-it-carries-a-plan.md`).
+"""The plan of steps a task body carries.
 
 The section `## Steps` of a body is an ordered list; each item is one step: its goal (the item's first line) and the label lines
 `Files:`, `Green:` (pytest ids, at least one) and, optionally, `Size:`. No I/O here.

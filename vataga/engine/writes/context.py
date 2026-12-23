@@ -69,7 +69,7 @@ def generation_of(reference: str) -> tuple[int, str, int]:
 
 
 def mark_sent() -> None:
-    """The gate granted a write of the current step and is about to send it (ADR 0016 decision 6)."""
+    """The gate granted a write of the current step and is about to send it."""
     found = _CURRENT.get()
     if found is not None:
         found[4][0] = True
@@ -107,7 +107,7 @@ _CALL = ContextVar("vataga_write_call", default=None)      # [the requests of th
 
 @contextmanager
 def calling():
-    """A gated call and the reads the gate makes for it begin: every request made inside is a write's, whatever its HTTP method (ADR 0016 decision 7)."""
+    """A gated call and the reads the gate makes for it begin: every request made inside is a write's, whatever its HTTP method."""
     token = _CALL.set([0])
     try:
         yield
@@ -144,7 +144,7 @@ _AGE = ContextVar("vataga_read_age", default=None)
 
 @contextmanager
 def at_most(seconds: float):
-    """A read of `Cached` inside that finds an entry older than `seconds` reads the source itself (ADR 0018 decision 10)."""
+    """A read of `Cached` inside that finds an entry older than `seconds` reads the source itself."""
     token = _AGE.set(seconds)
     try:
         yield

@@ -1,4 +1,4 @@
-"""The pure part of the reruns of a failed check (docs/adr/0012): reading the output and telling a test of the task from the others."""
+"""The pure part of the reruns of a failed check: reading the output and telling a test of the task from the others."""
 import pytest
 
 from vataga.engine import checks

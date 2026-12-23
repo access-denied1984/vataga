@@ -1,4 +1,4 @@
-"""Whether a finding restates a failed test of its task's checks (docs/adr/0014, decision 1)."""
+"""Whether a finding restates a failed test of its task's checks."""
 import re
 
 from .place import Place

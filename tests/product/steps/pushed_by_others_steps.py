@@ -54,7 +54,7 @@ def _worker_writes_anew(scene, run):
 
 @given(parsers.re(r"the checks of task 1 fail (?P<count>\d+) times?"))
 def _checks_fail_first(scene, count):
-    """Red until the worker has run once more for each failure: its branch is on the remote by then (ADR 0023)."""
+    """Red until the worker has run once more for each failure: its branch is on the remote by then."""
     def mend(folder, now):
         scene.ctx.world.checks_result = "passed" if now >= int(count) else "failed"
     scene.ctx.engine.agent.acts[("worker", 1)].append(mend)
