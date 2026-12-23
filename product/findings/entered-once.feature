@@ -88,7 +88,7 @@ Feature: A finding is entered once per place
 
   Rule: One place is one finding
 
-    @target @task-1281
+    @task-1281
     Scenario Outline: A finding is not entered at the place of an open finding
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
@@ -107,7 +107,7 @@ Feature: A finding is entered once per place
         | docs/b.md:41  | docs/b.md:47  | a finding at "docs/b.md:47" was entered with task 1 as its origin   |
         | data.json:3   | data.json:4   | a finding at "data.json:4" was entered with task 1 as its origin    |
 
-    @target @task-1281
+    @task-1281
     Scenario: A finding at a place whose finding ended with nothing filed is entered again
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
@@ -116,7 +116,7 @@ Feature: A finding is entered once per place
       When the engine steps task 1 until it waits
       Then a finding at "tests/a.py:19" was entered with task 1 as its origin
 
-    @target @task-1281
+    @task-1281
     Scenario: The place is read from the file as the role saw it
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 on the target
@@ -126,7 +126,7 @@ Feature: A finding is entered once per place
       When the engine steps task 1 until it waits
       Then no finding was entered and the finding at "tests/a.py:12" covers it
 
-    @target @task-1281
+    @task-1281
     Scenario: The finding the engine entered for one test does not cover another test of the file
       Given the repository runs the workflows "task" and "finding"
       And the checks of the repository run its check command, and its rerun command
@@ -137,7 +137,7 @@ Feature: A finding is entered once per place
       When the engine steps task 1 until it waits
       Then a finding of the flaky test "tests/a.py::test_t2" was entered
 
-    @target @task-1281
+    @task-1281
     Scenario: An open finding entered before places were recorded covers its place
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30
@@ -147,7 +147,7 @@ Feature: A finding is entered once per place
       Then no finding was entered and the finding at "tests/a.py:12" covers it
       And the journal of the finding at "tests/a.py:12" records the place "tests/a.py::test_t1"
 
-    @target @task-1281
+    @task-1281
     Scenario: A finding the owner adds is entered at a covered place
       Given the repository runs the workflows "task" and "finding"
       And the file "tests/a.py" defines "test_t1" on lines 10 to 20 and "test_t2" on lines 22 to 30

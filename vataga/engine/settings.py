@@ -196,6 +196,7 @@ QA = Table({
 # `repository_defaults.findings` and `repositories.<r>.findings`: how the findings of a repository are found and decided (docs/engine-settings.md, "findings").
 FINDINGS = Table({
     "sources": Leaf("list", description="The sources the findings are found in: keys of the registry `SOURCES` that yield `finding` (shipped `command`)."),
+    "places": Leaf("table", description="`{glob: regex}`: in a file whose path (from the repository's root; `*` matches `/` too, as `fnmatch`) matches the glob, the place of a finding is the nearest line at or above it that the regex matches, named by the regex's first group that matched. Python and Markdown files have places of their own and ignore it. A layer that sets it replaces the shipped table."),
     "label": Leaf("str", description="The label of the source `tracker label`: an open issue that carries it and holds a finding is a finding."),
     "file": Leaf("str", empty=True, description="The Markdown list the source `file` reads, one finding per item `file:line | what was seen | why it looks wrong` (relative to the repository's `path`); empty: none."),
     "role": Leaf("str", description="The role that checks a finding and proposes its outcome."),
@@ -1536,6 +1537,7 @@ class Settings:
         self.check_run_failures()
         self.check_base_order()
         self.check_test_place_from()
+        self.check_places()
         self.check_works_on()
         self.check_stack_in_epic()
         self.check_findings()
@@ -1817,6 +1819,19 @@ class Settings:
                 continue
             if not {"file", "name"} <= set(groups):
                 self.fail(path, "needs the groups `file` and `name`")
+
+    def check_places(self):
+        """Every regex of a `findings.places` is a regular expression with a group."""
+        for path in [p for p in self.values if p.endswith("findings.places")]:
+            table = self.values[path][0]
+            for glob, pattern in (table.items() if isinstance(table, dict) else ()):
+                try:
+                    groups = re.compile(pattern).groups
+                except (re.error, TypeError) as error:
+                    self.fail(path, f"holds for {glob!r} what is not a regular expression: {error}")
+                    continue
+                if not groups:
+                    self.fail(path, f"holds for {glob!r} a regular expression with no group: the group names the place")
 
     def check_base_order(self):
         """Every key of a `base_order` is one of `targets.SORT_KEYS`; every `base_date_pattern` is a regular expression."""

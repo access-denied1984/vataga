@@ -2163,7 +2163,7 @@ def enter_noticed(ctx, data):
     steps = check_steps(ctx.flow)
     failed = findings_module.failed_tests(ctx.entries, lambda handle: command_check(ctx).output(handle), repository_value(ctx, "checks.failures_from"), steps) if steps else []
     return findings_module.enter_all(ctx.engine, data["noticed"], task=ctx.task.number if ctx.task is not None else ctx.facts.origin,
-                                     seen_at=revision_seen(ctx, data) if failed else None, failed=failed)
+                                     seen_at=revision_seen(ctx, data), failed=failed, workflow=ctx.flow.name)
 
 
 def enter_remainder(ctx, role, data):
