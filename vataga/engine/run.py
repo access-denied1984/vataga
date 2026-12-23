@@ -65,7 +65,7 @@ from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
 from . import outcomes, pin, plan_steps, vocabulary, surfaces, take
-from .vocabulary import APPROVAL
+from .vocabulary import APPROVAL, APPROVALS
 from .pin import PinnedJournal
 from . import holds as holds_module
 from .scheme_flow import SchemeFlow
@@ -829,10 +829,34 @@ def owner_yes(ctx, step):
     return found if found is not None and found.get("result") == "yes" else None
 
 
+def gives_yes(loaded, repository, key):
+    """Whether the standing-yes setting `key` gives the owner's yes: `true` or `none`; any other value (`owner`) leaves it to him."""
+    held = loaded.repository_value(repository, key)
+    return held is True or held == "none"
+
+
 def standing_yes(ctx, act):
-    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `cards.confirm = "none"`), else ""."""
-    held = act.standing and ctx.loaded.repository_value(ctx.engine.repository, act.standing)
-    return act.standing if held is True or held == "none" else ""
+    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `approvals.<action> = "none"`), else ""."""
+    return act.standing if act.standing and gives_yes(ctx.loaded, ctx.engine.repository, act.standing) else ""
+
+
+def ask_stands(loaded, repository, flow, ask):
+    """Whether the settings give the yes of the ask node `ask`: its `auto_yes` holds (any set value but `owner`), or every write it approves has
+    its `approvals.<action>` at `none`."""
+    if (auto := flow.auto_yes(ask)) and (held := loaded.repository_value(repository, auto)) and held != "owner":
+        return True
+    if not isinstance(flow, SchemeFlow):
+        return False
+    writes = [ACTIONS.get(action_of(flow, node)[0]) for node in flow.scheme.nodes if flow.node_kind(node) == "action" and flow.approver_of(node) == ask]
+    return bool(writes) and all(act is not None and act.standing.startswith(APPROVALS) and gives_yes(loaded, repository, act.standing) for act in writes)
+
+
+def bound_yes(ctx, step):
+    """The owner's yes the write of `step` is held to: none where `approvals.<action>` asks for no yes, so an earlier answer binds nothing."""
+    act = act_of(ctx, step)
+    if act is not None and act.standing.startswith(APPROVALS) and standing_yes(ctx, act):
+        return None
+    return owner_yes(ctx, step)
 
 
 def approval(ctx, step):
@@ -937,7 +961,7 @@ def last_pushed(ctx):
 def git_push(ctx, step):
     folder = workspace(ctx)
     commit = ctx.git.commit(ctx.branch)
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     approved = None if answer is None else answer.get("commit")
     if approved is not None and approved != commit:
         return Done("changed", {"approved": approved, "commit": commit}, head=ctx.facts.head)
@@ -1160,7 +1184,7 @@ def git_push_target(ctx, step):
     in it (else `diverged`: a question); a remote that moved meanwhile is `moved`."""
     target = ctx.facts.wanted or ctx.facts.target
     local = ctx.git.branch_head(target, "local")
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     approved = answer["commit"] if answer is not None and answer.get("commit") else local
     if not local or approved != local:
         return Done("changed", {"approved": approved, "local": local}, head=ctx.facts.head)
@@ -1734,7 +1758,7 @@ def generation(ctx, field):
 def target_head(ctx, step):
     """The head a write of `step` is bound to: the one its listed ask approved, else the head the round's last `push: ok` published
     (`pr comments`) or its checkout read (`pr review`)."""
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     if answer is not None:
         return answer.get("head")
     made = next(iter(reversed(flow_module.tagged(ctx.flow, ctx.round, "head_made", "ok"))), None)
@@ -3102,8 +3126,8 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", "refused", "rewritten", "dropped", "not shown", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
-    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target",
+    "push": action("git", git_push, "ok", "changed", "moved", "refused", "rewritten", "dropped", "not shown", standing=APPROVALS + "push", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", standing=APPROVALS + "push target", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
     "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
                             approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
@@ -3118,10 +3142,10 @@ ACTIONS = {      # the actions a node's `do` names
     "retarget": action("codehost", host_retarget, "ok"),
     "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
-                          approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
-    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
+                          standing=APPROVALS + "post review", approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
+    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), standing=APPROVALS + "reply in threads", approved_by="owner yes on reply", consumes="replies",
                                gated=True, payload=replies_payload, on_head=True),
-    "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), approved_by="owner yes on resolve",
+    "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), standing=APPROVALS + "resolve threads", approved_by="owner yes on resolve",
                               consumes="replies", gated=True, payload=replies_payload, on_head=True),
 }
 
@@ -3837,7 +3861,7 @@ def stop_at_end(ctx, entries, decisions):
 
 
 def idle(ctx, decision, record_only=False):
-    """A decision that launches nothing: the question of an ask is recorded (`record_only`: nothing else), an `auto_yes` is passed, a wait on a
+    """A decision that launches nothing: the question of an ask is recorded (`record_only`: nothing else), an ask the settings answer is passed, a wait on a
     fact notices and releases the branch; the `Outcome` of it."""
     workflow, facts = ctx.flow, ctx.facts
     if record_only:
@@ -3846,8 +3870,7 @@ def idle(ctx, decision, record_only=False):
         else:
             question(ctx, decision.step, decision.options, **shown(ctx, decision.step), **({"shows": decision.reason} if decision.reason else {}))
         return None
-    if isinstance(decision, Wait) and (auto := workflow.auto_yes(decision.step)) \
-            and ctx.engine.loaded.repository_value(ctx.engine.repository, auto):
+    if isinstance(decision, Wait) and ask_stands(ctx.engine.loaded, ctx.engine.repository, workflow, decision.step):
         return pass_owner_yes(ctx, decision.step)
     if isinstance(decision, Wait) and workflow.waits_on_fact(decision) and not workflow.waiting(decision):      # a holding gate has its row's note instead
         notice(ctx, decision.step)
@@ -3866,7 +3889,7 @@ def idle(ctx, decision, record_only=False):
 
 
 def pass_owner_yes(ctx, step):
-    """The step's `auto_yes` setting: the review and the checks are done on this head, so the owner's yes is
+    """The setting that answers the ask of `step` (`ask_stands`): the review and the checks are done on this head, so the owner's yes is
     recorded by the setting, for this head only (`per.head` asks for it again on a new one)."""
     return record(ctx, step, Done("yes", head=ctx.facts.head, source="setting", commit=ctx.facts.commit))
 
