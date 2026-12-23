@@ -466,6 +466,7 @@ class Known:
     retry_at: float | None = None   # when a failure is tried again (`try_again`): the poll interval, a backoff or the rate limit's reset; None: a wait
     facts: object = None            # the facts of that read (`ports.Facts`): what the lists and reports show; None before the first read
     pr: object = None               # the open PR of the reference's branch at that read (`ports.Pr`), None when it has none
+    head: str | None = None         # the last head its journal names: a push since that read, which the checks of a branch without a PR are about
     confirmed_at: float = 0.0       # when a restart took the stored facts for current, the list row being the stored one: counts as a read for the quiet interval
     rested: bool = False            # the queue tree held it waiting at the last poll: no facts were read
     tokens: int = 1                 # the active branches at its last step: with several, it is stepped while an agent of it runs
@@ -473,6 +474,11 @@ class Known:
     @property
     def repository(self):
         return self.ref.repository
+
+
+def head_in(entries):
+    """The last head the journal names, None when it names none."""
+    return next((e["head"] for e in reversed(entries) if e.get("head")), None)
 
 
 def journal_class(entries, on_end, tags):
@@ -1376,6 +1382,7 @@ class Daemon:
         flow = run.workflow_of(engine, ref)
         kind = journal_class(entries, flow.on_end(), flow.tags)
         found = self.add(ref, "journal")
+        found.head = head_in(entries)
         if kind == "ended" or kind == "cleaned" and run.read(engine, ref, entries).closed:
             found.ended = True
             self.woken.pop(ref.text(), None)
@@ -1937,6 +1944,7 @@ class Daemon:
             return
         known.tokens = outcome.tokens or known.tokens
         entries = self.journal(engine, known.ref).read()
+        known.head = head_in(entries)
         running = agents_running(engine, handles_of(entries))
         lost = isinstance(decision, Step) and outcome.result is None and just_lost(entries, decision.name)
         if lost:                    # woken or asked about at once, whatever else of the task runs
@@ -2009,7 +2017,7 @@ class Daemon:
                 lost = just_lost(entries, step)
                 found = lost_in_a_row(entries, step) if lost else failures(entries, step)
                 if found >= self.value("daemon.lost_limit" if lost else "daemon.failures") and not gave_up(entries):
-                    head = next((e["head"] for e in reversed(entries) if e.get("head")), None)
+                    head = head_in(entries)
                     journal.append({"asked": f"{step}: {GAVE_UP}", "options": {}, "head": head, "reason": reason, "source": "daemon"})
                     self.log(f"{reference}: {step} {'was lost' if lost else 'failed'} {found} times in a row: in the inbox")
                     return

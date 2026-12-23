@@ -48,6 +48,8 @@ jobs:
       # The engine waits for this run before it opens a pull request. A red suite is run once more, only its files without a green
       # result: a real failure is red again, and a test that failed for the runner does not hold the task.
       - run: tools/test-affected --all || tools/test-affected --all --retry-red
+      - if: failure()      # the newest run: the rerun of the red suites
+        run: .github/annotate-failures.sh "$(ls -td .git/test-affected-logs/*/ | head -n 1)"
       - if: failure()      # the logs of the suites: a red line names its log, which lives on the runner
         uses: actions/upload-artifact@v4
         with:
@@ -81,4 +83,7 @@ jobs:
       - run: pip install -e .[test]
       - run: python -m compileall -q vataga tools/coverage
       - run: python -c "import vataga.cli, vataga.engine.daemon, vataga.engine.run, vataga.engine.api"
-      - run: python -m pytest -q -n auto tests --ignore=tests/engine --ignore=tests/product
+      - run: python -m pytest -q -n auto tests --ignore=tests/engine --ignore=tests/product | tee "$RUNNER_TEMP/pytest.log"
+        shell: bash      # with pipefail: the result is that of pytest
+      - if: failure()
+        run: .github/annotate-failures.sh "$RUNNER_TEMP/pytest.log"

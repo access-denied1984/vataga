@@ -184,6 +184,9 @@ Before that, make sure the host has something to report: the repository needs a 
 branch (`feat/**` as shipped), since the workflow `task` reads the checks before it opens the pull request (this repository's
 is `.github/workflows/pr.yml`) and that is green on its default branch; a `check` command is no longer needed.
 
+When the checks fail, the worker is told the name and the link of each failed check run and the failure annotations it carries, not its
+log. So the workflow should name what failed in an annotation (`::error::...`), as `.github/annotate-failures.sh` does here.
+
 What the engine then waits for, for the head commit of the task's PR (GitHub: check runs plus the combined commit status):
 
 - `pending`: some check run is not completed or has no passing conclusion, or the status is `pending`. The step waits ("checks are

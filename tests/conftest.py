@@ -62,6 +62,13 @@ def own_engine_state(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def own_leaders(monkeypatch):
+    """The processes a test started, or its fakes of them, are not those of the next test: `processes.reap_leaders` polls every leader of the process."""
+    from vataga.engine import processes
+    monkeypatch.setattr(processes, "LEADERS", {})
+
+
+@pytest.fixture(autouse=True)
 def own_forbidden_words(request, tmp_path_factory, monkeypatch):
     """No test reads the machine's forbidden-word list: a guarded write refuses everything when the list cannot be read,
     so a test that passes only where the list exists fails on CI. Each test has its own empty list; a test sets
