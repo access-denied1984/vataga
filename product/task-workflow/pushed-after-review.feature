@@ -33,8 +33,7 @@ Feature: A branch is pushed after its review
 
     @target @task-1430
     Scenario: The reviewer is given the resolution and not the task
-      Given task 1 is in a real git repository
-      And the target and task 1 change the same line
+      Given the target and task 1 change the same line
       And the target moves while the reviewer of task 1 runs
       When the engine steps task 1 until it waits
       Then the last review of task 1 was given only what the worker made of the conflict
