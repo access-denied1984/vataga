@@ -8,7 +8,7 @@ from vataga.dispatch.adapters import front, serve
 from vataga.dispatch.application.ready import record_event
 from vataga.engine import settings
 from vataga.engine.decisions import Wait
-from vataga.engine.fleet import routes, store as fleet_store
+from vataga.engine.fleet import channel, clock, routes, store as fleet_store
 from vataga.engine.run import Outcome
 
 
@@ -26,6 +26,12 @@ class HubWorld:
         self.ttl = self.loaded.value("lease.ttl")
         self.server = SimpleNamespace(state=self.state, loaded=self.loaded, clock=lambda: self.now)
         self.cores = []
+
+    def prefer(self, names):
+        """The repository's `prefer`; `app` is the last table of the settings file."""
+        with (self.machine.parent / "engine.toml").open("a") as file:
+            file.write(f"prefer = {json.dumps(names)}\n")
+        self.loaded = self.server.loaded = settings.load(None, self.machine, shipped=shipped.DIR)
 
     def start_core(self):
         core = serve.Core(self.machine, state=self.state, pool=Inline(), clock=lambda: self.now, log=lambda text: None,
@@ -69,6 +75,12 @@ class HubWorld:
 
     def renew(self, leases, machine="beta", epoch=1):
         return self.post("renew", machine, executor={"machine": machine, "epoch": epoch}, leases=leases)
+
+    def polled(self, slots_free=1, ago=0, repositories=("app",)):
+        """beta's row as its latest poll left it, `ago` seconds old."""
+        fleet_store.save_machine(self.state, fleet_store.Machine("beta", "synthetic-beta", fleet_store.now_text(), fleet_store.now_text(),
+                                                                 slots_free=slots_free, capabilities={"repositories": list(repositories)}))
+        channel.SEEN["beta"] = clock.elapsed() - ago
 
     def close(self):
         for core in self.cores:

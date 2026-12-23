@@ -533,7 +533,8 @@ class Core:
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None and self.may_start(repository)}
         on_hub = hub.is_hub(self.loaded)
-        may = (lambda reference: hub.may_take(self.loaded, self.machine, reference)) if on_hub else None
+        state = self.state if self.state is not None else state_root()
+        may = (lambda reference: hub.may_take(state, self.loaded, self.store, self.machine, reference)) if on_hub else None
         taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may)
         if on_hub:
             hub.raise_fences(self.state, self.loaded, taken, self.log)

@@ -2,6 +2,7 @@
 import pytest
 
 from tests.dispatch.hub_world import HubWorld
+from vataga.dispatch.domain.lease import kept_for
 from vataga.engine.writes import context, ledger as write_ledger, scopes
 
 
@@ -136,3 +137,30 @@ def test_a_runners_live_lease_is_not_returned(world):
     core.expire(world.now)
     core.dispatch(world.now)
     assert world.leases()["app#1"].executor.machine == "beta"
+
+
+@pytest.mark.parametrize("prefer, asker, free, kept", [
+    (["beta"], "alpha", {"beta"}, "beta"),
+    (["beta"], "beta", {"beta"}, None),
+    (["beta"], "alpha", set(), None),
+    (["beta", "gamma"], "gamma", {"beta"}, "beta"),
+    (["beta", "gamma"], "beta", {"gamma"}, None),        # a machine further down holds nothing from one above it
+    ([], "alpha", {"beta"}, None),
+])
+def test_a_task_is_kept_for_a_free_preferred_machine(prefer, asker, free, kept):
+    assert kept_for(prefer, asker, free.__contains__) == kept
+
+
+def test_a_runner_is_given_nothing_while_the_preferred_hub_has_a_free_slot(tmp_path):
+    hub = HubWorld(tmp_path, extra='prefer = ["alpha"]\n')
+    try:
+        core = hub.start_core()
+        hub.now += hub.ttl + 1
+        hub.ready(1)
+        assert hub.take()[1]["leases"] == []
+        core.dispatch(hub.now)
+        assert hub.leases()["app#1"].executor.machine == "alpha"
+        hub.ready(2)                                    # the hub's one slot is taken: it holds nothing back
+        assert [row["reference"] for row in hub.take()[1]["leases"]] == ["app#2"]
+    finally:
+        hub.close()

@@ -32,7 +32,7 @@ Feature: A machine takes its tasks
 
   Rule: The hub keeps a task for the machine of `prefer`
 
-    @target @task-1297
+    @task-1297
     Scenario: The hub refuses another machine while the preferred one is free
       Given the hub and the runner beta are on for a pulled repository that prefers beta
       And beta has a free slot
@@ -40,7 +40,7 @@ Feature: A machine takes its tasks
       Then the hub's executor is given nothing
       And beta takes the task under a lease when it asks
 
-    @target @task-1297
+    @task-1297
     Scenario Outline: A preferred machine that cannot take the task does not hold it
       Given the hub and the runner beta are on for a pulled repository that prefers beta
       And beta <cannot>

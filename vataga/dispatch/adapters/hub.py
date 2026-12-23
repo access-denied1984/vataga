@@ -6,9 +6,9 @@ ledger, and at the repository's writer when that is another machine. The ledger'
 from vataga.dispatch.adapters.store import NO_GENERATION, Store
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.application.ready import report_done
-from vataga.dispatch.domain.lease import Executor, Generation, Lease
+from vataga.dispatch.domain.lease import Executor, Generation, Lease, kept_for
 from vataga.engine import settings
-from vataga.engine.fleet import placement, store as fleet_store, writers
+from vataga.engine.fleet import channel, placement, store as fleet_store, writers
 from vataga.engine.journal import state_root
 from vataga.engine.writes import ledger as write_ledger
 
@@ -31,11 +31,31 @@ def generations(state, loaded):
     return lambda reference: (*term_of(state, loaded), fleet_store.next_seq(state))
 
 
-def may_take(loaded, machine: str, reference: str) -> bool:
-    """Whether `machine` is permitted to run the task's repository and is on for it (`loaded`: the hub's settings)."""
-    repository = reference.rpartition("#")[0]
+def permitted(loaded, machine: str, repository: str) -> bool:
+    """Whether `machine` is permitted to run the repository and is on for it (`loaded`: the hub's settings)."""
     hub_name = settings.machine_name(loaded)
     return machine in placement.switched_on(loaded, hub_name, repository, placement.may(loaded, hub_name, repository))
+
+
+def has_free_slot(state, loaded, store: Store, machine: str, repository: str) -> bool:
+    """Whether `machine` could take a task of the repository now. The hub's free slots are those its leases leave; a runner's are what its
+    latest poll reported, while it is online and has the repository."""
+    if not permitted(loaded, machine, repository):
+        return False
+    if machine == settings.machine_name(loaded):
+        return sum(lease.executor.machine == machine for lease in store.leases()) < loaded.value("queue.parallel")
+    row = fleet_store.machines(state).get(machine)
+    return (row is not None and channel.online(row, loaded) and row.slots_free > 0
+            and repository in (row.capabilities.get("repositories") or []))
+
+
+def may_take(state, loaded, store: Store, machine: str, reference: str) -> bool:
+    """Whether the task may be leased to `machine`: it is permitted and on for the repository, and no machine ahead of it in `prefer` is free."""
+    repository = reference.rpartition("#")[0]
+    if not permitted(loaded, machine, repository):
+        return False
+    prefer = list(loaded.value(f"repositories.{repository}.prefer") or [])
+    return kept_for(prefer, machine, lambda name: has_free_slot(state, loaded, store, name, repository)) is None
 
 
 def raise_fences(state, loaded, leases: list[Lease], log=print) -> None:
@@ -70,7 +90,7 @@ def take(state, loaded, executor: Executor, slots: dict[str, int], repositories:
         back = [lease for reference, _ in earlier if (lease := store.lease(reference)) is not None and lease.executor == executor]
         free = {repository: count for repository, count in slots.items()
                 if repository in repositories and repository in loaded.names("repositories") and settings.pulled(loaded, repository)}
-        taken = take_ready(store, executor, free, now, may=lambda reference: may_take(loaded, executor.machine, reference))
+        taken = take_ready(store, executor, free, now, may=lambda reference: may_take(state, loaded, store, executor.machine, reference))
         raise_fences(state, loaded, taken)
         return back + taken
     finally:

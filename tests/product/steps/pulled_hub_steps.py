@@ -22,6 +22,52 @@ def _on(pulled_hub):
     pulled_hub.now += pulled_hub.ttl + 1        # past the wait of a store made just now
 
 
+@given("the hub and the runner beta are on for a pulled repository that prefers beta")
+def _prefers(pulled_hub):
+    pulled_hub.prefer(["beta"])
+    pulled_hub.core = pulled_hub.start_core()
+    pulled_hub.now += pulled_hub.ttl + 1
+    pulled_hub.polled()
+
+
+@given("beta has a free slot")
+def _free(pulled_hub):
+    pulled_hub.polled(slots_free=1)
+
+
+@given("beta has no free slot")
+def _busy(pulled_hub):
+    pulled_hub.polled(slots_free=0)
+
+
+@given("beta cannot reach the hub")
+def _unreachable(pulled_hub):
+    pulled_hub.polled(ago=10 ** 6)
+
+
+@when("a task of the repository is queued and the hub's executor asks for work first")
+@when("a task of the repository is queued and the hub's executor asks for work")
+def _hub_asks(pulled_hub):
+    pulled_hub.ready(1)
+    pulled_hub.core.dispatch(pulled_hub.now)
+
+
+@then("the hub's executor is given nothing")
+def _nothing(pulled_hub):
+    assert pulled_hub.core.flights == {} and pulled_hub.leases() == {}
+
+
+@then("beta takes the task under a lease when it asks")
+def _beta_takes(pulled_hub):
+    assert [row["reference"] for row in pulled_hub.take()[1]["leases"]] == ["app#1"]
+    assert pulled_hub.leases()["app#1"].executor.machine == "beta"
+
+
+@then("the hub's executor takes the task under a lease")
+def _hub_takes(pulled_hub):
+    assert pulled_hub.leases()["app#1"].executor.machine == "alpha"
+
+
 @given("tasks 1 and 2 are ready")
 def _two_ready(pulled_hub):
     pulled_hub.ready(1)
