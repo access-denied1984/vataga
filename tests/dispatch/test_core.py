@@ -71,6 +71,39 @@ def test_a_step_that_raises_failures_times_asks_the_owner_and_is_stepped_no_more
     assert len(found.core_steps("alpha")) == steps, "nothing is stepped while the question is open"
 
 
+def ends(entry, outcome):
+    """A step that journals `entry` and ends with `outcome`, as a step that was refused, lost or `failed` does."""
+    def step(engine, ref):
+        Journal(engine.repository, ref.name(), engine.state).append({**entry, "source": "engine"})
+        return outcome
+    return step
+
+
+@pytest.mark.parametrize("node, entry, result", [
+    ("worker", {"aborted": "worker", "reason": "refused"}, None),
+    ("setup", {"step": "setup", "result": "failed"}, "failed"),        # `setup` is tagged `retries`
+], ids=["refused", "failed result of a retries node"])
+def test_a_step_that_fails_without_raising_asks_at_the_failures_bound_and_is_stepped_no_more(world, node, entry, result):
+    found = world(fake=ends(entry, Outcome(Step(node), result)))
+    limit = found.core.value("daemon.failures")
+    settle_turns(found, limit + 4)
+    entries = Journal("alpha", 1, found.state).read()
+    assert len(found.core_steps("alpha")) == limit
+    assert [e["asked"] for e in entries if "asked" in e] == [f"{node}: gave up"]
+
+
+def test_a_lost_run_is_run_again_at_once_until_the_lost_bound_asks_the_owner(world):
+    found = world(fake=ends({"aborted": "worker", "lost": True}, Outcome(Step("worker"))))
+    limit = found.core.value("daemon.lost_limit")
+    settle_turns(found, 1)
+    for _ in range(limit + 4):        # the clock stands still: only a task that is ready at once is stepped
+        found.tick()
+        quiet(found)
+    entries = Journal("alpha", 1, found.state).read()
+    assert len(found.core_steps("alpha")) == limit
+    assert [e["asked"] for e in entries if "asked" in e] == ["worker: gave up"]
+
+
 def test_a_ready_task_waits_while_the_slots_are_full_and_goes_in_the_order_of_its_class(world):
     found = world(fake=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False), queue={"parallel": 1})
     found.world.labels[1] = "backlog"
