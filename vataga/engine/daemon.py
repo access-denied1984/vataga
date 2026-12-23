@@ -453,7 +453,7 @@ def close_newer(engine):
         if run.newer_handles(engine, ref, entries):
             return
     for repository, name in chat.outboxes(engine.state):
-        if repository == engine.repository and chat.newer_turns(engine, SimpleNamespace(name=lambda: name)):
+        if repository == engine.repository and chat.newer_in(engine, chat.outbox_named(engine, name)):
             return
     notices.append(inbox.closing_step(ask, "daemon", "taken over"))
 

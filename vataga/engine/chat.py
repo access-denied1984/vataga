@@ -49,9 +49,14 @@ class NoSessionYet(inbox.NoSession):
 
 def outbox(engine, ref):
     """The outbox of reference `ref`, read and appended like a journal."""
-    box = Journal(engine.repository, ref.name(), engine.state)
+    return outbox_named(engine, ref.name())
+
+
+def outbox_named(engine, name):
+    """The outbox of the reference called `name`."""
+    box = Journal(engine.repository, name, engine.state)
     root = Path(engine.state) if engine.state is not None else state_root()
-    box.path = root / "chat" / engine.repository / f"{ref.name()}.jsonl"
+    box.path = root / "chat" / engine.repository / f"{name}.jsonl"
     return box
 
 
@@ -244,8 +249,13 @@ def resuming(engine, ref):
 
 def newer_turns(engine, ref):
     """The handles of the open turns of reference `ref` that a newer release started: they count as running, and are read once it is installed."""
+    return newer_in(engine, outbox(engine, ref))
+
+
+def newer_in(engine, box):
+    """The handles of the open turns in the outbox `box` that a newer release started."""
     from . import run           # run imports this module's neighbours
-    return [m["handle"] for m in fold(outbox(engine, ref).read()).values()
+    return [m["handle"] for m in fold(box.read()).values()
             if m["state"] == SENDING and m["handle"] and run.newer_format(engine, m["handle"])]
 
 

@@ -520,6 +520,22 @@ def test_a_chat_turn_of_a_newer_release_waits_with_a_notice(tmp_path, hermes):
     assert len([e for e in hermes() if e[0] == "START"]) == started and [e for e in hermes() if e[0] == "TURN"] == []
 
 
+def test_a_task_waiting_on_a_newer_chat_turn_writes_nothing_while_it_waits(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    home = agent.home("turn-1")
+    home.mkdir(parents=True)
+    (home / "agent.json").write_text(json.dumps({"format": run.processes.FORMAT + 1}))
+    drive(engine, 2)                                        # the first steps write the notice
+    before = (Journal(REPOSITORY, NUMBER, engine.state).read(), Journal(REPOSITORY, 0, engine.state).read())
+    engine_step(engine)
+    engine_step(engine)
+    assert (Journal(REPOSITORY, NUMBER, engine.state).read(), Journal(REPOSITORY, 0, engine.state).read()) == before
+
+
 def test_the_newer_notice_closes_once_no_chat_turn_waits_on_a_newer_run(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     drive(engine, 6)

@@ -1137,6 +1137,11 @@ def newer_wait(ctx, handle):
     return Pending(f"a newer release started the run {handle}")
 
 
+def newer_turn_wait(handle):
+    """The step waits, like a recover of a newer run: a chat turn that a newer release started is still open."""
+    return Pending(f"a newer release started the chat turn {handle}")
+
+
 def isolated(ctx):
     """The keyword of a start: `isolate` when the repository's runs must be inside the boundary."""
     return {"isolate": True} if isolation.required(ctx.loaded, ctx.engine.repository) else {}
@@ -3314,13 +3319,11 @@ def advance_step(ctx):
     ctx.token = ""
     if launchable:
         decision = launchable[0]
+        if kind_of(ctx, decision.name) == "role" and (turn := wait_for_chat(engine, ref)) is not None:
+            waits = newer_turn_wait(turn)
+            return Outcome(Wait(turn), None, waits.note, tokens=tokens)     # before the branch is taken: a wait writes nothing
         if (busy := take_branch(ctx)) is not None:
             return replace(busy, tokens=tokens)
-        if kind_of(ctx, decision.name) == "role":
-            if (turn := wait_for_chat(engine, ref)) is not None:
-                release_branch(ctx)
-                return Outcome(Wait(f"a newer release started the chat turn {turn}"), None, f"a newer release started the chat turn {turn}",
-                               tokens=tokens)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
