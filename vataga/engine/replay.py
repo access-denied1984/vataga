@@ -56,6 +56,7 @@ class Replay:
         self.path: list[Visit] = []
         self.ended: str | None = None
         self._history: dict[str, list[dict]] = {}
+        self._at: dict[str, list[int]] = {}      # the journal index of each entry of `_history`
         self._visits: dict[str, int] = {}
         self._fired: dict[str, int] = {}
         self._aborted: set[str] = set()      # nodes aborted since their previous entry
@@ -131,6 +132,7 @@ class Replay:
                 self._cut(node)
             self.path.append(Visit(node, seen, index, after_abort))
             self._history.setdefault(node, []).append(seen)
+            self._at.setdefault(node, []).append(index)
             if not seen.get("uncounted"):      # a visit by an edge that does not count is on the path, not among the visits
                 self._visits[node] = self._visits.get(node, 0) + 1
             self._answered(node)
@@ -199,6 +201,11 @@ class Replay:
 
     def history(self, node: str) -> list[dict]:
         return list(self._history.get(node, ()))
+
+    def history_since(self, node: str, other: str) -> list[dict]:
+        """The entries of `node` after the latest visit of `other` on the path (all of them when `other` was not visited)."""
+        start = next((v.index for v in reversed(self.path) if v.node == other), -1)
+        return [e for e, at in zip(self._history.get(node, ()), self._at.get(node, ())) if at > start]
 
     def visits(self, node: str) -> int:
         return self._visits.get(node, 0)

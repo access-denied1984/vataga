@@ -65,3 +65,9 @@ def test_runs_of_one_question_without_an_answer_reach_the_limit_then_the_owner_i
     assert decision(journal) == [Step("orchestrator", answers="worker")]
     journal.append(e("orchestrator", "failed", answers="worker"))
     assert isinstance(decision(journal)[0], Ask)
+
+
+def test_a_new_question_after_a_spent_limit_starts_with_a_fresh_count():
+    journal = [e("worker", "ask_owner"), e("orchestrator", "failed", answers="worker"), e("orchestrator", "failed", answers="worker"),
+               e("worker", "ask_owner")]
+    assert decision(journal) == [Step("orchestrator", answers="worker")]

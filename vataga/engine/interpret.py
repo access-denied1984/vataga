@@ -29,8 +29,6 @@ from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
 from .scheme_check import RUNS, answers_questions, is_route
 from .vocabulary import HELD
 
-NO_ANSWER = (FAILED, "changed", "invalid answer")      # the results of the answering role that leave its question open
-
 OWNER = "@owner"
 
 
@@ -215,12 +213,15 @@ class _Chain:
 
     def _used(self, node):
         """The visits of `node` that count against its limit. For an answering role they are the runs of the question it answers now that gave
-        no valid answer: the runs since its last answer or escalation, not the answers of the round (ADR 0003)."""
+        no answer (a result outside its `answers`: failed, changed, invalid, a retry): the runs since its last answer or escalation, not the answers of the round (ADR 0003)."""
         if not self._answering(node) or self.scheme.nodes[node].kind != "role":
             return self.r.visits(node)
         spent = 0
-        for entry in reversed(self.r.history(node)):
-            if entry.get("result") not in NO_ANSWER:
+        asker = (self.r.latest(node) or {}).get("answers")
+        runs = self.r.history_since(node, asker) if asker in self.scheme.nodes else self.r.history(node)      # a new question of the asker starts the count again
+        answers = self._answers(node)
+        for entry in reversed(runs):
+            if entry.get("result") in answers:
                 break
             spent += not entry.get("uncounted")
         return spent
