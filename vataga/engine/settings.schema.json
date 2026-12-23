@@ -1766,7 +1766,7 @@
               "writes_reserve": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Requests of a window only writes may use: a read is sent only while more than this many are free."
+                "description": "Requests of a window only writes may use: a read is sent only while more than this many are free. Must be below `requests`."
               }
             }
           },

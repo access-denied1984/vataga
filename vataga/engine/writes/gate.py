@@ -160,7 +160,8 @@ class _Gate:
                 self.writer.settle(self.repository, op.id, "failed", None)
             raise
         except Exception as error:
-            if isinstance(error, NOTHING_WRITTEN) or getattr(error, "write", None) == "none":
+            refused_after_change = getattr(error, "rate_limited_until", None) is not None and context.call_changes() > 0
+            if not refused_after_change and (isinstance(error, NOTHING_WRITTEN) or getattr(error, "write", None) == "none"):
                 self.writer.settle(self.repository, op.id, "failed", None)
             raise
         self.writer.settle(self.repository, op.id, "done", _recorded(result))

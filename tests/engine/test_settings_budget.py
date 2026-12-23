@@ -37,3 +37,15 @@ def test_the_notice_after_is_shipped_and_set_in_the_sources_table(tmp_path):
 def test_a_budget_out_of_range_or_with_an_unknown_key_is_refused(tmp_path, text):
     with pytest.raises(settings.SettingsError):
         load(tmp_path, text)
+
+
+@pytest.mark.parametrize("reserve", [200, 250])
+def test_a_reserve_that_covers_the_whole_budget_is_refused_naming_the_source_and_both_values(tmp_path, reserve):
+    with pytest.raises(settings.SettingsError) as raised:
+        load(tmp_path, f"[sources.tracko.budget]\nrequests = 200\nwindow = 60\nwrites_reserve = {reserve}\n")
+    message = str(raised.value)
+    assert "tracko" in message and "writes_reserve" in message and str(reserve) in message and "requests" in message and "200" in message
+
+
+def test_a_reserve_below_the_budget_is_accepted(tmp_path):
+    assert load(tmp_path, "[sources.tracko.budget]\nrequests = 200\nwindow = 60\nwrites_reserve = 199\n").source_value("tracko", "budget.writes_reserve") == 199

@@ -96,3 +96,21 @@ def test_a_write_the_account_refused_with_its_own_error_is_settled_as_before():
     with pytest.raises(Refused):
         engine.tracker.close(3, "completed")
     assert writer.settled == [(writer.ops[0][0].id, "failed", None)]
+
+
+def test_a_rate_refusal_of_the_source_after_a_change_leaves_the_write_open():
+    class Refused(Exception):
+        write = "none"
+        rate_limited_until = 90.0
+
+    writer = Writer()
+    engine, _ = wrapped(writer)
+
+    def split(*args):
+        meter("POST")
+        raise Refused("429")
+
+    engine.tracker.inner.split = split
+    with pytest.raises(Refused):
+        engine.tracker.split(3, [{"title": "a", "body": "b"}])
+    assert writer.settled == []
