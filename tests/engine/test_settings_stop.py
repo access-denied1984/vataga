@@ -73,6 +73,59 @@ def test_a_broken_workflow_of_the_machine_refuses_every_load(machine):
             machine.load(repository, others_stop=True)
 
 
+def alpha_line(machine, line, extra=""):
+    """`line` in alpha's own table."""
+    machine.set(extra)
+    file = machine.file.parent / "engine.toml"
+    file.write_text(file.read_text().replace("[repositories.alpha]\n", f"[repositories.alpha]\n{line}\n"))
+
+
+#: what alpha's own settings break: (a line of `[repositories.alpha]`, its other tables)
+OWN = {
+    "prefix that is none": ("", '[repositories.alpha.workflows.task]\nprefix = "Bad"\n'),
+    "prefix clash": ('enabled_workflows = ["task", "pr review"]', '[repositories.alpha.workflows.task]\nprefix = "review-"\n'),
+    "same starts_from": ('enabled_workflows = ["task", "task local"]', ""),
+    "different base_from": ('enabled_workflows = ["task local", "epic"]', ""),
+    "folder clash": ("", '[repositories.alpha.workflows.finding]\nfolder = "remainder-{id}"\n'),
+    "works_on against starts_from": ("", '[repositories.alpha.workflows.task]\nworks_on = "epic"\n'),
+    "sort key": ("", '[repositories.alpha.workflows.task]\nbase_order = [["nope"]]\n'),
+    "adapter without a command": ('code_host = "process:none"', ""),
+    "list that is none": ("enabled_workflows = 1", ""),
+}
+
+
+@pytest.mark.parametrize("case", OWN)
+def test_what_a_repository_s_own_settings_break_stops_that_one_only(machine, case):
+    alpha_line(machine, *OWN[case])
+    assert list(machine.load(others_stop=True).broken) == ["alpha"]
+    machine.load("beta", others_stop=True)
+    with pytest.raises(settings.SettingsError) as refused:
+        machine.load("alpha", others_stop=True)
+    assert settings.of_workflows(refused.value, "alpha")        # the daemon and the core stop it alone
+
+
+def test_the_same_starts_from_by_default_refuses_every_load(machine):
+    """Not one repository's settings: alpha's own table is about something else."""
+    machine.set('[repositories.alpha.workflows.task]\ntakes_slot = true\n'
+                '[repository_defaults]\nenabled_workflows = ["task", "task local"]\n')
+    for repository in (None, "beta", "alpha"):
+        with pytest.raises(settings.SettingsError):
+            machine.load(repository, others_stop=True)
+
+
+def test_the_view_of_a_repository_whose_workflows_do_not_load_shows_the_merge_without_it(machine):
+    of_the_repository(machine)
+    for repository in ("alpha", "beta"):
+        assert settings_view.view(machine.file, repository, "local", state=machine.state)["repository"] == repository
+
+
+def test_the_view_refuses_any_other_error_of_a_repository(machine):
+    of_the_repository(machine)
+    (machine.file.parent / "repo" / "engine" / "alpha.toml").write_text("[repository_defaults]\nnonsense = 1\n")
+    with pytest.raises(settings.SettingsError, match="nonsense"):
+        settings_view.view(machine.file, "alpha", "local", state=machine.state)
+
+
 def test_the_notice_is_written_once_and_closed_when_the_settings_load(machine):
     machine.set(BROKEN)
     found = machine.daemon()

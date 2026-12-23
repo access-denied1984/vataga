@@ -334,10 +334,10 @@ def _merges(base, names, machine_path, text):
     def merge(name):
         try:
             return settings.load(name, machine_path, text, shipped=shipped.DIR, others_stop=True)
-        except settings.SettingsError:
-            if name not in base.broken and not has(name):
+        except settings.SettingsError as error:
+            if not settings.of_workflows(error, name):
                 raise
-            return base         # a repository that does not load is shown as the merge without it
+            return base         # a repository whose workflows do not load is shown as the merge without it
     return {name: merge(name) if has(name) else base for name in names}
 
 
