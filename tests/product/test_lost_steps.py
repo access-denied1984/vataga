@@ -84,22 +84,16 @@ def run_record(folder, token):
     return record
 
 
-def sleeper(token):
-    return subprocess.Popen(["sleep", "300"], env={**os.environ, processes.TOKEN_ENV: token})
-
-
 def test_a_run_of_a_scene_does_not_end_by_itself_within_the_limit_of_the_check():
     assert RUN_LIFE > LIMIT
 
 
-def test_a_process_that_remains_is_reported_as_left(tmp_path):
-    token = f"left-{tmp_path}"
-    record, process = run_record(tmp_path, token), sleeper(token)
-    try:
-        assert is_left(record, seconds=0.1)
-    finally:
-        process.kill()
-        process.wait()
+def test_a_process_that_remains_is_reported_as_left(monkeypatch, tmp_path):
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setitem(globals(), "left_of", lambda record: SimpleNamespace(fds=[1], close=lambda: None))
+    assert is_left(tmp_path, seconds=0.1)
 
 
 def test_a_killed_process_that_ends_late_on_a_loaded_host_is_not_left(monkeypatch, tmp_path):
@@ -111,20 +105,18 @@ def test_a_killed_process_that_ends_late_on_a_loaded_host_is_not_left(monkeypatc
 
 
 def test_a_hung_inner_run_leaves_no_process(monkeypatch, tmp_path):
-    started = []
+    sent = []
 
     def hang(command, **options):
         base = Path(next(arg for arg in command if arg.startswith("--basetemp=")).partition("=")[2])
         token = f"hung-{tmp_path}"
         run_record(base / "test_scenario0", token)
-        started.append(sleeper(token))
         raise subprocess.TimeoutExpired(command, options.get("timeout"))
 
     with monkeypatch.context() as patched:
         patched.setattr(subprocess, "run", hang)
+        patched.setitem(globals(), "left_of", lambda record: SimpleNamespace(fds=[123], close=lambda: None))
+        patched.setattr(signal, "pidfd_send_signal", lambda fd, sig: sent.append((fd, sig)))
         with pytest.raises(subprocess.TimeoutExpired):
             test_nothing_left_running_cleans_up_after_a_failing_scenario(tmp_path)
-    try:
-        assert started[0].wait(timeout=5) == -signal.SIGKILL
-    finally:
-        started[0].kill()
+    assert sent == [(123, signal.SIGKILL)]
