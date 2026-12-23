@@ -1035,6 +1035,8 @@ kind = "wait"
 until = "!(setting('merge_waits_for_threads') && needs_work) && !earlier_members_pending && (epic == null || in_epic_branch || !epic_branch_ready)"
 next = "merge"
 
+# No merge queue: it saves some repeated checks, but tasks arrive no sooner, and one stuck task would hold all behind it. A target that has moved is taken in
+# again and only the checks are repeated.
 [workflows."task".nodes.merge]
 kind = "action"
 do = "merge"
