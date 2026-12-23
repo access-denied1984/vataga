@@ -1,6 +1,7 @@
 """`entries.role_of` / `token_of`, and the readers that moved to them (inbox, run, report)."""
 from datetime import timedelta, timezone
 
+from tests.engine.test_history import told
 from vataga.engine import entries, inbox, report, run
 from tests.engine.test_scheme_roles import renamed, until
 from tests.engine.test_scheme_run import PROBE, REF, journal, probe
@@ -24,7 +25,7 @@ def test_history_since_the_role_last_ran_counts_every_node_of_that_role():
            {"step": "fix", "result": "done", "data": {"k": 1}},
            {"step": "review b", "role": "reviewer", "result": "go", "source": "role"},
            {"step": "checks", "result": "failed", "data": {"tail": "x"}}]
-    seen = run.history(log, "reviewer")
+    seen = told(log, "reviewer")
     assert "checks: failed" in seen and "fix:" not in seen and "review a" not in seen
 
 
