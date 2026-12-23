@@ -28,7 +28,7 @@ def real(scene, extra="", local=False):
     """The daemon over the fake world with a real git under it; the worker of a task writes a file of its own and commits it, and finishes a merge left with conflicts."""
     scene.ctx = serve(scene.tmp, extra='base = "main"\n' + extra if not local else LOCAL)
     scene.repository, scene.local = Repository(scene.tmp), local
-    scene.conflicts = False
+    scene.conflicts = scene.unable = False       # `unable`: the worker leaves a merge with conflicts open
     engine = scene.ctx.engine
     engine.git, engine.host = scene.repository.adapter, RealHost(scene.ctx.world, scene.repository)
     for number in (1, 2):
@@ -38,8 +38,9 @@ def real(scene, extra="", local=False):
 
 
 def work(scene, folder, run, number):
-    if git(folder, "diff", "--name-only", "--diff-filter=U"):
-        commit(folder, SHARED, "of both\n")
+    if left := git(folder, "diff", "--name-only", "--diff-filter=U"):
+        if not scene.unable:
+            commit(folder, left, "of both\n")
     else:
         commit(folder, SHARED if scene.conflicts else f"task-{number}.txt", f"run {run} of task {number}\n")
 
@@ -100,8 +101,9 @@ def _moves_during(scene, role):
     scene.ctx.engine.agent.effects[(role, 1, 0)] = lambda world: move(scene)
 
 
-@given(parsers.parse("the reviewer sends task 1 back {count:d} times"))
+@given(parsers.re(r"the reviewer sends task 1 back (?P<count>\d+) times?"))
 def _sent_back(scene, count):
+    count = int(count)
     scene.ctx.engine.agent.verdicts[("reviewer", 1)] = [("no_go", {"findings": []})] * count + [("go", {})]
 
 

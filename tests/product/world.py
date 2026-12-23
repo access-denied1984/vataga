@@ -307,6 +307,7 @@ class Git:
     def contains(self, ancestor, head, fetch=False):
         return ancestor == head or self.w.ancestry is None or (ancestor, head) in self.w.ancestry
     def sync_branch(self, folder, branch, fetch): return "current"
+    def take_in(self, folder, branch, last): return "current", self.w.remote.get(branch)
 
     def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)
     def fetch(self, *refs): pass
