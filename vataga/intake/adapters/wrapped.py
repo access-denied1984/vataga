@@ -11,7 +11,7 @@ from vataga.engine.adapters.git import FETCHED
 from vataga.intake.adapters.account import Account
 from vataga.intake.adapters.cached import Cached, answered_by
 from vataga.intake.application.budget import long_busy
-from vataga.intake.application.passes import apply_read, plan_pass
+from vataga.intake.application.passes import apply_read, marked, plan_pass
 from vataga.intake.domain.budget import Budget, RateLimited, account_of, busy_text
 from vataga.intake.domain.cache import Key
 from vataga.intake.adapters.store import FactStore
@@ -131,6 +131,10 @@ class Intake:
             self.retry_at[engine.repository] = max(busy.until, self.retry_at.get(engine.repository, 0.0))
             found = None
         return found, merge(readied + self.read_wanted(engine))
+
+    def lists_marked(self, engine) -> bool:
+        """Whether an event marked a list of the repository's pass stale (a new task, a new pull request)."""
+        return marked(self.store, [Key(kind, method, tuple(args)) for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]])
 
     def plugin_lists(self, engine) -> list[tuple[str, str, tuple]]:
         found = []
