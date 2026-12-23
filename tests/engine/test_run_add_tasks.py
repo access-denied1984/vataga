@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from vataga.adapters.github.issues_transport import GitHubError
 from vataga.engine import guard, run, scheme
 from vataga.engine.ports import Epic
 from vataga.engine.scheme_flow import SchemeFlow
@@ -16,7 +17,8 @@ FLOW = SchemeFlow(scheme.parse("w", {"start": "walk", "nodes": {
 class Tracker:
     """The `ports.Tracker` methods the action uses. `fail`: `(method, nth call of it)` that raise, writing nothing; `lose`: the first create writes, then raises."""
 
-    def __init__(self, fail=(), lose=False):
+    def __init__(self, fail=(), lose=False, error=None):
+        self.error = error or RuntimeError("HTTP 500")
         self.statuses = {"queue": "Queue", "taken": "In progress", "done": "Done"}      # event -> the tracker's status name
         self.issues, self.parents, self.fail, self.lose, self.calls, self.closed = {}, {}, set(fail), lose, {}, []
         self.epics, self.closed_epics, self.edges, self.closed_tasks = {}, set(), {}, set()      # origin task -> its epic; epic ids closed; card -> blockers; closed origins
@@ -25,7 +27,7 @@ class Tracker:
         nth = self.calls.get(method, 0)
         self.calls[method] = nth + 1
         if (method, nth) in self.fail:
-            raise RuntimeError("HTTP 500")
+            raise self.error
 
     def find_marked(self, marker):
         self._call("find_marked")
@@ -507,4 +509,36 @@ def test_a_size_that_is_no_key_of_the_setting_is_a_problem_of_the_card():
     tracker = LabelTracker()
     done = run.run_add_tasks(sized_ctx(tracker, finding(), {**finding("b"), "size": "xl"}), "file")
     assert isinstance(done, run.Aborted) and "card 2" in done.reason and "xl" in done.reason
+    assert tracker.issues == {}
+
+
+# ---- a failure of the service is no result (ADR 0024)
+
+def outage(reason="transient"):
+    return GitHubError("down", reason=reason, write="unknown")
+
+
+@pytest.mark.parametrize("method", ["find_marked", "create_task", "attach", "set_status"])
+@pytest.mark.parametrize("reason", ["transient", "rate_limited", "login"])
+def test_a_failure_of_the_service_is_raised_and_the_next_try_goes_on(method, reason):
+    tracker = Tracker(fail=[(method, 1)], error=outage(reason))
+    ctx = ctx_for(tracker, verdict(finding("a"), finding("b")))
+    with pytest.raises(GitHubError):
+        add(ctx)
+    assert add(ctx).result == "ok" and [i["title"] for i in tracker.issues.values()] == ["a", "b"]
+
+
+def test_a_refusal_of_one_thing_is_still_partial():
+    tracker = Tracker(fail=[("attach", 0)], error=GitHubError("no", 403, "scope"))
+    assert add(ctx_for(tracker, verdict(finding()))).result == "partial"
+
+
+def test_a_failed_read_of_the_origin_task_is_raised(monkeypatch):
+    tracker = Tracker()
+
+    def down(number):
+        raise outage()
+    monkeypatch.setattr(tracker, "task", down)
+    with pytest.raises(GitHubError):
+        add(remainder_ctx(tracker, verdict(finding()), blocked_by="source"))
     assert tracker.issues == {}

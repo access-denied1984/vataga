@@ -80,7 +80,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
-from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..common import pathinstall, versions
 from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
@@ -258,20 +257,9 @@ def transient_in_a_row(entries, step):
     return found
 
 
-def service_error(error):
-    """The error of `error` (itself, or what it was raised from) that says a service failed, else None."""
-    seen = set()
-    while error is not None and id(error) not in seen:
-        seen.add(id(error))
-        if getattr(error, "reason", None) in SERVICE_REASONS and hasattr(error, "write"):
-            return error
-        error = error.__cause__ or error.__context__
-    return None
-
-
 def transient_reason(error):
     """The reason of the failure of a service that `error` is, else None."""
-    found = service_error(error)
+    found = run.service_error(error)
     return None if found is None else found.reason
 
 
@@ -286,7 +274,7 @@ def transient_retry_at(entries, step, reason, now, poll, reset):
 def service_wait(entries, error, step, token, now, poll, reset):
     """`(entry, retry_at)` for a step that met `error`, a failure of a service: the wait to journal in place of an `error`, and when the step
     is tried again. `entries`: the journal before it. None when `error` is the task's."""
-    found = service_error(error)
+    found = run.service_error(error)
     if found is None:
         return None
     entry = {"waiting": step, "transient": True, **({"token": token} if token else {})}

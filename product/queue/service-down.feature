@@ -54,7 +54,7 @@ Feature: A service that does not answer
       Then the owner's phone got 1 message
       And the inbox holds no notice of a held write
 
-    @target @task-1470
+    @task-1470
     Scenario: An outage in the middle of filing tasks is no result
       Given GitHub does not answer after the first of 2 tasks of a finding was filed
       When GitHub answers again and the engine steps the finding until it ends

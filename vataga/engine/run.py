@@ -52,6 +52,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures
 from ..questions import application as questions
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
@@ -323,6 +324,18 @@ def epic_members(ctx):
     return epics.members_in(ctx.engine, ctx.branch, entry["head"], ctx.local()) if entry and entry.get("head") else ()
 
 
+def service_error(error):
+    """The error of `error` (itself, or what it was raised from) that says a service failed, else None. An action raises such a failure and
+    never makes a result of it: the step waits, and its next try goes on after what was written."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "reason", None) in SERVICE_REASONS and hasattr(error, "write"):
+            return error
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def run_members(ctx, node):
     return write_members(ctx, ctx.args["what"])
 
@@ -350,6 +363,8 @@ def write_members(ctx, what):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": number, "reason": str(error)})
     return Done("partial", {"failed": failed}, note=f"{len(failed)} of the epic's tasks were not written") if failed else Done("ok")
 
@@ -394,6 +409,8 @@ def run_split(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
 
     for number, blocker in edges:
@@ -491,8 +508,8 @@ def run_add_tasks(ctx, node):
     `args.body_fields` (default `["body"]`) names the fields of an item that make the body; `args.labels` (default none) go on the new task;
     `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement.
     The task of an item is found by its marker before it is created, so a retry after a lost answer makes no second one (nor a second blocker edge);
-    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what failed
-    makes the result `partial`. A retry sets no status on a task that is closed, taken or done."""
+    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what was refused
+    makes the result `partial`, a failure of the service is raised (`service_error`). A retry sets no status on a task that is closed, taken or done."""
     role, event = ctx.args.get("from"), ctx.args.get("status", PART_QUEUED)
     if not role:
         return Aborted("add tasks: the node's args name no role in `from`")
@@ -539,7 +556,9 @@ def run_add_tasks(ctx, node):
             closed = ctx.tracker.task(origin).state == "closed"
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
-        except Exception:      # unread: write the blocker and read it back below
+        except Exception as error:      # unread: write the blocker and read it back below
+            if service_error(error):
+                raise
             closed = False
         blocker, blocker_written = origin, closed
     attached = None if parent is None else str(parent)
@@ -578,6 +597,8 @@ def run_add_tasks(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
     if failed:
         return Done("partial", {"tasks": tasks, "failed": failed}, note=f"{len(failed)} of the findings' tasks were not written")

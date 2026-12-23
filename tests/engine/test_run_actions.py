@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 
+from vataga.adapters.github.issues_transport import GitHubError
 from vataga.engine import providers, run
 from tests.engine import test_live_check as live_check, test_run as base
 
@@ -397,3 +398,17 @@ def test_owner_yes_cannot_split_replacement_parts_same_head(tmp_path):
     ctx.journal.append(split("one", "two"))
     assert run.held_write(ctx, "write") is not None and asked(ctx)[-1] == "write: approval"
     assert "two" in ctx.journal[-1]["shows"]
+
+
+@pytest.mark.parametrize("what, method", [("done", "set_status"), ("closed", "close")])
+def test_members_do_not_turn_a_failure_of_the_service_into_a_result(monkeypatch, what, method):
+    monkeypatch.setattr(run, "epic_members", lambda ctx: (1, 2))
+    tracker = Epic()
+
+    def down(*args):
+        raise GitHubError("down", reason="transient", write="unknown")
+    monkeypatch.setattr(tracker, method, down)
+    loaded = SimpleNamespace(repository_value=lambda repository, key: "done")
+    ctx = SimpleNamespace(tracker=tracker, loaded=loaded, engine=SimpleNamespace(repository="demo"), args={"what": what})
+    with pytest.raises(GitHubError):
+        run.run_members(ctx, "members")
