@@ -161,11 +161,15 @@ def push_fails_with(monkeypatch, stderr):
 
 
 @pytest.mark.parametrize("name", ["fetch_first", "non_fast_forward", "stale_info"])
-def test_a_recorded_rejection_is_a_push_that_wrote_nothing(world, monkeypatch, name):
+def test_a_recorded_rejection_is_a_push_that_wrote_nothing(world, monkeypatch, tmp_path, name):
     repo, origin, git = world
     folder = prepare(git)
     commit(folder, "mine.txt")
     calls = pushes(git, folder)
+    other = tmp_path / "other"                 # the remote moved, as these rejections say
+    subprocess.run(["git", "clone", "-b", BRANCH, str(origin), str(other)], check=True, capture_output=True)
+    commit(other, "theirs.txt")
+    run(other, "push", "origin", BRANCH)
     push_fails_with(monkeypatch, (RECORDED / f"{name}.txt").read_text())
     for call in calls:
         with pytest.raises(ports.RemoteMoved) as caught:
@@ -185,6 +189,35 @@ def test_each_rejection_line_is_a_push_that_wrote_nothing(world, monkeypatch, li
         with pytest.raises((ports.RemoteMoved, ports.PushRefused)) as caught:
             call()
         assert caught.value.write == "none"
+
+
+def test_a_rejection_of_a_remote_that_did_not_move_is_refused_not_moved(world, monkeypatch):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    git.push(folder, None)
+    first = run(folder, "rev-parse", "HEAD")
+    commit(folder, "more.txt")
+    head = run(folder, "rev-parse", "HEAD")
+    push_fails_with(monkeypatch, "! [remote rejected] x -> x (some rule of the remote)\n")
+    for call in (lambda: git.push_branch(BRANCH, head, first), lambda: git.push_merge(BRANCH, first, head)):
+        with pytest.raises(ports.PushRefused) as caught:
+            call()
+        assert caught.value.write == "none"
+
+
+def test_a_local_ref_git_cannot_write_raises_its_error_and_a_moved_one_is_moved(world):
+    repo, origin, git = world
+    old = run(repo, "rev-parse", "master")
+    tree = run(repo, "rev-parse", "master^{tree}")
+    new = run(repo, *git._identity(), "commit-tree", tree, "-p", old, "-m", "merge")
+    lock = repo / ".git" / "refs" / "heads" / "master.lock"
+    lock.write_text("")
+    with pytest.raises(subprocess.CalledProcessError):
+        git.apply_merge("master", old, new, repo)
+    lock.unlink()
+    run(repo, "update-ref", "refs/heads/master", new)
+    assert git.apply_merge("master", old, new, repo) == "moved"
 
 
 def test_a_hook_that_declines_refuses_the_lease_push(world):
