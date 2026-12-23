@@ -159,3 +159,12 @@ def test_the_row_counts_every_cause_and_skips_a_refused_resume():
 def test_just_again_is_true_after_a_refusal_of_any_cause():
     assert just_again([refused("limit")], "worker")
     assert not just_again([refused("limit"), {"step": "worker", "result": "failed"}], "worker")
+
+
+@pytest.mark.parametrize("held", ["nous:solar", "nous"])
+def test_a_too_large_hold_on_a_model_or_on_its_provider_closes_the_model_for_the_step(held, tmp_path):
+    from tests.engine.test_holds import load
+    ctx = SimpleNamespace(loaded=load(tmp_path), token="", entries=[refused("too large", held=held)])
+    found = run.step_holds(ctx, "worker")
+    assert run.step_refusal(found, "nous:solar") == "too large"
+    assert run.step_refusal(found, "other:solar") is None

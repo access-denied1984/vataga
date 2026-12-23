@@ -2078,9 +2078,9 @@ def role_ready(ctx, step):
     ctx.lacks = either(tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None, capability_lacks(ctx, role))
     refused = step_holds(ctx, step)
     if refused:
-        ctx.lacks = either(ctx.lacks, lambda model: f"too large: {refused[model]}" if model in refused else None)
+        ctx.lacks = either(ctx.lacks, lambda model: f"too large: {step_refusal(refused, model)}" if step_refusal(refused, model) else None)
         every = providers.plan(role, ctx.loaded, now, state, None, task_facts(ctx, role)).models
-        if every and all(model in refused for model in every):
+        if every and all(step_refusal(refused, model) for model in every):
             return Done("failed", {"reason": f"the request is too large for every model of {role}", "failure": next(iter(refused.values()))})
     pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
     if isinstance(pick, providers.Wait):
@@ -2089,8 +2089,13 @@ def role_ready(ctx, step):
     return skills_missing(ctx, step)
 
 
+def step_refusal(refused, model):
+    """The failure kind `refused` (from `step_holds`) holds on `model`, by its own key or its provider's as `holds.held` does; else None."""
+    return refused.get(model) or refused.get(model.partition(":")[0])
+
+
 def step_holds(ctx, step):
-    """`{model: failure kind}` of the models a run of `step` was refused on since its last result, for a kind that holds only the step
+    """`{key: failure kind}` (a model or a provider) of the models a run of `step` was refused on since its last result, for a kind that holds only the step
     (`run_failures.<kind>.lasts = "step"`): its further starts do not use them."""
     found, token = {}, getattr(ctx, "token", "")
     for entry in reversed(getattr(ctx, "entries", ())):
