@@ -408,13 +408,13 @@ class Checkout:
 
     def check_settings(self, commit):
         """CannotUpdate when the code of `commit` cannot load the settings of the machine: its own loader reads them, from an export of the
-        commit (ADR 0021 decision 7). Nothing is checked with no `machine_file`, or for a commit that holds no loader."""
+        commit (ADR 0021 decision 7). Nothing is checked with no `machine_file`."""
         if self.machine_file is None:
             return
         top = self.git("rev-parse", "--show-toplevel")
         package = self.folder.resolve().relative_to(Path(top).resolve())
         if not self.git("ls-tree", "--name-only", "--full-tree", commit, "--", (package / "engine" / "settings.py").as_posix()):
-            return
+            raise CannotUpdate(f"the code at {commit[:12]} cannot load the settings of the machine: settings loader is missing")
         try:
             with tempfile.TemporaryDirectory() as folder:
                 archive = Path(folder) / "code.tar"

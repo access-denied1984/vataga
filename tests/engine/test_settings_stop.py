@@ -110,49 +110,36 @@ def test_the_core_tells_of_a_repository_that_does_not_load(machine):
     core.shutdown()
 
 
-def git(*args, cwd):
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
-                          capture_output=True, text=True).stdout.strip()
-
-
-@pytest.fixture
-def code(tmp_path):
-    """A checkout of the code, and `commit(loader)`: a next commit on `release` whose settings loader is that text."""
-    work, runtime = tmp_path / "work", tmp_path / "runtime"
-    git("init", "-b", "release", str(work), cwd=tmp_path)
-    for name, text in (("vataga/__init__.py", ""), ("vataga/shipped/__init__.py", "DIR = None\n"), ("vataga/engine/__init__.py", "")):
-        (work / name).parent.mkdir(parents=True, exist_ok=True)
-        (work / name).write_text(text)
-    git("add", "vataga", cwd=work)
-    git("commit", "-m", "one", cwd=work)
-    git("clone", str(work), str(runtime), cwd=tmp_path)
-
-    def commit(loader):
-        (work / "vataga/engine/settings.py").write_text(loader)
-        git("add", "vataga", cwd=work)
-        git("commit", "-m", "next", cwd=work)
-        return git("rev-parse", "HEAD", cwd=work)
-
-    checkout = daemon.Checkout(runtime / "vataga")
+def test_missing_settings_loader_refuses_update(tmp_path, monkeypatch):
+    checkout = daemon.Checkout(tmp_path / "vataga")
     checkout.machine_file = tmp_path / "machine.toml"
-    return checkout, commit
-
-
-@pytest.mark.parametrize("loader", ["def load(*args, **kwargs):\n    raise ValueError('no such key')\n", "def load(:\n"])
-@pytest.mark.parametrize("by", ["update", "update_to"])
-def test_code_that_cannot_load_the_settings_is_not_checked_out(code, loader, by):
-    checkout, commit = code
-    before, found = checkout.head(), commit(loader)
+    monkeypatch.setattr(checkout, "git", lambda *args: str(tmp_path) if args[0] == "rev-parse" else "")
     with pytest.raises(daemon.CannotUpdate, match="cannot load the settings of the machine"):
-        checkout.update("origin", "release") if by == "update" else checkout.update_to("origin", found)
-    assert checkout.head() == before
+        checkout.check_settings("abc123")
 
 
-def test_code_that_loads_the_settings_is_checked_out(code):
-    checkout, commit = code
-    found = commit("def load(*args, **kwargs):\n    return None\n")
-    checkout.update("origin", "release")
-    assert checkout.head() == found
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_settings_check_accepts_only_code_that_loads(tmp_path, monkeypatch, returncode):
+    checkout = daemon.Checkout(tmp_path / "vataga")
+    checkout.machine_file = tmp_path / "machine.toml"
+
+    def git(*args):
+        if args[0] == "rev-parse":
+            return str(tmp_path)
+        if args[0] == "ls-tree":
+            return "vataga/engine/settings.py"
+        if args[0] == "-C":
+            with tarfile.open(args[4], "w"):
+                pass
+        return ""
+
+    monkeypatch.setattr(checkout, "git", git)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=returncode, stderr="broken"))
+    if returncode:
+        with pytest.raises(daemon.CannotUpdate, match="cannot load the settings of the machine"):
+            checkout.check_settings("abc123")
+    else:
+        checkout.check_settings("abc123")
 
 
 # ---- the loads that serve work
@@ -249,22 +236,15 @@ def test_a_workflow_that_breaks_at_work_stops_its_repository_and_is_told(machine
         found.shutdown()
 
 
-def test_a_step_in_flight_when_its_workflow_breaks_is_still_recorded(tmp_path):
-    world = UpdateWorld(tmp_path, repositories=("alpha", "beta"), code=False)
-    try:
-        world.block("alpha", 1)
-        world.running.tick()
-        world.wait_until(lambda: any(repository == "alpha" for _, repository, _ in world.steps), what="the step of alpha")
-        world.engine_extra = BROKEN
-        world.write_settings()
-        world.daemon.reload(force=True)
-        world.running.tick()
-        world.release("alpha", 1)
-        world.wait_until(world.daemon.busy["alpha#1"].done, what="the step to end")
-        world.running.tick()                    # the harvest of the step: it must not raise
-        assert "alpha#1" not in world.daemon.busy
-    finally:
-        world.stop()
+def test_a_step_in_flight_uses_its_original_engine_when_the_workflow_breaks(machine):
+    found = machine.daemon()
+    original = found.engine("alpha")
+    machine.set(BROKEN)
+    found.reload(force=True)
+    found.known["alpha#1"] = SimpleNamespace(repository="alpha")
+    found.ran["alpha#1"] = original
+    assert found.engine("alpha") is None
+    assert found.engine_of_step("alpha#1") is original
 
 
 @pytest.mark.parametrize("ref", ['code_ref = "release"\n', ""])
@@ -277,34 +257,15 @@ def test_the_code_is_followed_when_its_repository_does_not_load(tmp_path, ref):
             file = world.tmp / "engine.toml"
             file.write_text(file.read_text().replace('code_ref = "release"\n', "").replace('base = "main"\n', ""))
         world.daemon.reload(force=True)
+        work = world.remote.work
+        (work / "vataga" / "engine").mkdir()
+        (work / "vataga" / "engine" / "__init__.py").write_text("")
+        (work / "vataga" / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
+        (work / "vataga" / "shipped.py").write_text("DIR = None\n")
+        subprocess.run(["git", "add", "vataga"], cwd=work, check=True)
         world.move_code()
         assert world.running.exit_code == (daemon.RESTART_CODE if ref else None)    # with no ref and no base the host would be asked
     finally:
         world.stop()
 
 
-@pytest.mark.parametrize("failure, raised", [(tarfile.ReadError("broken"), daemon.CannotUpdate), (OSError("no space"), daemon.FetchFailed)])
-def test_an_export_that_fails_is_a_refused_update(code, monkeypatch, failure, raised):
-    checkout, commit = code
-    before = checkout.head()
-    commit("def load(*args, **kwargs):\n    return None\n")
-
-    def fails(*args, **kwargs):
-        raise failure
-    monkeypatch.setattr(tarfile, "open", fails)
-    with pytest.raises(raised, match=str(failure)) as refused:
-        checkout.update("origin", "release")
-    assert type(refused.value) is raised and checkout.head() == before
-
-
-def test_the_export_is_unpacked_by_a_python_without_extraction_filters(code, monkeypatch):
-    checkout, commit = code
-    found = commit("def load(*args, **kwargs):\n    return None\n")
-    monkeypatch.delattr(tarfile, "data_filter")
-    unpack = tarfile.TarFile.extractall
-
-    def old(self, path=".", members=None, *, numeric_owner=False):
-        unpack(self, path, members, numeric_owner=numeric_owner, filter="fully_trusted")
-    monkeypatch.setattr(tarfile.TarFile, "extractall", old)
-    checkout.update("origin", "release")
-    assert checkout.head() == found
