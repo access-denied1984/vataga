@@ -3588,6 +3588,22 @@ def test_what_cannot_be_told_is_charged_to_the_step_whose_recover_raised(machine
     assert [e["error"] for e in machine.journal(1).read() if "error" in e] == ["worker"]
 
 
+class StopFlow:
+    tags = staticmethod(TASK_TAGS)
+
+    @staticmethod
+    def on_end():
+        return "cleanup"
+
+
+def test_a_round_ended_by_the_owners_stop_stays_work_while_the_task_is_open_and_ends_with_the_tracker_closing_it():
+    stopped = [{"step": "worker", "result": "ok"}, {"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"},
+               {"ended": "stopped by the owner"}, {"step": "cleanup", "result": "ok"}]
+    stored, ref = store.load(None), SimpleNamespace(text=lambda: "o/r#1")
+    assert not daemon.work_ended(ref, stopped, StopFlow, SimpleNamespace(closed=False), stored)
+    assert daemon.work_ended(ref, stopped, StopFlow, SimpleNamespace(closed=True), stored)
+
+
 # ---- an idle watch pass costs a bounded amount of work per task (SP-1277)
 
 def test_an_idle_watch_pass_looks_once_at_each_journal_and_asks_the_slots_once_per_repository(machine, monkeypatch):

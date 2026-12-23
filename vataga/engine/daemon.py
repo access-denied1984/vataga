@@ -80,7 +80,7 @@ from ..dispatch.adapters import front
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
-from .rounds import begun, last_ended
+from .rounds import begun, last_ended, stopped_round
 from .writes import held, ledger, verify
 from . import fleet as fleet_
 from . import entries as entries_module
@@ -2645,13 +2645,14 @@ def task_rows(loaded, engines, state, facts, titles=None):
                 continue            # not picked: it is no task of the queue (a card in the queue status shows as "not in the order")
             entry = facts.get(ref.text())
             known = entry.facts if entry is not None else None
-            if known is not None and known.closed or work_ended(ref, entries, run.workflow_of(engine, ref), known, stored):
+            if (known is not None and known.closed and not entries) or work_ended(ref, entries, run.workflow_of(engine, ref), known, stored):
                 continue
             asked = inbox.open_ask(entries)
+            flow_end = run.workflow_of(engine, ref).on_end()      # a stopped round shows `ended` (its step reads `ended: stopped by the owner`), not `waiting`
             # the handles of a replica are of another machine: a step its journal left unfinished counts as running
             running = bool(handles_of(entries)) if machine else agent_running(engine, entries)
             state_name = ("running" if running else "asks the owner" if inbox.held(asked)
-                          else "waiting" if entries else "queued")
+                          else "ended" if stopped_round(entries, flow_end) else "waiting" if entries else "queued")
             if known is None:
                 listed = stored_title(ref, stored) or (titles or {}).get(ref.text(), "")
                 title, step, pr = listed or ref.name(), "" if listed else store.NOT_READ, "none"
