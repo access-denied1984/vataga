@@ -500,17 +500,56 @@ def _entry(found):
     return QueueEntry("task", task=_task(one)) if found["kind"] == "task" else QueueEntry("epic", epic=_epic(one))
 
 
+class _Raw(threading.local):
+    """A dict of each thread: a pass reads a list and asks `answers` of it on its own thread, whatever another thread of the proxy read between."""
+
+    def __init__(self):
+        self.found = {}
+
+    def __getitem__(self, method):
+        return self.found[method]
+
+    def __setitem__(self, method, value):
+        self.found[method] = value
+
+    def get(self, method):
+        return self.found.get(method)
+
+
+def _listed(self, port, decoders):
+    """`lists` and `answers` of a proxy (ADR 0016): only for an adapter that listed them at `hello`; the others are no attributes, so a caller asks
+    `getattr(port, "answers", None)`."""
+    def lists():
+        return [(one["method"], tuple(one["args"])) for one in self.process.call(port, "lists", {})]
+
+    def answers(method, args, result):
+        pair = self.raw.get(method)     # this thread's last read of the method: `(what the caller got, the adapter's answer)`
+        if pair is None or pair[0] is not result:
+            return {}                   # not the read this thread made last: no answer is made from another read's raw
+        found = self.process.call(port, "answers", {"method": method, "args": list(args), "result": pair[1]})
+        return {(one["method"], tuple(one["args"])): decoders.get(one["method"], lambda value: value)(one["result"]) for one in found}
+    return {"lists": lists, "answers": answers}
+
+
 class TrackerProxy:
     """The `ports.Tracker` of a repository whose `tracker` is `process:<name>`."""
+
+    def __getattr__(self, name):
+        if name in ("lists", "answers") and name in self.process.methods.get("tracker", ()):
+            return _listed(self, "tracker", {"task": _task, "queue": lambda found: [_entry(one) for one in found]})[name]
+        raise AttributeError(name)
 
     def __init__(self, process, statuses):
         self.process = process
         self.statuses = statuses        # {event: the tracker's status}; the guard reads it
+        self.raw = _Raw()               # {method: (what the caller got, the answer as the adapter gave it)} of this thread: what `answers` sends back
 
     def _call(self, method, decode=None, **params):
         result = self.process.call("tracker", method, params)
         try:
-            return result if decode is None else decode(result)
+            decoded = result if decode is None else decode(result)
+            self.raw[method] = (decoded, result)
+            return decoded
         except (KeyError, TypeError, ValueError) as error:
             raise self.process.fail("tracker", f"{method}: the answer cannot be used: {error}") from None
 
@@ -619,6 +658,12 @@ class HostProxy:
 
     def __init__(self, process):
         self.process = process
+        self.raw = _Raw()               # {method: (what the caller got, the answer as the adapter gave it)} of this thread: what `answers` sends back
+
+    def __getattr__(self, name):
+        if name in ("lists", "answers") and name in self.process.methods.get("host", ()):
+            return _listed(self, "host", {"pr_for_branch": lambda found: None if found is None else _pr(found), "pr": _pr})[name]
+        raise AttributeError(name)
 
     def supports(self):
         return frozenset(self.process.methods.get("host", ())) & frozenset(host_methods())
@@ -628,7 +673,9 @@ class HostProxy:
             raise self.process.fail("host", f"{method}: the adapter {self.process.name} does not support it", "unsupported")
         result = self.process.call("host", method, params)
         try:
-            return result if decode is None else decode(result)
+            decoded = result if decode is None else decode(result)
+            self.raw[method] = (decoded, result)
+            return decoded
         except (KeyError, TypeError, ValueError) as error:
             raise self.process.fail("host", f"{method}: the answer cannot be used: {error}") from None
 

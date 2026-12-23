@@ -152,10 +152,9 @@ def _no_orchestrator(scene):
 
 @when(parsers.parse('the shipped instructions of the role "{role}" are read'))
 def _read_instructions(scene, role):
-    scene.instructions = (shipped.DIR / "roles" / f"{role}.md").read_text()
+    scene.instructions = " ".join((shipped.DIR / "roles" / f"{role}.md").read_text("utf-8").split())
 
 
 @then("they say that a test that failed in the checks of the task is not noticed")
 def _instructions_say(scene):
-    text = " ".join(scene.instructions.split())
-    assert "A test that failed in the checks of this task is not `noticed`" in text
+    assert "A test that failed in the checks of this task is not `noticed`" in scene.instructions

@@ -129,12 +129,14 @@ def task_facts(engine, ref, entries):
     base_from = loaded.workflow_value(repository, ref.workflow, "base_from", "remote")
     route = epics.route(engine, ref, number, base_from == "local")
     branch, n = round_of(engine, flow, entries, number, lambda: task.title, base_from == "local")
-    found = read_facts(engine.tracker, engine.host, number, branch, loaded.value(f"repositories.{repository}.base"),
+    # a task that has not begun has no branch to read (ADR 0016 decision 4): the facts keep the name the step `branch` will take
+    read_branch = branch if branches.begun_since_restart(entries, flow.on_end()) else None
+    found = read_facts(engine.tracker, engine.host, number, read_branch, loaded.value(f"repositories.{repository}.base"),
                        engine.git, loaded.repository_value(repository, "stack_on_blockers"),
                        checks_from(loaded, repository, ref.workflow) != "command",
                        loaded.repository_value(repository, "wait_for_blockers"),
                        target=known_target(loaded, repository, ref.workflow, entries, flow),
-                       base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route,
+                       base_from=base_from, fetch=loaded.workflow_value(repository, ref.workflow, "fetch", True), epic=route, subject=task,
                        stack_in_epic=loaded.repository_value(repository, "stack_in_epic"), branch_of=blocker_branch(engine, ref, flow),
                        begun_on=branches.base_of(flow, entries))
     found = replace(found, title=found.task.title, url=found.task.url, branch=branch, folder=engine.git.folder(number, n))

@@ -62,7 +62,7 @@ run. A question with nothing committed that offers fewer than two options, or an
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as
 `"noticed": [{"location": "path:line", "seen": "what you saw", "why": "why it is a defect"}]`. Each item is entered once as a finding for the owner's
-workflow; leave `noticed` out when you saw nothing. A test that failed in the checks of this task is not `noticed`: the engine has its failure already.
+workflow; leave `noticed` out when you saw nothing. Its `location` is always `path:line`: for a failing test, the line of its `def` (or `it(`, `test(`); for a file as a whole, `:1`. An item with another location is not looked into; it is recorded, and listed to the owner unless the repository's `findings.not_looked_into` is `journal`. A test that failed in the checks of this task is not `noticed`: the engine has its failure already.
 
 ## A remainder is not this task's work
 An answer you read in the journal (the orchestrator's, the owner's) may carry a `remainder`: work that was left out of this task and entered as a card of

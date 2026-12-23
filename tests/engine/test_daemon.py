@@ -1944,6 +1944,40 @@ def test_label_hook_reads_list(machine):
     assert tracker.count("queue") == 1 and tracker.count("task") == 0 and 4 in found.trees[REPOSITORY].nodes
 
 
+def send(found, batch, *hooks):
+    for event, payload in hooks:
+        found.receive(event, f"{batch}-{len(found.hooks)}", {"repository": {"full_name": "acme/demo"}, **payload})
+    found.read_hooks()
+
+
+def test_a_burst_of_hooks_for_unknown_tasks_reads_the_list_once(machine):
+    """Every hook of the batch came before the read, so one read of the list has seen what each is about."""
+    tracker, found, engine = tree_world(machine)
+    found.read_queue(engine, REPOSITORY)
+    tracker.calls.clear()
+    unknown = [("issues", {"issue": {"number": n}}) for n in (97, 98, 99)] + [("issue_dependencies", {"blocked_issue": {"number": 99}})]
+    send(found, "first", *unknown, ("issues", {"issue": {"number": 1}}))
+    assert tracker.count("queue") == 1
+    assert ("task", 1) in tracker.calls                         # a node the tree has is still read on its own
+    send(found, "second", unknown[0])                           # a later batch is news again
+    assert tracker.count("queue") == 2
+
+
+def test_a_read_of_the_list_that_failed_is_tried_by_the_next_hook_of_the_burst(machine):
+    tracker, found, engine = tree_world(machine)
+    found.read_queue(engine, REPOSITORY)
+    reads = []
+
+    def discover(repository, engine):
+        reads.append(repository)
+        if len(reads) == 1:
+            raise OSError("no route")
+        return {}, set()
+    found.discover = discover
+    send(found, "burst", *[("issues", {"issue": {"number": n}}) for n in (97, 98, 99)])
+    assert len(reads) == 2
+
+
 def test_sub_issues_hook_reads_members(machine):
     tracker, found, engine = tree_world(machine)
     found.read_queue(engine, REPOSITORY)
@@ -3401,3 +3435,51 @@ def test_a_round_ended_by_the_owners_stop_is_no_work_though_the_task_is_open():
     assert daemon.work_ended(ref, stopped, StopFlow, open_task, stored)
     # a restart and a round begun after the stop is work again
     assert not daemon.work_ended(ref, stopped + [{"restart": True, "source": "owner"}, {"step": "worker", "result": "ok"}], StopFlow, open_task, stored)
+
+# ---- an idle watch pass costs a bounded amount of work per task (SP-1277)
+
+def test_an_idle_watch_pass_looks_once_at_each_journal_and_asks_the_slots_once_per_repository(machine, monkeypatch):
+    for number in range(1, 31):
+        machine.tracker.add(number)
+    machine.set("[queue]\nparallel = 1\n")
+    found = machine.daemon()
+    for _ in range(3):
+        found.tick()
+        machine.time += 61
+    found.next_poll = machine.time + 10 ** 6
+    assert len(found.woken) > 5                     # tasks wait for the only slot: every pass looks at them
+    stats, slots = [], []
+    original = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda self, **kw: (stats.append(str(self)) if self.suffix == ".jsonl" else None, original(self, **kw))[1])
+    held = daemon.Daemon.held_slots
+    monkeypatch.setattr(daemon.Daemon, "held_slots", lambda self, *a: (slots.append(1), held(self, *a))[1])
+    machine.time += 2
+    found.tick()
+    assert len(stats) <= len(found.known) + 2         # one look at each journal (and a few of the daemon's own), not one for each of the three passes over the tasks
+    assert len(slots) <= 4                          # not one count of the held slots for each woken task
+
+
+def test_a_read_of_a_task_asks_the_tracker_for_it_once(machine):
+    from tests.engine.test_lists_read_nothing import counted
+    calls = counted(machine)
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    calls.clear()
+    known = found.known[f"{REPOSITORY}#1"]
+    found.changed(found.engine(REPOSITORY), known)
+    assert calls.count("task") == 1                 # the facts' read gives the task; nothing asks it again
+
+
+def test_a_wake_in_a_watch_pass_makes_the_next_step_look_at_the_journal_again(machine):
+    machine.tracker.add(1)
+    found = machine.daemon()
+    found.tick()
+    reference = f"{REPOSITORY}#1"
+    engine, known = found.engine(REPOSITORY), found.known[reference]
+    found.looks = {}
+    before = list(found.looked_at(engine, reference, known.ref)[0])
+    machine.journal(1).append({"started": "worker", "handle": "h-late", "source": "engine"})
+    assert list(found.looked_at(engine, reference, known.ref)[0]) == before         # the pass looked at it already
+    found.wake(reference, "stopped by the owner")           # what a step of the pass that wrote to the journal does
+    assert "h-late" in found.looked_at(engine, reference, known.ref)[0]

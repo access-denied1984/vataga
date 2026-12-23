@@ -135,10 +135,17 @@ def watch(machine_file, state=None, interval=10, roots=None, clock=time.time, sl
     with held(directory, WATCHER) as first:
         if not first:
             return
-        stopped = None
+        stopped, loaded, stamp = None, None, None
         while not stop.is_set():
             try:
-                loaded = settings.load(None, machine_file, shipped=shipped.DIR)
+                # the settings are parsed again only when the machine file changed: they are the file's and the shipped defaults of this release
+                seen = Path(machine_file).stat()
+                seen = (seen.st_mtime_ns, seen.st_size)
+            except OSError:
+                seen = None
+            try:
+                if loaded is None or seen != stamp:
+                    loaded, stamp = settings.load(None, machine_file, shipped=shipped.DIR), seen
                 stopped = look(directory, roots, loaded.value("daemon.orphan_grace"), loaded.value("daemon.stop_grace"), clock, sleep, stopped)
             except Exception:       # the watcher outlives a settings file being written or a run folder that cannot be read
                 LOG.exception("the watcher could not look")

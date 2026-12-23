@@ -77,6 +77,7 @@ from . import branches, ports
 from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
+from ..intake.domain.cache import NeedsFacts
 
 
 @dataclass
@@ -94,6 +95,7 @@ class Engine:
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
     writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
+    intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
 
     def __post_init__(self):
         if self.choose is providers.choose:          # the readings of the providers are noted under the state
@@ -232,11 +234,17 @@ class Ctx:
         """Whether this reference's workflow reads its base from the local branches: it asks no code host."""
         return self.source()[0] == "local"
 
+    def begun(self):
+        """Whether the round has begun since the last restart: before it, the task has no branch to read (ADR 0016 decision 4)."""
+        return branches.begun_since_restart(self.entries, self.flow.on_end())
+
     def fresh_head(self):
         if self.branch is None:         # a reference with no branch of its own (a PR to review): the head the facts read
             return self.facts.head
         if self.local():
             return self.git.branch_head(self.branch, "local")
+        if not self.begun():
+            return self.facts.head
         pr = self.host.pr_for_branch(self.branch)
         return pr.head if pr else self.host.branch_head(self.branch)
 
@@ -1077,6 +1085,7 @@ def command_check(ctx):
 
 
 NEWER_RUNS = "a newer release started runs here"
+NEWER_RUNS_TOKEN = "newer runs"
 _NEWER_LOCK = threading.Lock()      # the steps of two tasks may add to one notice
 
 
@@ -1106,12 +1115,14 @@ def newer_run(ctx, handle):
     from . import inbox         # the inbox imports this module
     with _NEWER_LOCK:
         journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
-        ask = inbox.open_ask_of(journal.read())
-        named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
-        if handle in named:
+        ask = inbox.open_ask_of(journal.read(), NEWER_RUNS_TOKEN, NEWER_RUNS)
+        named = ask["handles"] if ask else []
+        if handle in named and ask.get("token"):
             return
-        named = [*(one for one in named if newer_format(ctx.engine, one)), handle]
-        journal.append({"asked": NEWER_RUNS, "options": {}, "head": None, "handles": named, "source": "daemon",
+        if ask and not ask.get("token"):        # asked by an earlier release: closed, so that this one is the one notice
+            journal.append(inbox.closing_step(ask, "daemon", "taken over"))
+        named = [*(one for one in named if one != handle and newer_format(ctx.engine, one)), handle]
+        journal.append({"asked": NEWER_RUNS, "token": NEWER_RUNS_TOKEN, "options": {}, "head": None, "handles": named, "source": "daemon",
                         "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
 
 
@@ -1629,7 +1640,8 @@ def approved_commit(flow, engine, facts, step):
 
 def question(ctx, step, options, source="engine", **more):
     """Record a question for the owner once: not again while its token has taken no step since the same one."""
-    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
+    facts = ctx.facts if ctx.begun() or not ctx.branch else replace(ctx.facts, commit=ctx.git.commit(ctx.branch))     # the question begins the round: later reads see its commit
+    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
     if per := asked_per(ctx):
         entry["per"] = per
     own = [e for e in ctx.entries if entries_module.closing_token(e) == getattr(ctx, "token", "")]
@@ -3175,7 +3187,17 @@ def journal_target(engine, ref, journal, entries):
 
 
 def step(engine, ref):
-    """One step of reference `ref`; returns an `Outcome`."""
+    """One step of reference `ref`; returns an `Outcome`. Behind a cache (`engine.intake`) a step that needs a fact the cache lacks or holds stale
+    waits for the source to read it, wherever the read was made (ADR 0016 decision 6)."""
+    if engine.intake is not None:
+        engine = engine.intake.wrap(engine, ref)
+    try:
+        return step_of(engine, ref)
+    except NeedsFacts as needs:
+        return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+
+
+def step_of(engine, ref):
     journal = Journal(engine.repository, ref.name(), engine.state, first={"workflow": ref.workflow, "source": "engine"})
     with locked(journal.path.with_suffix(".lock")) as free:
         if not free:
