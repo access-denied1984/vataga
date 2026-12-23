@@ -24,7 +24,7 @@ from vataga.dispatch.adapters.store import NO_GENERATION, Store
 from vataga.dispatch.adapters import hub, runs
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
-from vataga.dispatch.application.leases import renew_leases, take_ready
+from vataga.dispatch.application.leases import renew_leases, return_expired, take_ready
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
 from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
@@ -272,6 +272,7 @@ class Core:
         self.run_jobs(now)
         self.sweep(now)
         self.renew(now)
+        self.expire(now)
         self.flush_chats(now)
         self.dispatch(now)
 
@@ -967,6 +968,13 @@ class Core:
         for lost in renew_leases(self.store, self.executor, held, lambda reference: NO_GENERATION, now):
             self.log(f"core: the lease of {lost.reference} is lost")
             events.record_event(self.store, "lease lost", lost.reference.rpartition("#")[0], lost.reference, {}, now)
+
+    def expire(self, now):
+        """A hub takes back the tasks of the runners whose leases expired."""
+        if not hub.is_hub(self.loaded):
+            return
+        for reference in return_expired(self.store, self.machine, now):
+            self.log(f"core: the lease of {reference} expired")
 
     def watch_runs(self, now):
         """Every `core.watch_interval` seconds: a held task with fewer running agents than before has a run that ended, and

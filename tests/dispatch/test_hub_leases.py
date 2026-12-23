@@ -112,3 +112,27 @@ def test_the_hubs_core_takes_nothing_of_a_repository_it_is_not_on_for(tmp_path):
     core.dispatch(world.now)
     assert world.leases() == {}
     world.close()
+
+
+def test_a_runners_lease_that_expired_returns_its_task_to_the_hubs_executor(world):
+    core = world.start_core()
+    world.now += world.ttl + 1
+    world.ready(1)
+    old = tuple(world.take()[1]["leases"][0]["generation"])
+    world.now += world.ttl + 1
+    core.expire(world.now)
+    core.dispatch(world.now)
+    held = world.leases()["app#1"]
+    assert held.executor.machine == "alpha" and held.generation > old
+    assert isinstance(write_ledger.admit(world.state, push(old), "app#1"), write_ledger.Refused)
+
+
+def test_a_runners_live_lease_is_not_returned(world):
+    core = world.start_core()
+    world.now += world.ttl + 1
+    world.ready(1)
+    world.take()
+    world.now += world.ttl - 1
+    core.expire(world.now)
+    core.dispatch(world.now)
+    assert world.leases()["app#1"].executor.machine == "beta"

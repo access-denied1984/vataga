@@ -4,7 +4,7 @@
 """
 from typing import Callable
 
-from vataga.dispatch.domain.lease import Executor, Generation, Lease, Lost, Taken, renew, take
+from vataga.dispatch.domain.lease import Executor, Generation, Lease, Lost, Ready, Taken, renew, take
 
 
 def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank=None, may: Callable[[str], bool] | None = None) -> list[Lease]:
@@ -27,6 +27,25 @@ def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank
         taken.append(got.lease)
         left[item.repository] -= 1
     return taken
+
+
+def return_expired(store, machine: str, now: float) -> list[str]:
+    """The leases of other machines than `machine` that expired by `now` are dropped and their tasks are ready again (`lease lost`); the
+    executor's own are renewed by itself. Returns the references."""
+    returned: list[str] = []
+    for found in store.leases():
+        if found.executor.machine == machine or found.until > now:
+            continue
+        repository = found.reference.rpartition("#")[0]
+        with store.transaction() as tx:
+            held = tx.lease(found.reference)
+            if held is None or held.until > now:        # renewed or given back meanwhile
+                continue
+            tx.drop_lease(found.reference)
+            tx.add_event(now, "lease lost", repository, found.reference, {"machine": held.executor.machine}, store.keep)
+            tx.put_ready(Ready(found.reference, repository, "lease lost", now, now))
+        returned.append(found.reference)
+    return returned
 
 
 def renew_leases(store, executor: Executor, held: list[tuple[str, Generation]], newest: Callable[[str], Generation],
