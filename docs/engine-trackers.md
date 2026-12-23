@@ -148,7 +148,7 @@ are settings. A repository changes one key with `[repositories.<r>.workflows.<na
 
 | Workflow | References | Works on | Starts from | Steps |
 |---|---|---|---|---|
-| `task` | `owner/name#12` | a task | the tracker's queue | take task, branch, close replaced PR, worker, push, reviewer, rules, merge base, push base, checks, open PR, owner yes on merge, merge, task status: done, close task |
+| `task` | `owner/name#12` | a task | the tracker's queue | take task, branch, close replaced PR, worker, reviewer, rules, merge base, push, checks, open PR, owner yes on merge, merge, task status: done, close task |
 | `task local` | `owner/name#12` | a task | the tracker's queue | take task, branch, worker, reviewer, rules, merge base, checks, owner yes on merge, merge locally, task status: done, close task (not enabled) |
 | `epic` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, push, checks, open PR, owner yes on merge, merge, tasks status: done, close tasks, task status: done, close task (not enabled) |
 | `epic local` | `owner/name#epic-10` | an epic | `epics` | epic branch, merge base, checks, owner yes on merge, merge locally, tasks status: done, close tasks, task status: done, close task (not enabled) |
@@ -252,10 +252,9 @@ ancestor of it is `diverged`, a question. A `merge locally` that is `behind` or 
 the interrupt `redo` of `pr comments` and the epics waits for the role that writes code: it merges the base only when the role has not run or its last run handed its work over (not after `failed`, a question or `not committed`);
 a crash inside `merge locally` is settled from the `{old, new}` pair its `started` entry recorded, under the integration lock.
 
-**The target is taken in once** (`task` and `task local`). A target that moves while the task is worked, reviewed or checked changes
-nothing. The order is: `task`: worker, push, reviewer, rules, `merge base`, `push base`, checks; `task local`: worker, reviewer, rules, `merge base`,
-checks. The engine merges the target into the branch once, after the review and the rules and right before the checks, and `push base` publishes the
-merge. A stacked task takes in its blocker's branch the same way, and the target once the blocker is merged. The target is taken in again only when
+**The target is taken in once**. A target that moves while the task is worked, reviewed or checked changes
+nothing. The order is: `task`: worker, reviewer, rules, `merge base`, `push`, checks; `task local`: worker, reviewer, rules, `merge base`,
+checks. The engine merges the target into the branch once, after the review and the rules and right before the checks. A stacked task takes in its blocker's branch the same way, and the target once the blocker is merged. The target is taken in again only when
 the merge finds that it moved since (`merge: behind`, `merge locally: behind`) or the checks of a stacked task say `base moved`: then the rules, the checks
 and QA run again, the worker and the review do not.
 
@@ -271,6 +270,13 @@ and QA run again, the worker and the review do not.
   yes away.
 - A conflict goes to the worker (the interrupt `conflict`, with its limit of five, `conflict: limit`) and then to the review; a worker that ran three times
   is no reason to ask the owner.
+- **The branch is pushed once its review and rules passed and the target is taken in**. Until then the commits are on this machine only. The head of a
+  task is the commit of its local branch, else the head of the remote one; the checks are asked for a pushed head only. `push` counts for the change and the head of
+  the remote branch (`per = ["change", "remote_head"]`), so it runs again when somebody else moves that branch. After the worker, `review gate` passes the reviewer
+  only while its `go` still holds (`stands('reviewer')`). The scheme check refuses a workflow where a role that writes code reaches a node tagged `publishes`
+  without passing one tagged `pr_review`.
+- A round that ends undelivered (a stop, a closed task) keeps the local branch of `task` while the remote lacks a commit of it; only the worktree goes. A restart
+  that keeps the branch starts from it. Another machine goes on only from what was pushed.
 - `push` has the argument `take_in = true`: it reads the remote branch now (not a head it read earlier) and takes in what it has before it pushes. A branch the
   remote lacks is pushed again; a remote that is ahead moves the worktree forward to it (`taken: true` in the `data`, nothing pushed); a remote and a worktree that
   both have new commits are merged, and the merge is pushed (`changed` where the owner's yes was to another commit). What was taken in is reviewed and checked as any
@@ -280,9 +286,9 @@ and QA run again, the worker and the review do not.
   `dropped`. Neither result has an edge, so each is a question that names both heads; the engine changes nothing. The push goes over the head `take_in` read; `moved`,
   for a branch that moved in between, leads back to `push` and needs no limit. A push without `take_in` (the epic's) goes over `expected_remote`.
 - A push the remote refuses by a rule of its own (a protected branch, a hook), or while its branch did not move, is `refused`, with or without `take_in`.
-  It never goes back to the round: in `task` (`push` and `push base`), `epic` and `pr comments` it is the ask `<step>: refused` with the reason git gave
+  It never goes back to the round: in `task`, `epic` and `pr comments` it is the ask `<step>: refused` with the reason git gave
   (`retry` pushes again, `stop` ends the task). The orchestrator, where it answers, gets the ask at most twice in a round; after that it is the owner's.
-- `push` and `push base` say `not shown` when the pull request still shows an old head 120 seconds after the engine's last push of it; no edge leaves
+- `push` says `not shown` when the pull request still shows an old head 120 seconds after the engine's last push of it; no edge leaves
   it, so the owner is asked. Until then the step waits and the worker does not run.
 
 **Epic branches.** With `epic_branch = true` (shipped `false`), a task whose epic is in the queue is started from and delivered

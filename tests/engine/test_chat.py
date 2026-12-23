@@ -92,7 +92,7 @@ def handle_of(agent, role):
 
 def test_chat_resumes_session_through_adapter(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)                                        # the worker is done and its session recorded
+    drive(engine, 5)                                        # the worker is done and its session recorded
     found = chat.send(engine, TASK, "what did you do?")
     assert hermes()[1:] == [["TURN", sessions(tmp_path)[-1], "what did you do?"]]
     [turn] = agent.turns
@@ -108,14 +108,14 @@ def test_chat_resumes_session_through_adapter(tmp_path, hermes):
 
 def test_chat_reply_is_last_message(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     agent.reply = "the last word"
     assert chat.send(engine, TASK, "hi")["reply"] == "the last word"          # an earlier `message` event is not the reply
 
 
 def test_chat_permission_read_shipped(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     assert fakes.LOADED.value("chat.permission") == "read"
     chat.send(engine, TASK, "hi")
     assert agent.turns[-1]["spec"].permission == "read"
@@ -126,7 +126,7 @@ def test_chat_permission_read_shipped(tmp_path, hermes):
 
 def test_chat_hooks_apply(tmp_path, hermes, monkeypatch):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     entry = agent_hooks.HookEntry("deny-rm", "before_tool", "shell", "gate rm", 5)
     monkeypatch.setattr(agent_hooks, "entries", lambda loaded, repository: {"deny-rm": entry})
     chat.send(engine, TASK, "hi")
@@ -135,7 +135,7 @@ def test_chat_hooks_apply(tmp_path, hermes, monkeypatch):
 
 def test_chat_spec_tmpdir_is_kept_out_of_the_folder(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     chat.send(engine, TASK, "hi")
     spec = agent.turns[-1]["spec"]
     assert spec.tmpdir == str(adapter_agent.tmp_of(journal_module.state_root(), spec.folder)) and spec.role == "chat"
@@ -143,7 +143,7 @@ def test_chat_spec_tmpdir_is_kept_out_of_the_folder(tmp_path, hermes):
 
 def test_chat_isolated_on_hermes_refused(tmp_path, hermes, monkeypatch):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     monkeypatch.setattr(isolation, "required", lambda *args: True)
     monkeypatch.setattr(isolation, "check", lambda *args, **kw: None)
     monkeypatch.setattr(describe, "of", lambda *args: {**ANSWER, "capabilities": {**ANSWER["capabilities"], "isolates": False}})
@@ -153,7 +153,7 @@ def test_chat_isolated_on_hermes_refused(tmp_path, hermes, monkeypatch):
 
 def test_chat_isolated_is_started_isolated(tmp_path, hermes, monkeypatch):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     monkeypatch.setattr(isolation, "required", lambda *args: True)
     monkeypatch.setattr(isolation, "check", lambda *args, **kw: None)
     assert chat.send(engine, TASK, "hi")["state"] == "replied" and agent.turns[-1]["isolate"] is True
@@ -161,7 +161,7 @@ def test_chat_isolated_is_started_isolated(tmp_path, hermes, monkeypatch):
 
 def test_chat_client_that_is_not_usable_fails_with_its_reason(tmp_path, hermes, monkeypatch):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     monkeypatch.setattr(describe, "of", lambda *args: "the engine's interpreter lacks jsonschema")
     found = chat.send(engine, TASK, "hi")
     assert found["state"] == "failed" and found["error"] == "hermes is not usable: the engine's interpreter lacks jsonschema"
@@ -170,7 +170,7 @@ def test_chat_client_that_is_not_usable_fails_with_its_reason(tmp_path, hermes, 
 def test_chat_turn_stoppable(tmp_path, hermes):
     """The owner's Stop finds a turn through the outbox: `stop_turns` asks the agent to stop its handle, and the turn ends `stopped`."""
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     agent.chat_polls = 10 ** 6
 
     def stop(handle, force=False):
@@ -195,7 +195,7 @@ def test_a_stop_that_lands_while_the_turn_starts_still_stops_it(tmp_path, hermes
     """The handle is recorded before `agent.start`: a Stop in between reaches a run no state dir holds yet (`gone`). The request is durable, so
     once the start returns the turn is stopped and the message ends `stopped`, never `replied`."""
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     real = adapter_agent.AdapterAgent(engine.loaded, "hermes", tmp_path / "no-runs")
     stops, live, begin = [], [], agent.start
     agent.chat_polls = 50                                       # the run is still going when the start returns
@@ -221,7 +221,7 @@ def test_a_stop_that_lands_while_the_turn_starts_still_stops_it(tmp_path, hermes
 
 def test_stop_after_poll_before_recording_result(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     result = agent.result
 
     def stop_during_result(handle, **kwargs):
@@ -237,7 +237,7 @@ def test_stop_after_poll_before_recording_result(tmp_path, hermes):
 def test_a_turn_asked_to_stop_is_not_started_after_a_restart(tmp_path, hermes):
     """A `sending` message with its handle and a recorded Stop (the daemon restarted between them) is failed `stopped`, its turn never started."""
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
     box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
@@ -249,7 +249,7 @@ def test_a_turn_asked_to_stop_is_not_started_after_a_restart(tmp_path, hermes):
 
 def test_a_failing_run_is_a_failed_message(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     original = agent.start
 
     def failing(spec, handle=None, **kw):
@@ -276,7 +276,7 @@ class Over:
 
 def test_while_agent_runs_is_queued_then_flushed(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     agent.running = 50
     engine_step(engine)                                     # the reviewer starts
     found = chat.send(engine, TASK, "hello")
@@ -291,7 +291,7 @@ def test_while_agent_runs_is_queued_then_flushed(tmp_path, hermes):
 
 def test_next_role_waits_for_pending_chat(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     agent.running = 50
     engine_step(engine)                                     # the reviewer starts (it will say no_go)
     assert chat.send(engine, TASK, "wait for me")["state"] == "queued"
@@ -308,7 +308,7 @@ def test_next_role_waits_for_pending_chat(tmp_path, hermes):
 
 def test_chat_admitted_during_dispatch_race(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)                                        # the reviewer is next
+    drive(engine, 5)                                        # the reviewer is next
     agent.running = 50
     inside, release, task = threading.Event(), threading.Event(), engine.tracker.task
 
@@ -334,7 +334,7 @@ def test_chat_admitted_during_dispatch_race(tmp_path, hermes):
 
 def test_restart_resends_sending_without_handle(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
     box.append({"id": "m1", "state": "sending"})            # the daemon died before the turn's handle was written
@@ -346,7 +346,7 @@ def test_restart_resends_sending_without_handle(tmp_path, hermes):
 
 def test_the_send_gate_is_free_while_a_turn_runs(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     agent.chat_polls = 3                                    # the turn runs for a few polls
     held, poll = [], agent.poll
 
@@ -365,7 +365,7 @@ def test_the_send_gate_is_free_while_a_turn_runs(tmp_path, hermes):
 
 def test_a_new_daemon_records_the_reply_of_a_turn_in_flight_once(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     agent.chat_polls = 3
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
@@ -379,7 +379,7 @@ def test_a_new_daemon_records_the_reply_of_a_turn_in_flight_once(tmp_path, herme
 
 def test_restart_reads_running_turn_not_resend(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     agent.chat_polls = 2                                    # the turn started by the old daemon is still running
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
@@ -436,14 +436,14 @@ def test_step_without_session_fails_queued_message(tmp_path, hermes):
 
 def test_reply_session_equals_journal_session(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     found = chat.send(engine, TASK, "which session?")
     assert found["session"] == sessions(tmp_path)[-1] == "s-" + handle_of(agent, "worker")
 
 
 def test_the_daemon_flushes_after_a_step_and_at_start(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "left behind", "state": "queued"})
     found = daemon.Daemon.__new__(daemon.Daemon)
@@ -505,7 +505,7 @@ def recorded(tmp_path):
 
 def test_an_earlier_session_is_chatted_by_its_entry(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 8)                                        # worker, reviewer, and more
+    drive(engine, 7)                                        # worker, reviewer, and more
     (first, earlier), (_, latest) = recorded(tmp_path)[0], recorded(tmp_path)[-1]
     assert earlier != latest
     found = chat.send(engine, TASK, "why?", entry=first)
@@ -528,7 +528,7 @@ def test_a_reviewer_session_is_reached_after_a_later_role(tmp_path, hermes):
 @pytest.mark.parametrize("entry", [0, -1, 999])
 def test_a_bad_entry_is_409(tmp_path, hermes, entry):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     assert post(engine, entry=entry) == (409, {"error": f"no agent session is recorded at entry {entry}"})
     assert not (tmp_path / "state" / "chat").exists() and len(hermes()) == 1
 
@@ -536,13 +536,13 @@ def test_a_bad_entry_is_409(tmp_path, hermes, entry):
 @pytest.mark.parametrize("entry", ["3", 1.5, True])
 def test_an_entry_that_is_no_integer_is_400(tmp_path, hermes, entry):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     assert post(engine, entry=entry) == (400, {"error": "expected {ref, text, entry?, machine?}"})
 
 
 def test_a_queued_message_keeps_its_entry(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     [(first, earlier)] = recorded(tmp_path)[:1]
     agent.running = 50
     engine_step(engine)                                     # the reviewer starts
@@ -556,7 +556,7 @@ def test_a_queued_message_keeps_its_entry(tmp_path, hermes):
 
 def test_a_chat_turn_of_a_newer_release_waits_with_a_notice(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
     box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
@@ -578,7 +578,7 @@ def test_a_chat_turn_of_a_newer_release_waits_with_a_notice(tmp_path, hermes):
 
 def test_a_task_waiting_on_a_newer_chat_turn_writes_nothing_while_it_waits(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
     box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
@@ -594,7 +594,7 @@ def test_a_task_waiting_on_a_newer_chat_turn_writes_nothing_while_it_waits(tmp_p
 
 def test_the_newer_notice_closes_once_no_chat_turn_waits_on_a_newer_run(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "again", "state": "queued"})
     box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
@@ -610,7 +610,7 @@ def test_the_newer_notice_closes_once_no_chat_turn_waits_on_a_newer_run(tmp_path
 @pytest.mark.parametrize("exception", [inbox.NoSession(), inbox.AnswerError("bad entry")])
 def test_stop_wins_when_chat_target_fails(tmp_path, hermes, monkeypatch, exception):
     world, agent, engine = start(tmp_path)
-    drive(engine, 6)
+    drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "hello", "state": "sending", "handle": "turn-1"})
 
