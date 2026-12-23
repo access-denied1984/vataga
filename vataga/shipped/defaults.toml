@@ -567,7 +567,7 @@ return = true
 kind = "action"
 do = "push"
 passes = ["ok"]
-args = { fast_forward = true }
+args = { take_in = true }
 per = ["change", "own_commit"]
 tags = ["publishes", "head_made"]
 next = "reviewer"
@@ -1030,7 +1030,7 @@ order = 2
 
 [workflows."task".edges."push: moved"]
 from = "push"
-to = "worker"
+to = "push"
 when = "result == 'moved'"
 order = 1
 

@@ -43,7 +43,7 @@ class RemoteMoved(Exception):
 
 
 class PushRefused(Exception):
-    """The remote refuses the push whatever the head (a protected branch); nothing was pushed."""
+    """The remote refuses the push though its head is the expected one (a protected branch, a hook); nothing was pushed."""
     write = "none"
 
 
@@ -340,6 +340,7 @@ class Git(Protocol):
     def worktree(self, branch: str, folder: str, start: str, fetch: bool = True) -> str: ...   # the folder of the branch's worktree, made at `folder` from `start` when missing
     def checkout_detached(self, start: str, folder: str, fetch: bool = True) -> tuple[str, str]: ...   # `(folder, commit)`: a detached worktree at the head of the ref `start`
     def sync_branch(self, folder: str, branch: str, fetch: bool) -> str: ...      # the worktree `folder` (no tracked file changed) fast-forwarded to the remote `branch`: synced | current | diverged | missing
+    def take_in(self, folder: str, branch: str, last: str | None) -> tuple[str, str | None]: ...   # fetches the remote branch and takes it into the worktree (ADR 0020); `last` is the head the engine pushed last, None before its first push; ("missing" | "current" | "forward" | "merged" | "conflict" | "rewritten" | "dropped", the remote head it read)
     def ensure_branch(self, name: str, start: str, publish: bool) -> bool: ...   # the epic branch at `start` when missing (`publish`: on the remote, which is then the source of truth); True when made. The caller holds the integration lock
     def commit(self, branch: str) -> str | None: ...                  # the local HEAD of the branch's worktree; None without a worktree
     def status_outside(self, folder: str, keep: str) -> list[str]: ...   # the paths `git status --porcelain --untracked-files=all` lists outside the directory `keep`
@@ -352,7 +353,7 @@ class Git(Protocol):
     def commits_ahead(self, branch: str, base: str | None = None, base_from: str = "remote") -> int | None: ...   # commits of `branch` not on its remote branch (without one: since `base`, on no remote branch); None without a worktree; no fetch
     def merge_base(self, folder: str, base: str | None = None, base_from: str = "remote", fetch: bool = True) -> str: ...   # merged | conflict (the conflict is left in the folder for an agent)
     def clean_merge(self, commit: str, first: str, second: str) -> bool: ...   # `commit` has exactly these parents in this order, and the tree of `git merge-tree --write-tree first second`
-    def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushUnknown
+    def push(self, folder: str, expected_remote_head: str | None) -> bool: ...   # never forces; RemoteMoved when the remote head differs, PushRefused when the remote refuses over the expected head, PushUnknown
     def remove(self, branch: str | None, folder: str) -> None: ...    # removes the worktree of `branch` (else at `folder`) and the local branch; a detached worktree has `branch` None
     def conflict(self, branch: str) -> bool: ...                      # a merge is open in the branch's worktree (`MERGE_HEAD`), resolved or not
     def outgoing(self, folder: str, expected_remote_head: str | None) -> list[str]: ...   # the texts a push would publish (branch, commit messages)
