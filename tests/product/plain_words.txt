@@ -279,3 +279,16 @@ stay
 conflict
 written
 anew
+# what a failure does (design: failures-in-the-scheme)
+put
+message
+cause
+several
+engine
+enters
+tried
+itself
+counted
+dropped
+give
+limited
