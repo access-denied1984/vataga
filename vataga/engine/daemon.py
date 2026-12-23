@@ -2559,7 +2559,7 @@ def task_rows(loaded, engines, state, facts, titles=None):
                 continue            # not picked: it is no task of the queue (a card in the queue status shows as "not in the order")
             entry = facts.get(ref.text())
             known = entry.facts if entry is not None else None
-            if known is not None and known.closed or work_ended(ref, entries, run.workflow_of(engine, ref), known, stored):
+            if (known is not None and known.closed and not entries) or work_ended(ref, entries, run.workflow_of(engine, ref), known, stored):
                 continue
             asked = inbox.open_ask(entries)
             flow_end = run.workflow_of(engine, ref).on_end()      # a stopped round shows `ended` (its step reads `ended: stopped by the owner`), not `waiting`
