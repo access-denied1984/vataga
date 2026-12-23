@@ -18,6 +18,7 @@ from vataga.engine import api, application, epics, run, settings
 from vataga.engine.fleet import replica, routes, store
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
+from tests.product.steps.start_steps import dispatch_in_world
 from tests.product.steps.workflow_steps import REFERENCE, journal, serve, step_until_it_waits
 from tests.product.world import REPOSITORY
 
@@ -229,6 +230,8 @@ def _blocked_no_pr(scene):
 
 @when("the daemon dispatches")
 def _dispatches(scene):
+    if getattr(scene, "update", None) is not None:      # the scenarios over the update world
+        return dispatch_in_world(scene)
     scene.ctx.daemon.tick()
 
 

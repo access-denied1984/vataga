@@ -86,8 +86,14 @@ class Clock:
 class RepoTracker(Numbered):
     """One repository's tracker: its single card, its status, no epics."""
 
-    def __init__(self, world, number):
-        self.w, self.number = world, number
+    def __init__(self, world, number, noted=None):
+        self.w, self.number, self.noted = world, number, noted
+
+    def queue(self):
+        """The read of the queue, noted (`noted`) before it answers: a tracker that answers slowly is read late, and the test sees when."""
+        if self.noted is not None:
+            self.noted()
+        return super().queue()
 
     def task(self, number):
         return Task(number, f"task {number}", self.w.states.get(number, "open"), self.w.labels.get(number, "queue"),
@@ -262,19 +268,23 @@ class UpdateWorld:
     """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs.
 
     `pulled`: the repositories whose settings say `core = "pull"`: a `Core` serves them (`start_core`), and `tick` turns it after the daemon.
+    `code`: False for a world with no code checkout (no remote, no clone, the restart off) where a scenario's rule does not touch the code.
     `numbers`: the number of each repository's one card (the default keeps alpha's 1 and beta's 2). `fake`: `fake(engine, ref)` stands for
     `run.step` where given. `tap`: the daemon and the core get each its own tapped ports, and `calls` notes what they ask of them.
     """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=10, repository_extra="", engine_extra="",
-                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000):
+                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
         self.safety_interval = safety_interval
+        self.queue_reads, self.queue_slow = [], 0        # what the world was at each read of a queue; the seconds a read takes (the daemon's clock)
         self.state = self.tmp / "state"
-        self.remote = Remote(self.tmp)
-        self.remote.clone()
+        self.code = code
+        self.remote = Remote(self.tmp) if code else None
+        if code:
+            self.remote.clone()
         self.clock = Clock()
         self.world = World(states={self.numbers[name]: "open" for name in repositories},
                            blockers={self.numbers[name]: [] for name in repositories},
@@ -291,7 +301,7 @@ class UpdateWorld:
         self.loaded = settings.load(None, machine, shipped=shipped.DIR)
         for name in repositories:
             self.engines[name] = run.Engine(
-                settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, self.numbers[name]),
+                settings.load(name, machine, shipped=shipped.DIR), name, RepoTracker(self.world, self.numbers[name], self.note_queue_read),
                 Host(self.world), Git(self.world, self.tmp), self.agent, state=self.state,
                 choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
             self.engines[name].command = command
@@ -300,7 +310,7 @@ class UpdateWorld:
         self.daemon.leave = self.running.leave
         # as `Daemon.serve` does before its loop: look at the code, flush the chats that are waiting, then tick
         self.daemon.look_at_code()
-        self.daemon.flush_chats()
+        self.daemon.record_first()
         self.running.start()
         if self.pulled:
             self.start_core()
@@ -312,8 +322,8 @@ class UpdateWorld:
             '[skills]\nadapter = "none"\n'
             + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n'
                       + ('core = "pull"\n' if name in self.pulled else "") + self.repository_extra for name in names)
-            + f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\n'
-              f'runtime_path = "{self.remote.runtime}"\nupdate_wait = {self.update_wait}\n'
+            + (f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\nruntime_path = "{self.remote.runtime}"\n' if self.code else "[daemon]\n")
+            + f'update_wait = {self.update_wait}\n'
               f'poll_interval = {self.poll_interval}\nsafety_interval = {self.safety_interval}\n'
               f'[sources.default]\npoll_interval = {self.poll_interval}\n'
               + "[queue]\n" + "".join(f"{key} = {value}\n" for key, value in self.queue.items()) + self.engine_extra)
@@ -378,6 +388,13 @@ class UpdateWorld:
 
     def core_steps(self, repository=None):
         return [step for who, found, step in self.steps if who == "core" and repository in (None, found)]
+
+    def note_queue_read(self):
+        """A tracker's queue is read: note how many runs had started and which results the journals held, then take the read's time."""
+        recorded = {name: [(e.get("step"), e.get("result")) for e in Journal(name, str(self.numbers[name]), self.state).read() if e.get("result")]
+                    for name in self.repositories}
+        self.queue_reads.append({"starts": len(self.agent.starts), "recorded": recorded})
+        self.advance(self.queue_slow)
 
     def in_flight(self, reference):
         return reference in self.daemon.busy or any(reference in found.flights for found in self.cores)
@@ -497,7 +514,7 @@ class UpdateWorld:
         self.running = Running(self, self.daemon)
         self.daemon.leave = self.running.leave
         self.daemon.look_at_code()
-        self.daemon.flush_chats()
+        self.daemon.record_first()
         self.running.start()
 
     def stop(self):
