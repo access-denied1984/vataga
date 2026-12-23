@@ -91,7 +91,7 @@ Feature: The digest
 
   Rule: Every approval of the owner has a setting
 
-    @target @task-1428
+    @task-1428
     Scenario Outline: The setting says whether a write waits for the owner
       Given the approval of "<write>" is set to "<approval>"
       When the workflow comes to the step "<write>"
@@ -104,7 +104,7 @@ Feature: The digest
         | reply in threads | owner    | holds         |
         | reply in threads | none     | does not hold |
 
-    @target @task-1428
+    @task-1428
     Scenario: An answer of a role is no approval
       Given the approval of "push target" is set to "owner"
       When a role answers yes to the approval of "push target"
