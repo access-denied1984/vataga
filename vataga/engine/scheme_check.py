@@ -62,12 +62,30 @@ def _moves(scheme, e):
             or (e.when == TAKEN_IN and action and (node.do or node.id) == "push" and bool(node.args.get("take_in"))))
 
 
+def _counted(text, ask):
+    """Whether the condition `text` holds only while `visits(ask)` is below a number: that comparison, alone or a side of `&&`."""
+    def below(e):
+        if isinstance(e, cel.And):
+            return below(e.left) or below(e.right)
+        return (isinstance(e, cel.Cmp) and e.op == "<" and isinstance(e.left, cel.Call) and e.left.name == "visits"
+                and [a.value for a in e.left.args if isinstance(a, cel.Lit)] == [ask] and isinstance(e.right, cel.Lit))
+    found = _parsed(text)
+    return found is not None and below(found)
+
+
+def _answered_a_counted_number_of_times(scheme, ask):
+    """ADR 0021, decision 5: the answering role gets the ask `ask`, by edges that each count its visits, so past them every turn needs an answer
+    of the owner: a cycle through it is no unbounded loop. An ask with no edge to that role is not taken for one."""
+    routes = [e for e in scheme.edges if e.from_ == ask and is_route(scheme, e)]
+    return scheme.nodes[ask].kind == "ask" and bool(routes) and all(_counted(e.when, ask) for e in routes)
+
+
 def _successors(scheme, loops=True):
-    """`{node: targets}`; without `loops` the edges that follow a move (`_moves`) are left out: each return needs a move of what the step read, so it is no
-    unbounded loop and a cycle through it needs no limited node."""
+    """`{node: targets}`; without `loops` the edges that bound themselves are left out, so a cycle through them needs no limited node: those that follow
+    a move (`_moves`: each return needs a move of what the step read) and those of an ask the answering role gets a counted number of times."""
     out = {id: [] for id in scheme.nodes}
     for e in scheme.edges:
-        if e.from_ in out and (loops or not _moves(scheme, e)):
+        if e.from_ in out and (loops or not (_moves(scheme, e) or _answered_a_counted_number_of_times(scheme, e.from_))):
             out[e.from_].append(e.to)
     return out
 
