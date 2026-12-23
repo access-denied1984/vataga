@@ -243,6 +243,40 @@ class GitAdapter:
             return "diverged"
         return "synced"
 
+    def take_in(self, folder, branch, last):
+        """ADR 0020: the remote branch read now and taken into the worktree `folder`, before a push. `(answer, remote head)`; the head is None when the branch is gone.
+        `last` is the head the engine pushed last (None before its first push). `missing`: no remote branch (nothing is touched); `rewritten`: the worktree holds `last`
+        and the remote does not; `dropped`: the remote holds it and the worktree does not (nothing is touched in both); `current`: the worktree has what the remote has;
+        `forward`: the worktree moved forward to the remote head; `merged`: the remote head merged into the worktree; `conflict`: that merge is open in the folder."""
+        found = run_git(folder, "ls-remote", self.remote, f"refs/heads/{branch}").split()
+        ref = f"refs/remotes/{self.remote}/{branch}"
+        if not found:
+            subprocess.run(["git", "-C", str(self.repo), "update-ref", "-d", ref], capture_output=True)
+            return "missing", None
+        self.fetch(f"+refs/heads/{branch}:{ref}")
+        remote = run_git(folder, "rev-parse", ref).strip()
+        head = run_git(folder, "rev-parse", "HEAD").strip()
+        if self._unfinished(folder):
+            return "conflict", remote
+        if last:
+            ours, theirs = self._ancestor(last, head), self._ancestor(last, remote)
+            if ours and not theirs:
+                return "rewritten", remote
+            if theirs and not ours:
+                return "dropped", remote
+        if self._ancestor(remote, head):
+            return "current", remote
+        if self._ancestor(head, remote):
+            run_git(folder, "merge", "--ff-only", ref)
+            return "forward", remote
+        try:
+            run_git(folder, *self._identity(), "merge", "--no-edit", ref)
+        except subprocess.CalledProcessError:
+            if self._unfinished(folder):
+                return "conflict", remote
+            raise
+        return "merged", remote
+
     def worktree(self, branch, folder, start, fetch=True):
         """The folder of the worktree of `branch`: the one it has already (wherever it is), else `folder` made on it, from the remote
         branch when there is one, else from `start`, else from the remote base."""

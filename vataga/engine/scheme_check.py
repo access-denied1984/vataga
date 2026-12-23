@@ -50,12 +50,15 @@ MOVED = "result == 'base moved'"      # the `when` of an edge that only follows 
 
 MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move (ADR 0018, decision 2)
 MERGES = ("merge", "merge locally")
+TAKEN_IN = "result == 'moved'"        # the `when` of the edge of a `push` that takes in back to itself: each turn needs a new push of somebody else (ADR 0020)
 
 
 def _moves(scheme, e):
-    """Whether the edge `e` only follows a real move of what its step read: `base moved`, or `behind` or `changed` of a merge."""
+    """Whether the edge `e` only follows a real move of what its step read: `base moved`, `behind` or `changed` of a merge, or `moved` of a `push` that takes in."""
     node = scheme.nodes.get(e.from_)
-    return e.when == MOVED or (e.when in MERGED and node is not None and node.kind == "action" and (node.do or node.id) in MERGES)
+    action = node is not None and node.kind == "action"
+    return (e.when == MOVED or (e.when in MERGED and action and (node.do or node.id) in MERGES)
+            or (e.when == TAKEN_IN and action and (node.do or node.id) == "push" and bool(node.args.get("take_in"))))
 
 
 def _successors(scheme, loops=True):

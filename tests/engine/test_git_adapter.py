@@ -756,3 +756,95 @@ def test_conflict_is_true_while_a_merge_is_open_resolved_or_not(world):
     assert git.conflict(BRANCH)
     run(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-edit")
     assert not git.conflict(BRANCH)
+
+
+# ---- `take_in` (ADR 0020): what the remote branch has is taken in before a push
+
+def published(world, name="mine.txt"):
+    """The worktree of the task branch with one commit of its own, pushed; `(folder, head)`."""
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, name)
+    run(folder, "push", "origin", f"HEAD:refs/heads/{BRANCH}")
+    return folder, run(folder, "rev-parse", "HEAD")
+
+
+def by_somebody_else(world, name="theirs.txt", text="x\n", reset=None):
+    """A commit on the remote branch from a clone that is not the engine's (`reset`: a ref the branch is written anew from, forced)."""
+    repo, origin, git = world
+    other = repo.parent / "other"
+    if not other.exists():
+        subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True, capture_output=True)
+    run(other, "fetch", "-q", "origin")
+    run(other, "checkout", "-q", "-B", "by-hand", reset or f"origin/{BRANCH}")
+    commit(other, name, text)
+    run(other, "push", "-q", "-f", "origin", f"HEAD:refs/heads/{BRANCH}")
+    return run(other, "rev-parse", "HEAD")
+
+
+def test_take_in_finds_no_remote_branch_missing(world):
+    repo, origin, git = world
+    folder = prepare(git)
+    commit(folder, "mine.txt")
+    assert git.take_in(folder, BRANCH, None) == ("missing", None)
+
+
+def test_take_in_is_current_when_the_remote_has_only_what_the_worktree_has(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    commit(folder, "more.txt")
+    assert git.take_in(folder, BRANCH, head) == ("current", head)
+
+
+def test_take_in_moves_the_worktree_forward_to_a_remote_that_is_ahead(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world)
+    assert git.take_in(folder, BRANCH, head) == ("forward", theirs)
+    assert run(folder, "rev-parse", "HEAD") == theirs
+
+
+def test_take_in_merges_a_remote_that_both_sides_moved(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world)
+    commit(folder, "more.txt")
+    mine = run(folder, "rev-parse", "HEAD")
+    assert git.take_in(folder, BRANCH, head) == ("merged", theirs)
+    assert run(folder, "rev-parse", "HEAD^1") == mine and run(folder, "rev-parse", "HEAD^2") == theirs
+
+
+def test_take_in_leaves_a_conflict_open_in_the_worktree(world):
+    repo, origin, git = world
+    folder, head = published(world, "same.txt")
+    theirs = by_somebody_else(world, "same.txt", "by hand\n")
+    commit(folder, "same.txt", "by worker\n")
+    assert git.take_in(folder, BRANCH, head) == ("conflict", theirs)
+    assert git.conflict(BRANCH)
+
+
+def test_take_in_says_rewritten_when_the_remote_lacks_the_head_the_engine_pushed(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world, reset="origin/master")
+    assert git.take_in(folder, BRANCH, head) == ("rewritten", theirs)
+    assert run(folder, "rev-parse", "HEAD") == head
+
+
+def test_take_in_says_dropped_when_the_worktree_lacks_the_head_the_engine_pushed(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    run(folder, "reset", "--hard", "-q", "origin/master")
+    commit(folder, "anew.txt")
+    anew = run(folder, "rev-parse", "HEAD")
+    assert git.take_in(folder, BRANCH, head) == ("dropped", head)
+    assert run(folder, "rev-parse", "HEAD") == anew
+
+
+def test_take_in_goes_on_when_neither_side_holds_the_head_the_engine_pushed(world):
+    repo, origin, git = world
+    folder, head = published(world)
+    theirs = by_somebody_else(world, reset="origin/master")
+    run(folder, "reset", "--hard", "-q", "origin/master")
+    commit(folder, "anew.txt")
+    assert git.take_in(folder, BRANCH, head) == ("merged", theirs)
