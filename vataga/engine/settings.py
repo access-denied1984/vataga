@@ -560,7 +560,7 @@ SPEC = Table({
         "skills": Leaf("list", empty=True),             # the practices the role is told to load (names in the skill set)
         "check": Leaf("str", description="The result check of the role: a key of the registry `CHECKS` (checks.py); unset: none."),
         "tools": Leaf("list", machine=True, own=True, empty=True, description="The tools the role is given: keys of `tools.TOOLS`."),
-        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
+        "result_schema": Leaf("table", description="The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."),
         "tail_lines": Leaf("int", minimum=1, description="A role with a check that shows a command's output: how many of its last lines the prompt holds."),
     })),
     "sources": Each(Table({         # by adapter name (`github`, `forgejo`, a plugin's, `git`), or `default` for an adapter that does not set the key

@@ -10,7 +10,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import agent_hooks, machine_file, processes, test_runs
+from . import agent_hooks, answer_schema, machine_file, processes, test_runs
 from . import tools as tools_port
 from ..agents.protocol import McpServer, RunSpec
 from .agent import UNKNOWN, Agent, AgentError
@@ -47,9 +47,10 @@ def client_of(loaded, model) -> dict[str, str]:
     return {"hook_wait": str(loaded.value("agents.hook_wait", 20)), **client, **words_of(loaded, model), "model": loaded.table(f"agents.{name}.models").get(plain, plain)}
 
 
-def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role", resume=None, permission=None) -> RunSpec:
+def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role", resume=None, permission=None, question=None) -> RunSpec:
     """The `RunSpec` of one run of `role` on `model`: every field from the settings, `repository` (None: the probe's, no hooks) and
-    what the caller prepared (`folder`, `prompt`, `effort`, `tools`; a chat turn: `kind` "chat", the `resume`d session and its `permission`). A value a run resolves from `{env:}` or `{file:}` is not here:
+    what the caller prepared (`folder`, `prompt`, `effort`, `tools`; a chat turn: `kind` "chat", the `resume`d session and its `permission`;
+    `question`: the open question the run answers, as `answer_schema.of` takes it). A value a run resolves from `{env:}` or `{file:}` is not here:
     it travels only in the stdin payload."""
     provider = model.partition(":")[0]
     name = adapter_name(loaded, provider)
@@ -60,7 +61,7 @@ def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), k
     return RunSpec(
         kind=kind, role=role, model=model, effort=effort, endpoint=None, folder=str(folder), tmpdir="", prompt=prompt, resume=resume,
         verdicts=() if chat else tuple(loaded.value(f"roles.{role}.verdicts", ["done"])),
-        result_schema=None if chat else loaded.value(f"roles.{role}.result_schema", None),
+        result_schema=None if chat else answer_schema.of(loaded, role, question),
         permission=permission or ("write" if loaded.value(f"roles.{role}.writes_code", False) else "read"),
         hooks=tuple(found.values()), gate_data={"test_runs": agent_hooks.forbidden(loaded, repository)} if found else {},
         tool_env={**test_runs.run_env(loaded, repository), **{key: value for key, value in plain.items() if value}},
