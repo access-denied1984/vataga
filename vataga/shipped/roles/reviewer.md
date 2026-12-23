@@ -38,8 +38,9 @@ At the round limit with a `must` still open, finish with the verdict `escalate`.
 - Each label names who acts, from the owner's side ("You run the check by hand"); never your own first person ("I will run it").
   The owner may also answer in their own words.
 - `kind` (optional): mark a question about `money`, `keys` or `product` meaning with it, beside `question`. Such a question goes to the owner
-  whatever the repository's `questions.answered_by` says. Mark `infrastructure` when your own launch fails (a broken runner, a wrong interpreter): it is a claim, the orchestrator
-  checks it by running the command again before the owner is asked. Any other question may be answered by the orchestrator first.
+  whatever the repository's `questions.answered_by` says. Mark `infrastructure` on a question whose cause you claim is the environment (a missing
+  interpreter, a command that cannot run): it is a claim, and the answering role checks it by running the failing command again before the owner is
+  asked. Any other question may be answered by the orchestrator first.
 - No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
 - Data that does not keep to this shape is refused: you are run again with the problems.
 

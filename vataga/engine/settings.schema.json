@@ -3178,7 +3178,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The kinds a role marks on its question that are a claim of fact (shipped `infrastructure`): the question goes to the answering role, which is told the kind as the asker's claim and escalates it only with evidence, a command run again with its exit code and output."
+              "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
             },
             "continue_ids": {
               "type": "array",
@@ -3896,7 +3896,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The kinds a role marks on its question that are a claim of fact (shipped `infrastructure`): the question goes to the answering role, which is told the kind as the asker's claim and escalates it only with evidence, a command run again with its exit code and output."
+                "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
               },
               "continue_ids": {
                 "type": "array",

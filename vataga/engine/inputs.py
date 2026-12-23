@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from ..questions import application as questions
 from .fact_registry import Cost
 from ..ports.tracker import TrackerError
 
@@ -158,7 +159,22 @@ def question(ctx):
     return "\n".join(lines)
 
 
+def claim(ctx):
+    """What the answering role is told when the asker marked its question with a kind that is a claim; empty for any other question."""
+    from . import inbox      # inbox -> run -> this module
+    asker = getattr(ctx, "answers", "")
+    if not asker or ctx.flow.scheme.nodes[asker].kind == "ask":
+        return None
+    data = next((e.get("data") for e in reversed(ctx.round) if e.get("step") == asker and "result" in e), None)
+    found = inbox.question_of(ctx.loaded, data, asker)
+    if found is None or not questions.is_claim(found.kind, ctx.loaded.repository_value(ctx.engine.repository, "questions.claims") or []):
+        return None
+    return (f'the asker marked this question "{found.kind}": a claim, not a fact; check it by running the failing command again, '
+            "and escalate it only with evidence")
+
+
 INPUTS = {"question": Input("question", question, Cost(0, "per_decision")),
+          "claim": Input("claim", claim, Cost(0, "per_decision")),
           "open_cards": Input("open_cards", open_cards, Cost(2, "per_decision")),
           "finding_overlap": Input("finding_overlap", finding_overlap, Cost(2, "per_decision")),      # epic_of, one git diff
           "similar_tasks": Input("similar_tasks", similar_tasks, Cost(1, "per_decision")),            # the queue

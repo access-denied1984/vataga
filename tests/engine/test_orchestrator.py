@@ -190,6 +190,19 @@ def test_a_kind_outside_always_owner_goes_to_the_orchestrator(tmp_path):
     assert "orchestrator" in roles(agent)
 
 
+def test_a_question_of_a_claimed_kind_goes_to_the_orchestrator_told_it_is_a_claim(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "infrastructure"}), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    prompt = next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
+    assert 'marked this question "infrastructure": a claim, not a fact' in prompt
+
+
+def test_a_question_of_no_kind_has_no_claim_in_the_prompt_of_the_orchestrator(tmp_path):
+    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
+    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
+    assert "a claim, not a fact" not in next(s["prompt"] for s in agent.started if s["role"] == "orchestrator")
+
+
 def test_always_owner_is_a_setting(tmp_path):
     text = '[repositories.demo.questions]\nanswered_by = "orchestrator"\nalways_owner = ["design"]\n'
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", {**QUESTION, "kind": "design"})]}, text)
