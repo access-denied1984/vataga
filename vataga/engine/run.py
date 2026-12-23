@@ -1113,16 +1113,21 @@ def newer_handles(engine, ref, entries):
 
 def newer_run(ctx, handle):
     """One open notice of the repository, in its journal 0, names every run a newer release started."""
+    note_newer(ctx.engine, handle)
+
+
+def note_newer(engine, handle):
+    """`newer_run` for a caller with no step context (a chat turn)."""
     from . import inbox         # the inbox imports this module
     with _NEWER_LOCK:
-        journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
+        journal = Journal(engine.repository, 0, engine.state)
         ask = inbox.open_ask_of(journal.read(), NEWER_RUNS_TOKEN, NEWER_RUNS)
         named = ask["handles"] if ask else []
         if handle in named and ask.get("token"):
             return
         if ask and not ask.get("token"):        # asked by an earlier release: closed, so that this one is the one notice
             journal.append(inbox.closing_step(ask, "daemon", "taken over"))
-        named = [*(one for one in named if one != handle and newer_format(ctx.engine, one)), handle]
+        named = [*(one for one in named if one != handle and newer_format(engine, one)), handle]
         journal.append({"asked": NEWER_RUNS, "token": NEWER_RUNS_TOKEN, "options": {}, "head": None, "handles": named, "source": "daemon",
                         "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
 
@@ -1131,6 +1136,11 @@ def newer_wait(ctx, handle):
     """The recover of a step whose run a newer release started: nothing is recorded, the step waits."""
     newer_run(ctx, handle)
     return Pending(f"a newer release started the run {handle}")
+
+
+def newer_turn_wait(handle):
+    """The step waits, like a recover of a newer run: a chat turn that a newer release started is still open."""
+    return Pending(f"a newer release started the chat turn {handle}")
 
 
 def isolated(ctx):
@@ -3092,10 +3102,12 @@ def setup_mark(engine, works, facts):
 
 
 def wait_for_chat(engine, ref):
-    """A role is about to start: the owner's messages admitted before it are sent first (with the session the last role recorded)."""
+    """A role is about to start: the owner's messages admitted before it are sent first (with the session the last role recorded).
+    The handle of a turn a newer release started when the role must not start (that turn is still open), else None."""
     from . import chat          # chat imports inbox, which imports this module
     if chat.pending(engine, ref):
         chat.flush(engine, ref)
+    return next(iter(chat.newer_turns(engine, ref)), None)
 
 
 # ---- who uses a branch (C9)
@@ -3313,10 +3325,11 @@ def advance_step(ctx):
     ctx.token = ""
     if launchable:
         decision = launchable[0]
+        if kind_of(ctx, decision.name) == "role" and (turn := wait_for_chat(engine, ref)) is not None:
+            waits = newer_turn_wait(turn)
+            return Outcome(Wait(turn), None, waits.note, tokens=tokens)     # before the branch is taken: a wait writes nothing
         if (busy := take_branch(ctx)) is not None:
             return replace(busy, tokens=tokens)
-        if kind_of(ctx, decision.name) == "role":
-            wait_for_chat(engine, ref)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)

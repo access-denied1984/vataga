@@ -496,3 +496,56 @@ def test_a_queued_message_keeps_its_entry(tmp_path, hermes):
     agent.waiting[handle_of(agent, "reviewer")] = 0
     engine_step(engine)                                     # recovery records a newer session
     assert [(m["state"], m["session"]) for m in chat.flush(engine, TASK)] == [("replied", earlier)]
+
+
+def test_a_chat_turn_of_a_newer_release_waits_with_a_notice(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    box.append({"id": "m2", "text": "later", "state": "queued"})
+    home = agent.home("turn-1")
+    home.mkdir(parents=True)
+    (home / "agent.json").write_text(json.dumps({"format": run.processes.FORMAT + 1}))
+    started = len([e for e in hermes() if e[0] == "START"])
+    assert chat.flush(engine, TASK) == []
+    assert [m["state"] for m in chat.fold(box.read()).values()] == ["sending", "queued"]
+    notices = Journal(REPOSITORY, 0, engine.state)
+    ask = inbox.open_ask_of(notices.read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS)
+    assert ask["asked"] == run.NEWER_RUNS and ask["handles"] == ["turn-1"]
+    daemon.close_newer(engine)
+    assert inbox.open_ask_of(notices.read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS) == ask
+    engine_step(engine)
+    assert len([e for e in hermes() if e[0] == "START"]) == started and [e for e in hermes() if e[0] == "TURN"] == []
+
+
+def test_a_task_waiting_on_a_newer_chat_turn_writes_nothing_while_it_waits(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    home = agent.home("turn-1")
+    home.mkdir(parents=True)
+    (home / "agent.json").write_text(json.dumps({"format": run.processes.FORMAT + 1}))
+    drive(engine, 2)                                        # the first steps write the notice
+    before = (Journal(REPOSITORY, NUMBER, engine.state).read(), Journal(REPOSITORY, 0, engine.state).read())
+    engine_step(engine)
+    engine_step(engine)
+    assert (Journal(REPOSITORY, NUMBER, engine.state).read(), Journal(REPOSITORY, 0, engine.state).read()) == before
+
+
+def test_the_newer_notice_closes_once_no_chat_turn_waits_on_a_newer_run(tmp_path, hermes):
+    world, agent, engine = start(tmp_path)
+    drive(engine, 6)
+    box = chat.outbox(engine, TASK)
+    box.append({"id": "m1", "text": "again", "state": "queued"})
+    box.append({"id": "m1", "state": "sending", "handle": "turn-1"})
+    home = agent.home("turn-1")
+    home.mkdir(parents=True)
+    (home / "agent.json").write_text(json.dumps({"format": run.processes.FORMAT + 1}))
+    chat.flush(engine, TASK)
+    box.append({"id": "m1", "state": "failed", "error": "gone"})
+    daemon.close_newer(engine)
+    assert inbox.open_ask_of(Journal(REPOSITORY, 0, engine.state).read(), run.NEWER_RUNS_TOKEN, run.NEWER_RUNS) is None
