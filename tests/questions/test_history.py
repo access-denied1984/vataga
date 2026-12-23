@@ -70,3 +70,11 @@ def test_an_answer_at_the_limit_is_not_cut():
 def test_owner_selected_answer_takes_precedence_over_triggering_result():
     entry = {**OWNER, "answer": "keep", "result": "ask_owner"}
     assert told([entry]).owner_answers == ("- worker: keep Keep the card to Claude and Codex",)
+
+
+def test_selected_option_and_label_are_told_with_long_free_text():
+    entry = {"step": "worker", "source": "owner", "result": "retry",
+             "data": {"option": "keep", "label": "Keep the card", "text": "a" * 1500}}
+    line = told([entry]).owner_answers[0]
+    assert "keep" in line and "Keep the card" in line
+    assert "a" * 1000 in line and "a" * 1001 not in line and "(journal entry 0)" in line

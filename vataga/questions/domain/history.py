@@ -33,6 +33,8 @@ def _owner_line(index: int, entry: dict, answer_max: int) -> str:
     data = entry.get("data") or {}
     option = entry.get("answer") or entry.get("result") or ""
     text = data.get("text") if isinstance(data.get("text"), str) else json.dumps(data, ensure_ascii=False) if data else ""
+    if isinstance(data.get("text"), str) and data.get("option"):
+        option = " ".join(str(part) for part in (data["option"], data.get("label")) if part)
     if len(text) > answer_max:
         text = f"{text[:answer_max]}... (journal entry {index})"
     return f"- {entry['step']}: " + " ".join(part for part in (option, text) if part)
