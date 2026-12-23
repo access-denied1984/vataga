@@ -523,7 +523,7 @@ class Daemon:
         self.migrated = set()           # the repositories whose open journals are migrated
         self.unmigrated = {}            # repository -> {reference: why} of the journals not migrated, None when the whole repository is held
         self.leftovers_done = False     # the folders left unscrubbed by a crash are scrubbed once, at the first watch
-        self.handles = {}               # reference -> (the journal file's stamp, the handles of its unfinished steps): the watch reads a journal again only when it changed
+        self.handles = {}               # reference -> (the journal file's stamp, what `looked_at` took from it): the watch reads a journal again only when it changed
         self.sequence = {}
         self.chatting = {}              # reference -> the future of a chat flush in the pool: it holds a slot until it ends
         self.chat_waiting = {}          # reference -> Ref of a chat outbox with a message that waits for a free slot
@@ -531,7 +531,8 @@ class Daemon:
         self.hold_notices = None        # the repositories whose journal 0 may hold the notice of a hold: None until the first look
         self.paused_until, self.paused_in = None, None    # GitHub's reset time while the poll reads nothing, and the repository whose journal 0 shows the notice
         self.next_poll = 0.0
-        self.looks = None               # reference -> the stamp of its journal, while `watch_agents` runs
+        self.looks = None               # reference -> the stamp of its journal, while `watch_agents` or `watch_rules_waits` runs
+        self.pass_looks = {}            # the stamps of the last watch pass, for `watch_rules_waits` of the same tick
         self.polled_at = {}             # repository -> when it was last polled: a repository with its webhook on waits `daemon.webhook_poll_interval`
         self.last_poll = None           # when the poll last ran: a clock that jumped far past it means the machine slept
         self.hooks, self.hooks_lock = [], threading.Lock()      # the deliveries received and not yet handled: (event, delivery id, payload)
@@ -1500,12 +1501,17 @@ class Daemon:
                 self.looks[reference] = stamp
         if reference not in self.handles or self.handles[reference][0] != stamp:
             entries = self.journal(engine, ref).read() if stamp else []
-            self.handles[reference] = (stamp, handles_of(entries), run.stopping_of(entries), bool(run.open_releases(entries)))
+            self.handles[reference] = (stamp, handles_of(entries), run.stopping_of(entries), bool(run.open_releases(entries)), run.tracker_waits(entries))
         return self.handles[reference][1:3]
 
     def handles_in(self, engine, reference, ref):
         """The handles of the reference's unfinished steps."""
         return self.looked_at(engine, reference, ref)[0]
+
+    def tracker_waits_in(self, engine, reference, ref):
+        """The reference's waits for the tracker in force (`run.tracker_waits`)."""
+        self.looked_at(engine, reference, ref)
+        return self.handles[reference][4]
 
     def watch_agents(self):
         """A task with fewer running agents than before is woken: an agent's exit. So is one whose command (a check) ended: once per run,
@@ -1517,7 +1523,7 @@ class Daemon:
             self.scrub_leftovers()
             self.watch_commands()
         finally:
-            self.looks = None
+            self.pass_looks, self.looks = self.looks, None
 
     def watch_commands(self):
         now = {}
@@ -1877,14 +1883,19 @@ class Daemon:
     def watch_rules_waits(self, now):
         """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds
         (ADR 0010, decision 3). Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
-        across restarts and after `seen`; it closes when its own journal says the wait is over."""
-        for repository, engine in self.looped_engines().items():
-            try:
-                self.watch_rules_waits_of(repository, engine, now)
-            except inbox.AnswerError:       # journal 0 is busy with an answer: looked at again at the next tick
-                pass
-            except Exception as error:      # a notice that cannot be written must not stop the queue
-                self.log(f"engine: {repository}: the notices of the waits for the tracker were not kept: {error}")
+        across restarts and after `seen`; it closes when its own journal says the wait is over. A journal the watch pass of this tick
+        looked at is not looked at again: what a step wrote since is seen at the next tick."""
+        self.looks, self.pass_looks = self.pass_looks, {}
+        try:
+            for repository, engine in self.looped_engines().items():
+                try:
+                    self.watch_rules_waits_of(repository, engine, now)
+                except inbox.AnswerError:       # journal 0 is busy with an answer: looked at again at the next tick
+                    pass
+                except Exception as error:      # a notice that cannot be written must not stop the queue
+                    self.log(f"engine: {repository}: the notices of the waits for the tracker were not kept: {error}")
+        finally:
+            self.looks = None
 
     def watch_rules_waits_of(self, repository, engine, now):
         notices = Journal(repository, 0, engine.state if engine.state is not None else self.state)
@@ -1893,7 +1904,7 @@ class Daemon:
         for reference, known in list(self.known.items()):
             if known.repository != repository or known.ended or not self.fleet.here(reference):
                 continue
-            for index, entry in run.tracker_waits(self.journal(engine, known.ref).listed()):
+            for index, entry in self.tracker_waits_in(engine, reference, known.ref):
                 if now >= datetime.fromisoformat(entry["at"]).timestamp() + after:
                     due[f"{RULES_WAIT}{known.ref.name()}:{index}"] = (reference, entry)
 
@@ -1927,7 +1938,7 @@ class Daemon:
         known = self.known.get(ref.text())
         if (known is not None and known.ended) or not self.fleet.here(ref.text()):
             return False
-        return any(found == int(index) for found, _ in run.tracker_waits(self.journal(engine, ref).listed()))
+        return any(found == int(index) for found, _ in self.tracker_waits_in(engine, ref.text(), ref))
 
     def watch_holds_of(self, repository, engine, state, found):
         """Open and close the notices of `found` (the holds in force) in journal 0; whether one stands afterwards."""
