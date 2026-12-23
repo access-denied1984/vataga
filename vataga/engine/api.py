@@ -818,9 +818,9 @@ def post_stop_runs(server, query, headers, body):
         released = run.release_runs(SimpleNamespace(state=state, loaded=server.loaded), name)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
-    from . import daemon        # the daemon imports this module
+    from ..dispatch.adapters import front
     for reference in released:
-        daemon.wake(state, reference, server.loaded, "stop")      # the core of a pulled repository carries its release on from the event
+        front.tell(state, server.loaded, "stop", reference)      # only a pulled repository is told: its core carries the release on from the event
     return 200, {"stopped": released}
 
 
