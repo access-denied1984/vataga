@@ -89,7 +89,7 @@ export const Problems = story(["tasks/running.json"], async (canvas, root) => {
   expect(found[1]).toHaveTextContent(/open PR.*1.*demo\/engine#40/s);
   expect(found[0].compareDocumentPosition(root.querySelector("ion-segment")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 }, { first: [handlerOf(stopped)] });
-Problems.tags = ["target", "task-1425", "!test"];
+Problems.tags = ["target", "task-1472", "!test"];
 
 // A call no handler answers is an error of the story, not a request to a daemon.
 export const UnhandledRoute = {
