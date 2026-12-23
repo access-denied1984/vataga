@@ -117,12 +117,22 @@ def _one_in_repository(scene, first, repository):
     machine(scene).repository(repository, f'repositories."{repository}".enabled_workflows', _list(first))
 
 
-@given(parsers.cfparse('the machine\'s settings list "{first}" and "{second}" in {key}'))
+@given(parsers.cfparse('the machine\'s settings list "{first}" and "{second}" in the enabled_workflows of repository "{repository}"'))
+def _two_in_machine_repository(scene, first, second, repository):
+    machine(scene).set_machine(f'repositories."{repository}".enabled_workflows', _list(first, second))
+
+
+@given(parsers.cfparse('the machine\'s settings list "{first}" in the workflows of repository "{repository}"'))
+def _list_in_workflows_table(scene, first, repository):
+    machine(scene).set_machine(f'repositories."{repository}".workflows', _list(first))
+
+
+@given(parsers.re(r'the machine\'s settings list "(?P<first>[^"]*)" and "(?P<second>[^"]*)" in (?P<key>[\w.]+)'))
 def _two_in_machine(scene, first, second, key):
     machine(scene).set_machine(key, _list(first, second))
 
 
-@given(SingleQuoted('the machine\'s settings list "{first}" in {key}'))
+@given(parsers.re(r'the machine\'s settings list "(?P<first>[^"]*)" in (?P<key>[\w.]+)'))
 def _one_in_machine(scene, first, key):
     machine(scene).set_machine(key, _list(first))
 
@@ -168,6 +178,12 @@ def _load(scene, repository):
         scene.loaded, scene.refused = None, error
 
 
+@then(parsers.re(r'the load stops naming (?P<first>[\w./]+)$'))
+def _load_stops_naming(scene, first):
+    assert scene.refused is not None, "the load did not stop"
+    assert first in str(scene.refused), str(scene.refused)
+
+
 @then(parsers.parse('the load stops naming {first} and {second}'))
 def _load_stops(scene, first, second):
     assert scene.refused is not None, "the load did not stop"
@@ -190,7 +206,7 @@ def _runs_two(scene, repository, first, second):
     assert refs.enabled(load(scene, repository), repository) == [first, second]
 
 
-@then(SingleQuoted('repository "{repository}" runs the workflow "{first}"'))
+@then(SingleQuoted('repository "{repository}" runs the workflows "{first}"'))
 def _runs_one(scene, repository, first):
     assert refs.enabled(load(scene, repository), repository) == [first]
 

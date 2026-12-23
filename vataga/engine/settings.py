@@ -998,6 +998,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
             if renamed is not None:
                 renamed.append((file, here))
             key, here, found = "enabled_workflows", join(path, "enabled_workflows"), (*at, "enabled_workflows")
+        if key == "workflows" and isinstance(value, list) and len(at) == 2 and at[0] == "repositories":
+            raise SettingsError(f"{file}: {here} is a list; the workflows a repository runs are listed in repositories.{at[1]}.enabled_workflows", here, toml_key(found))
         if here == "roles.architect":         # any role name is accepted below, so the renamed one is refused first
             raise SettingsError(f"{file}: {here} moved to roles.splitter", here, toml_key(found))
         if isinstance(spec, Each):
@@ -1370,8 +1372,8 @@ class Settings:
         for path in list(self.values):
             head, _, rest = path.partition(".")
             key = rest.rpartition(".")[2]
-            if key not in allowed or head not in ("repositories", "repository_defaults"):
-                continue
+            if key not in allowed or head not in ("repositories", "repository_defaults") or ".workflows." in path:
+                continue        # a key of a workflow's own table is that workflow's (`folder` ends with {id}), not the repository's template
             needed = {"branch_restart": "name", "restart_note": None}.get(key, "number")        # a task's first name holds its number
             found = self.check_fields(path, allowed[key])
             if needed and needed not in found:
@@ -1464,6 +1466,23 @@ class Settings:
         own = f"repositories.{repository}.enabled_workflows" if repository else None
         return own if own is not None and own in self.values else "repository_defaults.enabled_workflows"
 
+    def check_enabled_names(self):
+        """Every name in an `enabled_workflows` list is a workflow: of the settings or of the repository's own tables. A name in
+        `repository_defaults.enabled_workflows` that only some repositories define is kept."""
+        from . import refs
+        repositories = self.names("repositories")
+        for repository in repositories:
+            path = f"repositories.{repository}.enabled_workflows"
+            known = refs.workflow_names(self, repository)
+            for name in self.values.get(path, ([], None))[0]:
+                if name not in known:
+                    self.fail(path, f'lists "{name}", which is no workflow of the settings or of the workflows of {repository}')
+        path = "repository_defaults.enabled_workflows"
+        known = {name for repository in ["", *repositories] for name in refs.workflow_names(self, repository)}
+        for name in self.values.get(path, ([], None))[0]:
+            if name not in known:
+                self.fail(path, f'lists "{name}", which is no workflow of the settings or of any repository')
+
     def check_enabled(self, repository):
         """Among a repository's enabled workflows at most one works on epics, at most one finds its references in each source, and its task and epic workflows read
         their base from the same place (`base_from`)."""
@@ -1550,6 +1569,7 @@ class Settings:
         self.check_test_place_from()
         self.check_places()
         self.check_works_on()
+        self.check_enabled_names()
         self.check_stack_in_epic()
         self.check_findings()
         self.check_schedule()
