@@ -68,8 +68,9 @@ ask that approves them (`push` of `task` is not).
 
 - The ask that approves an action node is its `requires` key (an ask node of the same scheme; default: the ask the action is registered with,
   e.g. `owner yes on merge`, `owner yes on reply`). A scheme that renames such an ask names it with `requires`. Only an action
-  node may have `requires`. The ask must be passed on every path to the node; only the default ask of an action with a standing yes is exempt.
-- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`; no shipped workflow runs it, so the yes holds only in a repository's own workflow).
+  node may have `requires`. The ask must be passed on every path to the node; only the default ask of a merge or a split, which have a standing yes, is exempt.
+- Standing yes: `merge_without_owner = true` (`merge`, `merge locally`), `cards.confirm = "none"` (`split task`; no shipped workflow runs it, so the yes holds only in a repository's own workflow),
+  `approvals.<action> = "none"` (the action of that name).
 - The `yes` is bound to what the write publishes: the head of a merge or a push, the texts and thread ids of the replies, the parts of a split,
   the draft of a review. When that changes, the owner is asked again. An answer recorded without this binding authorizes nothing. A `yes` to
   `<node>: approval` of the replies, resolving or a review also counts for one head only.
@@ -348,7 +349,7 @@ Machine layer only; a list of patterns of keys that are shown but not written fr
 App behind the tunnel; the local listener is not affected). A pattern is dot-separated segments, `*` matching one
 whole segment; it matches a key when it matches the key's first segments, so `api` covers every `api.*`. Shipped:
 the listeners and credentials (`api`, `telegram`, `web`, `funnel`, `daemon`, `agents`, `skills`), the boundary a role runs in (`isolation`), what runs a
-repository (`repositories.*.check`, `repositories.*.setup`, `repositories.*.live_check`, the same two of `repository_defaults`, `repositories.*.merge_without_owner`), `providers.*.credits|url|config_dir` and `roles.*.instruction`.
+repository (`repositories.*.check`, `repositories.*.setup`, `repositories.*.live_check`, the same two of `repository_defaults`, `repositories.*.merge_without_owner`, `repositories.*.approvals` and `repository_defaults.approvals`), `providers.*.credits|url|config_dir` and `roles.*.instruction`.
 
 The workflow schemes (`workflows.*` and `repositories.*.workflows.*`: nodes, edges, interrupts) are not in the list: the
 phone edits them, and every write is validated per repository before the file is written.
@@ -592,6 +593,17 @@ The answer of a listed role is checked against the scenarios it was started with
 that failed keeps that result and its reason. Its step ends
 `invalid verdict`, with the reasons in `data.problems`, unless every scenario name appears once, every `Then` step has a
 result and non-empty evidence, each `fail` or `not run` one has a finding, and a `pass` has no `fail` or `not run` step.
+
+## `approvals`: which writes wait for the owner's yes
+
+`repositories.<r>.approvals` (also a table of `repository_defaults`; machine layer only, not written from the public listener). One key for each
+of `push`, `push target`, `post review`, `reply in threads`, `resolve threads`, quoted where it has a space: `"push target" = "none"`.
+
+- `owner` (shipped): the write waits for the owner's yes, as said in "Gated writes". No role can give it.
+- `none`: it does not wait. The ask node of the workflow that approves it passes by itself, and nothing is asked at the write. An ask that approves
+  several writes passes only when none of them waits.
+
+A `push` and a `post review` wait only in a workflow that has their ask. `merge_without_owner` and `cards.confirm` are settings of their own.
 
 ## `cards`: how the cards a role proposes are filed
 

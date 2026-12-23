@@ -10,7 +10,7 @@ from .fact_registry import FACTS
 from .agent import FAILED
 from .replay import ROLE_SETTING, role_of
 from .plan_steps import STEP
-from .vocabulary import OWNER as NO_ROLE
+from .vocabulary import APPROVALS, OWNER as NO_ROLE
 
 OWNER = "@owner"
 RUNS = ("role", "action", "command")      # the node kinds that run a step
@@ -692,8 +692,8 @@ def check_semantic(scheme, live, host_supports=None):
         if node.requires and (node.kind != "action" or getattr(nodes.get(node.requires), "kind", "") != "ask"):
             err(path, "requires", "only an action node has requires, and it names an ask node")
         elif node.kind == "action" and _do(node) in actions:
-            found = actions[_do(node)]      # one with a standing yes may be reached without its ask: the write itself asks then
-            ask = node.requires or ("" if found.standing else found.approved_by)
+            found = actions[_do(node)]      # a merge or a split with a standing yes may be reached without its ask: the write itself asks then
+            ask = node.requires or ("" if found.standing and not found.standing.startswith(APPROVALS) else found.approved_by)
             if ask in nodes and not _dominated(scheme, ask, id):
                 err(path, "requires" if node.requires else "approved_by", f"{id} is reachable from start without passing the ask {ask!r} that approves it")
         for fact in node.per:
