@@ -6,6 +6,7 @@ one `run.step` and the daemon's own `settle`, which is where a run refused again
 """
 import json
 import shutil
+from datetime import timedelta
 from functools import partial
 
 import pytest
@@ -22,9 +23,14 @@ from tests.product.world import REF1
 MACHINE = """
 [providers.nous]
 kind = "api_key"
+agent = "hermes"
 budget = 10
 spent = 0
 [providers.laptop]
+kind = "api_key"
+budget = 10
+spent = 0
+[providers.claude]
 kind = "api_key"
 budget = 10
 spent = 0
@@ -78,7 +84,7 @@ def _models(scene, monkeypatch, first, second):
     choosing(scene, monkeypatch, [first, second])
 
 
-@given(parsers.parse('the worker of task 1 on "{model}" ends with the failure kind "{kind}"'))
+@given(parsers.re(r'the worker of task 1 on "(?P<model>[^"]+)" ends with the failure kind "(?P<kind>[^"]+)"'))
 def _on_model(scene, model, kind):
     agent_of(scene).by_model[("worker", 1, model)] = failed(kind)
 
@@ -222,3 +228,98 @@ def _streak(scene, provider, streak):
 def _ended_at(scene, end):
     decision = run.step(scene.ctx.engine, REF1).decision
     assert decision == End(end) or (isinstance(decision, End) and decision.reason == end), decision
+
+
+# ---- the work of an interrupted run goes on (`@task-1195`)
+
+def interrupted(scene, kind, session, scope="model", model="nous:solar"):
+    """The worker on `model` ends `failed` with `kind`, naming `session`; one more run of it is wanted."""
+    agent = agent_of(scene)
+    agent.by_model[("worker", 1, model)] = ("failed", {"reason": f"{kind} refused"}, {**failure(kind), "scope": scope})
+    agent.sessions[("worker", 1, model)] = session
+    scene.worker_runs = getattr(scene, "worker_runs", 1) + 1
+
+
+@given(parsers.re(r'the worker of task 1 on "(?P<model>[^"]+)" ends with the failure kind "(?P<kind>[^"]+)"(?P<only> for the model only)? in the session "(?P<session>[^"]+)"'))
+def _in_session(scene, model, kind, only, session):
+    ctx_of(scene)
+    interrupted(scene, kind, session, "model", model)
+
+
+@given(parsers.parse('the worker of task 1 on "{model}" ended with the failure kind "{kind}" in the session "{session}"'))
+def _ended_in_session(scene, monkeypatch, model, kind, session):
+    choosing(scene, monkeypatch, ["nous:solar", "nous:hermes"])
+    interrupted(scene, kind, session, "model", model)
+
+
+@given(parsers.parse('its resumed run on "{model}" ended with the failure kind "{kind}"'))
+def _resumed_ended(scene, model, kind):
+    ctx, agent = scene.ctx, agent_of(scene)
+    agent.by_model[("worker", 1, model)] = failed(kind)
+    scene.worker_runs += 1
+    now = ctx.engine.now()
+    ctx.engine.now = lambda: now + timedelta(seconds=scene.later)
+    scene.later = 0
+    agent.effects[("worker", 1, 1)] = lambda world: setattr(scene, "later", 3601)      # the hold of the first refusal is over when the resumed run ends
+
+
+@given(parsers.parse('the worker of task 1 is to resume the session "{session}"'))
+def _to_resume(scene, monkeypatch, session):
+    choosing(scene, monkeypatch, ["nous:solar", "nous:hermes"])
+    interrupted(scene, "limit", session)
+
+
+@given(parsers.parse('the client refuses to resume "{session}"'))
+def _refuses(scene, session):
+    agent_of(scene).refuses.add(session)
+    scene.worker_runs += 1      # the refused run, then the run that starts afresh
+
+
+def bridge_lost_run(scene, monkeypatch):
+    """The real adapter run of the example (`adapter_steps`), killed with no exit code, is the first run of the worker in this world."""
+    choosing(scene, monkeypatch, ["nous:solar", "nous:hermes"])
+    agent = agent_of(scene)
+    original_start, original_result, original_lost = agent.start, agent.result, agent.lost
+    lost_handles = set()
+
+    def start(spec, handle=None):
+        first = spec.role == "worker" and agent.runs("worker", 1) == 0
+        original_start(spec, handle)
+        if first:
+            lost_handles.add(handle)
+
+    monkeypatch.setattr(agent, "start", start)
+    monkeypatch.setattr(agent, "result", lambda handle: scene.run.agent.result(scene.run.handle) if handle in lost_handles else original_result(handle))
+    monkeypatch.setattr(agent, "lost", lambda handle: "process gone" if handle in lost_handles else original_lost(handle))
+    scene.worker_runs = 2
+
+
+def worker_starts(scene):
+    return [(model, resume) for (role, subject, model), (_, _, resume) in zip(agent_of(scene).models, agent_of(scene).resumes)
+            if (role, subject) == ("worker", 1)]
+
+
+@then(parsers.parse('the worker of task 1 is started on "{model}" resuming the session "{session}"'))
+def _started_resuming_on(scene, model, session):
+    assert worker_starts(scene)[-1] == (model, session), worker_starts(scene)
+
+
+@then(parsers.parse('the worker of task 1 is started resuming the session "{session}"'))
+def _started_resuming(scene, session):
+    assert worker_starts(scene)[-1][1] == session, worker_starts(scene)
+
+
+@then(parsers.parse('the worker of task 1 is started on "{model}" with no session to resume'))
+def _started_afresh_on(scene, model):
+    assert worker_starts(scene)[-1] == (model, None), worker_starts(scene)
+
+
+@then("the worker of task 1 is started with no session to resume")
+def _started_afresh(scene):
+    assert len(worker_starts(scene)) >= 2 and worker_starts(scene)[-1][1] is None, worker_starts(scene)
+
+
+@then(parsers.parse('its prompt says that its last turn was cut off by "{kind}"'))
+def _prompt_says(scene, kind):
+    prompt = [one for role, subject, one in agent_of(scene).prompts if (role, subject) == ("worker", 1)][-1]
+    assert f"cut off ({kind}:" in prompt, prompt

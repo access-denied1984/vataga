@@ -86,13 +86,16 @@ def _moves(scene):
 # ---- stepping
 
 @when("the engine steps task 1 until the worker is started again")
-def _until_worker_again(scene):
-    step_until(scene, REFERENCE, lambda: worker_again(agent_of(scene)))
+def _until_worker_again(scene, monkeypatch):
+    if getattr(scene, "run", None) is not None and getattr(scene, "result", None):      # a worker run of the adapter's world, killed
+        from tests.product.steps.run_ended_steps import bridge_lost_run
+        bridge_lost_run(scene, monkeypatch)
+    step_until(scene, REFERENCE, lambda: worker_again(agent_of(scene), getattr(scene, "worker_runs", WORKER_RUNS)))
 
 
-def worker_again(agent):
+def worker_again(agent, runs=WORKER_RUNS):
     """The worker has run twice, and when the orchestrator is scripted to answer it, it was started again after the orchestrator ran."""
-    if agent.runs("worker", 1) < WORKER_RUNS:
+    if agent.runs("worker", 1) < runs:
         return False
     if ("orchestrator", 1) not in agent.verdicts:
         return True
