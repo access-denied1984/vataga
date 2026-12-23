@@ -36,6 +36,7 @@ class World:
     checks_result: str = "passed"
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
     local: dict = field(default_factory=dict)       # {branch: the commit the worktree holds}; `local-<branch>` when absent
+    commits: dict = field(default_factory=dict)     # {branch: commits its roles made so far}
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
     removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
@@ -203,6 +204,11 @@ class Host:
         return True
 
 
+def commit_name(folder, branch, count):
+    """The name of commit `count` of `branch`: a task's first one is short; an epic's worktree is no `sp-`."""
+    return f"head-{number_of(folder)}" if count == 1 and str(folder).rsplit("/", 1)[-1].startswith("sp-") else f"head-{branch}-{count}"
+
+
 class Git:
     """A git that keeps its worktrees by branch name: a folder holds the branch it was prepared for, and a push publishes that branch."""
 
@@ -279,13 +285,9 @@ class Git:
         branch = self.w.worktrees.get(str(folder))
         if branch is None:
             branch = f"feat/sp-{number_of(folder)}/x"
-        made = self.w.made.pop(branch, None)        # what was made is published: the worktree holds the remote head again
-        self.w.local.pop(branch, None)
+        made, held = self.w.made.pop(branch, None), self.w.local.pop(branch, None)      # what was made is published: the worktree holds the remote head again
         count = self.w.pushes[branch] = self.w.pushes.get(branch, 0) + 1
-        if made in self.w.merges:
-            head = made
-        else:       # a task's first head has a short name; an epic's worktree is no `sp-`
-            head = f"head-{number_of(folder)}" if count == 1 and str(folder).rsplit("/", 1)[-1].startswith("sp-") else f"head-{branch}-{count}"
+        head = held or made or commit_name(folder, branch, count)      # a push publishes the commit it holds, under the same name
         self.w.remote[branch] = head
         if (pull := self.w.prs.get(branch)) is not None and pull.state == "open":       # its pull request shows the head pushed
             self.w.prs[branch] = replace(pull, head=head)
@@ -317,7 +319,14 @@ class Git:
     def sync_branch(self, folder, branch, fetch): return "current"
     def take_in(self, folder, branch, last): return "current", self.w.remote.get(branch)
 
-    def branch_head(self, branch, source="remote"): return self.w.remote.get(branch) or (self.commit(branch) if source == "local" else None)
+    def branch_head(self, branch, source="remote"):
+        if source != "local":
+            return self.w.remote.get(branch)
+        kept = branch in self.w.made or branch in self.w.local or branch in self.w.worktrees.values()       # there is a local branch
+        return self.commit(branch) if kept else self.w.remote.get(branch)
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def unpushed(self, branch): return bool(self.w.made.get(branch) or self.w.local.get(branch))
+    def holds(self, commit): return True
     def fetch(self, *refs): pass
     def clean_merge(self, commit, first, second): return self.w.merges.get(commit) == first
     def fork_point(self, base, head):
@@ -409,7 +418,8 @@ class Agent:
             verdict, data = "failed", {"reason": "the client refused the session"}
             failure = {"kind": "client", "scope": None, "retry_after": None, "stage": "resume", "detail": "no such session"}
         if verdict == "done" and (branch := self.w.worktrees.get(str(folder))):       # a role that hands its work over has committed it
-            self.w.made[branch] = f"local-{branch}-{len(self.starts)}"
+            count = self.w.commits[branch] = self.w.commits.get(branch, 0) + 1
+            self.w.made[branch] = commit_name(folder, branch, count)
         if effect := self.effects.get((role, subject, run)):
             effect(self.w)
         if Path(folder).is_dir():       # a role's own files, as a real one leaves them: the engine's folder, outside what it is blamed for

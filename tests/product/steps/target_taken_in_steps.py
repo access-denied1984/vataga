@@ -312,7 +312,7 @@ def _about_the_merge(scene):
 
 @then("the inbox holds a question about the pushed head of task 1")
 def _about_the_push(scene):
-    assert about(scene, "push base") == ["push base"]
+    assert about(scene, "push") == ["push"]
 
 
 @then("the inbox holds no question about the checks of task 1")
