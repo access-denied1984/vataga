@@ -7,6 +7,8 @@ TRACKER_LISTS = ("queue", "open_labelled", "mentions")
 def touched(key: Key, scope: str) -> bool:
     """Whether a write whose scope is `scope` (`issue:<n>`, `epic:<id>`, `pr:<n>`, `branch:<name>`, `new-issues`, `merges`; `writes/scopes.py`) changes
     what `key` read."""
+    if scope == "repo":
+        return True
     kind, _, name = scope.partition(":")
     named = key.args[:1] and str(key.args[0]) == name
     if key.port == "tracker":

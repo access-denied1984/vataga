@@ -129,6 +129,7 @@ class _Gate:
         reference, generation, step = context.current()
         op = scopes.op_of(self.repository, reference, step, context.next_ordinal(), port, method, given, generation, self.resolve)
         spec = scopes.WRITES[(port, method)]
+        context.touch(op.scopes)
         if spec.body == "tasks":
             call.arguments["tasks"] = [{**task, "body": _marked(task.get("body", ""), op.id)} for task in given["tasks"]]
         elif spec.body is not None:

@@ -650,7 +650,7 @@ SPEC = Table({
     **CHECK_TABLES,
     "repository_defaults": Table({      # the shipped value of each key a repository may set; `repositories.<name>.<key>` wins
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
-        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`.")
+        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "code_host": Leaf("str", description="Which code host serves the repository: `github`, `forgejo` (the Forgejo at `host_url`), or `process:<name>` (an adapter of `[adapters.<name>]`)."),
         "tracker": _text(),
@@ -712,7 +712,7 @@ SPEC = Table({
         "core": Leaf("str", machine=True, enum=(PULLED,), description="`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."),
         "engine": Leaf("str", machine=True, enum=(HANDED,),   # the handover: the engine serves this repository, the old code leaves it
                        description="`new`: the engine serves this repository and the old code starts no work for it."),
-        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`.")
+        "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
                            for name, label in (("github", "GitHub"), ("forgejo", "Forgejo"))}),
         "public": Leaf("bool", description="true: everything the engine writes outside passes the forbidden-words check."),
         "tracker": _text(),

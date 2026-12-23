@@ -136,3 +136,27 @@ def test_a_dedupe_check_by_marker_always_goes_to_the_source(store):
         port = cached(store, source, "tracker")
         assert port.find_marked("m") == []
         assert port.find_marked("m") == [7]
+
+
+def test_a_merge_makes_stale_the_issues_it_closes_as_the_gate_scoped_it(store, tmp_path):
+    """The scopes are the gate's (`scopes._merge`): the issues the PR closes, not a table of the cache's own."""
+    from types import SimpleNamespace
+
+    from vataga.engine.writes import gate
+
+    class Host(Source):
+        def pr(self, number):
+            return Pr(number, "open", "A", "develop", "feat/1", body="Closes #9")
+
+        def merge(self, number, head):
+            self.calls.append(("merge", number, head))
+
+    engine = SimpleNamespace(repository="o/a", tracker=Source(), host=Host(), git=Source())
+    gate.protect(engine, gate.LocalWriter(tmp_path))
+    for key in (Key("tracker", "task", (9,)), Key("tracker", "blocking", (9,)), TASK):
+        apply_read(store, "github", key, "old", None, 90.0, {})
+    with context.using("app#2", (0, "", 0), "merge"):
+        cached(store, engine.host, "host").merge(4, "A")
+    assert store.entry(Key("tracker", "task", (9,))).stale
+    assert store.entry(Key("tracker", "blocking", (9,))).stale
+    assert not store.entry(TASK).stale

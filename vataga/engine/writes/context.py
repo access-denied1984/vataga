@@ -79,3 +79,24 @@ def sent() -> bool:
     """Whether a write of the current step was granted and sent: from then on the step reads the source, not the cache."""
     found = _CURRENT.get()
     return found is not None and found[4][0]
+
+
+_SCOPES = ContextVar("vataga_write_scopes", default=None)
+
+
+@contextmanager
+def collecting():
+    """The scopes of the writes the gate admits inside are gathered: the list it yields (`touch`)."""
+    found: list[str] = []
+    token = _SCOPES.set(found)
+    try:
+        yield found
+    finally:
+        _SCOPES.reset(token)
+
+
+def touch(scopes) -> None:
+    """The gate computed `scopes` for a write it is about to admit: whoever is `collecting` learns what the write touches."""
+    found = _SCOPES.get()
+    if found is not None:
+        found.extend(scopes)

@@ -20,29 +20,6 @@ PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
 # `find_marked` is the dedupe check before a create: a cached answer would let a re-run create a duplicate, so it always reads the source.
 NOT_READS = {"tracker": {"closing_reference", "find_marked"}, "host": {"supports"}, "git": set()}
 FETCHING = ("branches", "sync_branch", "worktree", "prepare", "checkout_detached", "base_ahead", "merge_base", "contains", "checkout_commit")
-WRITE_SCOPES = {
-    ("tracker", "set_status"): lambda a: [f"issue:{a['number']}"],
-    ("tracker", "close"): lambda a: [f"issue:{a['number']}"],
-    ("tracker", "comment"): lambda a: [f"issue:{a['number']}"],
-    ("tracker", "add_blocker"): lambda a: [f"issue:{a['number']}", f"issue:{a['blocker']}"],
-    ("tracker", "attach"): lambda a: [f"issue:{a['parent']}", f"issue:{a['child']}"],
-    ("tracker", "split"): lambda a: [f"issue:{a['number']}", "new-issues"],
-    ("tracker", "create_task"): lambda a: ["new-issues"],
-    ("tracker", "set_epic_status"): lambda a: [f"epic:{a['id']}", f"issue:{a['id']}"],
-    ("tracker", "close_epic"): lambda a: [f"epic:{a['id']}", f"issue:{a['id']}"],
-    ("host", "open_pr"): lambda a: [f"branch:{a['branch']}"],
-    ("host", "edit_pr"): lambda a: [f"pr:{a['pr']}"],
-    ("host", "close_pr"): lambda a: [f"pr:{a['pr']}"],
-    ("host", "merge"): lambda a: [f"pr:{a['pr']}", "merges"],
-    ("host", "retarget"): lambda a: [f"pr:{a['pr']}", f"branch:{a['base']}"],
-    ("host", "post_review"): lambda a: [f"pr:{a['pr']}"],
-    ("host", "reply"): lambda a: [f"pr:{a['pr']}"],
-    ("host", "resolve"): lambda a: [f"pr:{a['pr']}"],
-    ("git", "push"): lambda a: ["pushes"],
-    ("git", "push_branch"): lambda a: [f"branch:{a['name']}"],
-    ("git", "ensure_branch"): lambda a: [f"branch:{a['name']}"],
-    ("git", "push_merge"): lambda a: [f"branch:{a['target']}", "merges"],
-}
 
 
 def answered_by(port, key: Key, value) -> dict[Key, object]:
@@ -73,7 +50,7 @@ class Cached:
         found = getattr(self._port, name)
         if not callable(found) or name.startswith("_"):
             return found
-        if (self._kind, name) in WRITE_SCOPES or (self._kind, name) in scopes.WRITES:
+        if (self._kind, name) in scopes.WRITES:
             return lambda *args, **kwargs: self._write(name, found, args, kwargs)
         if self._kind == "git":
             return self._git(name, found)
@@ -129,11 +106,12 @@ class Cached:
     # ---- the writes
 
     def _write(self, name, found, args, kwargs):
-        given = self._given(name, args, kwargs)
-        try:
-            return found(*args, **kwargs)
-        finally:      # a write that raised may have reached the source: what it touches is stale either way
-            mark_written(self._store, self._source, WRITE_SCOPES.get((self._kind, name), lambda a: [])(given))
+        with context.collecting() as touched:
+            try:
+                return found(*args, **kwargs)
+            finally:      # a write that raised may have reached the source: what it touches is stale either way
+                # the scopes are the gate's; a write that reached no gate (or whose scopes it could not read) touches everything
+                mark_written(self._store, self._source, touched or [scopes.REPOSITORY])
 
     # ---- git
 
