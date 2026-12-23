@@ -45,3 +45,8 @@ def plan_pass(store, source: str, lists: list[Key], now: float, max_age: int = 9
         if is_stale(store, key, now, max_age, poll_interval):
             planned.append(key)
     return planned
+
+
+def marked(store, lists: list[Key]) -> bool:
+    """Whether an event marked one of the lists a pass reads stale: the pass comes before its interval."""
+    return any((entry := store.entry(key)) is not None and entry.stale for key in lists)

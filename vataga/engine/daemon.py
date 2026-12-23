@@ -1250,14 +1250,29 @@ class Daemon:
         """A delivery of the code host `provider`, from the API's thread: kept for the next pass. False when its id was seen (a redelivery)."""
         if not self.deliveries.fresh(delivery):
             return False
+        if self.write_hook(event, delivery, payload, provider):
+            return True
         with self.hooks_lock:
             self.hooks.append((event, delivery, payload, provider))
         self.kick.set()
         return True
 
-    def repository_named(self, full_name, provider="github"):
-        """The served repository whose host is `provider` and whose repository there is `owner/name`, else None."""
-        for repository in self.looped():
+    def write_hook(self, event, delivery, payload, provider):
+        """A delivery of a pulled repository is an event of the core, written at once and read by no one here (`front.hook`): True when the repository
+        is one the core pulls."""
+        name = webhooks.repository_of(payload)
+        repository = self.repository_named(name, provider, self.served()) if name else None
+        if repository is None or not front.is_pulled(self.loaded_of(repository), repository):
+            return False
+        try:
+            front.hook(self.state, self.loaded, repository, webhooks.concerns(event, payload, provider), event, delivery)
+        except Exception as error:      # the delivery is answered all the same: the core's safety pass reads what it missed
+            self.log(f"engine: the webhook {event} {delivery} of {repository} was not written: {error!r}")
+        return True
+
+    def repository_named(self, full_name, provider="github", among=None):
+        """The repository of `among` (default: those the loop works) whose host is `provider` and whose repository there is `owner/name`, else None."""
+        for repository in self.looped() if among is None else among:
             try:
                 loaded = self.loaded_of(repository)
                 if webhooks.provider_of(loaded, repository) == provider \
