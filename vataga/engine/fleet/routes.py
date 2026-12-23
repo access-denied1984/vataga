@@ -167,7 +167,7 @@ def write(server, query, headers, body):
         return 400, {"error": "expected {op, reference}"}
     if op.repository not in server.loaded.names("repositories"):
         return 200, {"result": "refused", "reason": "unknown repository"}
-    loaded = settings.load(op.repository, machine_file=server.loaded.files[settings.MACHINE], shipped=server.loaded.shipped)
+    loaded = settings.load(op.repository, machine_file=server.loaded.files[settings.MACHINE], shipped=server.loaded.shipped, others_stop=True)
     hub_name = settings.machine_name(server.loaded)
     with claims.admission(server.state):        # the lease is the same at the grant as at its check
         if not holds(server, headers[":machine"], op, reference):
@@ -282,7 +282,7 @@ def term_notice(server, query, headers, body):
             settings.flatten({"hub": {"url": url}}, settings.SPEC, settings.MACHINE, "notice")
         except settings.SettingsError:
             return 400, {"error": "invalid hub_url"}
-        loaded = settings.load(None, machine_file=server.daemon.machine_file, shipped=server.loaded.shipped)
+        loaded = settings.load(None, machine_file=server.daemon.machine_file, shipped=server.loaded.shipped, others_stop=True)
         if loaded.value("hub.url") != url:
             written = []
             if not loaded.value("hub.url"):
@@ -354,7 +354,7 @@ def switch(server, query, headers, body):
         file = server.daemon.machine_file
 
         def read(text):
-            return settings.load(None, file, text, shipped=shipped.DIR)
+            return settings.load(None, file, text, shipped=shipped.DIR, others_stop=True)
 
         current = read(machine_file.read(settings.engine_file(file))[0])
         if name not in placement.may(current, settings.machine_name(current), repository):

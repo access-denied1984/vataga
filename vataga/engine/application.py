@@ -4,7 +4,7 @@ API handlers receive. Each calls what its handler calls and returns the same JSO
 """
 import json
 
-from . import api, api_json, inbox, run
+from . import api, api_json, inbox, journal, run
 from .fleet import relay
 from .decisions import Wait
 
@@ -28,6 +28,8 @@ def _asked_engine(ctx, qid):
     inbox.refuse_remote(qid)
     repository = inbox.parse_qid(qid)[0]       # not `api.locate`: journal 0 (notices) is no reference
     engine = ctx.daemon.engines().get(repository)
+    if engine is None and inbox.parse_qid(qid)[1] == journal.NOTICES:       # the notice of a repository that does not load
+        engine = ctx.daemon.answering(repository)
     if engine is None:
         raise api.UnknownRepository(f"unknown repository {repository!r}")
     return engine

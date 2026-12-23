@@ -187,7 +187,7 @@ def reference_of(args):
     from .engine import refs, settings
     repository = args.reference.rpartition("#")[0]
     try:
-        loaded = settings.load(repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True)
         return loaded, refs.parse(loaded, args.reference)
     except (settings.SettingsError, ValueError) as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -275,8 +275,16 @@ def run_engine_answer(args):
     try:
         repository, _, name = args.reference.rpartition("#")
         if repository and name.partition("@")[0] == NOTICES:      # journal 0 is no reference: `#0`, or a notice's id
-            loaded = settings.load(repository, args.config, shipped=shipped.DIR)
-            engine = engine_run.connect(loaded, repository)
+            try:
+                engine = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True), repository)
+            except settings.SettingsError as error:
+                if not settings.of_workflows(error, repository):
+                    raise
+                # its workflows do not load: the notice that says so is still answered
+                from .engine import daemon
+                loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
+                settings.require_handed_over(loaded, repository)
+                engine = daemon.without_host(repository, None, loaded)
             journal = Journal(repository, NOTICES, engine.state)
             qid = args.reference if "@" in args.reference else inbox.sole_qid(args.reference, journal.read())
             if qid is None:
@@ -317,7 +325,7 @@ def run_engine_finding(args):
     from .engine import findings, run as engine_run, settings
     from .ports.tracker import TrackerError
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         finding = findings.make(args.location, args.seen, args.why)
         findings.workflow_of(loaded, args.repository)      # refused before anything is connected
         ref, entered = findings.enter(engine_run.connect(loaded, args.repository), finding, by_owner=True)
@@ -386,7 +394,7 @@ def run_engine_runtime(args):
     from datetime import datetime, timedelta, timezone
     from .engine import runtimes, settings
     from .engine.journal import state_root
-    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
     if args.provider not in loaded.names("providers") or loaded.value(f"providers.{args.provider}.kind") != "local":
         print(f"engine: {args.provider!r} is not a local provider of the settings", file=sys.stderr)
         return 2
@@ -530,7 +538,7 @@ def run_engine_funnel(args):
     """`engine funnel on|off|status`: the Tailscale Funnel in front of the public listener."""
     from .engine import funnel, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         command = funnel.argv(args.funnel_action, loaded)
         done = funnel.execute(command)
     except (settings.SettingsError, OSError, subprocess.SubprocessError) as error:
@@ -550,7 +558,7 @@ def run_engine_adapter(args):
     """`engine adapter check <name> --repository <r>`: every method of the ports the adapter serves, one line each (exit 1 on a failure)."""
     from .engine import adapter_check, settings
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         lines = adapter_check.check(loaded, args.name, args.repository, args.task, args.pr, args.write)
     except adapter_check.Refused as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -564,7 +572,7 @@ def run_engine_tools(args):
     """`engine tools check`: one line per adapter and tool, `ready` or `not ready: <install>` (exit 1 when one is not ready)."""
     from .engine import journal, settings, tools
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
     except settings.SettingsError as error:
         print(f"engine: {error}", file=sys.stderr)
         return 2
@@ -584,7 +592,7 @@ def run_engine_webhook(args):
     from .engine import machine_file, settings, webhooks
     from .engine.adapters import github
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         provider = webhooks.provider_of(loaded, args.repository)
         if provider is None:
             print(f"engine: repositories.{args.repository}.code_host is {loaded.repository_value(args.repository, 'code_host')!r}, which has no webhooks",
@@ -627,7 +635,7 @@ def run_machine_join(args):
     from .engine import machine_file, settings
     url = args.hub_url.rstrip("/")
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         if loaded.value("hub.url"):
             print(f"machine: this machine already joined {loaded.value('hub.url')}: remove hub.url from its engine.toml first", file=sys.stderr)
             return 1
@@ -676,7 +684,7 @@ def run_hub_promote(args):
     """`hub promote`: this runner becomes the hub with a higher term (the local daemon does it, then restarts)."""
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         answer = api.ask_local(loaded, "/api/hub/promote", {})
     except (settings.SettingsError, api.LocalRefused, OSError) as error:
         print(f"hub: {error}", file=sys.stderr)
@@ -690,7 +698,7 @@ def run_hub_status(args):
     from .engine import journal, settings
     from .engine.fleet import kind, runner, store
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         state = journal.state_root()
     except (settings.SettingsError, OSError) as error:
         print(f"hub: {error}", file=sys.stderr)
@@ -708,7 +716,7 @@ def run_machine_list(args):
     """`machine list`: the machines the local daemon (a hub) knows, from its local API."""
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         rows = api.ask_local(loaded, "/api/machines")
     except (settings.SettingsError, OSError) as error:
         print(f"machine: {error}", file=sys.stderr)
@@ -725,7 +733,7 @@ def run_machine_switch(args):
     from urllib.parse import quote
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         version = api.ask_local(loaded, "/api/settings")["version"]
         path = f"/api/machines/{quote(args.name, safe='')}/repositories/{quote(args.repository, safe='')}"
         api.ask_local(loaded, path, {"on": args.state == "on", "version": version}, method="PUT")
@@ -742,7 +750,7 @@ def run_machine_update(args):
     from urllib.parse import quote
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         answer = api.ask_local(loaded, f"/api/machines/{quote(args.name, safe='')}/update", {})
     except (settings.SettingsError, OSError) as error:
         print(f"machine: {error}", file=sys.stderr)
@@ -756,7 +764,7 @@ def run_machine_settings(args):
     local daemon (a hub, which asks the machine). A refusal (`<m> offline`, a stale version, an unknown key) is printed as the hub gave it."""
     from .engine import api, machine_settings, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         ask = lambda path, body=None, method=None: api.ask_local(loaded, path, body, method)
         if args.settings_action == "show":
             print("\n".join(machine_settings.show(ask, args.name, args.key)))
@@ -781,7 +789,7 @@ def run_machine_move(args):
     from urllib.parse import quote
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         ahead = api.ask_local(loaded, f"/api/task?ref={quote(args.ref, safe='')}").get("ahead")
         count = 0 if ahead is None else ahead["count"]
         print(f"{args.ref} has {count} commit(s) not on the remote{'' if ahead is None else ' as of ' + ahead['as_of']}; they stay on the old machine.")
@@ -800,7 +808,7 @@ def run_engine_open(args):
     """`engine open`: the standalone window, the default browser at the local listener with the token in the fragment."""
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         url = f"http://{api.HOST}:{loaded.value('api.port')}/#auth={api.token(loaded)}"
     except (settings.SettingsError, OSError) as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -818,7 +826,7 @@ def run_engine_endpoint(args):
     """`engine endpoint --json`: where the local API is and which file holds its token (never the token itself)."""
     from .engine import settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         print(json.dumps({"api": f"http://127.0.0.1:{loaded.value('api.port')}",
                           "token_file": str(Path(loaded.value("api.token_file")).expanduser()),
                           "answer_wait": loaded.value("inbox.answer_wait")}))      # how long the API may hold an answer
@@ -889,7 +897,7 @@ def run_engine_setup(args):
     import tomllib
     from .engine import machine_file, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         if refused := hermes_profiles(args.host, loaded):
             print("engine: " + "\nengine: ".join(refused), file=sys.stderr)
             return 1
@@ -956,7 +964,7 @@ def run_engine_lists(args):
                 def engine_of_repository(repository):
                     if repository not in engines:
                         try:
-                            engines[repository] = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR), repository)
+                            engines[repository] = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True), repository)
                         except (settings.SettingsError, TrackerError, OSError, ValueError) as error:
                             print(f"engine: {repository}: {error}", file=sys.stderr)
                             engines[repository] = None
@@ -982,7 +990,7 @@ def run_engine_writes(args):
     from .engine.writes import ledger, verify
     from .ports.tracker import TrackerError
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         names = [args.repository] if args.repository else loaded.names("repositories")
         found = {name: ledger.open_ops(None, name) for name in names}
         if args.writes_action != "recheck":
@@ -1001,7 +1009,7 @@ def run_engine_writes(args):
         for name, opened in found.items():
             if not opened:
                 continue
-            engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR), name)
+            engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR, others_stop=True), name)
             done = verify.recheck(engine, engine.state, name, [o.op.id for o in opened], args.evidence,
                                   log=lambda text: print(text, file=sys.stderr))
             for id, proven in done.items():     # said at once: a later repository may fail
@@ -1018,7 +1026,7 @@ def run_engine_isolation(args):
     """`engine isolation probe`: try the boundary of `isolation.adapter` on this machine; one JSON object, exit 0 only when all passed."""
     from .engine import isolation, settings
     try:
-        found = isolation.probe(settings.load(None, args.config, shipped=shipped.DIR))
+        found = isolation.probe(settings.load(None, args.config, shipped=shipped.DIR, others_stop=True))
     except (settings.SettingsError, OSError) as error:
         print(f"engine: {error}", file=sys.stderr)
         return 1
@@ -1076,7 +1084,7 @@ def run_engine_command(args):
             return run_engine_chat(args)
         if args.action == "providers":
             from .engine import providers
-            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
             from .engine.journal import state_root
             if args.release:
                 return run_engine_release(args.release, state_root())
@@ -1085,7 +1093,7 @@ def run_engine_command(args):
             return run_engine_runtime(args)
         if args.action == "settings":
             from .engine import scheme_cli
-            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
             print("\n".join([*loaded.lines(), *loaded.elsewhere_lines(), *scheme_cli.asks(loaded, args.repository)]))
             return 0
         if args.action == "scheme":
@@ -1094,7 +1102,7 @@ def run_engine_command(args):
             if args.scheme_action == "check":
                 return scheme_cli.check(loaded_for, args.repository, sys.stdout)
             return scheme_cli.show(loaded_for, args.repository, args.workflow, sys.stdout)
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
     except settings.SettingsError as error:
         print(f"engine: {error}", file=sys.stderr)
         if args.action == "scheme":

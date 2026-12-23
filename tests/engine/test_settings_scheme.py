@@ -95,17 +95,17 @@ def test_both_formats_in_one_workflow_are_refused(home):
     assert "steps" in str(error) and "nodes" in str(error)
 
 
-def test_a_reload_with_a_broken_scheme_keeps_the_old_settings(machine):
+def test_a_reload_with_a_broken_scheme_of_the_machine_keeps_the_old_settings(machine):
     machine.set(SCHEME)
     logs = []
     found = machine.daemon()
     found.log = logs.append
     before = found.loaded
-    machine.set(SCHEME + '[repositories.demo.workflows.flowx.edges."reviewer: go"]\nto = "nowhere"\n')
+    machine.set(SCHEME.replace('to = "done"\nwhen = "result == \'go\'"', 'to = "nowhere"\nwhen = "result == \'go\'"'))
     found.reload()
     assert found.loaded is before
     text = "\n".join(logs)
-    assert "not valid, the old ones stay" in text and "workflows.flowx.edges.reviewer: go" in text and "to" in text and "demo" in text
+    assert "not valid, the old ones stay" in text and "workflows.flowx.edges.reviewer: go" in text and "to" in text
 
 
 def test_the_schema_file_equals_schema():

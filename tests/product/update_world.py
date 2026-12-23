@@ -50,7 +50,11 @@ class Remote:
         git("clone", str(self.bare), str(self.work))
         (self.work / "vataga").mkdir()
         (self.work / "vataga" / "__init__.py").write_text("")
-        git("add", "vataga/__init__.py", cwd=self.work)
+        (self.work / "vataga" / "engine").mkdir()                 # an update loads the settings with the new commit's loader
+        (self.work / "vataga" / "engine" / "__init__.py").write_text("")
+        (self.work / "vataga" / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
+        (self.work / "vataga" / "shipped.py").write_text("DIR = None\n")
+        git("add", "vataga", cwd=self.work)
         git("commit", "-m", "one", cwd=self.work)
         git("push", "origin", "main", "main:release", cwd=self.work)
         self.first = git("rev-parse", "HEAD", cwd=self.work)
