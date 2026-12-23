@@ -33,9 +33,9 @@ def select(ctx, role, folder):
         return None
     asker, question = found
     kind = question.kind if question else ""
-    claims = ctx.loaded.value("repository_defaults.questions.claims", []) if kind else []
+    claims = ctx.loaded.repository_value(ctx.engine.repository, "questions.claims") or []
     return {"role": role, "asker": asker, "text": question.text if question else "", "ids": [o.id for o in question.options] if question else [],
-            "kind": kind, "scheme": bool(question and question.scheme), "claim": kind in claims,
+            "kind": kind, "scheme": bool(question and question.scheme), "claim": questions.is_claim(kind, claims),
             "answers": list(ctx.loaded.value(f"roles.{role}.answers", [])), "escalates": list(ctx.loaded.value(f"roles.{role}.escalates", []))}
 
 
